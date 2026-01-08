@@ -29,11 +29,15 @@ pub(crate) async fn hunt_cmd(
 ) -> Result<(), CommandError> {
     match subcmd {
         HuntSubcommand::Hunt(args) => match args.command {
-            HuntCommand::Run(args) => run::run_cmd(ui, command, args),
+            HuntCommand::Run(args) => run::run_cmd(ui, command, args).await,
         },
     }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+mod exec;
+mod form;
 mod run;
+mod suspects;
+mod tui;
