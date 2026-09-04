@@ -111,6 +111,7 @@ var fileTypes = []fileType{
 	{"/hosts", []commentStyle{hashStyle}},
 	{"/os-release", []commentStyle{hashStyle}},
 	{"/profile", []commentStyle{hashStyle}},
+	{"/Dockerfile", []commentStyle{hashStyle}},
 	{".html", []commentStyle{htmlStyle}},
 	{".wat", []commentStyle{lispStyle}},
 	{".wit", []commentStyle{slashStyle}},

@@ -58,6 +58,11 @@ shims.toolchain_alias(
 )
 
 shims.toolchain_alias(
+    name = "celld",
+    actual = "toolchains//celld:celld",
+)
+
+shims.toolchain_alias(
     name = "go",
     actual = "toolchains//golang:go",
 )
