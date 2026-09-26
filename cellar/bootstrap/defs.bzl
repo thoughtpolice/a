@@ -73,6 +73,9 @@ amd64_dep = rule(impl = _alias_impl, cfg = _to_amd64, attrs = {
     "actual": attrs.dep(),
 })
 
+# Another target's outputs and providers under a second label.
+alias = rule(impl = _alias_impl, attrs = {"actual": attrs.dep()})
+
 def __export_file_impl(ctx: AnalysisContext) -> list[Provider]:
     return [
         DefaultInfo(default_output = ctx.attrs.src),
