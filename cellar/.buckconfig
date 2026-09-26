@@ -36,4 +36,4 @@ infer_target_names = true
 grpc_timeout = 900
 
 [test]
-default_exclude_labels = external-data,terminal
+default_exclude_labels = external-data,terminal,slow
