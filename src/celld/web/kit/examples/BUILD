@@ -54,6 +54,7 @@ tailwind.css(
     name = "fieldnotes-styles",
     src = "styles.css",
     srcs = VIEW_SOURCES,
+    css_srcs = ["root//src/celld/web/ui:ui.css"],
     minify = True,
 )
 
