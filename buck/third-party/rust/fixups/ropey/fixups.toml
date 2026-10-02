@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# quad's text (tilde/aseipp/quad) needs a line to end at "\n" alone, but
+# oxc_data_structures takes ropey's default features, which also end lines at
+# CR, NEL and the Unicode separators, and features are shared by every user.
+# Oxc only uses ropey for the line numbers of React's development JSX, which
+# are the same either way for sources with LF or CRLF line endings.
+omit_features = ["cr_lines", "default", "unicode_lines"]

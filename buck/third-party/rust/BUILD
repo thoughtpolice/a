@@ -23,6 +23,21 @@ shims.git_fetch(
     visibility = [],
 )
 
+shims.git_fetch(
+    name = "oxc-49c091c025e3c5ef.git",
+    repo = "https://github.com/oxc-project/oxc",
+    rev = "60fa13878c3808413268c462ddadbceaf71c38bb",
+    visibility = [],
+)
+
+shims.git_fetch(
+    name = "rsvelte-cad40dc8c02b3b22.git",
+    repo = "https://github.com/baseballyama/rsvelte",
+    rev = "5ed8ea3a3401b9fbbe780d3b18d6f90073291d6b",
+    sub_targets = ["crates/rsvelte_core"],
+    visibility = [],
+)
+
 shims.http_archive(
     name = "Inflector-0.11.4.crate",
     sha256 = "fe438c63458706e03479442743baae6c88256498e6431708f6dfc520a26515d3",
@@ -701,18 +716,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "allocator-api2-0.2.22.crate",
-    sha256 = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014",
-    strip_prefix = "allocator-api2-0.2.22",
-    urls = ["https://static.crates.io/crates/allocator-api2/0.2.22/download"],
+    name = "allocator-api2-0.2.21.crate",
+    sha256 = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923",
+    strip_prefix = "allocator-api2-0.2.21",
+    urls = ["https://static.crates.io/crates/allocator-api2/0.2.21/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "allocator-api2-0.2",
-    srcs = [":allocator-api2-0.2.22.crate"],
+    srcs = [":allocator-api2-0.2.21.crate"],
     crate = "allocator_api2",
-    crate_root = "allocator-api2-0.2.22.crate/src/lib.rs",
+    crate_root = "allocator-api2-0.2.21.crate/src/lib.rs",
     edition = "2018",
     features = [
         "alloc",
@@ -722,7 +737,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "allocator-api2",
-            "version": "0.2.22",
+            "version": "0.2.21",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -2821,6 +2836,42 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "bitvec-1.1.1.crate",
+    sha256 = "ddcec3d12c579d40898fe0a9a358a803c23e9c52ca3c425707f81c9436211837",
+    strip_prefix = "bitvec-1.1.1",
+    urls = ["https://static.crates.io/crates/bitvec/1.1.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "bitvec-1",
+    srcs = [":bitvec-1.1.1.crate"],
+    crate = "bitvec",
+    crate_root = "bitvec-1.1.1.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "alloc",
+        "atomic",
+        "default",
+        "std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "bitvec",
+            "version": "1.1.1",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":funty-2",
+        ":radium-0.7",
+        ":tap-1",
+        ":wyz-0.5",
+    ],
+)
+
+shims.http_archive(
     name = "blake2-0.11.0.crate",
     sha256 = "5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f",
     strip_prefix = "blake2-0.11.0",
@@ -3565,12 +3616,39 @@ third_party_rust.rust_library(
     crate = "bumpalo",
     crate_root = "bumpalo-3.20.4.crate/src/lib.rs",
     edition = "2021",
-    features = ["default"],
+    features = [
+        "collections",
+        "default",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "bumpalo",
             "version": "3.20.4",
             "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "bytecount-0.6.9.crate",
+    sha256 = "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e",
+    strip_prefix = "bytecount-0.6.9",
+    urls = ["https://static.crates.io/crates/bytecount/0.6.9/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "bytecount-0.6",
+    srcs = [":bytecount-0.6.9.crate"],
+    crate = "bytecount",
+    crate_root = "bytecount-0.6.9.crate/src/lib.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "bytecount",
+            "version": "0.6.9",
+            "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
@@ -5159,6 +5237,30 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "codemap-0.1.3.crate",
+    sha256 = "b9e769b5c8c8283982a987c6e948e540254f1058d5a74b8794914d4ef5fc2a24",
+    strip_prefix = "codemap-0.1.3",
+    urls = ["https://static.crates.io/crates/codemap/0.1.3/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "codemap-0.1",
+    srcs = [":codemap-0.1.3.crate"],
+    crate = "codemap",
+    crate_root = "codemap-0.1.3.crate/src/lib.rs",
+    edition = "2015",
+    metadata = {
+        "third-party.metadata": {
+            "name": "codemap",
+            "version": "0.1.3",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "colorchoice-1.0.6.crate",
     sha256 = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e",
     strip_prefix = "colorchoice-1.0.6",
@@ -5212,6 +5314,43 @@ third_party_rust.rust_library(
         ":rustversion-1",
         ":ryu-1",
         ":static_assertions-1",
+    ],
+)
+
+shims.http_archive(
+    name = "compact_str-0.10.0.crate",
+    sha256 = "79fcda08c33bb58b97008b2cdada6622500e949e060f5913361763121abd2416",
+    strip_prefix = "compact_str-0.10.0",
+    urls = ["https://static.crates.io/crates/compact_str/0.10.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "compact_str-0.10",
+    srcs = [":compact_str-0.10.0.crate"],
+    crate = "compact_str",
+    crate_root = "compact_str-0.10.0.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "serde",
+        "std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "compact_str",
+            "version": "0.10.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":castaway-0.2",
+        ":cfg-if-1",
+        ":itoa-1",
+        ":serde-1",
+        ":static_assertions-1",
+        ":zmij-1",
     ],
 )
 
@@ -5527,6 +5666,30 @@ third_party_rust.buildscript_run(
 )
 
 shims.http_archive(
+    name = "constcat-0.6.1.crate",
+    sha256 = "136d3e02915a2cea4d74caa8681e2d44b1c3254bdbf17d11d41d587ff858832c",
+    strip_prefix = "constcat-0.6.1",
+    urls = ["https://static.crates.io/crates/constcat/0.6.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "constcat-0.6",
+    srcs = [":constcat-0.6.1.crate"],
+    crate = "constcat",
+    crate_root = "constcat-0.6.1.crate/src/lib.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "constcat",
+            "version": "0.6.1",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "convert_case-0.6.0.crate",
     sha256 = "ec182b0ca2f35d8fc196cf3404988fd8b8c739a4d270ff118a398feb0cbec1ca",
     strip_prefix = "convert_case-0.6.0",
@@ -5569,6 +5732,31 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "convert_case",
             "version": "0.10.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":unicode-segmentation-1"],
+)
+
+shims.http_archive(
+    name = "convert_case-0.12.0.crate",
+    sha256 = "1af709f1f33454bf52eadfc8c78b3b9ef9cb26fb54d16dc9cd9a7299f899fd1b",
+    strip_prefix = "convert_case-0.12.0",
+    urls = ["https://static.crates.io/crates/convert_case/0.12.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "convert_case-0.12",
+    srcs = [":convert_case-0.12.0.crate"],
+    crate = "convert_case",
+    crate_root = "convert_case-0.12.0.crate/src/lib.rs",
+    edition = "2021",
+    metadata = {
+        "third-party.metadata": {
+            "name": "convert_case",
+            "version": "0.12.0",
             "licenses": ["MIT"],
         },
     },
@@ -5806,6 +5994,31 @@ third_party_rust.rust_library(
             "name": "core_detect",
             "version": "1.0.0",
             "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "cow-utils-0.1.3.crate",
+    sha256 = "417bef24afe1460300965a25ff4a24b8b45ad011948302ec221e8a0a81eb2c79",
+    strip_prefix = "cow-utils-0.1.3",
+    urls = ["https://static.crates.io/crates/cow-utils/0.1.3/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "cow-utils-0.1",
+    srcs = [":cow-utils-0.1.3.crate"],
+    crate = "cow_utils",
+    crate_root = "cow-utils-0.1.3.crate/src/lib.rs",
+    edition = "2018",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "cow-utils",
+            "version": "0.1.3",
+            "licenses": ["MIT"],
         },
     },
     visibility = [],
@@ -7289,6 +7502,35 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "debugid-0.8.0.crate",
+    sha256 = "bef552e6f588e446098f6ba40d89ac146c8c7b64aade83c051ee00bb5d2bc18d",
+    strip_prefix = "debugid-0.8.0",
+    urls = ["https://static.crates.io/crates/debugid/0.8.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "debugid-0.8",
+    srcs = [":debugid-0.8.0.crate"],
+    crate = "debugid",
+    crate_root = "debugid-0.8.0.crate/src/lib.rs",
+    edition = "2018",
+    features = ["serde"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "debugid",
+            "version": "0.8.0",
+            "licenses": ["Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":serde-1",
+        ":uuid-1",
+    ],
+)
+
+shims.http_archive(
     name = "debugserver-types-0.5.0.crate",
     sha256 = "2bf6834a70ed14e8e4e41882df27190bea150f1f6ecf461f1033f8739cd8af4a",
     strip_prefix = "debugserver-types-0.5.0",
@@ -8497,6 +8739,34 @@ third_party_rust.rust_library(
             "name": "dpi",
             "version": "0.1.2",
             "licenses": ["Apache-2.0 AND MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "dragonbox_ecma-0.1.12.crate",
+    sha256 = "fd8e701084c37e7ef62d3f9e453b618130cbc0ef3573847785952a3ac3f746bf",
+    strip_prefix = "dragonbox_ecma-0.1.12",
+    urls = ["https://static.crates.io/crates/dragonbox_ecma/0.1.12/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "dragonbox_ecma-0.1",
+    srcs = [":dragonbox_ecma-0.1.12.crate"],
+    crate = "dragonbox_ecma",
+    crate_root = "dragonbox_ecma-0.1.12.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "ecma",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "dragonbox_ecma",
+            "version": "0.1.12",
+            "licenses": ["Apache-2.0 WITH LLVM-exception OR BSL-1.0"],
         },
     },
     visibility = [],
@@ -9989,6 +10259,34 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "escape-simd-0.1.0.crate",
+    sha256 = "120339709b24832c07464b0838828361b735d793c409b8ca3147db0dae601542",
+    strip_prefix = "escape-simd-0.1.0",
+    urls = ["https://static.crates.io/crates/escape-simd/0.1.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "escape-simd-0.1",
+    srcs = [":escape-simd-0.1.0.crate"],
+    crate = "escape_simd",
+    crate_root = "escape-simd-0.1.0.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "json",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "escape-simd",
+            "version": "0.1.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "etcetera-0.11.0.crate",
     sha256 = "de48cc4d1c1d97a20fd819def54b890cadde72ed3ad0c614822a0a433361be96",
     strip_prefix = "etcetera-0.11.0",
@@ -10271,6 +10569,66 @@ third_party_rust.rust_library(
         ":regex-automata-0.4",
         ":regex-syntax-0.8",
     ],
+)
+
+shims.http_archive(
+    name = "fancy-regex-0.19.2.crate",
+    sha256 = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912",
+    strip_prefix = "fancy-regex-0.19.2",
+    urls = ["https://static.crates.io/crates/fancy-regex/0.19.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "fancy-regex-0.19",
+    srcs = [":fancy-regex-0.19.2.crate"],
+    crate = "fancy_regex",
+    crate_root = "fancy-regex-0.19.2.crate/src/lib.rs",
+    edition = "2018",
+    features = [
+        "perf",
+        "std",
+        "unicode",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "fancy-regex",
+            "version": "0.19.2",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bit-set-0.8",
+        ":regex-automata-0.4",
+        ":regex-syntax-0.8",
+    ],
+)
+
+shims.http_archive(
+    name = "fast-glob-1.1.2.crate",
+    sha256 = "2a044ed96eb57253e806d08b74260638af189687e583f04947a5e11e75e0b0d1",
+    strip_prefix = "fast-glob-1.1.2",
+    urls = ["https://static.crates.io/crates/fast-glob/1.1.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "fast-glob-1",
+    srcs = [":fast-glob-1.1.2.crate"],
+    crate = "fast_glob",
+    crate_root = "fast-glob-1.1.2.crate/src/lib.rs",
+    edition = "2021",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "fast-glob",
+            "version": "1.1.2",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":arrayvec-0.7"],
 )
 
 shims.http_archive(
@@ -10920,6 +11278,36 @@ third_party_rust.rust_library(
         ":miniz_oxide-0.9",
         ":zlib-rs-0.6",
     ],
+)
+
+shims.http_archive(
+    name = "float-cmp-0.10.0.crate",
+    sha256 = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8",
+    strip_prefix = "float-cmp-0.10.0",
+    urls = ["https://static.crates.io/crates/float-cmp/0.10.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "float-cmp-0.10",
+    srcs = [":float-cmp-0.10.0.crate"],
+    crate = "float_cmp",
+    crate_root = "float-cmp-0.10.0.crate/src/lib.rs",
+    edition = "2018",
+    features = [
+        "default",
+        "num-traits",
+        "ratio",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "float-cmp",
+            "version": "0.10.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":num-traits-0.2"],
 )
 
 shims.http_archive(
@@ -11722,6 +12110,30 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "funty-2.0.0.crate",
+    sha256 = "e6d5a32815ae3f33302d95fdcb2ce17862f8c65363dcfd29360480ba1001fc9c",
+    strip_prefix = "funty-2.0.0",
+    urls = ["https://static.crates.io/crates/funty/2.0.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "funty-2",
+    srcs = [":funty-2.0.0.crate"],
+    crate = "funty",
+    crate_root = "funty-2.0.0.crate/src/lib.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "funty",
+            "version": "2.0.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "futures-0.1.31.crate",
     sha256 = "3a471a38ef8ed83cd6e40aa59c1ffe17db6855c18e3604d9c4ed8c08ebc28678",
     strip_prefix = "futures-0.1.31",
@@ -12423,7 +12835,12 @@ third_party_rust.rust_library(
     crate = "getrandom",
     crate_root = "getrandom-0.2.17.crate/src/lib.rs",
     edition = "2018",
-    features = ["std"],
+    features = [
+        "js",
+        "js-sys",
+        "std",
+        "wasm-bindgen",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "getrandom",
@@ -14890,6 +15307,78 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "grass-0.13.4.crate",
+    sha256 = "f7a68216437ef68f0738e48d6c7bb9e6e6a92237e001b03d838314b068f33c94",
+    strip_prefix = "grass-0.13.4",
+    urls = ["https://static.crates.io/crates/grass/0.13.4/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "grass-0.13",
+    srcs = [":grass-0.13.4.crate"],
+    crate = "grass",
+    crate_root = "grass-0.13.4.crate/src/lib.rs",
+    dlopen_enable = True,
+    edition = "2021",
+    features = [
+        "clap",
+        "commandline",
+        "default",
+        "random",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "grass",
+            "version": "0.13.4",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":clap-4",
+        ":getrandom-0.2",
+        ":grass_compiler-0.13",
+    ],
+)
+
+shims.http_archive(
+    name = "grass_compiler-0.13.4.crate",
+    sha256 = "2d9e3df7f0222ce5184154973d247c591d9aadc28ce7a73c6cd31100c9facff6",
+    strip_prefix = "grass_compiler-0.13.4",
+    urls = ["https://static.crates.io/crates/grass_compiler/0.13.4/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "grass_compiler-0.13",
+    srcs = [":grass_compiler-0.13.4.crate"],
+    crate = "grass_compiler",
+    crate_root = "grass_compiler-0.13.4.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "rand",
+        "random",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "grass_compiler",
+            "version": "0.13.4",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":codemap-0.1",
+        ":indexmap-2",
+        ":lasso-0.7",
+        ":once_cell-1",
+        ":phf-0.11",
+        ":rand-0.8",
+    ],
+)
+
+shims.http_archive(
     name = "h2-0.4.21.crate",
     sha256 = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8",
     strip_prefix = "h2-0.4.21",
@@ -14924,6 +15413,32 @@ third_party_rust.rust_library(
         ":tokio-util-0.7",
         ":tracing-0.1",
     ],
+)
+
+shims.http_archive(
+    name = "halfbrown-0.4.0.crate",
+    sha256 = "0c7ed2f2edad8a14c8186b847909a41fbb9c3eafa44f88bd891114ed5019da09",
+    strip_prefix = "halfbrown-0.4.0",
+    urls = ["https://static.crates.io/crates/halfbrown/0.4.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "halfbrown-0.4",
+    srcs = [":halfbrown-0.4.0.crate"],
+    crate = "halfbrown",
+    crate_root = "halfbrown-0.4.0.crate/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "halfbrown",
+            "version": "0.4.0",
+            "licenses": ["Apache-2.0 OR MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":hashbrown-0.16"],
 )
 
 shims.alias(
@@ -15031,7 +15546,13 @@ third_party_rust.rust_library(
     crate = "hashbrown",
     crate_root = "hashbrown-0.14.5.crate/src/lib.rs",
     edition = "2021",
-    features = ["raw"],
+    features = [
+        "ahash",
+        "allocator-api2",
+        "default",
+        "inline-more",
+        "raw",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "hashbrown",
@@ -15040,6 +15561,10 @@ third_party_rust.rust_library(
         },
     },
     visibility = [],
+    deps = [
+        ":ahash-0.8",
+        ":allocator-api2-0.2",
+    ],
 )
 
 shims.http_archive(
@@ -15612,6 +16137,31 @@ third_party_rust.rust_library(
     },
     visibility = [],
     deps = [":digest-0.11"],
+)
+
+shims.http_archive(
+    name = "hmac-sha1-compact-1.1.8.crate",
+    sha256 = "7ed9b23855291da44e7e84616e19dc0d969c3580e14ffa6b759f28775e26afc1",
+    strip_prefix = "hmac-sha1-compact-1.1.8",
+    urls = ["https://static.crates.io/crates/hmac-sha1-compact/1.1.8/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "hmac-sha1-compact-1",
+    srcs = [":hmac-sha1-compact-1.1.8.crate"],
+    crate = "hmac_sha1_compact",
+    crate_root = "hmac-sha1-compact-1.1.8.crate/src/lib.rs",
+    edition = "2018",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "hmac-sha1-compact",
+            "version": "1.1.8",
+            "licenses": ["ISC"],
+        },
+    },
+    visibility = [],
 )
 
 shims.http_archive(
@@ -16658,6 +17208,30 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "if_chain-1.0.3.crate",
+    sha256 = "cd62e6b5e86ea8eeeb8db1de02880a6abc01a397b2ebb64b5d74ac255318f5cb",
+    strip_prefix = "if_chain-1.0.3",
+    urls = ["https://static.crates.io/crates/if_chain/1.0.3/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "if_chain-1",
+    srcs = [":if_chain-1.0.3.crate"],
+    crate = "if_chain",
+    crate_root = "if_chain-1.0.3.crate/src/lib.rs",
+    edition = "2015",
+    metadata = {
+        "third-party.metadata": {
+            "name": "if_chain",
+            "version": "1.0.3",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "igd-next-0.18.0.crate",
     sha256 = "c71312255fdc5364bff7eec0adf68146bc4e72aba85075261af40d234c11be99",
     strip_prefix = "igd-next-0.18.0",
@@ -16754,6 +17328,65 @@ third_party_rust.rust_library(
         ":same-file-1",
         ":walkdir-2",
     ],
+)
+
+shims.http_archive(
+    name = "im-15.1.0.crate",
+    sha256 = "d0acd33ff0285af998aaf9b57342af478078f53492322fafc47450e09397e0e9",
+    strip_prefix = "im-15.1.0",
+    urls = ["https://static.crates.io/crates/im/15.1.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "im-15",
+    srcs = [":im-15.1.0.crate"],
+    crate = "im",
+    crate_root = "im-15.1.0.crate/src/lib.rs",
+    edition = "2018",
+    env = {
+        "OUT_DIR": "$(location :im-15-build-script-run[out_dir])",
+    },
+    metadata = {
+        "third-party.metadata": {
+            "name": "im",
+            "version": "15.1.0",
+            "licenses": ["MPL-2.0+"],
+        },
+    },
+    rustc_flags = ["@$(location :im-15-build-script-run[rustc_flags])"],
+    visibility = [],
+    deps = [
+        ":bitmaps-2",
+        ":rand_core-0.6",
+        ":rand_xoshiro-0.6",
+        ":sized-chunks-0.6",
+        ":typenum-1",
+    ],
+)
+
+third_party_rust.rust_binary(
+    name = "im-15-build-script-build",
+    srcs = [":im-15.1.0.crate"],
+    crate = "build_script_build",
+    crate_root = "im-15.1.0.crate/build.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "im",
+            "version": "15.1.0",
+            "licenses": ["MPL-2.0+"],
+        },
+    },
+    visibility = [],
+    deps = [":version_check-0.9"],
+)
+
+third_party_rust.buildscript_run(
+    name = "im-15-build-script-run",
+    package_name = "im",
+    buildscript_rule = ":im-15-build-script-build",
+    version = "15.1.0",
 )
 
 shims.http_archive(
@@ -16862,6 +17495,7 @@ third_party_rust.rust_library(
     edition = "2024",
     features = [
         "default",
+        "rayon",
         "serde",
         "std",
     ],
@@ -16876,6 +17510,7 @@ third_party_rust.rust_library(
     deps = [
         ":equivalent-1",
         ":hashbrown-0.17",
+        ":rayon-1",
         ":serde_core-1",
     ],
 )
@@ -18574,6 +19209,31 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "javascript-globals-2.0.0.crate",
+    sha256 = "e56db50903c4e757fddbfa21c1db72c7b83c5fd4ecaef079c0c9ca240e3a2347",
+    strip_prefix = "javascript-globals-2.0.0",
+    urls = ["https://static.crates.io/crates/javascript-globals/2.0.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "javascript-globals-2",
+    srcs = [":javascript-globals-2.0.0.crate"],
+    crate = "javascript_globals",
+    crate_root = "javascript-globals-2.0.0.crate/src/lib.rs",
+    edition = "2021",
+    metadata = {
+        "third-party.metadata": {
+            "name": "javascript-globals",
+            "version": "2.0.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":phf_shared-0.14"],
+)
+
+shims.http_archive(
     name = "jiff-0.2.46.crate",
     sha256 = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f",
     strip_prefix = "jiff-0.2.46",
@@ -19455,6 +20115,57 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "json-escape-simd-3.1.2.crate",
+    sha256 = "6520172708e1b08b95f31bbf76cec064db4203a615cf2fb4e1128d6dd142b033",
+    strip_prefix = "json-escape-simd-3.1.2",
+    urls = ["https://static.crates.io/crates/json-escape-simd/3.1.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "json-escape-simd-3",
+    srcs = [":json-escape-simd-3.1.2.crate"],
+    crate = "json_escape_simd",
+    crate_root = "json-escape-simd-3.1.2.crate/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "json-escape-simd",
+            "version": "3.1.2",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":escape-simd-0.1"],
+)
+
+shims.http_archive(
+    name = "json-strip-comments-3.1.2.crate",
+    sha256 = "01ed659c5f428031b9c1fb7de6729af2eb491654d4bcd416a5b5b704986b9658",
+    strip_prefix = "json-strip-comments-3.1.2",
+    urls = ["https://static.crates.io/crates/json-strip-comments/3.1.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "json-strip-comments-3",
+    srcs = [":json-strip-comments-3.1.2.crate"],
+    crate = "json_strip_comments",
+    crate_root = "json-strip-comments-3.1.2.crate/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "json-strip-comments",
+            "version": "3.1.2",
+            "licenses": ["Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [":memchr-2"],
+)
+
+shims.http_archive(
     name = "kasuari-0.4.16.crate",
     sha256 = "fd8ae6a725ed66ecc523fcafd0d3502c686869b65634a5c7e00eb25464ae1d4a",
     strip_prefix = "kasuari-0.4.16",
@@ -19700,6 +20411,120 @@ third_party_rust.rust_library(
         ":enumflags2-0.7",
         ":libc-0.2",
         ":thiserror-2",
+    ],
+)
+
+shims.http_archive(
+    name = "language-tags-0.3.2.crate",
+    sha256 = "d4345964bb142484797b161f473a503a434de77149dd8c7427788c6e13379388",
+    strip_prefix = "language-tags-0.3.2",
+    urls = ["https://static.crates.io/crates/language-tags/0.3.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "language-tags-0.3",
+    srcs = [":language-tags-0.3.2.crate"],
+    crate = "language_tags",
+    crate_root = "language-tags-0.3.2.crate/src/lib.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "language-tags",
+            "version": "0.3.2",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "lasso-0.7.3.crate",
+    sha256 = "6e14eda50a3494b3bf7b9ce51c52434a761e383d7238ce1dd5dcec2fbc13e9fb",
+    strip_prefix = "lasso-0.7.3",
+    urls = ["https://static.crates.io/crates/lasso/0.7.3/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "lasso-0.7",
+    srcs = [":lasso-0.7.3.crate"],
+    crate = "lasso",
+    crate_root = "lasso-0.7.3.crate/src/lib.rs",
+    edition = "2021",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "lasso",
+            "version": "0.7.3",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [":hashbrown-0.14"],
+)
+
+shims.http_archive(
+    name = "lazy-regex-3.6.1.crate",
+    sha256 = "4994ba703f78b083e2f7946dac9251abd83fd43a0365f030e99b69be5b4b9ef9",
+    strip_prefix = "lazy-regex-3.6.1",
+    urls = ["https://static.crates.io/crates/lazy-regex/3.6.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "lazy-regex-3",
+    srcs = [":lazy-regex-3.6.1.crate"],
+    crate = "lazy_regex",
+    crate_root = "lazy-regex-3.6.1.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "regex",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "lazy-regex",
+            "version": "3.6.1",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":lazy-regex-proc_macros-3",
+        ":once_cell-1",
+        ":regex-1",
+    ],
+)
+
+shims.http_archive(
+    name = "lazy-regex-proc_macros-3.6.1.crate",
+    sha256 = "fd97232314824e6dbef1918a871bb93f51070455e3715bf26e19a6d01aa977a0",
+    strip_prefix = "lazy-regex-proc_macros-3.6.1",
+    urls = ["https://static.crates.io/crates/lazy-regex-proc_macros/3.6.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "lazy-regex-proc_macros-3",
+    srcs = [":lazy-regex-proc_macros-3.6.1.crate"],
+    crate = "lazy_regex_proc_macros",
+    crate_root = "lazy-regex-proc_macros-3.6.1.crate/mod.rs",
+    edition = "2021",
+    metadata = {
+        "third-party.metadata": {
+            "name": "lazy-regex-proc_macros",
+            "version": "3.6.1",
+            "licenses": ["MIT"],
+        },
+    },
+    proc_macro = True,
+    visibility = [],
+    deps = [
+        ":proc-macro2-1",
+        ":quote-1",
+        ":regex-1",
+        ":syn-2",
     ],
 )
 
@@ -21154,6 +21979,32 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "markdown-1.0.0.crate",
+    sha256 = "a5cab8f2cadc416a82d2e783a1946388b31654d391d1c7d92cc1f03e295b1deb",
+    strip_prefix = "markdown-1.0.0",
+    urls = ["https://static.crates.io/crates/markdown/1.0.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "markdown-1",
+    srcs = [":markdown-1.0.0.crate"],
+    crate = "markdown",
+    crate_root = "markdown-1.0.0.crate/src/lib.rs",
+    edition = "2018",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "markdown",
+            "version": "1.0.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":unicode-id-0.3"],
+)
+
+shims.http_archive(
     name = "matchers-0.2.0.crate",
     sha256 = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9",
     strip_prefix = "matchers-0.2.0",
@@ -22501,6 +23352,30 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "natord-1.0.9.crate",
+    sha256 = "308d96db8debc727c3fd9744aac51751243420e46edf401010908da7f8d5e57c",
+    strip_prefix = "natord-1.0.9",
+    urls = ["https://static.crates.io/crates/natord/1.0.9/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "natord-1",
+    srcs = [":natord-1.0.9.crate"],
+    crate = "natord",
+    crate_root = "natord-1.0.9.crate/lib.rs",
+    edition = "2015",
+    metadata = {
+        "third-party.metadata": {
+            "name": "natord",
+            "version": "1.0.9",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "nested_enum_utils-0.2.3.crate",
     sha256 = "b1d5475271bdd36a4a2769eac1ef88df0f99428ea43e52dfd8b0ee5cb674695f",
     strip_prefix = "nested_enum_utils-0.2.3",
@@ -23200,6 +24075,30 @@ third_party_rust.buildscript_run(
 )
 
 shims.http_archive(
+    name = "nodejs-built-in-modules-1.0.0.crate",
+    sha256 = "a5eb86a92577833b75522336f210c49d9ebd7dd55a44d80a92e68c668a75f27c",
+    strip_prefix = "nodejs-built-in-modules-1.0.0",
+    urls = ["https://static.crates.io/crates/nodejs-built-in-modules/1.0.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "nodejs-built-in-modules-1",
+    srcs = [":nodejs-built-in-modules-1.0.0.crate"],
+    crate = "nodejs_built_in_modules",
+    crate_root = "nodejs-built-in-modules-1.0.0.crate/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "nodejs-built-in-modules",
+            "version": "1.0.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "nom-7.1.3.crate",
     sha256 = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a",
     strip_prefix = "nom-7.1.3",
@@ -23290,6 +24189,34 @@ third_party_rust.rust_library(
     },
     visibility = [],
     deps = [":serde-1"],
+)
+
+shims.http_archive(
+    name = "nonmax-0.5.5.crate",
+    sha256 = "610a5acd306ec67f907abe5567859a3c693fb9886eb1f012ab8f2a47bef3db51",
+    strip_prefix = "nonmax-0.5.5",
+    urls = ["https://static.crates.io/crates/nonmax/0.5.5/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "nonmax-0.5",
+    srcs = [":nonmax-0.5.5.crate"],
+    crate = "nonmax",
+    crate_root = "nonmax-0.5.5.crate/src/lib.rs",
+    edition = "2018",
+    features = [
+        "default",
+        "std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "nonmax",
+            "version": "0.5.5",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
 )
 
 shims.http_archive(
@@ -23786,6 +24713,38 @@ third_party_rust.rust_library(
         ":num-integer-0.1",
         ":num-traits-0.2",
         ":serde-1",
+    ],
+)
+
+shims.http_archive(
+    name = "num-bigint-0.5.1.crate",
+    sha256 = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0",
+    strip_prefix = "num-bigint-0.5.1",
+    urls = ["https://static.crates.io/crates/num-bigint/0.5.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "num-bigint-0.5",
+    srcs = [":num-bigint-0.5.1.crate"],
+    crate = "num_bigint",
+    crate_root = "num-bigint-0.5.1.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "num-bigint",
+            "version": "0.5.1",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":num-integer-0.1",
+        ":num-traits-0.2",
     ],
 )
 
@@ -26239,6 +27198,1485 @@ third_party_rust.rust_library(
     visibility = [],
 )
 
+shims.alias(
+    name = "oxc",
+    actual = ":oxc-0.149",
+    visibility = ["PUBLIC"],
+)
+
+third_party_rust.rust_library(
+    name = "oxc-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc/src/lib.rs",
+    edition = "2024",
+    features = [
+        "ast_visit",
+        "cfg",
+        "codegen",
+        "isolated_declarations",
+        "minifier",
+        "oxc_ast_visit",
+        "oxc_cfg",
+        "oxc_codegen",
+        "oxc_isolated_declarations",
+        "oxc_mangler",
+        "oxc_minifier",
+        "oxc_regular_expression",
+        "oxc_semantic",
+        "oxc_transformer",
+        "oxc_transformer_plugins",
+        "regular_expression",
+        "semantic",
+        "transformer",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_cfg-0.149",
+        ":oxc_codegen-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_isolated_declarations-0.149",
+        ":oxc_mangler-0.149",
+        ":oxc_minifier-0.149",
+        ":oxc_parser-0.149",
+        ":oxc_regular_expression-0.149",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":oxc_transformer-0.149",
+        ":oxc_transformer_plugins-0.149",
+    ],
+)
+
+shims.http_archive(
+    name = "oxc-browserslist-5.0.1.crate",
+    sha256 = "456720daa870e4f69f8d29fded1c8deea82da4780a6b8553baa160eb0cd8d864",
+    strip_prefix = "oxc-browserslist-5.0.1",
+    urls = ["https://static.crates.io/crates/oxc-browserslist/5.0.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "oxc-browserslist-5",
+    srcs = [":oxc-browserslist-5.0.1.crate"],
+    crate = "browserslist",
+    crate_root = "oxc-browserslist-5.0.1.crate/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc-browserslist",
+            "version": "5.0.1",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":libc-0.2",
+        ":miniz_oxide-0.9",
+        ":postcard-1",
+        ":rustc-hash-2",
+        ":serde-1",
+        ":thiserror-2",
+    ],
+)
+
+shims.http_archive(
+    name = "oxc-css-parser-0.0.14.crate",
+    sha256 = "b5686f4089427c64ff56cf4aa1714b5f33691298ddc2d2c6f740cd00e44ed9fc",
+    strip_prefix = "oxc-css-parser-0.0.14",
+    urls = ["https://static.crates.io/crates/oxc-css-parser/0.0.14/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "oxc-css-parser-0.0.14",
+    srcs = [":oxc-css-parser-0.0.14.crate"],
+    crate = "oxc_css_parser",
+    crate_root = "oxc-css-parser-0.0.14.crate/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc-css-parser",
+            "version": "0.0.14",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":oxc_allocator-0.149"],
+)
+
+shims.http_archive(
+    name = "oxc-schemars-0.9.1.crate",
+    sha256 = "70beb8d94ce75bafc509dc24824147b18dfbe7786e9afd4b49765b645d9cc505",
+    strip_prefix = "oxc-schemars-0.9.1",
+    urls = ["https://static.crates.io/crates/oxc-schemars/0.9.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "oxc-schemars-0.9",
+    srcs = [":oxc-schemars-0.9.1.crate"],
+    crate = "schemars",
+    crate_root = "oxc-schemars-0.9.1.crate/src/lib.rs",
+    edition = "2021",
+    env = {
+        "OUT_DIR": "$(location :oxc-schemars-0.9-build-script-run[out_dir])",
+    },
+    features = [
+        "default",
+        "derive",
+        "indexmap2",
+        "regex",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc-schemars",
+            "version": "0.9.1",
+            "licenses": ["MIT"],
+        },
+    },
+    named_deps = {
+        "indexmap2": ":indexmap-2",
+    },
+    rustc_flags = ["@$(location :oxc-schemars-0.9-build-script-run[rustc_flags])"],
+    visibility = [],
+    deps = [
+        ":dyn-clone-1",
+        ":oxc_schemars_derive-0.8",
+        ":regex-1",
+        ":serde-1",
+        ":serde_json-1",
+    ],
+)
+
+third_party_rust.rust_binary(
+    name = "oxc-schemars-0.9-build-script-build",
+    srcs = [":oxc-schemars-0.9.1.crate"],
+    crate = "build_script_build",
+    crate_root = "oxc-schemars-0.9.1.crate/build.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "derive",
+        "indexmap2",
+        "regex",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc-schemars",
+            "version": "0.9.1",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+third_party_rust.buildscript_run(
+    name = "oxc-schemars-0.9-build-script-run",
+    package_name = "oxc-schemars",
+    buildscript_rule = ":oxc-schemars-0.9-build-script-build",
+    features = [
+        "default",
+        "derive",
+        "indexmap2",
+        "regex",
+    ],
+    version = "0.9.1",
+)
+
+third_party_rust.rust_library(
+    name = "oxc_allocator-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_allocator",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_allocator/src/lib.rs",
+    edition = "2024",
+    features = [
+        "bitset",
+        "fixed_size",
+        "from_raw_parts",
+        "oxc_estree",
+        "pool",
+        "serialize",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_allocator",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    platform = {
+        "windows-gnu": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+        "windows-msvc": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+    },
+    visibility = [],
+    deps = [
+        ":allocator-api2-0.2",
+        ":hashbrown-0.17",
+        ":oxc_ast_macros-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_estree-0.149",
+        ":rustc-hash-2",
+        ":serde-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_ast-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_ast",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_ast/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "serialize",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_ast",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast_macros-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_estree-0.149",
+        ":oxc_regular_expression-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_ast_macros-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_ast_macros",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_ast_macros/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_ast_macros",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    proc_macro = True,
+    visibility = [],
+    deps = [
+        ":phf-0.14",
+        ":proc-macro2-1",
+        ":quote-1",
+        ":syn-3",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_ast_visit-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_ast_visit",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_ast_visit/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "serialize",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_ast_visit",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_span-0.149",
+        ":oxc_syntax-0.149",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_cfg-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_cfg",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_cfg/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_cfg",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":itertools-0.15",
+        ":oxc_index-5",
+        ":oxc_syntax-0.149",
+        ":petgraph-0.8",
+        ":rustc-hash-2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_codegen-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_codegen",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_codegen/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "sourcemap",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_codegen",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":cow-utils-0.1",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_index-5",
+        ":oxc_semantic-0.149",
+        ":oxc_sourcemap-8",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":rustc-hash-2",
+        ":smallvec-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_compat-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_compat",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_compat/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_compat",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":cow-utils-0.1",
+        ":oxc-browserslist-5",
+        ":oxc_syntax-0.149",
+        ":rustc-hash-2",
+        ":serde-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_config-0.0.0",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_config",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_config/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_config",
+            "namespace": "oxc-project",
+            "version": "0.0.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":fast-glob-1",
+        ":ignore-0.4",
+        ":oxc-schemars-0.9",
+        ":oxc_diagnostics-0.149",
+        ":rustc-hash-2",
+        ":serde-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_data_structures-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_data_structures",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_data_structures/src/lib.rs",
+    edition = "2024",
+    features = [
+        "assert_unchecked",
+        "box_macros",
+        "branch_hints",
+        "code_buffer",
+        "default",
+        "fieldless_enum",
+        "inline_string",
+        "rope",
+        "slice_iter",
+        "stack",
+        "string_ext",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_data_structures",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":ropey-1"],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_diagnostics-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_diagnostics",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_diagnostics/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_diagnostics",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bytecount-0.6",
+        ":cow-utils-0.1",
+        ":itoa-1",
+        ":memchr-2",
+        ":oxc_span-0.149",
+        ":percent-encoding-2",
+        ":smallvec-1",
+        ":textwrap-0.16",
+        ":unicode-segmentation-1",
+        ":unicode-width-0.2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_ecmascript-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_ecmascript",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_ecmascript/src/lib.rs",
+    edition = "2024",
+    features = [
+        "constant_evaluation",
+        "side_effects",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_ecmascript",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":cow-utils-0.1",
+        ":dragonbox_ecma-0.1",
+        ":itoa-1",
+        ":num-bigint-0.5",
+        ":num-traits-0.2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_compat-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_regular_expression-0.149",
+        ":oxc_span-0.149",
+        ":oxc_syntax-0.149",
+        ":smallvec-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_estree-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_estree",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_estree/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "serialize",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_estree",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":dragonbox_ecma-0.1",
+        ":itoa-1",
+        ":oxc_data_structures-0.149",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_estree_tokens-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_estree_tokens",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_estree_tokens/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_estree_tokens",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":itoa-1",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_estree-0.149",
+        ":oxc_parser-0.149",
+        ":oxc_span-0.149",
+    ],
+)
+
+shims.alias(
+    name = "oxc_formatter",
+    actual = ":oxc_formatter-0.67",
+    visibility = ["PUBLIC"],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_formatter-0.67",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_formatter",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_formatter/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_formatter",
+            "namespace": "oxc-project",
+            "version": "0.67.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":cow-utils-0.1",
+        ":fast-glob-1",
+        ":itoa-1",
+        ":markdown-1",
+        ":natord-1",
+        ":nodejs-built-in-modules-1",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_formatter_core-0.67",
+        ":oxc_jsdoc-0.149",
+        ":oxc_parser-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":phf-0.14",
+        ":rustc-hash-2",
+        ":smallvec-1",
+        ":unicode-width-0.2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_formatter_core-0.67",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_formatter_core",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_formatter_core/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_formatter_core",
+            "namespace": "oxc-project",
+            "version": "0.67.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":cow-utils-0.1",
+        ":oxc_allocator-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_span-0.149",
+        ":rustc-hash-2",
+        ":unicode-width-0.2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_formatter_css-0.67",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_formatter_css",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_formatter_css/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_formatter_css",
+            "namespace": "oxc-project",
+            "version": "0.67.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":cow-utils-0.1",
+        ":oxc-css-parser-0.0.14",
+        ":oxc_allocator-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_formatter_core-0.67",
+        ":oxc_span-0.149",
+        ":phf-0.14",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_formatter_json-0.67",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_formatter_json",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_formatter_json/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_formatter_json",
+            "namespace": "oxc-project",
+            "version": "0.67.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":dragonbox_ecma-0.1",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_formatter_core-0.67",
+        ":oxc_parser-0.149",
+        ":oxc_span-0.149",
+        ":oxc_syntax-0.149",
+    ],
+)
+
+shims.http_archive(
+    name = "oxc_index-5.0.0.crate",
+    sha256 = "191884bee6c3744909a51acc7d78d4ae370d817b25875b10642f632327b6296e",
+    strip_prefix = "oxc_index-5.0.0",
+    urls = ["https://static.crates.io/crates/oxc_index/5.0.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_index-5",
+    srcs = [":oxc_index-5.0.0.crate"],
+    crate = "oxc_index",
+    crate_root = "oxc_index-5.0.0.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "nonmax",
+        "rayon",
+        "serde",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_index",
+            "version": "5.0.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":nonmax-0.5",
+        ":rayon-1",
+        ":serde-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_isolated_declarations-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_isolated_declarations",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_isolated_declarations/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_isolated_declarations",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":rustc-hash-2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_jsdoc-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_jsdoc",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_jsdoc/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_jsdoc",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":oxc_ast-0.149",
+        ":oxc_span-0.149",
+        ":rustc-hash-2",
+    ],
+)
+
+shims.alias(
+    name = "oxc_linter",
+    actual = ":oxc_linter-1",
+    visibility = ["PUBLIC"],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_linter-1",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_linter",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_linter/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_linter",
+            "namespace": "oxc-project",
+            "version": "1.82.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":constcat-0.6",
+        ":convert_case-0.12",
+        ":cow-utils-0.1",
+        ":fast-glob-1",
+        ":ignore-0.4",
+        ":indexmap-2",
+        ":itertools-0.15",
+        ":javascript-globals-2",
+        ":json-strip-comments-3",
+        ":language-tags-0.3",
+        ":lazy-regex-3",
+        ":memchr-2",
+        ":nodejs-built-in-modules-1",
+        ":oxc-schemars-0.9",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_macros-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_cfg-0.149",
+        ":oxc_codegen-0.149",
+        ":oxc_config-0.0.0",
+        ":oxc_data_structures-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_estree_tokens-0.149",
+        ":oxc_index-5",
+        ":oxc_macros-0.0.0",
+        ":oxc_parser-0.149",
+        ":oxc_react_compiler-0.143",
+        ":oxc_regular_expression-0.149",
+        ":oxc_resolver-11",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":papaya-0.2",
+        ":phf-0.14",
+        ":rayon-1",
+        ":rust-lapper-1",
+        ":rustc-hash-2",
+        ":self_cell-1",
+        ":serde-1",
+        ":serde_json-1",
+        ":simdutf8-0.1",
+        ":smallvec-1",
+        ":unicode-segmentation-1",
+        ":url-2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_macros-0.0.0",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_macros",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_macros/src/lib.rs",
+    edition = "2024",
+    features = ["ruledocs"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_macros",
+            "namespace": "oxc-project",
+            "version": "0.0.0",
+            "licenses": ["MIT"],
+        },
+    },
+    proc_macro = True,
+    visibility = [],
+    deps = [
+        ":convert_case-0.12",
+        ":itertools-0.15",
+        ":proc-macro2-1",
+        ":quote-1",
+        ":syn-3",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_mangler-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_mangler",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_mangler/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_mangler",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":itertools-0.15",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_index-5",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":rustc-hash-2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_minifier-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_minifier",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_minifier/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_minifier",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":cow-utils-0.1",
+        ":itoa-1",
+        ":lazy-regex-3",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_compat-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_index-5",
+        ":oxc_mangler-0.149",
+        ":oxc_parser-0.149",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":oxc_traverse-0.149",
+        ":rustc-hash-2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_parser-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_parser",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_parser/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "mutate_tokens",
+        "regular_expression",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_parser",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":cow-utils-0.1",
+        ":memchr-2",
+        ":num-bigint-0.5",
+        ":num-traits-0.2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_regular_expression-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":rustc-hash-2",
+        ":seq-macro-0.3",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_react_compiler-0.143",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_react_compiler",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_react_compiler/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_react_compiler",
+            "namespace": "oxc-project",
+            "version": "0.143.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":cow-utils-0.1",
+        ":indexmap-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_index-5",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":rustc-hash-2",
+        ":smallvec-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_regular_expression-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_regular_expression",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_regular_expression/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_regular_expression",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast_macros-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":phf-0.14",
+        ":rustc-hash-2",
+        ":unicode-id-start-1",
+    ],
+)
+
+shims.http_archive(
+    name = "oxc_resolver-11.24.3.crate",
+    sha256 = "2c7fd0839a5ecee17c0d2c88c8006e8ab4dff25d4a79e3a0bf7a9f0cce17f4e3",
+    strip_prefix = "oxc_resolver-11.24.3",
+    urls = ["https://static.crates.io/crates/oxc_resolver/11.24.3/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_resolver-11",
+    srcs = [":oxc_resolver-11.24.3.crate"],
+    crate = "oxc_resolver",
+    crate_root = "oxc_resolver-11.24.3.crate/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_resolver",
+            "version": "11.24.3",
+            "licenses": ["MIT"],
+        },
+    },
+    platform = {
+        "linux-arm64": dict(
+            deps = [":rustix-1"],
+        ),
+        "linux-x86_64": dict(
+            deps = [":rustix-1"],
+        ),
+        "macos-arm64": dict(
+            deps = [":rustix-1"],
+        ),
+        "macos-x86_64": dict(
+            deps = [":rustix-1"],
+        ),
+        "windows-gnu": dict(
+            deps = [":windows-0.62"],
+        ),
+        "windows-msvc": dict(
+            deps = [":windows-0.62"],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [":windows-0.62"],
+        ),
+    },
+    visibility = [],
+    deps = [
+        ":compact_str-0.10",
+        ":dashmap-6",
+        ":fast-glob-1",
+        ":indexmap-2",
+        ":json-strip-comments-3",
+        ":memchr-2",
+        ":nodejs-built-in-modules-1",
+        ":once_cell-1",
+        ":percent-encoding-2",
+        ":rustc-hash-2",
+        ":self_cell-1",
+        ":serde-1",
+        ":serde_json-1",
+        ":simd-json-0.18",
+        ":simdutf8-0.1",
+        ":thiserror-2",
+        ":tracing-0.1",
+    ],
+)
+
+shims.http_archive(
+    name = "oxc_schemars_derive-0.8.26.crate",
+    sha256 = "7f486258afefa5e80939dcff5d42c3a69e8ce4758e5270c3fb855bd45e8c7dd9",
+    strip_prefix = "oxc_schemars_derive-0.8.26",
+    urls = ["https://static.crates.io/crates/oxc_schemars_derive/0.8.26/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_schemars_derive-0.8",
+    srcs = [":oxc_schemars_derive-0.8.26.crate"],
+    crate = "schemars_derive",
+    crate_root = "oxc_schemars_derive-0.8.26.crate/src/lib.rs",
+    edition = "2021",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_schemars_derive",
+            "version": "0.8.26",
+            "licenses": ["MIT"],
+        },
+    },
+    proc_macro = True,
+    visibility = [],
+    deps = [
+        ":proc-macro2-1",
+        ":quote-1",
+        ":serde_derive_internals-0.29",
+        ":syn-2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_semantic-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_semantic",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_semantic/src/lib.rs",
+    edition = "2024",
+    features = [
+        "cfg",
+        "default",
+        "jsdoc",
+        "linter",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_semantic",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":itertools-0.15",
+        ":memchr-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_cfg-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_index-5",
+        ":oxc_jsdoc-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":rustc-hash-2",
+        ":self_cell-1",
+        ":smallvec-1",
+    ],
+)
+
+shims.alias(
+    name = "oxc_sourcemap",
+    actual = ":oxc_sourcemap-8",
+    visibility = ["PUBLIC"],
+)
+
+shims.http_archive(
+    name = "oxc_sourcemap-8.1.2.crate",
+    sha256 = "b415102a94b483bbd76d13e850fe87961197e5795c79a8523ebec5d82025f94f",
+    strip_prefix = "oxc_sourcemap-8.1.2",
+    urls = ["https://static.crates.io/crates/oxc_sourcemap/8.1.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_sourcemap-8",
+    srcs = [":oxc_sourcemap-8.1.2.crate"],
+    crate = "oxc_sourcemap",
+    crate_root = "oxc_sourcemap-8.1.2.crate/src/lib.rs",
+    dlopen_enable = True,
+    edition = "2024",
+    features = ["default"],
+    linkable_alias = "oxc_sourcemap",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_sourcemap",
+            "version": "8.1.2",
+            "licenses": ["BSD-3-Clause"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":base64-simd-0.8",
+        ":json-escape-simd-3",
+        ":rustc-hash-2",
+        ":serde-1",
+        ":serde_json-1",
+    ],
+)
+
+shims.http_archive(
+    name = "oxc_sourcemap-9.0.0.crate",
+    sha256 = "1133371a5fadc14b9f66a8fec14be3564a77647c7ab21b1ef0ec973bd82613ce",
+    strip_prefix = "oxc_sourcemap-9.0.0",
+    urls = ["https://static.crates.io/crates/oxc_sourcemap/9.0.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_sourcemap-9",
+    srcs = [":oxc_sourcemap-9.0.0.crate"],
+    crate = "oxc_sourcemap",
+    crate_root = "oxc_sourcemap-9.0.0.crate/src/lib.rs",
+    dlopen_enable = True,
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_sourcemap",
+            "version": "9.0.0",
+            "licenses": ["BSD-3-Clause"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":base64-simd-0.8",
+        ":json-escape-simd-3",
+        ":rustc-hash-2",
+        ":serde-1",
+        ":serde_json-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_span-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_span",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_span/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "schemars",
+        "serialize",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_span",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":compact_str-0.10",
+        ":oxc-schemars-0.9",
+        ":oxc_allocator-0.149",
+        ":oxc_ast_macros-0.149",
+        ":oxc_estree-0.149",
+        ":oxc_str-0.149",
+        ":serde-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_str-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_str",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_str/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "schemars",
+        "serialize",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_str",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":compact_str-0.10",
+        ":hashbrown-0.17",
+        ":oxc-schemars-0.9",
+        ":oxc_allocator-0.149",
+        ":oxc_estree-0.149",
+        ":serde-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_syntax-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_syntax",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_syntax/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "serialize",
+        "to_js_string",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_syntax",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":cow-utils-0.1",
+        ":dragonbox_ecma-0.1",
+        ":nonmax-0.5",
+        ":oxc_allocator-0.149",
+        ":oxc_ast_macros-0.149",
+        ":oxc_estree-0.149",
+        ":oxc_index-5",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":phf-0.14",
+        ":serde-1",
+        ":unicode-id-start-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_transformer-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_transformer",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_transformer/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_transformer",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":base64-0.23",
+        ":compact_str-0.10",
+        ":hmac-sha1-compact-1",
+        ":indexmap-2",
+        ":itoa-1",
+        ":memchr-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_compat-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_regular_expression-0.149",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":oxc_traverse-0.149",
+        ":rustc-hash-2",
+        ":serde-1",
+        ":serde_json-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_transformer_plugins-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_transformer_plugins",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_transformer_plugins/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_transformer_plugins",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":cow-utils-0.1",
+        ":itoa-1",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_parser-0.149",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":oxc_transformer-0.149",
+        ":oxc_traverse-0.149",
+        ":rustc-hash-2",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "oxc_traverse-0.149",
+    srcs = [":oxc-49c091c025e3c5ef.git"],
+    crate = "oxc_traverse",
+    crate_root = "oxc-49c091c025e3c5ef/crates/oxc_traverse/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "oxc_traverse",
+            "namespace": "oxc-project",
+            "version": "0.149.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":itoa-1",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_data_structures-0.149",
+        ":oxc_ecmascript-0.149",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_str-0.149",
+        ":oxc_syntax-0.149",
+        ":rustc-hash-2",
+    ],
+)
+
 shims.http_archive(
     name = "pagable-0.4.2.crate",
     sha256 = "f2b6c3024f51bd32fc2fbadedb27783151515348f24cdf2e0ad83270b844f449",
@@ -26338,6 +28776,10 @@ third_party_rust.rust_library(
     crate = "papaya",
     crate_root = "papaya-0.2.5.crate/src/lib.rs",
     edition = "2021",
+    features = [
+        "default",
+        "fast-barrier",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "papaya",
@@ -27030,7 +29472,10 @@ third_party_rust.rust_library(
     crate = "petgraph",
     crate_root = "petgraph-0.8.3.crate/src/lib.rs",
     edition = "2021",
-    features = ["std"],
+    features = [
+        "stable_graph",
+        "std",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "petgraph",
@@ -27096,6 +29541,8 @@ third_party_rust.rust_library(
     edition = "2024",
     features = [
         "default",
+        "macros",
+        "phf_macros",
         "std",
     ],
     metadata = {
@@ -27105,24 +29552,11 @@ third_party_rust.rust_library(
             "licenses": ["MIT"],
         },
     },
-    platform = {
-        "linux-arm64": dict(
-            features = [
-                "macros",
-                "phf_macros",
-            ],
-            deps = [":phf_macros-0.14"],
-        ),
-        "linux-x86_64": dict(
-            features = [
-                "macros",
-                "phf_macros",
-            ],
-            deps = [":phf_macros-0.14"],
-        ),
-    },
     visibility = [],
-    deps = [":phf_shared-0.14"],
+    deps = [
+        ":phf_macros-0.14",
+        ":phf_shared-0.14",
+    ],
 )
 
 shims.http_archive(
@@ -27318,6 +29752,7 @@ third_party_rust.rust_library(
     edition = "2024",
     features = [
         "default",
+        "ptrhash",
         "std",
     ],
     metadata = {
@@ -29122,6 +31557,57 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "radium-0.7.0.crate",
+    sha256 = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09",
+    strip_prefix = "radium-0.7.0",
+    urls = ["https://static.crates.io/crates/radium/0.7.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "radium-0.7",
+    srcs = [":radium-0.7.0.crate"],
+    crate = "radium",
+    crate_root = "radium-0.7.0.crate/src/lib.rs",
+    edition = "2018",
+    env = {
+        "OUT_DIR": "$(location :radium-0.7-build-script-run[out_dir])",
+    },
+    metadata = {
+        "third-party.metadata": {
+            "name": "radium",
+            "version": "0.7.0",
+            "licenses": ["MIT"],
+        },
+    },
+    rustc_flags = ["@$(location :radium-0.7-build-script-run[rustc_flags])"],
+    visibility = [],
+)
+
+third_party_rust.rust_binary(
+    name = "radium-0.7-build-script-build",
+    srcs = [":radium-0.7.0.crate"],
+    crate = "build_script_build",
+    crate_root = "radium-0.7.0.crate/build.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "radium",
+            "version": "0.7.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+third_party_rust.buildscript_run(
+    name = "radium-0.7-build-script-run",
+    package_name = "radium",
+    buildscript_rule = ":radium-0.7-build-script-build",
+    version = "0.7.0",
+)
+
+shims.http_archive(
     name = "radix_trie-0.2.1.crate",
     sha256 = "c069c179fcdc6a2fe24d8d18305cf085fdbd4f922c041943e203685d6a1c58fd",
     strip_prefix = "radix_trie-0.2.1",
@@ -30572,6 +33058,314 @@ third_party_rust.rust_library(
     deps = [":rtoolbox-0.0.8"],
 )
 
+shims.alias(
+    name = "rsvelte",
+    actual = ":rsvelte-0.12",
+    visibility = ["PUBLIC"],
+)
+
+third_party_rust.rust_library(
+    name = "rsvelte-0.12",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "rsvelte",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte/src/lib.rs",
+    edition = "2024",
+    env = {
+        "CARGO_PKG_VERSION": "0.12.6",
+    },
+    features = ["projection"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte",
+            "namespace": "baseballyama",
+            "version": "0.12.6",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":rsvelte_core-0.12",
+        ":rsvelte_projection-0.12",
+    ],
+)
+
+shims.alias(
+    name = "rsvelte_core",
+    actual = ":rsvelte_core-0.12",
+    visibility = ["PUBLIC"],
+)
+
+third_party_rust.rust_library(
+    name = "rsvelte_core-0.12",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "rsvelte_core",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte_core/src/lib.rs",
+    edition = "2024",
+    env = {
+        "CARGO_PKG_VERSION": "0.12.6",
+        "OUT_DIR": "$(location :rsvelte_core-0.12-build-script-run[out_dir])",
+    },
+    mapped_srcs = {
+        "fixups/rsvelte_core/overlay/src/compiler/phases/3_transform/client/scope_analysis.rs": "rsvelte-cad40dc8c02b3b22/crates/rsvelte_core/src/compiler/phases/3_transform/client/scope_analysis.rs",
+    },
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte_core",
+            "namespace": "baseballyama",
+            "version": "0.12.6",
+            "licenses": ["MIT"],
+        },
+    },
+    rustc_flags = ["@$(location :rsvelte_core-0.12-build-script-run[rustc_flags])"],
+    visibility = [],
+    deps = [
+        ":bumpalo-3",
+        ":compact_str-0.10",
+        ":im-15",
+        ":indexmap-2",
+        ":itoa-1",
+        ":lazy_static-1",
+        ":memchr-2",
+        ":miette-7",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_codegen-0.149",
+        ":oxc_diagnostics-0.149",
+        ":oxc_parser-0.149",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_syntax-0.149",
+        ":regex-1",
+        ":rsvelte_esrap-0.10",
+        ":rustc-hash-2",
+        ":self_cell-1",
+        ":serde-1",
+        ":serde_json-1",
+        ":smallvec-1",
+        ":sourcemap-9",
+        ":string_wizard-1",
+        ":thiserror-2",
+    ],
+)
+
+third_party_rust.rust_binary(
+    name = "rsvelte_core-0.12-build-script-build",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "build_script_build",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte_core/build.rs",
+    edition = "2024",
+    env = {
+        "CARGO_PKG_VERSION": "0.12.6",
+    },
+    mapped_srcs = {
+        "fixups/rsvelte_core/overlay/src/compiler/phases/3_transform/client/scope_analysis.rs": "rsvelte-cad40dc8c02b3b22/crates/rsvelte_core/src/compiler/phases/3_transform/client/scope_analysis.rs",
+    },
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte_core",
+            "namespace": "baseballyama",
+            "version": "0.12.6",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+third_party_rust.buildscript_run(
+    name = "rsvelte_core-0.12-build-script-run",
+    package_name = "rsvelte_core",
+    buildscript_rule = ":rsvelte_core-0.12-build-script-build",
+    manifest_dir = ":rsvelte-cad40dc8c02b3b22.git[crates/rsvelte_core]",
+    version = "0.12.6",
+)
+
+third_party_rust.rust_library(
+    name = "rsvelte_diagnostics-0.1",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "rsvelte_diagnostics",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte_diagnostics/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte_diagnostics",
+            "namespace": "baseballyama",
+            "version": "0.1.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":serde-1"],
+)
+
+third_party_rust.rust_library(
+    name = "rsvelte_esrap-0.10",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "rsvelte_esrap",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte_esrap/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte_esrap",
+            "namespace": "baseballyama",
+            "version": "0.10.45",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":compact_str-0.10",
+        ":memchr-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_span-0.149",
+        ":oxc_syntax-0.149",
+    ],
+)
+
+shims.alias(
+    name = "rsvelte_formatter",
+    actual = ":rsvelte_formatter-0.1",
+    visibility = ["PUBLIC"],
+)
+
+third_party_rust.rust_library(
+    name = "rsvelte_formatter-0.1",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "rsvelte_formatter",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte_formatter/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte_formatter",
+            "namespace": "baseballyama",
+            "version": "0.1.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_formatter-0.67",
+        ":oxc_formatter_core-0.67",
+        ":oxc_formatter_css-0.67",
+        ":oxc_formatter_json-0.67",
+        ":oxc_parser-0.149",
+        ":oxc_span-0.149",
+        ":rsvelte_core-0.12",
+        ":thiserror-2",
+        ":unicode-width-0.2",
+    ],
+)
+
+shims.alias(
+    name = "rsvelte_lint",
+    actual = ":rsvelte_lint-0.12",
+    visibility = ["PUBLIC"],
+)
+
+third_party_rust.rust_library(
+    name = "rsvelte_lint-0.12",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "rsvelte_lint",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte_lint/src/lib.rs",
+    edition = "2024",
+    env = {
+        "CARGO_PKG_VERSION": "0.12.6",
+    },
+    features = ["native"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte_lint",
+            "namespace": "baseballyama",
+            "version": "0.12.6",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":anyhow-1",
+        ":bytecount-0.6",
+        ":compact_str-0.10",
+        ":fancy-regex-0.19",
+        ":javascript-globals-2",
+        ":memchr-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_parser-0.149",
+        ":oxc_semantic-0.149",
+        ":oxc_span-0.149",
+        ":oxc_syntax-0.149",
+        ":regex-1",
+        ":rsvelte_core-0.12",
+        ":rsvelte_diagnostics-0.1",
+        ":rsvelte_preprocess-0.1",
+        ":serde-1",
+        ":serde_json-1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "rsvelte_preprocess-0.1",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "rsvelte_preprocess",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte_preprocess/src/lib.rs",
+    edition = "2024",
+    features = [
+        "sass",
+        "svelte-preprocess",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte_preprocess",
+            "namespace": "baseballyama",
+            "version": "0.1.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":grass-0.13",
+        ":regex-1",
+        ":rsvelte_core-0.12",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "rsvelte_projection-0.12",
+    srcs = [":rsvelte-cad40dc8c02b3b22.git"],
+    crate = "rsvelte_projection",
+    crate_root = "rsvelte-cad40dc8c02b3b22/crates/rsvelte_projection/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "rsvelte_projection",
+            "namespace": "baseballyama",
+            "version": "0.12.6",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":indexmap-2",
+        ":memchr-2",
+        ":oxc_allocator-0.149",
+        ":oxc_ast-0.149",
+        ":oxc_ast_visit-0.149",
+        ":oxc_parser-0.149",
+        ":oxc_span-0.149",
+        ":oxc_syntax-0.149",
+        ":rsvelte_core-0.12",
+        ":rustc-hash-2",
+        ":serde_json-1",
+        ":sourcemap-9",
+    ],
+)
+
 shims.http_archive(
     name = "rtoolbox-0.0.8.crate",
     sha256 = "6fb768b4677f3225ac2d5817e9402bcac0e377ddb2c709013ff1e9728aa46c03",
@@ -30617,6 +33411,32 @@ third_party_rust.rust_library(
         ),
     },
     visibility = [],
+)
+
+shims.http_archive(
+    name = "rust-lapper-1.3.0.crate",
+    sha256 = "5aafed57460ca80eb88c33989af3a31348dbde8e68f86f4fe2107c1a5fcd55b8",
+    strip_prefix = "rust-lapper-1.3.0",
+    urls = ["https://static.crates.io/crates/rust-lapper/1.3.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "rust-lapper-1",
+    srcs = [":rust-lapper-1.3.0.crate"],
+    crate = "rust_lapper",
+    crate_root = "rust-lapper-1.3.0.crate/src/lib.rs",
+    edition = "2018",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "rust-lapper",
+            "version": "1.3.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":num-traits-0.2"],
 )
 
 shims.http_archive(
@@ -32431,6 +35251,11 @@ third_party_rust.rust_library(
     crate = "seize",
     crate_root = "seize-0.5.1.crate/src/lib.rs",
     edition = "2021",
+    features = [
+        "fast-barrier",
+        "libc",
+        "windows-sys",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "seize",
@@ -32438,7 +35263,19 @@ third_party_rust.rust_library(
             "licenses": ["MIT"],
         },
     },
+    platform = {
+        "windows-gnu": dict(
+            deps = [":windows-sys-0.52"],
+        ),
+        "windows-msvc": dict(
+            deps = [":windows-sys-0.52"],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [":windows-sys-0.52"],
+        ),
+    },
     visibility = [],
+    deps = [":libc-0.2"],
 )
 
 shims.http_archive(
@@ -32490,6 +35327,31 @@ third_party_rust.rust_library(
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "seq-macro-0.3.6.crate",
+    sha256 = "1bc711410fbe7399f390ca1c3b60ad0f53f80e95c5eb935e52268a0e2cd49acc",
+    strip_prefix = "seq-macro-0.3.6",
+    urls = ["https://static.crates.io/crates/seq-macro/0.3.6/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "seq-macro-0.3",
+    srcs = [":seq-macro-0.3.6.crate"],
+    crate = "seq_macro",
+    crate_root = "seq-macro-0.3.6.crate/src/lib.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "seq-macro",
+            "version": "0.3.6",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    proc_macro = True,
     visibility = [],
 )
 
@@ -32823,6 +35685,35 @@ third_party_rust.rust_library(
         ":proc-macro2-1",
         ":quote-1",
         ":syn-3",
+    ],
+)
+
+shims.http_archive(
+    name = "serde_derive_internals-0.29.1.crate",
+    sha256 = "18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711",
+    strip_prefix = "serde_derive_internals-0.29.1",
+    urls = ["https://static.crates.io/crates/serde_derive_internals/0.29.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "serde_derive_internals-0.29",
+    srcs = [":serde_derive_internals-0.29.1.crate"],
+    crate = "serde_derive_internals",
+    crate_root = "serde_derive_internals-0.29.1.crate/lib.rs",
+    edition = "2015",
+    metadata = {
+        "third-party.metadata": {
+            "name": "serde_derive_internals",
+            "version": "0.29.1",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":proc-macro2-1",
+        ":quote-1",
+        ":syn-2",
     ],
 )
 
@@ -33598,6 +36489,67 @@ third_party_rust.rust_library(
         },
     },
     visibility = [],
+)
+
+shims.http_archive(
+    name = "simd-json-0.18.1.crate",
+    sha256 = "6ebe141eb4a23ecc4d5de93fa5b139ac65dc07c38037a2fe9a8fb7c9d36bd832",
+    strip_prefix = "simd-json-0.18.1",
+    urls = ["https://static.crates.io/crates/simd-json/0.18.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "simd-json-0.18",
+    srcs = [":simd-json-0.18.1.crate"],
+    crate = "simd_json",
+    crate_root = "simd-json-0.18.1.crate/src/lib.rs",
+    edition = "2024",
+    env = {
+        "CARGO_BIN_NAME": "simd_json",
+        "CARGO_CRATE_NAME": "simd_json",
+        "CARGO_MANIFEST_DIR": "simd-json-0.18.1.crate",
+        "CARGO_PKG_AUTHORS": "Heinz N. Gies <heinz@licenser.net>:Sunny Gleason",
+        "CARGO_PKG_DESCRIPTION": "High performance JSON parser based on a port of simdjson",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "simd-json",
+        "CARGO_PKG_README": "README.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/simd-lite/simd-json",
+        "CARGO_PKG_RUST_VERSION": "1.88",
+        "CARGO_PKG_VERSION": "0.18.1",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "18",
+        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = ["runtime-detection"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "simd-json",
+            "version": "0.18.1",
+            "licenses": ["Apache-2.0 OR MIT"],
+        },
+    },
+    platform = {
+        "linux-x86_64": dict(
+            deps = [":ref-cast-1"],
+        ),
+        "macos-x86_64": dict(
+            deps = [":ref-cast-1"],
+        ),
+        "windows-gnu": dict(
+            deps = [":ref-cast-1"],
+        ),
+        "windows-msvc": dict(
+            deps = [":ref-cast-1"],
+        ),
+    },
+    visibility = [],
+    deps = [
+        ":halfbrown-0.4",
+        ":simdutf8-0.1",
+        ":value-trait-0.12",
+    ],
 )
 
 shims.http_archive(
@@ -34392,6 +37344,42 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "sourcemap-9.3.2.crate",
+    sha256 = "314d62a489431668f719ada776ca1d49b924db951b7450f8974c9ae51ab05ad7",
+    strip_prefix = "sourcemap-9.3.2",
+    urls = ["https://static.crates.io/crates/sourcemap/9.3.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "sourcemap-9",
+    srcs = [":sourcemap-9.3.2.crate"],
+    crate = "sourcemap",
+    crate_root = "sourcemap-9.3.2.crate/src/lib.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "sourcemap",
+            "version": "9.3.2",
+            "licenses": ["BSD-3-Clause"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":base64-simd-0.8",
+        ":bitvec-1",
+        ":data-encoding-2",
+        ":debugid-0.8",
+        ":if_chain-1",
+        ":rustc-hash-2",
+        ":serde-1",
+        ":serde_json-1",
+        ":unicode-id-start-1",
+        ":url-2",
+    ],
+)
+
+shims.http_archive(
     name = "spez-0.1.2.crate",
     sha256 = "c87e960f4dca2788eeb86bbdde8dd246be8948790b7618d656e68f9b720a86e8",
     strip_prefix = "spez-0.1.2",
@@ -34973,6 +37961,43 @@ third_party_rust.rust_library(
         ":parking_lot-0.12",
         ":phf_shared-0.14",
         ":precomputed-hash-0.1",
+    ],
+)
+
+shims.http_archive(
+    name = "string_wizard-1.2.12.crate",
+    sha256 = "1f78b5876a7f13891045df48651e4ec3ff3bff2ca4003bda01ad892be13d9b70",
+    strip_prefix = "string_wizard-1.2.12",
+    urls = ["https://static.crates.io/crates/string_wizard/1.2.12/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "string_wizard-1",
+    srcs = [":string_wizard-1.2.12.crate"],
+    crate = "string_wizard",
+    crate_root = "string_wizard-1.2.12.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "serde",
+        "sourcemap",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "string_wizard",
+            "version": "1.2.12",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":memchr-2",
+        ":oxc_index-5",
+        ":oxc_sourcemap-9",
+        ":regex-1",
+        ":rustc-hash-2",
+        ":serde-1",
     ],
 )
 
@@ -35672,6 +38697,30 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "take_mut",
             "version": "0.2.2",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "tap-1.0.1.crate",
+    sha256 = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369",
+    strip_prefix = "tap-1.0.1",
+    urls = ["https://static.crates.io/crates/tap/1.0.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "tap-1",
+    srcs = [":tap-1.0.1.crate"],
+    crate = "tap",
+    crate_root = "tap-1.0.1.crate/src/lib.rs",
+    edition = "2015",
+    metadata = {
+        "third-party.metadata": {
+            "name": "tap",
+            "version": "1.0.1",
             "licenses": ["MIT"],
         },
     },
@@ -38630,6 +41679,58 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "unicode-id-0.3.7.crate",
+    sha256 = "65dd75ab2d9d379dbe86d4059e91d8b5a6e7054865eaba1ddbfc7a817ff96392",
+    strip_prefix = "unicode-id-0.3.7",
+    urls = ["https://static.crates.io/crates/unicode-id/0.3.7/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "unicode-id-0.3",
+    srcs = [":unicode-id-0.3.7.crate"],
+    crate = "unicode_id",
+    crate_root = "unicode-id-0.3.7.crate/src/lib.rs",
+    edition = "2015",
+    features = [
+        "default",
+        "no_std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "unicode-id",
+            "version": "0.3.7",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "unicode-id-start-1.5.0.crate",
+    sha256 = "0825d2e09dcae814a4273c1e1435979d414ede25b2ee235b1545da6682483765",
+    strip_prefix = "unicode-id-start-1.5.0",
+    urls = ["https://static.crates.io/crates/unicode-id-start/1.5.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "unicode-id-start-1",
+    srcs = [":unicode-id-start-1.5.0.crate"],
+    crate = "unicode_id_start",
+    crate_root = "unicode-id-start-1.5.0.crate/src/lib.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "unicode-id-start",
+            "version": "1.5.0",
+            "licenses": ["(MIT OR Apache-2.0) AND Unicode-3.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "unicode-ident-1.0.27.crate",
     sha256 = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
     strip_prefix = "unicode-ident-1.0.27",
@@ -39121,6 +42222,42 @@ third_party_rust.rust_library(
     deps = [
         ":getrandom-0.4",
         ":serde_core-1",
+    ],
+)
+
+shims.http_archive(
+    name = "value-trait-0.12.2.crate",
+    sha256 = "f3f4b4a98dfe54bc9ed3641af7ffcb837240269627dbd5cb047d13daa39736cc",
+    strip_prefix = "value-trait-0.12.2",
+    urls = ["https://static.crates.io/crates/value-trait/0.12.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "value-trait-0.12",
+    srcs = [":value-trait-0.12.2.crate"],
+    crate = "value_trait",
+    crate_root = "value-trait-0.12.2.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "custom-types",
+        "default",
+        "halfbrown",
+        "runtime-detection",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "value-trait",
+            "version": "0.12.2",
+            "licenses": ["Apache-2.0 OR MIT"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":float-cmp-0.10",
+        ":halfbrown-0.4",
+        ":itoa-1",
+        ":ryu-1",
     ],
 )
 
@@ -40650,6 +43787,8 @@ third_party_rust.rust_library(
         "Win32_Networking",
         "Win32_Networking_WinSock",
         "Win32_Security",
+        "Win32_Storage",
+        "Win32_Storage_FileSystem",
         "Win32_System",
         "Win32_System_Com",
         "Win32_System_Com_StructuredStorage",
@@ -42236,6 +45375,31 @@ third_party_rust.rust_library(
         },
     },
     visibility = [],
+)
+
+shims.http_archive(
+    name = "wyz-0.5.1.crate",
+    sha256 = "05f360fc0b24296329c78fda852a1e9ae82de9cf7b27dae4b7f62f118f77b9ed",
+    strip_prefix = "wyz-0.5.1",
+    urls = ["https://static.crates.io/crates/wyz/0.5.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "wyz-0.5",
+    srcs = [":wyz-0.5.1.crate"],
+    crate = "wyz",
+    crate_root = "wyz-0.5.1.crate/src/lib.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "wyz",
+            "version": "0.5.1",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":tap-1"],
 )
 
 shims.http_archive(
