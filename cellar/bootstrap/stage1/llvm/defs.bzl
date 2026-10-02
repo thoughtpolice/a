@@ -123,6 +123,10 @@ def sed_replacement(text):
 def source_files():
     """Every tarball path the stages project out of the extracted source."""
     paths = {}
+
+    # AArch64's Support library uses NEON in place of the x86 BLAKE3 assembly.
+    # This is only a projection; both inventories share the extracted tree.
+    paths["llvm/lib/Support/BLAKE3/blake3_neon.c"] = None
     for entry in LIBRARIES.values() + BINARIES.values():
         for src in entry["srcs"]:
             if src not in FILES:

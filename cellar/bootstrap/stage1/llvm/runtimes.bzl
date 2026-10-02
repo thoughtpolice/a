@@ -4,7 +4,7 @@
 # The C library and Clang's runtimes that one compiler stage builds: musl,
 # the compiler-rt builtins and startup files, libunwind, libc++abi, libc++
 # and mimalloc. Each is compiled as its upstream build compiles it for static
-# x86_64 Linux with musl, optimized like LLVM without warning
+# x86_64 or AArch64 Linux with musl, optimized like LLVM without warning
 # flags. The literal source lists come from inventory.bzl; the choices among
 # them follow the CMake conditions for this configuration.
 #
@@ -93,6 +93,19 @@ BUILTINS_SOURCES = _builtins_sources([
     "x86_64/floatundixf.S",
 ])
 
+# With CPU dispatch and the SME ABI's routines. llvm_runtimes adds the outline
+# atomics.
+AARCH64_BUILTINS = _builtins_sources([
+    "cpu_model/aarch64.c",
+    "aarch64/fp_mode.c",
+    "aarch64/emupac.cpp",
+    "aarch64/sme-abi.S",
+    "aarch64/sme-abi-assert.c",
+    "aarch64/sme-libc-opt-memset-memchr.S",
+    "aarch64/sme-libc-opt-memcpy-memmove.S",
+    "aarch64/sme-libc-opt-memcpy-memmove-sve.S",
+])
+
 CRT_OBJECTS = ["crtbegin", "crtend"]
 
 LIBUNWIND_SOURCES = ["libunwind/src/" + path for path in (
@@ -150,7 +163,7 @@ LIBCXX_EXPERIMENTAL_SOURCES = ["libcxx/src/" + path for path in RUNTIME_LISTS["l
 
 def runtime_source_files():
     """Every path the runtimes project out of their tree."""
-    return sorted({path: None for path in BUILTINS_SOURCES + LIBUNWIND_SOURCES + LIBCXXABI_SOURCES + LIBCXX_SOURCES + LIBCXX_EXPERIMENTAL_SOURCES + [
+    return sorted({path: None for path in BUILTINS_SOURCES + AARCH64_BUILTINS + ["compiler-rt/lib/builtins/aarch64/lse.S"] + LIBUNWIND_SOURCES + LIBCXXABI_SOURCES + LIBCXX_SOURCES + LIBCXX_EXPERIMENTAL_SOURCES + [
         "compiler-rt/lib/builtins/{}.c".format(name)
         for name in CRT_OBJECTS
     ] + [
@@ -188,6 +201,7 @@ X86_64 = struct(
     linux = "cellar//bootstrap/stage1/linux-headers",
     mimalloc = MIMALLOC,
     object_format = "elf64-x86-64",
+    outline_atomics = False,
     triple = "x86_64-unknown-linux-musl",
 )
 
@@ -637,6 +651,28 @@ def llvm_runtimes(stage, config):
         "S": builtin_flags,
         "cpp": builtin_flags + ["-std=c++17", "-fno-exceptions", "-fno-rtti"],
     }, trees = [RUNTIMES_SOURCE, SOURCE])
+    if config.outline_atomics:
+        for op in ["cas", "swp", "ldadd", "ldclr", "ldeor", "ldset"]:
+            for size in ([1, 2, 4, 8, 16] if op == "cas" else [1, 2, 4, 8]):
+                for model in [1, 2, 3, 4, 5]:
+                    name = "{}-outline-{}{}-{}".format(stage, op, size, model)
+                    c_object(
+                        name = name,
+                        src = RUNTIMES_SOURCE + "[compiler-rt/lib/builtins/aarch64/lse.S]",
+                        defines = [
+                            "L_" + op,
+                            "SIZE={}".format(size),
+                            "MODEL={}".format(model),
+                        ],
+                        flags = builtin_flags + [
+                            "-I",
+                            _runtimes_path("compiler-rt/lib/builtins"),
+                        ],
+                        object_name = name.removeprefix(stage + "-") + ".o",
+                        target_cpu = config.cpu,
+                        toolchain = cc,
+                    )
+                    builtins.append(":" + name)
     c_library(
         name = stage + "-libclang_rt.builtins.a",
         objects = builtins,
