@@ -51,7 +51,13 @@ From inside `cellar/`, which is a project of its own, the same command
 extracts the tarball again into `cellar/buck-out`.
 
 To move to another release, change `LLVM_VERSION` in [defs.bzl](defs.bzl) and
-the hash and size in [BUILD](BUILD), then make the inventory again.
+the hash and size in [BUILD](BUILD), then make both inventories again, this one
+first, since AArch64's holds what differs from it:
+
+```sh
+buck2 run cellar//bootstrap/stage1/llvm:inventory
+buck2 run cellar//bootstrap/stage2/aarch64/llvm:inventory
+```
 
 The evaluation follows Bazel's rules. Globs stay within their package,
 selects resolve against the configuration, and a library's `defines` and
@@ -99,7 +105,8 @@ compilers.
 [runtimes.bzl](runtimes.bzl) builds, with one stage's Clang and llvm-ar, the
 C library and runtimes that a static program links against. Each follows
 what its upstream build does for static x86_64 Linux with musl, at `-O2` and
-without warning flags. Its macros take a config, `X86_64`.
+without warning flags. Its macros take a config, here `X86_64`; the
+[AArch64](../../stage2/aarch64/llvm/README.md) package uses them with its own.
 
 - musl 1.2.5, from the sources and generated tables of
   [the GCC-built musl](../musl12/README.md), with the flags musl's configure

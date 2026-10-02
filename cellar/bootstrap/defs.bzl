@@ -62,6 +62,8 @@ def _to_cpu(cpu):
 
 _to_amd64 = _to_cpu("amd64")
 
+_to_arm64 = _to_cpu("arm64")
+
 def _alias_impl(ctx: AnalysisContext) -> list[Provider]:
     return ctx.attrs.actual.providers
 
@@ -73,8 +75,28 @@ amd64_dep = rule(impl = _alias_impl, cfg = _to_amd64, attrs = {
     "actual": attrs.dep(),
 })
 
+# `actual` as arm64 Linux builds it.
+arm64_dep = rule(impl = _alias_impl, cfg = _to_arm64, attrs = {
+    "actual": attrs.dep(),
+})
+
 # Another target's outputs and providers under a second label.
 alias = rule(impl = _alias_impl, attrs = {"actual": attrs.dep()})
+
+def cpu_aliases(name, actual, **kwargs):
+    """Deliver `actual[cpu]`, for amd64 and arm64, as `name`-`cpu`, and the
+    client's own as `name`. Each can be depended on from any configuration."""
+    for cpu, label in actual.items():
+        {"amd64": amd64_dep, "arm64": arm64_dep}[cpu](
+            name = "{}-{}".format(name, cpu),
+            actual = label,
+            **kwargs
+        )
+    alias(
+        name = name,
+        actual = ":{}-{}".format(name, "arm64" if host_info().arch.is_aarch64 else "amd64"),
+        **kwargs
+    )
 
 def __export_file_impl(ctx: AnalysisContext) -> list[Provider]:
     return [
