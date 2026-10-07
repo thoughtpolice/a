@@ -53,6 +53,11 @@ shims.toolchain_alias(
 )
 
 shims.toolchain_alias(
+    name = "web",
+    actual = "toolchains//web:web",
+)
+
+shims.toolchain_alias(
     name = "go",
     actual = "toolchains//golang:go",
 )
