@@ -4,110 +4,110 @@
   "name": "jj",
   "platforms": {
     "linux-x86_64": {
-      "size": 10616891,
+      "size": 12152326,
       "hash": "blake3",
-      "digest": "83bb9dd63eac185f73b7f648b84f1c4578ecbd2f9868591064a118709d391156",
+      "digest": "36e4cbf4c182939cb133b5074757f7db2f65e904f2ea4b1d60a0e224978c8c1e",
       "format": "tar.gz",
       "path": "jj",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20260718-3fd40b85/jj-nightly-20260718-3fd40b85-x86_64-unknown-linux-musl.tar.gz"
+          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20261218-319f19fa/jj-nightly-20261218-319f19fa-x86_64-unknown-linux-musl.tar.gz"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/thoughtpolice/jj",
-          "tag": "nightly-20260718-3fd40b85",
-          "name": "jj-nightly-20260718-3fd40b85-x86_64-unknown-linux-musl.tar.gz"
+          "tag": "nightly-20261218-319f19fa",
+          "name": "jj-nightly-20261218-319f19fa-x86_64-unknown-linux-musl.tar.gz"
         }
       ]
     },
     "linux-aarch64": {
-      "size": 10002260,
+      "size": 11376150,
       "hash": "blake3",
-      "digest": "a786cb827218188596b6d61f68223cc585ee7cb755132666b41e5834c04de6a9",
+      "digest": "82aab61957c483c1b5c36f7b735e85e3216269548c0d7391b88903f24cae0dca",
       "format": "tar.gz",
       "path": "jj",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20260718-3fd40b85/jj-nightly-20260718-3fd40b85-aarch64-unknown-linux-musl.tar.gz"
+          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20261218-319f19fa/jj-nightly-20261218-319f19fa-aarch64-unknown-linux-musl.tar.gz"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/thoughtpolice/jj",
-          "tag": "nightly-20260718-3fd40b85",
-          "name": "jj-nightly-20260718-3fd40b85-aarch64-unknown-linux-musl.tar.gz"
+          "tag": "nightly-20261218-319f19fa",
+          "name": "jj-nightly-20261218-319f19fa-aarch64-unknown-linux-musl.tar.gz"
         }
       ]
     },
     "macos-x86_64": {
-      "size": 10202543,
+      "size": 11741017,
       "hash": "blake3",
-      "digest": "7ae988af1146364540b9f2c7f1767b6f9cb183735610118a9e968930d4167efe",
+      "digest": "318211615299682f74e52918ee97585de5725a0d57faf7bb86441c285ce59562",
       "format": "tar.gz",
       "path": "jj",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20260718-3fd40b85/jj-nightly-20260718-3fd40b85-x86_64-apple-darwin.tar.gz"
+          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20261218-319f19fa/jj-nightly-20261218-319f19fa-x86_64-apple-darwin.tar.gz"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/thoughtpolice/jj",
-          "tag": "nightly-20260718-3fd40b85",
-          "name": "jj-nightly-20260718-3fd40b85-x86_64-apple-darwin.tar.gz"
+          "tag": "nightly-20261218-319f19fa",
+          "name": "jj-nightly-20261218-319f19fa-x86_64-apple-darwin.tar.gz"
         }
       ]
     },
     "macos-aarch64": {
-      "size": 9651884,
+      "size": 11011494,
       "hash": "blake3",
-      "digest": "beaf5ce4479488d70b052bc33f961850809b553493c7a5c3bd01c145692fe18b",
+      "digest": "32731def596a06c9dcc67523fe18f32e5b96ffea0adcc87121adf9192e59f8ec",
       "format": "tar.gz",
       "path": "jj",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20260718-3fd40b85/jj-nightly-20260718-3fd40b85-aarch64-apple-darwin.tar.gz"
+          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20261218-319f19fa/jj-nightly-20261218-319f19fa-aarch64-apple-darwin.tar.gz"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/thoughtpolice/jj",
-          "tag": "nightly-20260718-3fd40b85",
-          "name": "jj-nightly-20260718-3fd40b85-aarch64-apple-darwin.tar.gz"
+          "tag": "nightly-20261218-319f19fa",
+          "name": "jj-nightly-20261218-319f19fa-aarch64-apple-darwin.tar.gz"
         }
       ]
     },
     "windows-x86_64": {
-      "size": 9703785,
+      "size": 11224911,
       "hash": "blake3",
-      "digest": "32f20069bbed990106c91d1528fcf9ccaafc34341d407aca20cedf3c1e83be3f",
+      "digest": "ee624762dc6f34f7fe4b3024f234b4d7202aa346576d4ab48d49270cc162044c",
       "format": "zip",
       "path": "jj.exe",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20260718-3fd40b85/jj-nightly-20260718-3fd40b85-x86_64-pc-windows-msvc.zip"
+          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20261218-319f19fa/jj-nightly-20261218-319f19fa-x86_64-pc-windows-msvc.zip"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/thoughtpolice/jj",
-          "tag": "nightly-20260718-3fd40b85",
-          "name": "jj-nightly-20260718-3fd40b85-x86_64-pc-windows-msvc.zip"
+          "tag": "nightly-20261218-319f19fa",
+          "name": "jj-nightly-20261218-319f19fa-x86_64-pc-windows-msvc.zip"
         }
       ]
     },
     "windows-aarch64": {
-      "size": 9047734,
+      "size": 10362951,
       "hash": "blake3",
-      "digest": "65afc5fc13d86c39efa090fa881818ed27b86c27e8fafe6213d87e54a241dd7e",
+      "digest": "44dbe3e9ae985246ad9b7cca4744d346bb0bb04eadc5ba22168855bfe43e6930",
       "format": "zip",
       "path": "jj.exe",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20260718-3fd40b85/jj-nightly-20260718-3fd40b85-aarch64-pc-windows-msvc.zip"
+          "url": "https://github.com/thoughtpolice/jj/releases/download/nightly-20261218-319f19fa/jj-nightly-20261218-319f19fa-aarch64-pc-windows-msvc.zip"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/thoughtpolice/jj",
-          "tag": "nightly-20260718-3fd40b85",
-          "name": "jj-nightly-20260718-3fd40b85-aarch64-pc-windows-msvc.zip"
+          "tag": "nightly-20261218-319f19fa",
+          "name": "jj-nightly-20261218-319f19fa-aarch64-pc-windows-msvc.zip"
         }
       ]
     }
