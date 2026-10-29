@@ -9,17 +9,22 @@
 //! where a request goes ([`Target`]), sending it ([`send`]), and reading a
 //! body without letting the server choose how much memory that takes
 //! ([`collect_capped`]).
+//!
+//! [`ssl_connector_with_revocation`] also rejects servers whose verified
+//! chain is revoked, by Firefox's checks (the `revocation` crate).
 
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use http_body_util::BodyExt as _;
 use hyper::body::{Body, Incoming};
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
-use openssl::ssl::{SslConnector, SslMethod};
+use openssl::ssl::{SslConnector, SslConnectorBuilder, SslMethod, SslVerifyMode};
+use openssl::x509::X509VerifyResult;
 use tokio_openssl::SslStream;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -138,6 +143,46 @@ pub fn ssl_connector() -> SslConnector {
     SslConnector::builder(SslMethod::tls())
         .expect("failed to create SSL connector builder")
         .build()
+}
+
+/// A TLS connector trusting the system roots, that rejects servers whose
+/// verified chain `revocations` revokes.
+pub fn ssl_connector_with_revocation(revocations: Arc<revocation::Checker>) -> SslConnector {
+    let mut builder =
+        SslConnector::builder(SslMethod::tls()).expect("failed to create SSL connector builder");
+    check_revocation(&mut builder, revocations);
+    builder.build()
+}
+
+/// Check the chains `builder`'s connections verify against `revocations`,
+/// failing the handshake ("application verification failure") when one is
+/// revoked.
+pub fn check_revocation(builder: &mut SslConnectorBuilder, revocations: Arc<revocation::Checker>) {
+    builder.set_verify_callback(SslVerifyMode::PEER, move |verified, context| {
+        // BoringSSL calls back for each certificate of the chain it built,
+        // the leaf (depth 0) last, when the whole chain has verified.
+        if !verified || context.error_depth() != 0 {
+            return verified;
+        }
+        let chain = context.chain().map(|chain| {
+            chain
+                .iter()
+                .map(|cert| cert.to_der())
+                .collect::<Result<Vec<_>, _>>()
+        });
+        let result = match chain {
+            Some(Ok(chain)) => revocations.check(&chain),
+            _ => Err(revocation::Revoked::Unchecked("no verified chain".into())),
+        };
+        match result {
+            Ok(()) => true,
+            Err(revoked) => {
+                tracing::info!("rejecting a server's certificate: {revoked}");
+                context.set_error(X509VerifyResult::APPLICATION_VERIFICATION);
+                false
+            }
+        }
+    });
 }
 
 /// Send `request` to `target` on a new connection and return the response,
@@ -262,6 +307,10 @@ where
     }
     Ok(buf.freeze())
 }
+
+#[cfg(test)]
+#[path = "revocation_test.rs"]
+mod revocation_tests;
 
 #[cfg(test)]
 mod tests {
