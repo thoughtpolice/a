@@ -33,7 +33,7 @@ depot.rust_library(
 depot.filegroup(
     name = "testdata",
     srcs = glob(["testdata/**"]),
-    visibility = ["//src/crates/crlite/..."],
+    visibility = ["//src/crates/revocation/..."],
 )
 
 depot.rust_test(
