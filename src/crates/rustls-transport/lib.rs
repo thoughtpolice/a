@@ -14,6 +14,11 @@
 //! hold up the accept loop, and one that fails loses only its own
 //! connection. [`HANDSHAKE_TIMEOUT`] bounds how long a handshake may stay
 //! in flight.
+//!
+//! For clients, [`client_config_with_revocation`] verifies servers as
+//! rustls does and then checks the verified path the way Firefox does:
+//! OneCRL for every certificate, CRLite for the leaf (see
+//! [`RevocationCheckingVerifier`] and the `revocation` crate).
 
 use std::io;
 use std::sync::Arc;
@@ -24,6 +29,10 @@ use futures::stream::{FuturesUnordered, StreamExt as _};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::time::Timeout;
 use tokio_rustls::server::TlsStream;
+
+mod verify;
+
+pub use verify::{RevocationCheckingVerifier, client_config_with_revocation};
 
 /// How long a TLS handshake may stay in flight before its connection is
 /// dropped, bounding what a slow-loris peer can pin.

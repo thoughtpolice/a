@@ -5,9 +5,11 @@ load("@root//buck/shims:shims.bzl", depot = "shims")
 
 DEPS = [
     "root//src/crates/accept:accept",
+    "root//src/crates/revocation:revocation",
     "third-party//rust:futures",
     "third-party//rust:openssl",
     "third-party//rust:rustls",
+    "third-party//rust:rustls-webpki",
     "third-party//rust:tokio",
     "third-party//rust:tokio-rustls",
     "third-party//rust:tracing",
@@ -44,7 +46,11 @@ depot.rust_test(
         "key.pem": ":test-key",
     },
     deps = DEPS + [
+        "root//src/crates/crlite:crlite",
+        "root//src/crates/crlite:fixture",
         "root//src/crates/rustls-boring:rustls-boring",
         "third-party//rust:buck-resources",
+        "third-party//rust:clubcard-crlite",
+        "third-party//rust:tempfile",
     ],
 )
