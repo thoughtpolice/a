@@ -351,6 +351,25 @@ var rustExceptions = []exception{
 		ID:     "RUSTSEC-2026-0582",
 		Reason: "heapless IndexMap::insert on a map of u16::MAX elements; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
 	},
+	// zbus 6 absorbed zvariant (as zbus::wire), its derive macros and
+	// zbus_names (as zbus::names), so the standalone crates get no more
+	// releases. They arrive through accesskit's Linux backend, which quad's
+	// window uses for screen readers: accesskit_unix 0.24.1 and atspi-common
+	// 0.14.0, the newest, are both still on zbus 5. The advisories name no
+	// flaw, only the end of maintenance. Remove these once accesskit_unix and
+	// atspi move to zbus 6.
+	{
+		ID:     "RUSTSEC-2026-0370",
+		Reason: "zvariant is unmaintained, merged into zbus 6; pulled in by accesskit_unix and atspi on zbus 5, awaiting their move to zbus 6",
+	},
+	{
+		ID:     "RUSTSEC-2026-0371",
+		Reason: "zbus_names is unmaintained, merged into zbus 6; pulled in by accesskit_unix and atspi on zbus 5, awaiting their move to zbus 6",
+	},
+	{
+		ID:     "RUSTSEC-2026-0372",
+		Reason: "zvariant_derive is unmaintained, merged into zbus 6; pulled in by accesskit_unix and atspi on zbus 5, awaiting their move to zbus 6",
+	},
 }
 
 // npmExceptions accepts advisories against packages in a package-lock.json
