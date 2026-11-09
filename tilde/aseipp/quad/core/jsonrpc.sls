@@ -26,7 +26,7 @@
   (import (chezscheme) (quad util) (quad json) (quad kernel) (quad native) (quad server))
 
   (define-record-type jsonrpc
-    (fields process (mutable source) (mutable next-id) pending
+    (fields process (mutable send) (mutable source) (mutable next-id) pending
             on-notification on-request on-exit (mutable partial) framing))
 
   ;; A JSON-RPC error object's message, or a description of it.
@@ -50,8 +50,13 @@
      [(argv cwd stderr on-notification on-request on-exit framing)
       (unless (memq framing '(lines headers)) (errorf 'jsonrpc-start "unknown framing ~s" framing))
       (let* ([proc (spawn-process argv cwd stderr)]
-             [rpc (make-jsonrpc proc #f 1 (make-eqv-hashtable)
+             [rpc (make-jsonrpc proc #f #f 1 (make-eqv-hashtable)
                                 on-notification on-request on-exit #vu8() framing)])
+        ;; What the server is sent waits in an outbox, as a client's frames
+        ;; do: a write that waited for a server busy writing (its own
+        ;; output unread meanwhile) would stop the editor and the server
+        ;; both. One that falls too far behind is stopped.
+        (jsonrpc-send-set! rpc (outbox-sender (process-input-fd proc) (lambda () (jsonrpc-stop! rpc 0))))
         (jsonrpc-source-set! rpc (watch-fd! (process-output-fd proc) (lambda () (readable! rpc))))
         rpc)]))
 
@@ -63,10 +68,10 @@
            [bv (if (eq? (jsonrpc-framing rpc) 'headers)
                    (bytevector-append (string->utf8 (format "Content-Length: ~a\r\n\r\n" (bytevector-length body)))
                                       body)
-                   (bytevector-append body #vu8(10)))]
-           [fd (process-input-fd (jsonrpc-process rpc))])
-      (when (or (< fd 0) (< (kernel-write fd bv (bytevector-length bv)) 0))
-        (errorf 'jsonrpc "cannot write to the server"))))
+                   (bytevector-append body #vu8(10)))])
+      (when (< (process-input-fd (jsonrpc-process rpc)) 0)
+        (errorf 'jsonrpc "cannot write to the server"))
+      ((jsonrpc-send rpc) bv)))
 
   ;; Call method with params (a JSON value; #f for none), then (on-result
   ;; result), or (on-error error-object): by default, an error.
@@ -96,6 +101,7 @@
      [(rpc) (jsonrpc-stop! rpc 1000)]
      [(rpc grace-ms)
       (when (jsonrpc-running? rpc)
+        (forget-input! rpc)
         (process-stop! (jsonrpc-process rpc) grace-ms)
         (exited! rpc))]))
 
@@ -104,6 +110,7 @@
       (cond
        [(not got)
         ;; The end: reap it.
+        (forget-input! rpc)
         (process-stop! (jsonrpc-process rpc) 1000)
         (exited! rpc)]
        [(> (bytevector-length got) 0)
@@ -154,6 +161,11 @@
                      (string-ci=? (string-trim (substring line 0 colon)) "content-length")
                      (string->number (string-trim (substring line (+ colon 1) (string-length line)))))))
             (string-split headers #\newline)))
+
+  ;; Before the server's input closes: what waits to be written to it goes.
+  (define (forget-input! rpc)
+    (let ([fd (process-input-fd (jsonrpc-process rpc))])
+      (when (>= fd 0) (outbox-forget! fd))))
 
   (define (exited! rpc)
     (let ([src (jsonrpc-source rpc)])
