@@ -41,6 +41,11 @@ jobs:
   # containers, and the runner's own root is mounted at /host so that the
   # first step can make room on it. The other runners have no image yet, and
   # set themselves up.
+  #
+  # Windows is being brought up, and little of the repository builds there
+  # yet. Its runners skip target determination: a matrix entry with
+  # `targets` tests the targets that file lists, whatever the change, with
+  # clang-cl and lld-link against the runner's Windows SDK and MSVC CRT.
   build:
     # Spelled out, because the default name lists every matrix value and the
     # ruleset requires these names: `container` must not join them.
@@ -54,10 +59,18 @@ jobs:
             container: ghcr.io/thoughtpolice/a/devcontainer:canon
           - os: ubuntu-24.04-arm
             abi: aarch64-unknown-linux-gnu
-          #- os: windows-2022
-          #  abi: x86_64-pc-windows-msvc
           - os: macos-15
             abi: aarch64-apple-darwin
+          - os: windows-2025
+            abi: x86_64-pc-windows-msvc
+            targets: .github/windows-targets.txt
+            timeout: 240
+          # arm64, natively: its own Chez Scheme compiles Scheme for
+          # tarm64nt (cross-compiled on x86_64, a boot file would be x64's).
+          - os: windows-11-arm
+            abi: aarch64-pc-windows-msvc
+            targets: .github/windows-targets.txt
+            timeout: 240
     runs-on: ${{ matrix.os }}
     # An empty image, as the entries without one give, runs on the runner.
     container:
@@ -65,7 +78,8 @@ jobs:
       options: --privileged --volume /:/host
     # A change to the build configuration, or a determination that fails,
     # tests everything, so this is sized for that rather than the common case.
-    timeout-minutes: 90
+    # The Windows runners are slower, and name their own.
+    timeout-minutes: ${{ matrix.timeout || 90 }}
 
     steps:
       # The checkout, buck-out and the containers the boot smokes load all
@@ -89,13 +103,22 @@ jobs:
             /host/usr/share/dotnet \
             /host/usr/share/swift
           df -h /host
+      # Before the checkout, which has paths longer than Windows allows by
+      # default, and symbolic links.
+      - name: (Windows) Enable long paths and symlinks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          git config --global core.symlinks true
+          git config --global core.autocrlf false
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Install NodeJS
-        if: matrix.container == ''
+        if: matrix.container == '' && runner.os != 'Windows'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: "22"
@@ -113,12 +136,15 @@ jobs:
         uses: dtolnay/rust-toolchain@56f84321dbccf38fb67ce29ab63e4754056677e0
         with:
           toolchain: "nightly-2026-03-24"
+          # The runner's own target, which rustup on an arm64 Windows
+          # runner does not install by default.
+          targets: ${{ matrix.abi }}
           # What toolchains//rust/lsp:smoke runs besides rustc: clippy for
           # its diagnostics, and rust-analyzer with the standard library's
           # source. The devcontainer has the same three.
           components: clippy, rust-analyzer, rust-src
       - name: Setup Erlang/OTP
-        if: matrix.container == ''
+        if: matrix.container == '' && runner.os != 'Windows'
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124
         with:
           otp-version: '28.1.1'
@@ -142,15 +168,42 @@ jobs:
           HOMEBREW_NO_REQUIRE_TAP_TRUST=1 brew untap aws/tap || true
           brew install go
           cargo install bindgen-cli --version 0.72.1 --locked
+      - name: (Windows) Install packages
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          LLVM_VERSION: 22.1.8
+        run: |
+          # The x86_64 image's LLVM is older than its MSVC STL accepts
+          # (error STL1000 asks for Clang 22), so it is brought up to the
+          # arm64 image's.
+          LLVM_MAJOR="$("C:/Program Files/LLVM/bin/clang-cl" --version | sed -n 's/^clang version \([0-9]*\)\..*/\1/p')"
+          if [ "${LLVM_MAJOR:-0}" -lt "${LLVM_VERSION%%.*}" ]; then
+            choco upgrade llvm --version="$LLVM_VERSION" --yes --no-progress
+          fi
+          # bindgen, as the other runners have it, with the runner's LLVM as
+          # its libclang. clang-cl and lld-link are that LLVM's too.
+          echo "LIBCLANG_PATH=C:/Program Files/LLVM/bin" >> $GITHUB_ENV
+          echo "C:/Program Files/LLVM/bin" >> $GITHUB_PATH
+          cargo install bindgen-cli --version 0.72.1 --locked
       - name: Install DotSlash
         if: matrix.container == ''
         uses: ./.github/actions/install-dotslash
       - name: Install Lean
-        if: matrix.container == ''
+        if: matrix.container == '' && runner.os != 'Windows'
         uses: ./.github/actions/install-lean
       - name: Set up environment
+        if: runner.os != 'Windows'
         shell: bash
         run: echo "PATH=$GITHUB_WORKSPACE/buck/bin:$GITHUB_WORKSPACE/buck/bin/extra:$PATH" >> $GITHUB_ENV
+      # Through GITHUB_PATH: bash on Windows has PATH in a form of its own,
+      # which the steps that are not bash could not read back.
+      - name: (Windows) Set up environment
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "$GITHUB_WORKSPACE/buck/bin" >> $GITHUB_PATH
+          echo "$GITHUB_WORKSPACE/buck/bin/extra" >> $GITHUB_PATH
       - name: Configure Buck2 for CI
         shell: bash
         run: |
@@ -162,7 +215,9 @@ jobs:
         if: matrix.container != ''
         shell: bash
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # For tdutil, which a runner with a list of targets does not run.
       - name: Init jj repository
+        if: matrix.targets == ''
         shell: bash
         run: dotslash ./buck/bin/extra/jj git init --colocate
 
@@ -173,6 +228,7 @@ jobs:
       # commit it replaced. Anything else has no base, and tests everything.
       - name: Resolve comparison commits
         id: commits
+        if: matrix.targets == ''
         shell: bash
         run: |
           case "$EVENT" in
@@ -225,13 +281,19 @@ jobs:
       # its own. tdutil fails closed on a Buck graph error at either endpoint,
       # and the listing then reports the error itself: this is how a package
       # which no longer loads is surfaced, whether or not the diff touched it.
+      #
+      # A runner whose matrix entry names a list of targets tests that list,
+      # less its comments, and determines nothing.
       - name: Determine affected targets
         id: determine
         shell: bash
         run: |
           TARGETS="$RUNNER_TEMP/affected-targets.txt"
           SCOPE=affected
-          if [ -z "$BASE" ]; then
+          if [ -n "$LIST" ]; then
+            grep -v -e '^#' -e '^[[:space:]]*$' "$LIST" > "$TARGETS"
+            SCOPE="listed in $LIST"
+          elif [ -z "$BASE" ]; then
             SCOPE=everything
           else
             CAPTURE=()
@@ -261,6 +323,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ steps.commits.outputs.base }}
           HEAD: ${{ steps.commits.outputs.head }}
+          LIST: ${{ matrix.targets }}
 
       # The determination step above already wrote the new trunk snapshot, so
       # there is nothing left to collect here. Move it onto the path the
@@ -271,7 +334,7 @@ jobs:
       # next run a base collection and is not a build failure.
       - name: Stage the new base graph snapshot
         id: capture-snapshot
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && matrix.targets == ''
         shell: bash
         run: |
           NEW_SNAPSHOT="$RUNNER_TEMP/tdutil-snapshot-new.json"
@@ -290,6 +353,15 @@ jobs:
           path: ${{ runner.temp }}/tdutil-snapshot.json
           key: tdutil-base-snapshot-v1-${{ matrix.abi }}-${{ steps.commits.outputs.head }}-${{ hashFiles('buck/bin/buck2', 'buck/ci.buckconfig') }}
 
+      # The Windows runners keep buck-out from one run to the next: a build
+      # from nothing there takes most of the time the job has.
+      - name: (Windows) Restore buck-out
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: buck-out/v2
+          key: windows-buck-out-v1-${{ runner.arch }}-${{ matrix.abi }}-${{ github.sha }}
+          restore-keys: windows-buck-out-v1-${{ runner.arch }}-${{ matrix.abi }}-
       - name: buck2 test ...
         shell: bash
         run: |
@@ -335,11 +407,17 @@ jobs:
           fi
           echo "Testing $COUNT target(s)"
           # The list names targets regardless of platform, and this runner
-          # tests the ones it can.
+          # tests the ones it can. One that is no test is built.
           retry_command buck2 test @buck/ci.buckargs -m debug "@$TARGETS" \
             --skip-incompatible-targets "${REPORT[@]}" --
         env:
           TARGETS: ${{ steps.determine.outputs.targets }}
+      - name: (Windows) Save buck-out
+        if: always() && runner.os == 'Windows'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: buck-out/v2
+          key: windows-buck-out-v1-${{ runner.arch }}-${{ matrix.abi }}-${{ github.sha }}
       - name: Generate build report
         if: always()
         shell: bash
