@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# What ci.yml's Windows runners test, in place of what target determination
+# selects: little else builds there yet. A target that is no test is built.
+third-party//rust:argon2
+third-party//rust:blake3
+third-party//rust:bytes
+third-party//rust:futures
+third-party//rust:harfrust
+third-party//rust:hex
+third-party//rust:iroh
+third-party//rust:iroh-mainline-address-lookup
+third-party//rust:iroh-mdns-address-lookup
+third-party//rust:iroh-tickets
+third-party//rust:libc
+third-party//rust:n0-mainline
+third-party//rust:regex
+third-party//rust:skrifa
+third-party//rust:tempfile
+third-party//rust:thiserror
+third-party//rust:tokio
+third-party//rust:tracing
+third-party//rust:unicode-width
+src/crates/iroh-mesh:
+src/crates/iroh-dial:
+src/crates/accept:
+src/crates/rustls-boring:
+src/crates/iroh-boring:
+third-party//by-name/op/opus:opus
+third-party//by-name/mi/mimalloc:mimalloc-override
+third-party//by-name/zl/zlib:libz
+third-party//by-name/lz/lz4:lz4
+third-party//by-name/ch/chez-scheme:install
+toolchains//chez:chez
+toolchains//chez:embed
+toolchains//chez/tests:demo-bin
