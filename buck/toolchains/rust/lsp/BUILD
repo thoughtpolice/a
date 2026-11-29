@@ -37,7 +37,10 @@ shims.go_binary(
 # Runs rust-analyzer against tests/ the way the Helix, Claude Code and OMP
 # configurations start it (checking that they agree), through the shared
 # Buck daemon (like the Go and Lean language servers' tests), so it reads
-# the checkout rather than declared inputs.
+# the checkout rather than declared inputs. `prebuild` is what the
+# launcher's Buck calls build: rust-project itself, the fixtures with the
+# crates and toolchain they depend on, and the diagnostics of the file the
+# test saves.
 shims.run_test(
     name = "smoke",
     ci_srcs = [
@@ -48,6 +51,13 @@ shims.run_test(
     ],
     dep = ":smoke-test",
     env = shims.shared_daemon_env,
+    prebuild = [
+        ":rust-project",
+        "//rust/lsp/tests/greeting:greeting-test",
+        "//rust/lsp/tests/hello:hello",
+        "//rust/lsp/tests/warning:warning",
+        "//rust/lsp/tests/warning:warning[clippy.json]",
+    ],
 )
 
 # The launcher rust-analyzer runs.
