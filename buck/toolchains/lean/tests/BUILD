@@ -127,12 +127,19 @@ depot.python_binary(
 )
 
 # Queries the action graph behind Granular.Abc through the shared Buck daemon
-# (like lsp:smoke), so it needs the checkout rather than declared inputs.
+# (like lsp:smoke), so it needs the checkout rather than declared inputs. The
+# query runs the actions that parse each library's import headers, so
+# `prebuild` builds the two libraries, and with them the toolchain and the
+# action helper, before the test starts.
 depot.run_test(
     name = "granular",
     ci_srcs = ["buck/toolchains/lean/**"],
     dep = ":granular-test",
     env = depot.shared_daemon_env,
+    prebuild = [
+        ":granular-lib",
+        ":granular-other",
+    ],
 )
 
 depot.python_binary(
