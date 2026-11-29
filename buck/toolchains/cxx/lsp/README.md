@@ -38,7 +38,8 @@ the fresh database.
   the build runs in the default platform. cellar is left out. A package
   that fails to load or a target that fails to configure or analyze is
   left out with a note on stderr, and a target incompatible with the
-  default platform without one.
+  default platform without one. `DEPOT_CLANGD_PATTERNS`, a space-separated
+  list of target patterns, replaces those cells.
 - One `buck2 bxl` call answers, and also builds what the commands read:
   their argument files, header trees and generated headers. The first
   start after a large change waits for that build.
@@ -101,4 +102,6 @@ does, opens that file, waits for it to compile without errors, and looks up
 definitions in the library's header, its generated header and the
 standard library. Its Buck calls run in the shared daemon that runs the
 test, so they read the checkout rather than declared inputs, and it uses a
-temporary cache directory.
+temporary cache directory. It sets `DEPOT_CLANGD_PATTERNS` to
+`toolchains//cxx/lsp/tests/...`, so a busy `buck2 test` does not leave it
+waiting for every C and C++ target in the repository.

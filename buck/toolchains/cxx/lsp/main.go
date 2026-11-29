@@ -32,6 +32,16 @@ const bxl = "toolchains//cxx/lsp/clangd.bxl:commands"
 // The cells holding C and C++ targets. cellar is archived and left out.
 var patterns = []string{"root//...", "toolchains//...", "third-party//...", "tilde//..."}
 
+// targetPatterns is the patterns to take C and C++ targets from: those cells,
+// or DEPOT_CLANGD_PATTERNS, a space-separated list, in their place. The smoke
+// test uses it to take only its own fixtures.
+func targetPatterns() []string {
+	if given := strings.Fields(os.Getenv("DEPOT_CLANGD_PATTERNS")); len(given) > 0 {
+		return given
+	}
+	return patterns
+}
+
 func main() {
 	args := os.Args[1:]
 	dbOnly := len(args) == 1 && args[0] == "db"
@@ -134,7 +144,7 @@ type buckEntry struct {
 // writeDB asks Buck for the compile commands and writes them to dir, then
 // returns the compilers they run.
 func writeDB(root, dir string) ([]string, error) {
-	out, err := run(root, "buck2", append([]string{"bxl", "--console=simple", bxl, "--", "--patterns"}, patterns...)...)
+	out, err := run(root, "buck2", append([]string{"bxl", "--console=simple", bxl, "--", "--patterns"}, targetPatterns()...)...)
 	if err != nil {
 		return nil, err
 	}

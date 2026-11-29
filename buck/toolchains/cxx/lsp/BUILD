@@ -33,7 +33,9 @@ shims.go_binary(
 # Runs clangd against tests/ the way the Helix, Claude Code and OMP
 # configurations start it (checking that they agree), through the shared
 # Buck daemon (like the other language servers' tests), so it reads the
-# checkout rather than declared inputs.
+# checkout rather than declared inputs. The database covers only the
+# fixtures rather than every C and C++ target in the repository, and
+# `prebuild` is what the launcher's Buck calls build for them.
 shims.run_test(
     name = "smoke",
     ci_srcs = [
@@ -43,7 +45,11 @@ shims.run_test(
         "buck/toolchains/cxx/**",
     ],
     dep = ":smoke-test",
-    env = shims.shared_daemon_env,
+    env = shims.shared_daemon_env | {"DEPOT_CLANGD_PATTERNS": "toolchains//cxx/lsp/tests/..."},
+    prebuild = [
+        ":clangd",
+        "//cxx/lsp/tests/hello:hello",
+    ],
 )
 
 # The launcher an editor runs as its C and C++ language server.
