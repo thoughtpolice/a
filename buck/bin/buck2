@@ -4,62 +4,62 @@
   "name": "buck2",
   "platforms": {
     "macos-aarch64": {
-      "size": 35735657,
+      "size": 36316017,
       "hash": "sha256",
-      "digest": "c54598642562bdd80ac447d03a9acd48c979bbab17b00e3d6aa0df448f104ee2",
+      "digest": "134b82958f48fe54781644dc88cd75b0166d9b7fa0374272268d55c15c721049",
       "format": "zst",
       "path": "buck2-aarch64-apple-darwin",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261111-034512/buck2-aarch64-apple-darwin.zst"
+          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261202-145317/buck2-aarch64-apple-darwin.zst"
         }
       ]
     },
     "linux-aarch64": {
-      "size": 39816589,
+      "size": 40754933,
       "hash": "sha256",
-      "digest": "d763037c46dd638aaf735e62aadb2fe280b5a3255219fc3a43b507ddffa22e9f",
+      "digest": "4d94784b4679f1f0a8f01a26fb9ea737f81fee19b35c2d036cecb011988db476",
       "format": "zst",
       "path": "buck2-aarch64-unknown-linux-musl",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261111-034512/buck2-aarch64-unknown-linux-musl.zst"
+          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261202-145317/buck2-aarch64-unknown-linux-musl.zst"
         }
       ]
     },
     "windows-x86_64": {
-      "size": 32958165,
+      "size": 33214692,
       "hash": "sha256",
-      "digest": "84dcf4a5ddf7411a4e062f79a0630ec557d2fa3acda7e58b2fc0e6dceb9a3827",
+      "digest": "1c0262a63f0be60534b9bfde3b558b6682fedc070b0f30edfb6e941fee6c3d92",
       "format": "zst",
       "path": "buck2-x86_64-pc-windows-msvc.exe",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261111-034512/buck2-x86_64-pc-windows-msvc.exe.zst"
+          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261202-145317/buck2-x86_64-pc-windows-msvc.exe.zst"
         }
       ]
     },
     "windows-aarch64": {
-      "size": 31564801,
+      "size": 31718933,
       "hash": "sha256",
-      "digest": "c8af5f1b7d736acb5f6611ec5a8ec02582770cf4964193b35e5b14513a857273",
+      "digest": "006deb06d38f12dc8369e7ab23a5c2c5f3adf187a3976576f1fae4309b016be5",
       "format": "zst",
       "path": "buck2-aarch64-pc-windows-msvc.exe",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261111-034512/buck2-aarch64-pc-windows-msvc.exe.zst"
+          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261202-145317/buck2-aarch64-pc-windows-msvc.exe.zst"
         }
       ]
     },
     "linux-x86_64": {
-      "size": 41701960,
+      "size": 42706783,
       "hash": "sha256",
-      "digest": "1b7c7cd3ef428f40ee03d021e443baedc47a8766f0127caabd7189b822837d9b",
+      "digest": "046f6e3d296c6a167e3ea5ef7b0137adfffb08fa8a51da620d6c5f987bd346d8",
       "format": "zst",
       "path": "buck2-x86_64-unknown-linux-musl",
       "providers": [
         {
-          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261111-034512/buck2-x86_64-unknown-linux-musl.zst"
+          "url": "https://github.com/thoughtpolice/buck2/releases/download/snapshot-20261202-145317/buck2-x86_64-unknown-linux-musl.zst"
         }
       ]
     }

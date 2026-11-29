@@ -202,6 +202,8 @@ def _build_x_package_impl(
     stdlib = go_stdlib_value.providers[GoStdlibDynamicValue]
     result = build_package(
         actions = actions,
+        # No package here has cgo files, so the directory is written empty.
+        cgo_gen_dir = actions.declare_output("cgo_gen", dir = True, has_content_based_path = True).as_output(),
         target_label = target_label,
         go_toolchain = go_toolchain,
         cgo_build_context = None,
