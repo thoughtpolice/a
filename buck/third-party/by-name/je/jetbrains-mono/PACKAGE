@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-load("@root//buck/shims:package.bzl", "pkg")
+load("@root//buck/shims:package.bzl", "OsvGitRepoInfo", "pkg")
 
 pkg.info(
     version = "2.304",
@@ -14,4 +14,9 @@ pkg.info(
         "2020 The JetBrains Mono Project Authors",
     ],
     visibility = ["PUBLIC"],
+    # The commit of the v2.304 tag.
+    osv_info = OsvGitRepoInfo(
+        url = "https://github.com/JetBrains/JetBrainsMono",
+        commit = "cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9",
+    ),
 )
