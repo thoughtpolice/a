@@ -43,6 +43,11 @@ BXL = "toolchains//lean/lsp/lean.bxl"
 # its own package.
 SRC_PATTERNS = os.environ.get("DEPOT_LEAN_PATTERNS", "").split() or ["root//...", "toolchains//...", "depot-tilde//..."]
 
+# tool.py is imported from the checkout. Its bytecode would be written next
+# to it, a change to the source tree in the middle of whatever Buck command
+# is running, and Buck refuses a nested invocation whose files differ from
+# the ones the outer command started with.
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
 from tool import import_arts, native_libs  # noqa: E402
 
