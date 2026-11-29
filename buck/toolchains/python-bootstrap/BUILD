@@ -67,13 +67,18 @@ standalone_python_bootstrap_toolchain(
     ]
 ]
 
+# Unpacking one runs Windows' cmd and tar, so, like the runtimes below, each
+# builds only for, and only on, its own platform, and a build of the whole
+# package elsewhere skips it.
 [
     windows_python_download(
         name = "python-{WINDOWS_PYTHON_VERSION}-embed-{arch}".format(
             WINDOWS_PYTHON_VERSION = WINDOWS_PYTHON_VERSION,
             arch = arch,
         ),
+        exec_compatible_with = constraints,
         sha256 = sha256,
+        target_compatible_with = constraints,
         url = "https://www.python.org/ftp/python/{WINDOWS_PYTHON_VERSION}/python-{WINDOWS_PYTHON_VERSION}-embed-{arch}.zip".format(
             WINDOWS_PYTHON_VERSION = WINDOWS_PYTHON_VERSION,
             arch = arch,
@@ -81,9 +86,23 @@ standalone_python_bootstrap_toolchain(
         visibility = [],
     )
     # Hashes from the release's page, python.org/downloads/release/python-3152/.
-    for arch, sha256 in [
-        ("amd64", "d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62"),
-        ("arm64", "089eae5e8aba8284c2ce59df008c1dc915af46fd9e8b1227e3a7f315211567c9"),
+    for arch, sha256, constraints in [
+        (
+            "amd64",
+            "d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62",
+            [
+                "config//cpu:x86_64",
+                "config//os:windows",
+            ],
+        ),
+        (
+            "arm64",
+            "089eae5e8aba8284c2ce59df008c1dc915af46fd9e8b1227e3a7f315211567c9",
+            [
+                "config//cpu:arm64",
+                "config//os:windows",
+            ],
+        ),
     ]
 ]
 
