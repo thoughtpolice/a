@@ -471,12 +471,21 @@ fn signals_stop_active_workers_and_preserve_a_summary_and_corpus() {
                     .is_some_and(|name| name.to_string_lossy().starts_with("fozzie-"))
             })
             .expect("the campaign directory");
-        let live = run(engine()
-            .args(["tui", "--once", "--no-registry", "--workdir"])
-            .arg(&campaign)
-            .args(["--width", "120", "--height", "40"]));
-        assert!(live.status.success(), "{live:?}");
-        let screen = String::from_utf8_lossy(&live.stdout);
+        // The workers run before the campaign's status says so: the monitor
+        // writes it on a thread of its own, and on a busy machine the file
+        // still shows an earlier phase. Look until it has caught up.
+        let screen = loop {
+            let live = run(engine()
+                .args(["tui", "--once", "--no-registry", "--workdir"])
+                .arg(&campaign)
+                .args(["--width", "120", "--height", "40"]));
+            assert!(live.status.success(), "{live:?}");
+            let screen = String::from_utf8_lossy(&live.stdout).into_owned();
+            if screen.contains("phase         fuzzing") || Instant::now() >= deadline {
+                break screen;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
         assert!(screen.contains("1 running"), "{screen}");
         assert!(screen.contains("phase         fuzzing"), "{screen}");
         // SAFETY: this is the live child owned by the test, not its process
