@@ -31,6 +31,7 @@ chez.rust_library(name = "native", crate = ":native-rs", library = "native")
   stripped first (`strip = False` keeps it whole): its symbols and debug
   info go into the `[debug]` sub-target, a file beside the executable that
   it names (`.gnu_debuglink`), so that debuggers and profilers find it.
+  That is for an ELF kernel; on macOS and Windows it is packed whole.
 - `chez.rust_library` generates the Scheme library binding a Rust crate's
   procedures (see the `chez` crate, `tilde/aseipp/quad/chez-rs`).
 

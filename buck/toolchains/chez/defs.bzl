@@ -272,7 +272,11 @@ def _chez_standalone_impl(ctx: AnalysisContext) -> list[Provider]:
     out = ctx.actions.declare_output(name)
     kernel_exe = ctx.attrs.kernel[DefaultInfo].default_outputs[0]
     sub_targets = {}
-    if ctx.attrs.strip:
+
+    # Only an ELF kernel is stripped: a debug link is an ELF section, and
+    # objcopy is binutils', which the other platforms' toolchains lack.
+    # Elsewhere the kernel is packed whole.
+    if ctx.attrs.strip and ctx.attrs._elf:
         # What the kernel carries for debuggers and profilers -- its symbol
         # table, the skeleton DWARF that points at split debug info, and
         # the relocations --emit-relocs keeps for BOLT -- goes into a file
@@ -332,8 +336,12 @@ _chez_standalone = rule(
         "runtime": attrs.enum(["petite", "scheme"], default = "scheme"),
         "strip": attrs.bool(
             default = True,
-            doc = "Strip the kernel's symbols and debug info into the [debug] sub-target, a file the executable names.",
+            doc = "Strip the kernel's symbols and debug info into the [debug] sub-target, a file the executable names. ELF only: elsewhere the kernel is left whole.",
         ),
+        "_elf": attrs.default_only(attrs.bool(default = select({
+            "DEFAULT": False,
+            "config//os:linux": True,
+        }))),
         "_chez_toolchain": attrs.toolchain_dep(default = "toolchains//:chez", providers = [ChezToolchainInfo]),
         "_cxx_toolchain": attrs.toolchain_dep(default = "toolchains//:cxx", providers = [CxxToolchainInfo]),
     },
