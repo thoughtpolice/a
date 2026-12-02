@@ -38,7 +38,9 @@ jobs:
   # x86_64 Linux runs in the devcontainer (src/images/devcontainer), which
   # has every host tool the build needs, so none of the setup steps below
   # run there. --privileged lets the image's podman run the boot smokes'
-  # containers. The other runners have no image yet, and set themselves up.
+  # containers, and the runner's own root is mounted at /host so that the
+  # first step can make room on it. The other runners have no image yet, and
+  # set themselves up.
   build:
     # Spelled out, because the default name lists every matrix value and the
     # ruleset requires these names: `container` must not join them.
@@ -60,12 +62,33 @@ jobs:
     # An empty image, as the entries without one give, runs on the runner.
     container:
       image: ${{ matrix.container }}
-      options: --privileged
+      options: --privileged --volume /:/host
     # A change to the build configuration, or a determination that fails,
     # tests everything, so this is sized for that rather than the common case.
     timeout-minutes: 90
 
     steps:
+      # The checkout, buck-out and the containers the boot smokes load all
+      # live on the runner's root disk, most of which its preinstalled SDKs
+      # take: a run that tests everything filled what was left, and failed
+      # with "No space left on device" (taking the runner's own log with
+      # it). Nothing in the container uses those SDKs, so they go.
+      - name: Free disk space on the runner
+        if: matrix.container != ''
+        shell: bash
+        run: |
+          df -h /host
+          rm -rf \
+            /host/opt/ghc \
+            /host/opt/hostedtoolcache \
+            /host/opt/microsoft \
+            /host/usr/lib/jvm \
+            /host/usr/local/.ghcup \
+            /host/usr/local/lib/android \
+            /host/usr/local/share/powershell \
+            /host/usr/share/dotnet \
+            /host/usr/share/swift
+          df -h /host
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -90,6 +113,10 @@ jobs:
         uses: dtolnay/rust-toolchain@56f84321dbccf38fb67ce29ab63e4754056677e0
         with:
           toolchain: "nightly-2026-03-24"
+          # What toolchains//rust/lsp:smoke runs besides rustc: clippy for
+          # its diagnostics, and rust-analyzer with the standard library's
+          # source. The devcontainer has the same three.
+          components: clippy, rust-analyzer, rust-src
       - name: Setup Erlang/OTP
         if: matrix.container == ''
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124
@@ -99,6 +126,10 @@ jobs:
         if: runner.os == 'Linux' && matrix.container == ''
         run: |
           cargo install bindgen-cli --version 0.72.1 --locked
+          # toolchains//cxx/lsp:smoke starts clangd, which the runner's
+          # clang comes without.
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clangd
       - name: (Linux) Install mold
         if: runner.os == 'Linux' && matrix.container == ''
         uses: ./.github/actions/install-mold
