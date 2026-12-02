@@ -287,9 +287,12 @@ shims.command_test(
         test "`$quad --eval '(and (find-command (quote shout)) #t)'`" = '#t'
         # Unless -q says not to.
         test "`$quad -q --eval '(get-var (quote scroll-margin))'`" = 3
-        # The tutor is built in, with its lessons.
-        $quad --help | grep -q -- --tutor
-        $quad -q --eval '(display tutor-text)' | grep -q '^# Lesson 10'
+        # The tutor is built in, with its lessons. grep reads all of the
+        # output: one that stops at its first match (-q) closes the pipe
+        # while quad is still writing, which fails quad's write and, under
+        # pipefail, the test.
+        $quad --help | grep -- --tutor > /dev/null
+        $quad -q --eval '(display tutor-text)' | grep '^# Lesson 10' > /dev/null
     """,
 )
 
