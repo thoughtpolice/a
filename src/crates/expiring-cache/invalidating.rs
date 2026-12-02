@@ -9,11 +9,16 @@
 //! began before a write could put back what it read after the write
 //! dropped it. Each write therefore also bumps a counter (one per stripe of
 //! the key space), and a read keeps what it read only if its stripe's
-//! counter did not move from before the read until after the entry went
-//! in.
+//! counter has not moved since before the read.
+//!
+//! A stripe's lock makes that check and the entry going in one step, as it
+//! does a write's bump and drop. Without it a write could land between the
+//! two, and the entry would go in after the write's drop: the read would
+//! notice and take it out again, but until then another read was served
+//! the replaced value, after the write that replaced it had returned.
 
 use std::hash::{BuildHasher, Hash};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::expiring::{ExpiringCache, Policy, Weigh};
 
@@ -29,7 +34,10 @@ pub struct ReadStart(u64);
 /// under way at the time would keep.
 pub struct InvalidatingCache<K, V, S = std::hash::RandomState> {
     entries: ExpiringCache<K, V, S>,
-    writes: Box<[AtomicU64]>,
+    /// The writes each stripe has seen. A stripe's lock is held while an
+    /// entry of it goes in or is dropped, and never by a read served from
+    /// the cache.
+    writes: Box<[Mutex<u64>]>,
 }
 
 impl<K, V, S> InvalidatingCache<K, V, S>
@@ -61,13 +69,17 @@ where
     ) -> Option<Self> {
         Some(Self {
             entries: ExpiringCache::with_hasher(capacity_bytes, min_shard_bytes, policy, hasher)?,
-            writes: (0..STRIPES).map(|_| AtomicU64::new(0)).collect(),
+            writes: (0..STRIPES).map(|_| Mutex::new(0)).collect(),
         })
     }
 
-    fn stripe(&self, key: &K) -> &AtomicU64 {
+    /// `key`'s stripe, locked. A count is valid whatever a thread that
+    /// panicked holding the lock was doing, so poisoning is ignored.
+    fn stripe(&self, key: &K) -> MutexGuard<'_, u64> {
         let hash = self.entries.hasher().hash_one(key);
-        &self.writes[(hash % STRIPES as u64) as usize]
+        self.writes[(hash % STRIPES as u64) as usize]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `key`'s value, if it is here and not past its expiry or its
@@ -79,31 +91,29 @@ where
     /// Note that a read of `key` from the store begins, for
     /// [`insert`](Self::insert) to check against.
     pub fn read_start(&self, key: &K) -> ReadStart {
-        ReadStart(self.stripe(key).load(Ordering::SeqCst))
+        ReadStart(*self.stripe(key))
     }
 
     /// Keep `value`, read at `now_ms` as `key`'s (expiring at `expires_at`)
     /// by a read that began at `start`, unless a write to the same stripe
     /// has come in since.
     pub fn insert(&self, key: K, start: ReadStart, value: V, expires_at: Option<i64>, now_ms: i64) {
-        let stripe = self.stripe(&key);
-        if stripe.load(Ordering::SeqCst) != start.0 {
+        // Held until the entry is in: a write to the stripe either came
+        // before the check, and the value is not kept, or comes after the
+        // entry went in, and drops it.
+        let writes = self.stripe(&key);
+        if *writes != start.0 {
             return;
         }
-        self.entries.insert(key.clone(), value, expires_at, now_ms);
-        // A write that bumped the stripe after the check above may already
-        // have dropped the entry, before it went in: take it out again. A
-        // write bumping it later drops it itself.
-        if stripe.load(Ordering::SeqCst) != start.0 {
-            self.entries.remove(&key);
-        }
+        self.entries.insert(key, value, expires_at, now_ms);
     }
 
     /// Drop `key`'s entry, just written (or perhaps written: a write that
     /// failed may still have landed): what is kept of it, and what reads
     /// already under way would keep.
     pub fn invalidate(&self, key: &K) {
-        self.stripe(key).fetch_add(1, Ordering::SeqCst);
+        let mut writes = self.stripe(key);
+        *writes += 1;
         self.entries.remove(key);
     }
 }
@@ -157,5 +167,54 @@ mod tests {
         let start = cache.read_start(&1);
         cache.insert(1, start, data("new"), None, 0);
         assert_eq!(cache.get(&1, 0), Some(data("new")));
+    }
+
+    /// Reads race a writer, each keeping whatever version it read. Once a
+    /// write has dropped the entry, nothing older than it is ever served,
+    /// not even for the moment a racing read takes to notice the write.
+    #[test]
+    fn a_replaced_value_is_never_served_after_its_write() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+        fn version_bytes(version: u64) -> Bytes {
+            Bytes::copy_from_slice(&version.to_be_bytes())
+        }
+
+        let cache = Arc::new(cache());
+        let store = Arc::new(AtomicU64::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let (cache, store, done) = (cache.clone(), store.clone(), done.clone());
+                std::thread::spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        let start = cache.read_start(&1);
+                        let version = store.load(Ordering::SeqCst);
+                        cache.insert(1, start, version_bytes(version), None, 0);
+                    }
+                })
+            })
+            .collect();
+
+        let mut stale = None;
+        for version in 1..=200_000u64 {
+            store.store(version, Ordering::SeqCst);
+            cache.invalidate(&1);
+            if let Some(kept) = cache.get(&1, 0) {
+                if kept != version_bytes(version) {
+                    stale = Some((version, kept));
+                    break;
+                }
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        assert_eq!(
+            stale, None,
+            "a read after the write of a version was served an older one"
+        );
     }
 }
