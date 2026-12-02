@@ -106,9 +106,14 @@ func projectRoot() (string, error) {
 // dbDir is the directory for the compilation database of root. clangd keeps
 // its index next to the database, under .cache/clangd.
 func dbDir(root string) (string, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
+	// XDG_CACHE_HOME wins wherever it is set: os.UserCacheDir reads it on
+	// Linux alone, and is ~/Library/Caches on macOS whatever it says.
+	cache := os.Getenv("XDG_CACHE_HOME")
+	if !filepath.IsAbs(cache) {
+		var err error
+		if cache, err = os.UserCacheDir(); err != nil {
+			return "", err
+		}
 	}
 	sum := sha256.Sum256([]byte(root))
 	dir := filepath.Join(cache, "depot-clangd", filepath.Base(root)+"-"+hex.EncodeToString(sum[:6]))
