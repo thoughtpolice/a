@@ -20,8 +20,9 @@ It can also be run directly. Any arguments are handed to tdutil:
 
 With no arguments tdutil compares fork_point(trunk() | @) against @, over
 every cell CI tests: the root, tilde, toolchains, third-party and mode cells,
-less the vendored crates (see EXCLUDE). Naming any universe pattern replaces
-that default; see buck/tools/tdutil/README.md for the rest.
+less the vendored crates (see EXCLUDE) and the tests a sweep leaves out (see
+swept_out). Naming any universe pattern replaces that default; see
+buck/tools/tdutil/README.md for the rest.
 
 `--everything`, or the `everything` flavor, prints every target CI tests
 instead, with no comparison at all; any further arguments go to buck2:
@@ -38,6 +39,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import json
 import os
 import re
 import subprocess
@@ -119,6 +121,52 @@ def excluded(label):
         if pattern.endswith("/...") and label.startswith(pattern[: -len("/...")] + ":"):
             return True
     return False
+
+
+def swept_out(root, buck_args=()):
+    """The universe's targets that `[test] default_exclude_labels` names.
+
+    A test whose verdict depends on data the repository does not control
+    carries such a label (see .buckconfig), and `buck2 test` leaves it out of
+    a pattern like `root//...`. This script names targets one at a time,
+    though, and buck2 runs a test that is named whatever its labels. So they
+    are left out of the list instead: CI names them itself, in a job of their
+    own. Returns None, having reported why, if buck2 cannot say.
+    """
+    config = buck2(
+        root, ["audit", "config", *buck_args, "--style", "json", "test.default_exclude_labels"]
+    )
+    if config is None:
+        return None
+    value = json.loads(config).get("test.default_exclude_labels") or ""
+    labels = [label for label in re.split(r"[\s,]+", value) if label]
+    if not labels:
+        return set()
+    universe = " + ".join(UNIVERSE)
+    query = " + ".join(f"attrfilter(labels, {label}, {universe})" for label in labels)
+    targets = buck2(root, ["uquery", *buck_args, query])
+    if targets is None:
+        return None
+    return {line for line in targets.splitlines() if line.strip()}
+
+
+def buck2(root, args):
+    """Run buck2 for its stdout, or report its failure and return None."""
+    try:
+        result = subprocess.run(
+            ["buck2", *args],
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        print("check.py: buck2 is not on PATH; is the environment set up?", file=sys.stderr)
+        return None
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr)
+        return None
+    return result.stdout
 
 
 def names_universe(argv):
@@ -207,7 +255,13 @@ def everything(root, status, buck_args):
         status.write("failed\n")
         sys.stderr.write(result.stderr)
         return result.returncode
-    labels = [line for line in result.stdout.splitlines() if line.strip()]
+    left_out = swept_out(root, buck_args)
+    if left_out is None:
+        status.write("failed\n")
+        return 1
+    labels = [
+        line for line in result.stdout.splitlines() if line.strip() and line not in left_out
+    ]
     status.write(f"{len(labels)} targets ({time.monotonic() - start:.1f}s)\n")
     print_targets(labels)
     return 0
@@ -249,7 +303,14 @@ def main():
 
     labels = result.stdout.splitlines()
     if defaulted:
-        labels = [label for label in labels if not excluded(label)]
+        left_out = swept_out(root)
+        if left_out is None:
+            status.write("failed\n")
+            sys.stderr.write(result.stderr)
+            return 1
+        labels = [
+            label for label in labels if not excluded(label) and label not in left_out
+        ]
     count = len(labels)
     noun = "target" if count == 1 else "targets"
     status.write(f"{count} {noun} ({time.monotonic() - start:.1f}s)\n")
