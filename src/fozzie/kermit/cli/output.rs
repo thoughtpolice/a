@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, thread};
 
-/// The largest UDP payload over IPv4.
+/// The largest UDP payload over IPv4. A system's own limit can be well under
+/// it: macOS sends at most 9216 bytes (`net.inet.udp.maxdgram`) unless told
+/// otherwise.
 const MAX_DATAGRAM: usize = 65_507;
 
 /// How long to wait between attempts to reach a TCP server.
@@ -138,21 +140,38 @@ impl Output {
                 Ok((Destination::TcpClient(*address), send(&mut stream, data)))
             }
             Output::Udp(socket, address) => {
-                if data.len() > MAX_DATAGRAM {
+                let sent = if data.len() > MAX_DATAGRAM {
+                    None
+                } else {
+                    match socket.send_to(data, *address) {
+                        Ok(sent) => Some(sent),
+                        Err(error) if too_long(&error) => None,
+                        Err(error) => {
+                            return Err(error).with_context(|| format!("cannot send to {address}"));
+                        }
+                    }
+                };
+                if sent.is_none() {
                     eprintln!(
                         "kermit: output {} has {} bytes, too many for one datagram, so it was not sent",
                         name.nth,
                         data.len()
                     );
-                    return Ok((Destination::Udp(*address), 0));
                 }
-                let sent = socket
-                    .send_to(data, *address)
-                    .with_context(|| format!("cannot send to {address}"))?;
-                Ok((Destination::Udp(*address), sent))
+                Ok((Destination::Udp(*address), sent.unwrap_or(0)))
             }
         }
     }
+}
+
+/// Whether the system refused to send a datagram because of its size.
+fn too_long(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    const MESSAGE_TOO_LONG: i32 = libc::EMSGSIZE;
+    // WSAEMSGSIZE.
+    #[cfg(windows)]
+    const MESSAGE_TOO_LONG: i32 = 10040;
+    error.raw_os_error() == Some(MESSAGE_TOO_LONG)
 }
 
 fn connect(address: SocketAddr) -> TcpStream {
@@ -353,6 +372,16 @@ mod tests {
         assert!(distinct("out-%h"));
         assert!(!distinct("out.%s"));
         assert!(!distinct("100%%n"));
+    }
+
+    #[test]
+    fn knows_a_datagram_the_system_refuses() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let error = socket
+            .send_to(&vec![0; MAX_DATAGRAM + 1], socket.local_addr().unwrap())
+            .unwrap_err();
+        assert!(too_long(&error), "{error}");
+        assert!(!too_long(&io::Error::other("something else")));
     }
 
     #[test]

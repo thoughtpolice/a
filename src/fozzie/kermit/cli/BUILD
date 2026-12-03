@@ -9,6 +9,7 @@ DEPS = [
     "third-party//rust:anyhow",
     "third-party//rust:blake3",
     "third-party//rust:clap",
+    "third-party//rust:libc",
     "third-party//rust:serde_json",
     "third-party//rust:sha1",
     "third-party//rust:sha2",

@@ -292,10 +292,40 @@ fn sends_to_tcp_and_udp_servers() {
         .set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
     let address = format!("{}/udp", socket.local_addr().unwrap());
-    run(kermit().args(["-n", "2", "-o", &address]).arg(&input));
+    let output = run(kermit().args(["-n", "2", "-o", &address]).arg(&input));
     let mut buffer = [0; 65_536];
-    for _ in 0..2 {
+    for _ in unsent(&output)..2 {
         assert!(socket.recv(&mut buffer).unwrap() > 0);
+    }
+}
+
+/// How many outputs kermit says it did not send, each too large for a
+/// datagram: a mutation can make one of any size.
+fn unsent(output: &Output) -> usize {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter(|line| line.ends_with("so it was not sent"))
+        .count()
+}
+
+#[test]
+fn a_datagram_the_system_will_not_send_is_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    // Small enough for UDP, and more than macOS sends in one datagram.
+    let input = sample(dir.path(), "in", &[b'x'; 20_000]);
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let address = format!("{}/udp", socket.local_addr().unwrap());
+    let output = run(kermit()
+        .args([
+            "-m", "nop", "-g", "file", "-C", "0", "-n", "2", "-o", &address,
+        ])
+        .arg(&input));
+    let mut buffer = [0; 65_536];
+    for _ in unsent(&output)..2 {
+        assert_eq!(socket.recv(&mut buffer).unwrap(), 20_000);
     }
 }
 
