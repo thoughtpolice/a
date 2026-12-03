@@ -35,7 +35,9 @@ import (
 )
 
 const (
-	timeout = 10 * time.Minute
+	// Less than the ten minutes Buck gives a test, so that one that is
+	// stuck says what it was waiting for before Buck stops it.
+	timeout = 8 * time.Minute
 	tests   = "buck/toolchains/rust/lsp/tests"
 )
 
@@ -623,23 +625,30 @@ func lsp(cfg config) {
 	s.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{
 		"uri": uri(warning), "languageId": "rust", "version": 1, "text": string(data),
 	}})
-	s.notify("textDocument/didSave", map[string]any{"textDocument": map[string]any{"uri": uri(warning)}})
-	saved := time.Now()
-	s.wait("the check of "+warning, func(map[string]any) bool {
+	warned := func() bool {
 		for _, d := range s.diagnostics[uri(warning)] {
 			msg, _ := d["message"].(string)
 			if d["source"] != "rust-analyzer" && strings.Contains(msg, "unused variable") {
 				return true
 			}
 		}
-		// rust-analyzer checks only once the file's workspace has loaded;
-		// save again until it has.
-		if time.Since(saved) > 5*time.Second {
-			s.notify("textDocument/didSave", map[string]any{"textDocument": map[string]any{"uri": uri(warning)}})
-			saved = time.Now()
-		}
 		return false
-	})
+	}
+	// One save is not enough. Opening the file has rust-analyzer discover
+	// its workspace, and a check still running when that workspace loads is
+	// stopped and not started again, after which rust-analyzer says nothing
+	// more. So the file is saved until the warning arrives. A save stops a
+	// running check as well, so each one waits twice as long as the last,
+	// which a slow check outlasts in the end.
+	for pause := 5 * time.Second; ; pause *= 2 {
+		s.notify("textDocument/didSave", map[string]any{"textDocument": map[string]any{"uri": uri(warning)}})
+		if s.until(min(pause, time.Until(deadline)), warned) {
+			break
+		}
+		if time.Now().After(deadline) {
+			fail("the check of %s reported no unused variable, only %v", warning, s.diagnostics[uri(warning)])
+		}
+	}
 
 	s.request("shutdown", nil)
 	s.notify("exit", nil)
@@ -655,8 +664,14 @@ func lsp(cfg config) {
 
 // drain handles whatever the server sends for d.
 func (s *server) drain(d time.Duration) {
+	s.until(d, func() bool { return false })
+}
+
+// until handles what the server sends until done says to stop, and reports
+// whether it did within d.
+func (s *server) until(d time.Duration, done func() bool) bool {
 	end := time.After(d)
-	for {
+	for !done() {
 		select {
 		case msg, ok := <-s.messages:
 			if !ok {
@@ -664,7 +679,8 @@ func (s *server) drain(d time.Duration) {
 			}
 			s.handle(msg)
 		case <-end:
-			return
+			return false
 		}
 	}
+	return true
 }
