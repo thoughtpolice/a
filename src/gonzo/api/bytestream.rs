@@ -330,8 +330,10 @@ const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// resets, for a second). h2 answers each with a reset of its own and counts
 /// those against a per-connection limit (1024, against "MadeYouReset"
 /// floods), past which it closes the connection with every other request
-/// on it. Reading the stream to its end instead resets nothing; clients stop
-/// sending once they have the answer, so there is little left to read.
+/// on it. Reading the stream to its end instead resets nothing. A client that
+/// stops sending once it has the answer leaves little to read; one that sends
+/// its request to the end regardless, as tonic's does, is read until the
+/// limit and reset then.
 fn drain_in_background(handle: &Dial9TokioHandle, mut stream: tonic::Streaming<WriteRequest>) {
     handle.spawn(async move {
         let drain = async { while let Ok(Some(_)) = stream.message().await {} };

@@ -116,6 +116,15 @@ fn write_messages(data: &Bytes, step: usize) -> Vec<WriteRequest> {
 /// against a per-connection limit (1024 late frames) and then close the
 /// connection with everything else on it. Thousands of early answers on one
 /// connection must all succeed.
+///
+/// tonic's client sends a request to its end whatever the answer, and each
+/// write here waits for that before the next starts. Left to start when the
+/// answer arrives, they fill the connection's 256 streams with uploads, 8 GiB
+/// at a time, and on a slow machine an upload then outlasts the ten seconds
+/// the server reads it for. That reset is the server's to make, and can cost
+/// another write its stream: h2 holds a stream's place until the reset is
+/// written, the client gives it up as soon as its upload ends, and a stream
+/// opened in between is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn early_answers_do_not_cost_the_connection() {
     let server = Server::start().await;
@@ -131,10 +140,18 @@ async fn early_answers_do_not_cost_the_connection() {
             let mut client = client.clone();
             let messages = messages.clone();
             async move {
-                client
-                    .write(futures::stream::iter(messages))
+                // Dropped with the request body, when the transport has
+                // taken the last message or given the stream up.
+                let (uploading, uploaded) = tokio::sync::oneshot::channel::<()>();
+                let upload = futures::stream::iter(messages).inspect(move |_| {
+                    let _ = &uploading;
+                });
+                let committed = client
+                    .write(upload)
                     .await
-                    .map(|r| r.into_inner().committed_size)
+                    .map(|r| r.into_inner().committed_size);
+                let _ = uploaded.await;
+                committed
             }
         })
         .buffer_unordered(32)
