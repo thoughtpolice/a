@@ -83,9 +83,9 @@ MINIMOS_BASE = {
     # every -2.44 pin. Other packages build against the newest release,
     # and minimos's cull.py fails the build when one needs a newer glibc
     # than this.
-    "glibc-2.44": ("2.44-r13", "c57e1f5171a413533a9efbcfdad6232446726d654af2388551771b247f7b1a91"),
-    "glibc-2.44-locale-posix": ("2.44-r13", "f6594a54a3f204f634c136360333feb00b53d216be2ccbfe0c62af2994dcc0b2"),
-    "ld-linux-2.44": ("2.44-r13", "b0bd0bc2b0c7d1f59e9476c5beb8215abee8681d6f712ed74bc71089bb504bd0"),
+    "glibc-2.44": ("2.44-r31", "3390030a66c79859dea16e7f1dd2d3e9b396615a52840bc01e6838658747b31f"),
+    "glibc-2.44-locale-posix": ("2.44-r31", "e3630f103ce10fd4d5780f40bf07702fa1f2f6266fe1fd2684eb906286f7fd43"),
+    "ld-linux-2.44": ("2.44-r31", "90424d90739387dd43075459c61872a80540430af91345fa32c39fcaa037d594"),
     "libacl1": ("2.4.0-r3", "10858ad8137f60ca54784978f41148c28377f82ed6ff96a74ac0459dfb519717"),
     "libaudit": ("4.2.1-r1", "61f35651d60ab459206f5dabad2796f37fb99dad2099da3f95c0d474bb69fbad"),
     "libblkid": ("2.42.3-r4", "73376a7be9f64bbfe2101d32ad47b97a2816e8a97019c3c1d00a89eb9391548f"),
@@ -94,7 +94,7 @@ MINIMOS_BASE = {
     # libcap.so.2, which needs nothing but libc.
     "libcap": ("2.78-r3", "dc83031936427b3ad7c9c627a36bab793df6381a7cdfc512796bd0eadafa31ed"),
     "libcap-ng": ("0.9.6-r0", "28a94408e0676f58e3847e141b60d1e635ae728de31d2a73f26fb027ab3561b4"),
-    "libexpat1": ("2.9.0-r0", "49291dad97f2292a5796c2cdb766f6476b274332ae2bbd3c35447d7f305f81a8"),
+    "libexpat1": ("2.11.0-r0", "0a87d75ca3924135a664ab40f7ef20e190c79bb776e8d0cc92dd5a90790f9a94"),
     "libgcc": ("16.2.0-r1", "6c41a73a5e07bfa17ff3fa6c64d0a898905168c780a04f2092eacb53545106db"),
     "liblz4-1": ("1.10.0-r10", "6101590621fdf09d741a45780cd1e9d11d96cb2d1da73ac6bf71e85029c2a5ed"),
     "libmount": ("2.42.3-r4", "abdd679d0f1b18fb1aa2dd09156cbc309fe87d8344676be9d6a179533d007551"),
@@ -109,7 +109,7 @@ MINIMOS_BASE = {
     "ncurses": ("6.6.20260919-r0", "1da57712d34cdae9381bc8c5f891229da11be56b7d3d361b76ca09491bee836b"),
     "ncurses-terminfo-base": ("6.6.20260919-r0", "85a89620ae73783e4b0b8bd84a218c889a8a5dfd3ac95a53ae3f2935910604a0"),
     # getent, which exe.dev's SSH server runs to find the login shell.
-    "posix-libc-utils-bin-2.44": ("2.44-r13", "e47e42096ba29e872b9d77eb141f4ead6b0f76d172813469373b20feacc49760"),
+    "posix-libc-utils-bin-2.44": ("2.44-r31", "c05d41351db7ce226f2f5fdb8e64c137adb4b8ff158f4ac3ae6971818c848149"),
     "systemd": ("261.3-r1", "19420aa5135ddc78da4296b93300c3d7728a73c3e701e86e2a3bc530e53733ef"),
     "systemd-logind-service": ("261.3-r1", "f33e64e7be053ff553eb34532a0d88a8a555bfb0f568dd11890ba7b24368a2ab"),
     "systemd-systemctl": ("261.3-r1", "2a51c95cbc31c6394ccff6829bcebdf4d6389933b34a15524e135aad1357c2ef"),
@@ -128,8 +128,8 @@ CRYPTO = {
     "libcrypto3": ("3.6.4-r7", "611a5b9749a7c8ba9c62cea80e5e868c6bb7b5f58a89125099a3e2c1436f7f34"),
     "libssl3": ("3.6.4-r7", "f05850ab38a4d7206f804f5acd7c15c77ff0f209a1e096c5313286b70a317afb"),
     # libcrypto.so.4 links brotli for certificate compression.
-    "openssl-4.0-libcrypto": ("4.0.3-r8", "d10eb0f17414cf586f7681baa3a15b942e09e3cf570f5de2a6799650671e067c"),
-    "openssl-4.0-libssl": ("4.0.3-r8", "47d1e6276be28279a15e45882ce4262330ef7a80d8f0294b89ba47330fc01c7b"),
+    "openssl-4.0-libcrypto": ("4.0.4-r0", "d4d0f7abdd5856c6d91b1fa8d2c662748c352af30b86d5f83128be470bf75710"),
+    "openssl-4.0-libssl": ("4.0.4-r0", "e124b713a4718d77ae9716c182837bb105bf96360c0e62222fd1284599bbc7ab"),
 }
 
 # minimos example: valkey.
@@ -152,8 +152,8 @@ MEMCACHED = {
 # transition package, is what actually ships libcrypt.so.1.
 NGINX = {
     "libxcrypt": ("4.5.2-r5", "56db97bbb709ae6d15323e3e470584171f17ac46ae06e7f9dd66d343df7d014e"),
-    "nginx-mainline": ("1.31.8-r1", "428331fc00bf89c88e6e54943db74efbc06832548b0a752482e8e9ec3552eb02"),
-    "nginx-mainline-mime-types": ("1.31.8-r1", "8365ee137dd4b2e5438d6a0663e05f79e92c1bb5f1c54bb03d97fb561b5bdf81"),
+    "nginx-mainline": ("1.31.10-r1", "10d42b035c0b912bfb35f407805c27f08de353e599e43cde8f72190e6c15c7fb"),
+    "nginx-mainline-mime-types": ("1.31.10-r1", "ecee4d7f94fb92aa6e93411c8702eb8cfa2c883dd0587fa2463c91d4f8acd9eb"),
     "zlib": ("1.3.2.1_rc20260601-r0", "113244c87aa28d7e98aca6d1460da28a0d73057a0dad84cc6e3442d639a7334a"),
 }
 
@@ -219,12 +219,12 @@ DEVTOOLS = {
 # latches module loading off before anything could load one.
 CONTAINERS = {
     "cni-plugins": ("1.9.1-r16", "fdc7dcd4160ea4083cb5d7e97a3152066c76ed6551cca7913aca7cfd7c60096f"),
-    "containerd-2": ("2.4.2-r6", "5e72d89dfbed396d8aff68b2e03e2fbac16f243a9f929df47d539981a68bb377"),
-    "ctr-2": ("2.4.2-r6", "5c084d33813de2373d94c2358eab475c1317bb84be59facc9566fec37aec740e"),
+    "containerd-2": ("2.4.3-r0", "f0e1912aa4fb901146212fd1f776c1f74aa2fae86503254b66f59223dd9563ed"),
+    "ctr-2": ("2.4.3-r0", "165886cc5c649ce580cb020c4a3d09932e52a7cbe0fce53c8279807719f9788f"),
     "iptables": ("1.8.13-r4", "696cbf0f9ca46dd1a0f0c74a73c0c8b16ece2cdc15542b2b40a6ee20de0615e2"),
     "libmnl": ("1.0.5-r8", "916046fd5e2a6e707b00b6f2f3ae9534eca0eec3426a5e6a2a849bfa6d39c388"),
     "libnftnl": ("1.3.2-r0", "845c6e710018d5bbd6640658929f4d61db9ec9bce918cdec1682d98954e2e936"),
-    "nerdctl": ("2.4.1-r6", "4e84b14c9b1d05903833f751b6ebf357a959fd91a96d1165a6c33dd7955667b0"),
+    "nerdctl": ("2.4.2-r1", "606ba229bc7f906f12cc8814df0c202fd0a714d36b8e2e1f1f5fe9bb55695add"),
 }
 
 wolfi_apks(MINIMOS_BASE)
