@@ -288,6 +288,69 @@ var rustExceptions = []exception{
 		ID:     "RUSTSEC-2026-0406",
 		Reason: "zstd-safe 7 use-after-free changing a multithreaded context with an unfinished frame, zstdmt feature; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
 	},
+	// chrono's maintainers have retired it, and humantime, which they also
+	// kept, with it: every version of both is affected and neither has a
+	// successor release. chrono is what object_store, slatedb, s3s,
+	// serde_with, cedar-policy, egglog and iroh-blobs keep time with, and
+	// depot's own code follows them; humantime arrives through object_store
+	// and console-subscriber. Neither advisory reports a defect. Remove these
+	// once those crates move to jiff or time and depot's code can follow.
+	{
+		ID:     "RUSTSEC-2026-0543",
+		Reason: "chrono is unmaintained, with no defect reported; object_store, slatedb, s3s, serde_with, cedar-policy, egglog and iroh-blobs require it, awaiting their move to jiff or time",
+	},
+	{
+		ID:     "RUSTSEC-2026-0542",
+		Reason: "humantime is unmaintained, with no defect reported; pulled in by object_store and console-subscriber, awaiting their move off it",
+	},
+	// Nine unsound corners of heapless's containers, all fixed in 0.9.4. Two
+	// older copies remain: 0.7.17 under postcard 1.1.3 (iroh), the newest
+	// postcard 1, and 0.8.0 under faster-hex 0.10.1, which gix-hash and
+	// gix-packetline require. Outside its tests postcard only names
+	// heapless::Vec<u8, N> and heapless::String<N>, as the output of to_vec
+	// and for MaxSize; faster-hex only returns heapless::String<N> from
+	// hex_string. Nothing else in the graph depends on heapless, so none of
+	// SortedLinkedList, spsc, IndexMap, Deque, HistoryBuf or the pools is
+	// ever instantiated, and the one advisory that touches Vec (its
+	// IntoIter's Drop, RUSTSEC-2026-0577) needs an element whose own Drop
+	// panics, which u8 has not got. Remove these once postcard 2 reaches iroh
+	// and gix moves to faster-hex 2.
+	{
+		ID:     "RUSTSEC-2026-0574",
+		Reason: "heapless SortedLinkedList FindMutView::pop use-after-free; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
+	{
+		ID:     "RUSTSEC-2026-0575",
+		Reason: "heapless spsc peek data race; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
+	{
+		ID:     "RUSTSEC-2026-0576",
+		Reason: "heapless IndexMap::truncate leaves stale indices; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
+	{
+		ID:     "RUSTSEC-2026-0577",
+		Reason: "heapless containers left inconsistent by an element whose Drop panics; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
+	{
+		ID:     "RUSTSEC-2026-0578",
+		Reason: "heapless SortedLinkedList::zeroize leaves the list inconsistent; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
+	{
+		ID:     "RUSTSEC-2026-0579",
+		Reason: "heapless Deque::try_from of a full array; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
+	{
+		ID:     "RUSTSEC-2026-0580",
+		Reason: "heapless pool treiber stack race; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
+	{
+		ID:     "RUSTSEC-2026-0581",
+		Reason: "heapless Deque::make_contiguous breaks its invariants; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
+	{
+		ID:     "RUSTSEC-2026-0582",
+		Reason: "heapless IndexMap::insert on a map of u16::MAX elements; fixed in 0.9.4, but postcard 1.1.3 (iroh) requires 0.7 and faster-hex 0.10.1 (gix) 0.8, and they only use Vec<u8, N> and String<N>, which it does not touch",
+	},
 }
 
 // npmExceptions accepts advisories against packages in a package-lock.json
@@ -345,117 +408,6 @@ var wolfiExceptions = []exception{
 		ID:     "CGA-jwh8-4j76-c7cc",
 		Reason: "nerdctl GO-2026-5932: x/crypto/openpgp is unmaintained and has no fixed version; the package does not use OpenPGP, accepted until Chainguard marks it fixed",
 	},
-	// glibc-2.44 advisories with no fixed version. The -2.44 pins are already
-	// Wolfi's newest build (2.44-r13) and no newer glibc stream exists. Remove
-	// these when Chainguard marks them fixed or the pins move to a new stream.
-	{
-		ID:     "CGA-fjmw-f657-w678",
-		Reason: "glibc-2.44 CVE-2026-8674: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-84qm-pxw8-f58f",
-		Reason: "glibc-2.44 CVE-2026-86805: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-2727-9j94-3x3p",
-		Reason: "glibc-2.44 CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-4mgp-78rw-5337",
-		Reason: "glibc-2.44 CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-4gmv-8mr7-5pxx",
-		Reason: "glibc-2.44 CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-3p64-pj6v-586c",
-		Reason: "glibc-2.44-locale-posix CVE-2026-8674: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-5w45-f7wm-grx2",
-		Reason: "glibc-2.44-locale-posix CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-6px6-pp92-76hc",
-		Reason: "glibc-2.44-locale-posix CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-8wmh-vmch-wfc4",
-		Reason: "glibc-2.44-locale-posix CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-p7p9-m5xm-f387",
-		Reason: "glibc-2.44-locale-posix CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-q52v-g232-2h9m",
-		Reason: "ld-linux-2.44 CVE-2026-8674: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-8h6p-6495-cwhr",
-		Reason: "ld-linux-2.44 CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-p698-26h2-8jh4",
-		Reason: "ld-linux-2.44 CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-37wc-rr96-hm3f",
-		Reason: "ld-linux-2.44 CVE-2026-95818: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-87j2-rf55-jc3p",
-		Reason: "ld-linux-2.44 CVE-2026-95818: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-mppp-qcxg-vfqx",
-		Reason: "ld-linux-2.44 CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-fv27-p839-6fm7",
-		Reason: "posix-libc-utils-bin-2.44 CVE-2026-8674: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-j44h-q4h6-v9gx",
-		Reason: "posix-libc-utils-bin-2.44 CVE-2026-86805: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-gvf6-5784-4mvf",
-		Reason: "posix-libc-utils-bin-2.44 CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-4pmj-8wjv-7647",
-		Reason: "posix-libc-utils-bin-2.44 CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-w94f-2g4r-22gc",
-		Reason: "posix-libc-utils-bin-2.44 CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	// libexpat 2.9.0 has two denial-of-service bugs: billion-laughs
-	// protection that detects amplification too late (CVE-2026-115506), and
-	// XML_ParserReset leaving tracked allocations behind (CVE-2026-113351).
-	// The fixes merged upstream on 2026-10-23 (libexpat PRs 1433 and 1431)
-	// but are unreleased, and 2.9.0-r0 is Wolfi's newest build. minimos
-	// ships libexpat1 only as a DT_NEEDED library of dbus, which parses its
-	// own root-owned configuration with it, never XML from a peer. Remove
-	// these when a Wolfi build with the fixes clears OSV.
-	{
-		ID:     "CGA-32gf-5529-3pvx",
-		Reason: "libexpat1 CVE-2026-115506: late billion-laughs detection (CPU DoS); fixed upstream but unreleased, and dbus only parses its root-owned configuration, accepted until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-683h-gf3c-jgc8",
-		Reason: "libexpat1 CVE-2026-115506: late billion-laughs detection (CPU DoS); fixed upstream but unreleased, and dbus only parses its root-owned configuration, accepted until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-6mq2-cc4m-px38",
-		Reason: "libexpat1 CVE-2026-113351: XML_ParserReset keeps allocation accounting (memory DoS); fixed upstream but unreleased, and dbus only parses its root-owned configuration, accepted until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-gxcg-r99q-jjvj",
-		Reason: "libexpat1 CVE-2026-113351: XML_ParserReset keeps allocation accounting (memory DoS); fixed upstream but unreleased, and dbus only parses its root-owned configuration, accepted until a fixed Wolfi version clears OSV",
-	},
 	// Chainguard's advisory page lists this cni-plugins stdlib finding
 	// (CVE-2026-78669, GO-2026-6611 in the dhcp plugin) as fixed in 1.9.1-r16,
 	// the pinned build, but OSV's copy has no fixed event yet. Remove this
@@ -464,29 +416,6 @@ var wolfiExceptions = []exception{
 	{
 		ID:     "CGA-8j2h-p468-v3g6",
 		Reason: "cni-plugins CVE-2026-78669: Chainguard marks it fixed in 1.9.1-r16, the pinned version, but OSV's record lacks the fixed event; accepted until OSV catches up",
-	},
-	// glibc-2.44-dev, the devcontainer's libc headers, carries the same
-	// unfixed glibc advisories as the glibc-2.44 runtime above, and moves with
-	// that stream.
-	{
-		ID:     "CGA-q98f-x5gg-77jq",
-		Reason: "glibc-2.44-dev CVE-2026-86805: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-vxj5-vgq2-w95g",
-		Reason: "glibc-2.44-dev CVE-2026-86805: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-9jhh-7whq-9r98",
-		Reason: "glibc-2.44-dev CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-85j7-p5fv-48pq",
-		Reason: "glibc-2.44-dev CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-pq49-vpwf-9c5h",
-		Reason: "glibc-2.44-dev CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
 	},
 	// binutils advisories with no fixed version. Wolfi's 2.47-r2 is its newest
 	// build. The devcontainer runs binutils only on objects its own build
@@ -944,82 +873,6 @@ var wolfiExceptions = []exception{
 		ID:     "CGA-r8jc-34mg-jc52",
 		Reason: "podman-6.0 GO-2026-5932: no fixed Wolfi version; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
 	},
-	// libcrypt1-2.44, which linux-pam brings into the devcontainer, carries
-	// the same unfixed glibc advisories as the glibc-2.44 runtime above, and
-	// moves with that stream.
-	{
-		ID:     "CGA-6cv2-mm79-q3h6",
-		Reason: "libcrypt1-2.44 CVE-2026-8674: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-5273-pf8c-cg4v",
-		Reason: "libcrypt1-2.44 CVE-2026-89092: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-jr99-f6q8-945r",
-		Reason: "libcrypt1-2.44 CVE-2026-95818: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-xqrp-7jh5-56v7",
-		Reason: "libcrypt1-2.44 CVE-2026-97399: no fixed Wolfi version; temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	// CVE-2026-84243 lets gettext, in glibc 2.0 and later, accept a LANGUAGE
-	// entry that contains '/' or is "..", so whoever sets a program's
-	// environment can make it load a message catalog from anywhere, and a
-	// crafted one crashes the program or feeds it mismatched format
-	// directives. setuid and setgid programs ignore such entries, so the
-	// attacker has to be someone who already runs the program with an
-	// environment of their choosing. Chainguard files it against every
-	// package of the glibc-2.44 stream, whose newest build (2.44-r13) has no
-	// fix. Remove these with the stream's other advisories.
-	{
-		ID:     "CGA-vmwj-jjh8-4jc2",
-		Reason: "glibc-2.44 CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-vqgw-m6g6-pc47",
-		Reason: "glibc-2.44 CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-2jmj-wr3h-6fpp",
-		Reason: "glibc-2.44-locale-posix CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-648p-786w-6252",
-		Reason: "glibc-2.44-locale-posix CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-45fq-8vhv-xj7w",
-		Reason: "ld-linux-2.44 CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-8g9v-xq63-x2vq",
-		Reason: "ld-linux-2.44 CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-v2r8-q36g-388v",
-		Reason: "posix-libc-utils-bin-2.44 CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-xwgf-hwh2-xcwq",
-		Reason: "posix-libc-utils-bin-2.44 CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-hqrh-vq6v-6876",
-		Reason: "glibc-2.44-dev CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-j4g4-qvrq-r5j2",
-		Reason: "glibc-2.44-dev CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-hwj4-g9rw-v8qr",
-		Reason: "libcrypt1-2.44 CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-q6fg-h29r-r9xf",
-		Reason: "libcrypt1-2.44 CVE-2026-84243: no fixed Wolfi version; gettext loads a catalog that LANGUAGE names only for whoever already sets the program's environment, temporarily accepted for development images until a fixed Wolfi version clears OSV",
-	},
 	// CVE-2026-116591 (GO-2026-6865) makes the zstd decoder of
 	// klauspost/compress before 1.20.2 panic on a crafted two-block frame.
 	// containerd-2 and ctr-2 have the fix in 2.4.2-r6, but Wolfi publishes
@@ -1065,6 +918,92 @@ var wolfiExceptions = []exception{
 	{
 		ID:     "CGA-rrf8-5g96-7xjm",
 		Reason: "sqlite-libs CVE-2026-119586: the flaw is in the sqlite3 shell, which sqlite-libs does not ship, and no fixed Wolfi version exists; accepted until a fixed Wolfi version clears OSV",
+	},
+	// Two more against podman-6.0, in Go modules it links: opentelemetry-go's
+	// attribute length limit can be exceeded with U+FFFD runes
+	// (CVE-2026-128085), and HashiCorp cap's JWT validation accepts
+	// non-canonical claim names (CVE-2026-19194). Chainguard marks both fixed
+	// in 6.0.2-r17, which Wolfi has not published: 6.0.2-r2 is still its
+	// newest build. The devcontainer's podman exports no telemetry and
+	// validates no JWTs; it only starts the repository's own test images.
+	{
+		ID:     "CGA-h43v-2r6c-7q2h",
+		Reason: "podman-6.0 CVE-2026-128085: opentelemetry-go attribute length limit bypass, fixed in 6.0.2-r17, which Wolfi hasn't published; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-v2h7-5hv9-w2wh",
+		Reason: "podman-6.0 CVE-2026-128085: opentelemetry-go attribute length limit bypass, fixed in 6.0.2-r17, which Wolfi hasn't published; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-v6w9-c6pw-q9vc",
+		Reason: "podman-6.0 CVE-2026-128085: opentelemetry-go attribute length limit bypass, fixed in 6.0.2-r17, which Wolfi hasn't published; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-xv9w-x87g-jq3h",
+		Reason: "podman-6.0 CVE-2026-128085: opentelemetry-go attribute length limit bypass, fixed in 6.0.2-r17, which Wolfi hasn't published; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-2f64-cg7p-vw2g",
+		Reason: "podman-6.0 CVE-2026-19194: HashiCorp cap JWT claims validation bypass, fixed in 6.0.2-r17, which Wolfi hasn't published; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-8m8w-xrcg-qjpp",
+		Reason: "podman-6.0 CVE-2026-19194: HashiCorp cap JWT claims validation bypass, fixed in 6.0.2-r17, which Wolfi hasn't published; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-fvqg-m74q-jqx5",
+		Reason: "podman-6.0 CVE-2026-19194: HashiCorp cap JWT claims validation bypass, fixed in 6.0.2-r17, which Wolfi hasn't published; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-hcvp-j8hh-4f64",
+		Reason: "podman-6.0 CVE-2026-19194: HashiCorp cap JWT claims validation bypass, fixed in 6.0.2-r17, which Wolfi hasn't published; podman only starts the repository's own test images in CI's devcontainer, accepted until a fixed Wolfi version clears OSV",
+	},
+	// Five standard-library flaws in python-3.13 with no fixed Wolfi version;
+	// the newest build, 3.13.18_git20261130-r0, is as affected as the pinned
+	// one. They are in imaplib's STARTTLS, the tarfile and zipfile command
+	// lines, http.cookiejar, http.cookies and ssl.get_server_certificate.
+	// The devcontainer's python3 runs the repository's own scripts, which
+	// read no mail, keep no cookie jar, fetch no certificates and unpack
+	// archives through Buck, not `python -m tarfile`.
+	{
+		ID:     "CGA-678p-h9gh-7xcv",
+		Reason: "python-3.13 CVE-2026-115559: imaplib STARTTLS trusts plaintext buffered before the handshake, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-qrpq-cwgx-rfpf",
+		Reason: "python-3.13 CVE-2026-115559: imaplib STARTTLS trusts plaintext buffered before the handshake, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-67jv-vvcr-54qc",
+		Reason: "python-3.13 CVE-2026-115791: the tarfile and zipfile command lines can run a script they just unpacked, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-h3rx-v27j-c92q",
+		Reason: "python-3.13 CVE-2026-115791: the tarfile and zipfile command lines can run a script they just unpacked, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-5xv8-4crc-8232",
+		Reason: "python-3.13 CVE-2026-124249: http.cookiejar lets an expired Set-Cookie delete another domain's cookie, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-6gxp-ww84-w3cr",
+		Reason: "python-3.13 CVE-2026-124249: http.cookiejar lets an expired Set-Cookie delete another domain's cookie, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-4fw4-q3j2-6pww",
+		Reason: "python-3.13 CVE-2026-16052: http.cookies.Morsel passes semicolons through attribute values, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-7wc6-c3j6-h5qv",
+		Reason: "python-3.13 CVE-2026-16052: http.cookies.Morsel passes semicolons through attribute values, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-9435-693g-hxg6",
+		Reason: "python-3.13 CVE-2026-19552: ssl.get_server_certificate with ca_certs does not check the host name, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-gj52-p5x2-8fmc",
+		Reason: "python-3.13 CVE-2026-19552: ssl.get_server_certificate with ca_certs does not check the host name, no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
 	},
 }
 
