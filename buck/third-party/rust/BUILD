@@ -6014,18 +6014,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "curve25519-dalek-5.0.0.crate",
-    sha256 = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23",
-    strip_prefix = "curve25519-dalek-5.0.0",
-    urls = ["https://static.crates.io/crates/curve25519-dalek/5.0.0/download"],
+    name = "curve25519-dalek-5.1.0.crate",
+    sha256 = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f",
+    strip_prefix = "curve25519-dalek-5.1.0",
+    urls = ["https://static.crates.io/crates/curve25519-dalek/5.1.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "curve25519-dalek-5",
-    srcs = [":curve25519-dalek-5.0.0.crate"],
+    srcs = [":curve25519-dalek-5.1.0.crate"],
     crate = "curve25519_dalek",
-    crate_root = "curve25519-dalek-5.0.0.crate/src/lib.rs",
+    crate_root = "curve25519-dalek-5.1.0.crate/src/lib.rs",
     edition = "2024",
     env = {
         "OUT_DIR": "$(location :curve25519-dalek-5-build-script-run[out_dir])",
@@ -6042,7 +6042,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "curve25519-dalek",
-            "version": "5.0.0",
+            "version": "5.1.0",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -6086,9 +6086,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "curve25519-dalek-5-build-script-build",
-    srcs = [":curve25519-dalek-5.0.0.crate"],
+    srcs = [":curve25519-dalek-5.1.0.crate"],
     crate = "build_script_build",
-    crate_root = "curve25519-dalek-5.0.0.crate/build.rs",
+    crate_root = "curve25519-dalek-5.1.0.crate/build.rs",
     edition = "2024",
     features = [
         "alloc",
@@ -6102,7 +6102,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "curve25519-dalek",
-            "version": "5.0.0",
+            "version": "5.1.0",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -6123,7 +6123,7 @@ third_party_rust.buildscript_run(
         "serde",
         "zeroize",
     ],
-    version = "5.0.0",
+    version = "5.1.0",
 )
 
 shims.http_archive(
@@ -10216,18 +10216,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "form_urlencoded-1.2.2.crate",
-    sha256 = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf",
-    strip_prefix = "form_urlencoded-1.2.2",
-    urls = ["https://static.crates.io/crates/form_urlencoded/1.2.2/download"],
+    name = "form_urlencoded-1.2.3.crate",
+    sha256 = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
+    strip_prefix = "form_urlencoded-1.2.3",
+    urls = ["https://static.crates.io/crates/form_urlencoded/1.2.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "form_urlencoded-1",
-    srcs = [":form_urlencoded-1.2.2.crate"],
+    srcs = [":form_urlencoded-1.2.3.crate"],
     crate = "form_urlencoded",
-    crate_root = "form_urlencoded-1.2.2.crate/src/lib.rs",
+    crate_root = "form_urlencoded-1.2.3.crate/src/lib.rs",
     edition = "2018",
     features = [
         "alloc",
@@ -10237,7 +10237,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "form_urlencoded",
-            "version": "1.2.2",
+            "version": "1.2.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -36517,18 +36517,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "url-2.5.8.crate",
-    sha256 = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed",
-    strip_prefix = "url-2.5.8",
-    urls = ["https://static.crates.io/crates/url/2.5.8/download"],
+    name = "url-2.5.9.crate",
+    sha256 = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
+    strip_prefix = "url-2.5.9",
+    urls = ["https://static.crates.io/crates/url/2.5.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "url-2",
-    srcs = [":url-2.5.8.crate"],
+    srcs = [":url-2.5.9.crate"],
     crate = "url",
-    crate_root = "url-2.5.8.crate/src/lib.rs",
+    crate_root = "url-2.5.9.crate/src/lib.rs",
     edition = "2018",
     features = [
         "default",
@@ -36538,7 +36538,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "url",
-            "version": "2.5.8",
+            "version": "2.5.9",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
