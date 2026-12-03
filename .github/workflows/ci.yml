@@ -439,6 +439,54 @@ jobs:
             --skip-incompatible-targets "${REPORT[@]}" --
         env:
           TARGETS: ${{ steps.determine.outputs.targets }}
+      # quad as the Windows runners built it, to download and try, and two
+      # checks of it that its tests in the graph do not make there yet.
+      - name: (Windows) Stage quad
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "$(buck2 build -m debug tilde//aseipp/quad:quad-exe --show-full-simple-output)" dist/quad.exe
+      - name: (Windows) Upload quad
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: quad-${{ matrix.abi }}
+          path: dist/quad.exe
+      - name: (Windows) Smoke test quad
+        if: runner.os == 'Windows'
+        shell: bash
+        run: buck2 run -m debug tilde//aseipp/quad:quad -- --version
+      # The editor as a server and its clients, over a Unix socket: as
+      # test-remote does on Unix, in PowerShell rather than a POSIX shell.
+      - name: (Windows) Smoke test quad's daemon
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $quad = (buck2 build -m debug tilde//aseipp/quad:quad-exe --show-full-simple-output).Trim()
+          $dir = Join-Path $env:RUNNER_TEMP "quad-smoke"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:QUAD_SOCKET = Join-Path $dir "quad.sock"
+          Set-Content -Path (Join-Path $dir "file.txt") -Value "remote content"
+          $daemon = Start-Process -FilePath $quad -ArgumentList @("-q", "--daemon", (Join-Path $dir "file.txt")) `
+            -RedirectStandardOutput (Join-Path $dir "daemon.log") -RedirectStandardError (Join-Path $dir "daemon.err") `
+            -PassThru -NoNewWindow
+          for ($i = 0; $i -lt 200 -and -not (Test-Path $env:QUAD_SOCKET); $i++) { Start-Sleep -Milliseconds 50 }
+          if (-not (Test-Path $env:QUAD_SOCKET)) {
+            Get-Content (Join-Path $dir "daemon.log"), (Join-Path $dir "daemon.err") -ErrorAction SilentlyContinue
+            throw "the daemon did not listen"
+          }
+          $sum = & $quad --connect --eval "(+ 1 2)"
+          if ("$sum".Trim() -ne "3") { throw "eval over the socket gave '$sum'" }
+          $n = & $quad --connect --eval "(length (clients))"
+          if ("$n".Trim() -ne "1") { throw "clients: '$n'" }
+          & $quad -q --daemon *> (Join-Path $dir "second.log")
+          if ($LASTEXITCODE -eq 0) { throw "a second daemon on the same socket was not refused" }
+          & $quad --connect --eval "(editor-quit!)" | Out-Null
+          if (-not $daemon.WaitForExit(20000)) { throw "the daemon did not quit" }
+          if (Test-Path $env:QUAD_SOCKET) { throw "the socket was left behind" }
+          Get-Content (Join-Path $dir "daemon.log")
       - name: (Windows) Save buck-out
         if: always() && runner.os == 'Windows'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
