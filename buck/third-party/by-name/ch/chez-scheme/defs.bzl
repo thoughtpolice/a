@@ -455,10 +455,20 @@ def _chez_install_impl(ctx: AnalysisContext) -> list[Provider]:
         paths["scheme.boot"]: ctx.attrs.scheme_boot,
         paths["scheme.h"]: ctx.attrs.scheme_h,
     })
+
+    # A projection brings only its own path into an action, but the
+    # executables load their boot files from ../lib beside them. Their
+    # sub-targets carry the whole installation too, which $(location ...)
+    # adds to an action's inputs; otherwise they work only when the rest
+    # happens to be on disk already.
+    runnable = ["bin", "petite", "scheme", "scheme-script"]
     return [DefaultInfo(
         default_output = out,
         sub_targets = {
-            name: [DefaultInfo(default_output = out.project(path))]
+            name: [DefaultInfo(
+                default_output = out.project(path),
+                other_outputs = [out] if name in runnable else [],
+            )]
             for name, path in (paths | {"bin": "bin", "lib": lib}).items()
         },
     )]
