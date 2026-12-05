@@ -18,7 +18,8 @@
 // opens.
 //
 // The primitives themselves, and the process's setup around them, are the
-// operating system's (os.h): os-unix.c's, on Linux and macOS.
+// operating system's (os.h): os-unix.c on Linux and macOS, os-windows.c on
+// Windows.
 #include "scheme.h"
 
 #include "chez_embed.h"
