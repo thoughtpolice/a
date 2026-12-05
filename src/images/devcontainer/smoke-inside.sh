@@ -78,7 +78,7 @@ grep -q 'pub fn smoke_add' smoke.rs
 # to C and linked by the image's clang with leanc's flags, plus the
 # release's own lib for libc++ and gmp, as buck/toolchains/lean links,
 # runs.
-for tool in lake lean leanc leanchecker leanir; do
+for tool in lake lean leanc leanchecker leanexport leanir; do
     test "$(command -v "$tool")" = "/usr/local/bin/$tool"
 done
 test ! -e /opt/lean/bin/clang

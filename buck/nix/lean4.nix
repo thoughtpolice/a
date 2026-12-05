@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp, 2003-2026 Eelco Dolstra and the Nixpkgs/NixOS contributors
 # SPDX-License-Identifier: MIT
 
-# Lean 4.37.0 nightly-2026-10-29 (leanprover/lean4@aca24b11), from
+# Lean 4.38.0 nightly-2026-12-05 (leanprover/lean4@1798f21a), from
 # nixpkgs' pkgs/by-name/le/lean4/package.nix at
 # NixOS/nixpkgs@edac0312cb6c052d9addce2555e114f7003993f0 (which packages
 # 4.34.1). Changes from that file: the version and source, and CaDiCaL,
@@ -38,7 +38,7 @@ stdenv.mkDerivation (finalAttrs: {
   # installs the release or nightly of that name
   # (.github/actions/install-lean), so pin a commit Lean published, and the
   # binary it downloads reports the same version as the one built here.
-  version = "4.37.0-nightly-2026-10-29";
+  version = "4.38.0-nightly-2026-12-05";
 
   __structuredAttrs = true;
   strictDeps = true;
@@ -46,8 +46,8 @@ stdenv.mkDerivation (finalAttrs: {
   src = fetchFromGitHub {
     owner = "leanprover";
     repo = "lean4";
-    rev = "aca24b11d7c156577f8fc91b72e2e2b1ea950c6e";
-    hash = "sha256-LVSqs/rjmCnUA5nkjHfXSAXa3OjGg4zhmw5qMJCigUM=";
+    rev = "1798f21af46b9a87eebd232bb797095b9bfdfa9e";
+    hash = "sha256-Gdx3TPGaFbTDJU81Y15MjD/OGtDxslASWAlcYQtwDt8=";
   };
 
   postPatch =

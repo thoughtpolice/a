@@ -912,9 +912,10 @@ def lean_test(
 
     The modules elaborate at build time, so a failed proof (or `sorry`,
     unless `allow_sorry`) fails the test. With `leanchecker` (the default)
-    the test also replays every declaration of its own modules through the
-    kernel. With `executable`, one of `srcs` defines `main`, and the test
-    runs the program with `args` and `env` and passes if it exits 0.
+    the test also replays every declaration its own modules' sources make,
+    and everything those use, through the kernel. With `executable`, one of
+    `srcs` defines `main`, and the test runs the program with `args` and
+    `env` and passes if it exits 0.
     """
     shared = _split(kwargs, _SHARED_ATTRS)
     lean_kwargs = _split(kwargs, _LEAN_ATTRS)

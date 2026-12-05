@@ -40,8 +40,8 @@ the minimos pins. The image contains:
   targets, and wasm32. Wolfi only packages stable Rust, and the toolchain
   needs `-Zthreads` and `-Zsanitizer`.
 - Lean's published build of the release or nightly `buck/nix/lean4.nix`
-  pins, in `/opt/lean`. `lake`, `lean`, `leanc`, `leanchecker` and
-  `leanir` in `/usr/local/bin` run it. It leaves out the C toolchain the
+  pins, in `/opt/lean`. `lake`, `lean`, `leanc`, `leanchecker`,
+  `leanexport` and `leanir` in `/usr/local/bin` run it. It leaves out the C toolchain the
   release bundles, since `buck/toolchains/lean` compiles with the
   image's, and the Lean and Lake libraries' modules, so `import Lean` and
   `import Lake` don't work in the image. BUILD lists what goes.

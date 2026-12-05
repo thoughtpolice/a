@@ -388,24 +388,29 @@ def cmd_ir(args):
 def cmd_check(args):
     """Replay modules through the kernel.
 
-    leanchecker finds modules on LEAN_PATH by walking it and turning file
-    paths back into module names with realpath, so a tree of symlinks into
-    buck-out does not work. Hard links (or copies across filesystems) do.
+    leanchecker replays a leanexport dump into an empty environment: every
+    declaration in it, and so everything that each one uses, from the
+    prelude up. Each module's export names the declarations its .ilean
+    records, which are those its source declares, private ones included.
+    What Lean generates beside them (recursors' casesOn, noConfusion, the
+    injectivity lemmas and so on) is replayed when one of them uses it.
+    Without names, leanexport dumps everything in scope, and replaying that
+    much of Lean's own library takes most of a minute for each module.
 
-    Each module gets a leanchecker process of its own. Given several modules
-    at once, leanchecker (Lean 4.36 and 4.37 nightlies) also replays much of
-    what they import, taking seconds and gigabytes, and often segfaults; one
-    module at a time takes a fraction of a second and a few hundred
-    megabytes.
+    The modules go on LEAN_PATH as a tree of hard links (or copies across
+    filesystems), as `lean` reads them.
     """
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "lib")
+        ileans = {}
         for spec in args.imports:
             name, _, dirs = spec.partition("=")
             dest_dir = os.path.join(root, *name.split(".")[:-1])
             os.makedirs(dest_dir, exist_ok=True)
             leaf = name.split(".")[-1]
             for d in dirs.split(","):
+                if os.path.exists(os.path.join(d, name + ".ilean")):
+                    ileans[name] = os.path.join(d, name + ".ilean")
                 for suffix in OLEAN_LEVELS + IR_LEVELS:
                     src = os.path.join(d, name + suffix)
                     if not os.path.exists(src):
@@ -417,10 +422,24 @@ def cmd_check(args):
                         shutil.copyfile(src, dest)
 
         env = dict(os.environ, LEAN_PATH=root)
+        checked = 0
         for module in args.modules:
-            proc = run(["leanchecker", module], env=env, capture_output=True, text=True)
-            report(proc, "leanchecker " + module)
-        print("leanchecker: {} module(s) replayed".format(len(args.modules)))
+            if module not in ileans:
+                fail("no .ilean for {} among its directories".format(module))
+            with open(ileans[module]) as f:
+                decls = list(json.load(f)["decls"])
+            if not decls:
+                continue
+            export = os.path.join(tmp, module + ".ndjson")
+            with open(export, "w") as out:
+                proc = run(["leanexport", module, "--"] + decls, env=env, stdout=out, stderr=subprocess.PIPE, text=True)
+            report(proc, "leanexport " + module)
+            proc = run(["leanchecker", "--from-export", export], capture_output=True, text=True)
+            if proc.returncode != 0:
+                report(proc, "leanchecker " + module)
+            os.remove(export)
+            checked += 1
+        print("leanchecker: {} module(s) replayed".format(checked))
 
 
 def main():

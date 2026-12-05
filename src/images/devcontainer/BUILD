@@ -106,9 +106,9 @@ depot.genrule(
 # pins, as CI's install-lean action installs it; buck/toolchains/lean
 # checks the version. It goes in /opt/lean, less what _LEAN_EXCLUDES
 # leaves out, and config/lean.sh puts its tools on PATH.
-_LEAN_VERSION = "4.37.0-nightly-2026-10-29"
+_LEAN_VERSION = "4.38.0-nightly-2026-12-05"
 
-# The release unpacks to 3.3GB. Most of what goes:
+# The release unpacks to 3.6GB. Most of what goes:
 _LEAN_EXCLUDES = [
     # The C toolchain leanc drives: clang, lld, llvm-ar, LLVM's and
     # clang's libraries, clang's headers and a glibc to link against.
@@ -129,13 +129,10 @@ _LEAN_EXCLUDES = [
     "bin/con-leche",
     "bin/con-ron",
     "bin/lean-beam*",
-    "bin/lean4lean",
     "bin/leanchecker-paranoid",
-    "bin/leanexport",
     "bin/leantar",
-    "bin/nanoda_bin",
     # The Lean and Lake libraries' .olean, .ir and .ilean files and
-    # sources, 1.6GB, which only `import Lean` and `import Lake` read.
+    # sources, 1.8GB, which only `import Lean` and `import Lake` read.
     # Nothing in the repository imports either, and the language server
     # gets its setup from buck/toolchains/lean/lsp/lake rather than Lake.
     # libLean.a, libLake.a and the shared libraries stay, since every
@@ -152,7 +149,7 @@ _LEAN_EXCLUDES = [
 
 depot.http_file(
     name = "lean.tar.zst",
-    sha256 = "4e4a4fa6a64a393773c43df02a84dd2799e605f7e5dba60598680c28f29794f8",
+    sha256 = "e6388ba4e5e4f41a018ef0a543f182db11877affc72eabf5d3955c1754792edf",
     urls = ["https://github.com/leanprover/lean4-nightly/releases/download/nightly-{}/lean-{}-linux.tar.zst".format(
         _LEAN_VERSION.split("-nightly-")[1],
         _LEAN_VERSION,
@@ -180,6 +177,7 @@ _LEAN_TOOLS = [
     "lean",
     "leanc",
     "leanchecker",
+    "leanexport",
     "leanir",
 ]
 

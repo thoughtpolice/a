@@ -38,8 +38,8 @@ Lean attributes, shared by all three rules:
 All three also take `precompile` (below); for `binary` and `test` it
 covers their own modules only.
 
-`test` adds `leanchecker` (default on: replay the test's own modules
-through the kernel), `executable` (build `srcs` into a program and run it),
+`test` adds `leanchecker` (default on: replay the declarations of the
+test's own modules, and everything they use, through the kernel), `executable` (build `srcs` into a program and run it),
 `args` and `env`.
 
 ## How a library builds

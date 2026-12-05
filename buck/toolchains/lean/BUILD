@@ -7,7 +7,8 @@ load(":defs.bzl", "cxx_toolchain_for_exec", "lean_toolchain", "lean_toolchain_ch
 # Lean comes from the Nix dev shell (buck/nix/lean4.nix), like the C++
 # and Rust compilers, so all three link with the same Nix linker wrapper.
 
-# Composes every lean, leanir and leanchecker invocation; see tool.py.
+# Composes every lean, leanir, leanexport and leanchecker invocation; see
+# tool.py.
 shims.python_binary(
     name = "tool",
     main = "tool.py",
