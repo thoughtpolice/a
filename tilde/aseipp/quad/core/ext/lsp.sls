@@ -32,7 +32,7 @@
           lsp-position lsp-offset path->uri uri->path)
   (import (chezscheme) (quad util) (quad text) (quad syntax) (quad json) (quad jsonrpc)
           (quad buffer) (quad selection) (quad editor) (quad commands) (quad display)
-          (quad ext project) (only (quad main) quad-version))
+          (quad ext project) (only (quad main) quad-version) (only (quad kernel) kernel-rename!))
 
   (define-variable lsp-enabled #t "Whether opening a file starts its language server")
   (define-variable lsp-log-file #f "A file for language servers' standard error, or #f")
@@ -559,7 +559,7 @@
                       (unless (file-exists? p) (write-file-string p "")))]
                    [(equal? kind "rename")
                     (let ([old (uri->path (json-ref dc 'oldUri))] [new (uri->path (json-ref dc 'newUri))])
-                      (rename-file old new)
+                      (kernel-rename! old new)
                       (let ([b (find (lambda (b) (equal? (buffer-path b) old)) (buffers))])
                         (when b (buffer-path-set! b new) (buffer-name-set! b (path-basename new)))))]
                    [(equal? kind "delete")
