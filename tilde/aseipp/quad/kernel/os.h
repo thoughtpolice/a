@@ -56,6 +56,7 @@ int quad_same_file(const char* a, const char* b);
 int quad_lock(const char* path);
 int quad_file_key(const char* path, char* out, int n);
 int quad_close(int fd);
+int quad_rename(const char* from, const char* to);
 int quad_fork_detached(int* fd);
 
 #endif

@@ -75,6 +75,7 @@ void quad_gui_prepare_early(void);
   _(quad_lock)        \
   _(quad_file_key)    \
   _(quad_close)       \
+  _(quad_rename)      \
   _(quad_fork_detached)
 
 /* -------------------------------------------------------------------------- */

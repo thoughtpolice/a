@@ -435,6 +435,13 @@ quad_close(int fd)
   return close(fd);
 }
 
+// Renames from to to, replacing whatever is there: 0, or -1.
+int
+quad_rename(const char* from, const char* to)
+{
+  return rename(from, to);
+}
+
 // Fork a process to go on without the terminal, as a window does by
 // default (main.sls): the child leaves the terminal's session, with its
 // standard input, output and error on /dev/null, and keeps the write end
