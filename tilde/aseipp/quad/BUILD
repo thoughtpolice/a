@@ -144,7 +144,10 @@ chez.rust_library(
 
 shims.cxx_binary(
     name = "kernel",
-    srcs = ["kernel/kernel.c"],
+    srcs = [
+        "kernel/kernel.c",
+        "kernel/os-unix.c",
+    ],
     compiler_flags = [
         "-std=gnu11",
         "-Wall",
@@ -152,6 +155,7 @@ shims.cxx_binary(
         "-Wno-unused-parameter",
         "-O2",
     ],
+    headers = ["kernel/os.h"],
     # Everything is linked in, position-independently: the Rust archive too,
     # which Buck builds non-PIC for plain static linking.
     link_style = "static_pic",
