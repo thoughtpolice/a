@@ -241,13 +241,29 @@
 
   ;; Whether this process can open a URL for its user: it runs in their
   ;; desktop session, where xdg-open (macOS's open, in a session with the
-  ;; window server) hands it to the browser, say.
+  ;; window server; Windows' shell, in one not reached over ssh) hands it
+  ;; to the browser, say.
   (define (can-open-urls?)
-    (if macos? (gui-display?) (and (getenv "WAYLAND_DISPLAY") #t)))
+    (cond
+     [macos? (gui-display?)]
+     [windows? (not (getenv "SSH_CONNECTION"))]
+     [else (and (getenv "WAYLAND_DISPLAY") #t)]))
+
+  ;; The command that opens url. On Windows, the shell's handler for URLs
+  ;; (rundll32 url.dll,FileProtocolHandler, which does not parse it as
+  ;; cmd's start would, & and all), and only a web or mail URL: the shell
+  ;; runs what a file URL names if it is a program.
+  (define (open-url-command url)
+    (cond
+     [macos? (list "open" url)]
+     [windows? (and (exists (lambda (s) (string-prefix? s (string-downcase url))) '("http://" "https://" "mailto:"))
+                    (list "rundll32" "url.dll,FileProtocolHandler" url))]
+     [else (list "xdg-open" url)]))
 
   (define (open-url-here! url)
-    (when (can-open-urls?)
-      (guard (e [#t (void)]) (launch-process (list (if macos? "open" "xdg-open") url)))))
+    (let ([argv (and (can-open-urls?) (open-url-command url))])
+      (when argv
+        (guard (e [#t (void)]) (launch-process (program-argv argv))))))
 
   ;; A client in this process opens what the editor asks it to, where it
   ;; can.
