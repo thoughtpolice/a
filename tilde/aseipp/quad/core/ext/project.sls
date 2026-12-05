@@ -39,7 +39,7 @@
   (define-variable project-config #t
     "Whether projects' .quad/ configuration loads, once trusted (quad -q turns it off)")
   (define-variable project-trust-file #f
-    "The file keeping trusted projects, or #f for $XDG_STATE_HOME/quad/trusted")
+    "The file keeping trusted projects, or #f for quad/trusted in $XDG_STATE_HOME (or %LOCALAPPDATA%)")
 
   ;; ---------------------------------------------------------------------------
   ;; Projects
@@ -179,8 +179,16 @@
 
   (define (trust-file)
     (or (get-var 'project-trust-file #f)
-        (path-join (or (getenv "XDG_STATE_HOME") (path-join (or (getenv "HOME") "/tmp") ".local/state"))
-                   "quad/trusted")))
+        (path-join (state-directory) "quad/trusted")))
+
+  ;; Where state goes: $XDG_STATE_HOME, else ~/.local/state (on Windows,
+  ;; %LOCALAPPDATA%), else in the temporary directory.
+  (define (state-directory)
+    (cond
+     [(getenv-path "XDG_STATE_HOME") => values]
+     [(and windows? (getenv-path "LOCALAPPDATA")) => values]
+     [windows? (path-join (or (home-directory) (temp-directory)) ".local/state")]
+     [else (path-join (or (getenv "HOME") "/tmp") ".local/state")]))
 
   ;; Lines of "HASH ROOT".
   (define (read-trust)

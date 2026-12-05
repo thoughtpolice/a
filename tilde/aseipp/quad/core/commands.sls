@@ -267,15 +267,34 @@
                           (unless (string=? cmd "")
                             (replace-with! (map (lambda (txt) (run-shell cmd txt)) (sels-texts (cur))))))))
 
+  ;; cmd's output, run by the shell with input as its input: /bin/sh -c on
+  ;; Unix; on Windows, as Chez Scheme's open-process-ports runs it there,
+  ;; %COMSPEC% /c (cmd.exe), whose programs end lines with CRLF: those
+  ;; come back as LF, the editor's line ending. cmd is quoted for /c,
+  ;; which then takes off that one pair of quotes, and runs what is
+  ;; between as it was typed, quotes of its own and all.
   (define (run-shell cmd input)
-    (let-values ([(to from err pid) (open-process-ports cmd (buffer-mode block)
+    (let-values ([(to from err pid) (open-process-ports (if windows? (string-append "\"" cmd "\"") cmd) (buffer-mode block)
                                                         (make-transcoder (utf-8-codec) (eol-style none)))])
       (put-string to input)
       (close-port to)
       (let ([out (get-string-all from)])
         (close-port from)
         (close-port err)
-        (if (eof-object? out) "" out))))
+        (cond
+         [(eof-object? out) ""]
+         [windows? (crlf->lf out)]
+         [else out]))))
+
+  (define (crlf->lf s)
+    (let ([n (string-length s)])
+      (let-values ([(o get) (open-string-output-port)])
+        (let loop ([i 0])
+          (cond
+           [(= i n) (get)]
+           [(and (char=? (string-ref s i) #\return) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\newline))
+            (loop (+ i 1))]
+           [else (write-char (string-ref s i) o) (loop (+ i 1))])))))
 
   ;; Suspending is the client's to do: a terminal stops its process.
   (define (suspend!) (client-send! (current-client) '("suspend")))
@@ -702,11 +721,14 @@
   ;; ---------------------------------------------------------------------------
   ;; Init files
 
+  ;; $QUAD_INIT, else quad/init.ss in $XDG_CONFIG_HOME, else on Windows in
+  ;; %APPDATA%, else in ~/.config; #f if there is none of these.
   (define (init-file-path)
-    (let ([xdg (getenv "XDG_CONFIG_HOME")] [home (getenv "HOME")])
+    (let ([xdg (getenv-path "XDG_CONFIG_HOME")] [home (home-directory)])
       (cond
-       [(getenv "QUAD_INIT") (getenv "QUAD_INIT")]
+       [(getenv-path "QUAD_INIT") => values]
        [xdg (path-join xdg "quad/init.ss")]
+       [(and windows? (getenv-path "APPDATA")) => (lambda (d) (path-join d "quad/init.ss"))]
        [home (path-join home ".config/quad/init.ss")]
        [else #f])))
 
