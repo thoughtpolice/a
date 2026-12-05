@@ -182,7 +182,7 @@
           (lambda (t) (unless (keymap? t) (run-command t)))))
 
   (define (open-path-prompt!)
-    (read-string-prompt "open:" (path-join (current-directory) "")
+    (read-string-prompt "open:" (path-join (working-directory) "")
                         (lambda (p) (unless (string=? p "") (visit! p)))))
 
   (define (save! force?)
@@ -194,7 +194,7 @@
 
   (define (save-as!)
     (let ([b (cur)])
-      (read-string-prompt "save as:" (or (buffer-path b) (path-join (current-directory) ""))
+      (read-string-prompt "save as:" (or (buffer-path b) (path-join (working-directory) ""))
                           (lambda (p) (unless (string=? p "")
                                         (save-buffer! b (absolute-path p))
                                         (buffer-name-set! b (path-basename p)))))))
@@ -420,9 +420,9 @@
   (defcmd reload "Reload the buffer from its file" (reload-buffer! (cur)) (message "Reloaded"))
   (defcmd reload-all "Reload every buffer from its file" (for-each reload-buffer! (buffers)))
   (defcmd change-directory "Change the working directory"
-    (read-string-prompt "cd:" (path-join (current-directory) "")
-                        (lambda (d) (current-directory d) (message "Now in ~a" (current-directory)))))
-  (defcmd open-file "Pick a file in the working directory" (file-picker! (current-directory)))
+    (read-string-prompt "cd:" (path-join (working-directory) "")
+                        (lambda (d) (current-directory d) (message "Now in ~a" (working-directory)))))
+  (defcmd open-file "Pick a file in the working directory" (file-picker! (working-directory)))
   (defcmd open-path "Open a file by path" (open-path-prompt!))
   (defcmd pick-key-scheme "Pick the way to edit: Ki's keys, Vim's, Helix's"
     (pick "Key Scheme"
@@ -445,7 +445,7 @@
   (defcmd pane-down "Focus the pane below" (focus-toward! 'down))
   (defcmd grow-pane "Give the pane more of its split" (resize-pane! 1/10))
   (defcmd shrink-pane "Give the pane less of its split" (resize-pane! -1/10))
-  (defcmd explore "Browse the file system" (explorer! (current-directory)))
+  (defcmd explore "Browse the file system" (explorer! (working-directory)))
   (defcmd switch-buffer "Pick a buffer" (buffer-picker!))
   (defcmd buffer-next "Next buffer" (cycle-buffer! 1))
   (defcmd buffer-previous "Previous buffer" (cycle-buffer! -1))
@@ -531,7 +531,7 @@
   (defcmd prompt-delete-word "Delete the word before the cursor"
     (prompt-edit! (lambda (in c)
                     (let* ([i (let loop ([i c]) (if (and (> i 0) (char=? (string-ref in (- i 1)) #\space)) (loop (- i 1)) i))]
-                           [i (let loop ([i i]) (if (and (> i 0) (not (memv (string-ref in (- i 1)) '(#\space #\/)))) (loop (- i 1)) i))]
+                           [i (let loop ([i i]) (if (and (> i 0) (not (let ([c (string-ref in (- i 1))]) (or (char=? c #\space) (path-separator? c))))) (loop (- i 1)) i))]
                            [i (if (= i c) (max 0 (- c 1)) i)])
                       (values (string-splice in i c "") i)))))
   (defcmd prompt-kill "Clear the input" (prompt-edit! (lambda (in c) (values "" 0))))
