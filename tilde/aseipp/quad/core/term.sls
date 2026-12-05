@@ -576,7 +576,7 @@
          #t]
         [(images) (when (tty-graphics? t) (place-pictures! t (out) (cadr msg))) #t]
         [(title) (osc t (string-append "2;" (cadr msg))) #t]
-        [(cwd) (osc t (string-append "7;file://" (or (getenv "HOSTNAME") "") (cadr msg))) #t]
+        [(cwd) (osc t (string-append "7;file://" (or (getenv "HOSTNAME") "") (path->uri-path (cadr msg)))) #t]
         [(pointer) (osc t (string-append "22;" (cadr msg))) #t]
         ;; OSC 52 reaches the system clipboard (target "c") or the primary
         ;; selection ("p") through the terminal, over ssh too.

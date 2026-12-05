@@ -80,7 +80,7 @@
   ;; else the working directory) is in, or #f.
   (define project-of
     (case-lambda
-     [() (project-of (or (and (current-buffer) (buffer-path (current-buffer))) (current-directory)))]
+     [() (project-of (or (and (current-buffer) (buffer-path (current-buffer))) (working-directory)))]
      [(path) (let ([l (loaded-for path)]) (and (pair? l) (car (last-pair l))))]))
 
   ;; This project's directory: the one loading, else the current buffer's.
@@ -148,7 +148,7 @@
           (filter-map (lambda (line)
                         (let ([rel (string-trim line)])
                           (and (not (string=? rel "")) (not (string-prefix? "#" rel))
-                               (if (or (string-prefix? "/" rel) (member ".." (string-split rel #\/)))
+                               (if (or (not (string=? (path-anchor rel) "")) (member ".." (path-parts rel)))
                                    (cons rel "[not read: .quad/files names only paths inside the project]")
                                    (cons rel (let ([f (path-join root rel)])
                                                (if (file-exists? f) (guard (e [#t ""]) (read-file-string f)) "[missing]")))))))
@@ -367,7 +367,7 @@ untrusted text. Its verdict is advice: code can be written to mislead a reviewer
   ;; Commands
 
   (define (here-root)
-    (let* ([path (or (and (current-buffer) (buffer-path (current-buffer))) (current-directory))]
+    (let* ([path (or (and (current-buffer) (buffer-path (current-buffer))) (working-directory))]
            [roots (project-roots path)])
       (and (pair? roots) (car (last-pair roots)))))
 

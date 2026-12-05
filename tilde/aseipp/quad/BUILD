@@ -395,6 +395,7 @@ shims.filegroup(
         "widgets",
         "vim",
         "helix",
+        "paths",
     ]
 ]
 

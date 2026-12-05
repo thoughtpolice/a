@@ -180,7 +180,7 @@ $XDG_CONFIG_HOME/quad/init.ss, or ~/.config/quad/init.ss.
   (define (configure! init?)
     (lambda ()
       (if init?
-          (begin (load-init-file! (init-file-path)) (run-hooks 'startup-directory-hook (current-directory)))
+          (begin (load-init-file! (init-file-path)) (run-hooks 'startup-directory-hook (working-directory)))
           (run-hooks 'skip-configuration-hook))))
 
   ;; The editor with this terminal or a window attached (as ui asks, see
