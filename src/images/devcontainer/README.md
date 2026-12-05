@@ -144,7 +144,9 @@ To move Rust, change `_RUST_DATE` in BUILD and copy each component's
 `xz_hash` from that date's `channel-rust-nightly.toml`. When
 `buck/nix/lean4.nix` moves Lean, change `_LEAN_VERSION` and the sha256 of
 the `lean.tar.zst` download in BUILD to match. `buck/toolchains/lean`
-fails on a Lean of the wrong version.
+fails on a Lean of the wrong version, so until canon's image has the new
+one, CI's install-lean action puts the pinned release on PATH in front of
+the image's.
 
 ## Not done yet
 

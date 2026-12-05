@@ -37,10 +37,11 @@ jobs:
   #
   # x86_64 Linux runs in the devcontainer (src/images/devcontainer), which
   # has every host tool the build needs, so none of the setup steps below
-  # run there. --privileged lets the image's podman run the boot smokes'
-  # containers, and the runner's own root is mounted at /host so that the
-  # first step can make room on it. The other runners have no image yet, and
-  # set themselves up.
+  # run there but Lean's, and that only for a change that moves Lean on.
+  # --privileged lets the image's podman run the boot smokes' containers,
+  # and the runner's own root is mounted at /host so that the first step
+  # can make room on it. The other runners have no image yet, and set
+  # themselves up.
   #
   # Windows is being brought up, and little of the repository builds there
   # yet. Its runners skip target determination: a matrix entry with
@@ -216,8 +217,10 @@ jobs:
       - name: Install DotSlash
         if: matrix.container == ''
         uses: ./.github/actions/install-dotslash
+      # In the devcontainer too, where it keeps the image's Lean unless the
+      # change moves Lean on: the image is rebuilt only once that lands.
       - name: Install Lean
-        if: matrix.container == '' && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         uses: ./.github/actions/install-lean
       - name: Set up environment
         if: runner.os != 'Windows'

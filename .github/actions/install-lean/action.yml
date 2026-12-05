@@ -24,6 +24,16 @@ runs:
           *) REPO=leanprover/lean4 TAG="v$VERSION" ;;
         esac
 
+        # The devcontainer has the release src/images/devcontainer/BUILD
+        # pins. Keep it when it is this one: a change that moves Lean on is
+        # tested with the release it names before canon's image has it.
+        case "$(lean --version 2>/dev/null)" in
+          "Lean (version $VERSION,"*)
+            echo "Lean $VERSION is installed already."
+            exit 0
+            ;;
+        esac
+
         case "$RUNNER_OS/$(uname -m)" in
           Linux/x86_64) PLATFORM=linux ;;
           Linux/aarch64) PLATFORM=linux_aarch64 ;;
