@@ -3,11 +3,12 @@
 
 // os.h -- what the kernel (kernel.c) has of the operating system: the
 // primitives Scheme calls through (quad kernel) (core/kernel.sls), and the
-// process's setup around them. os-unix.c has them, for Linux and macOS.
+// process's setup around them. os-unix.c has them for Linux and macOS,
+// os-windows.c for Windows.
 //
 // Scheme knows every stream it waits on -- the terminal, a connection, a
-// pipe from the Rust half -- as an int, a "descriptor": a file
-// descriptor.
+// pipe from the Rust half -- as an int, a "descriptor": on Unix a file
+// descriptor, and on Windows a socket (os-windows.c says why).
 #ifndef QUAD_OS_H
 #define QUAD_OS_H
 
