@@ -58,56 +58,22 @@
                 propagatedBuildInputs = [ llvmPackages.clang ];
               });
 
-          # The newest LLVM, except on Darwin. The binary cache has no Darwin
-          # build of this lock's LLVM 23.1.0, and building it fails in its
-          # check phase: test/tools/dsymutil/codesign.test needs a codesign
-          # that can sign bundles. Nixpkgs dropped the test just after this
-          # lock (Hydra's Darwin builds pass from 2026-09-21), so Darwin can go
-          # back to llvmPackages_latest once a nixpkgs update brings a cached
-          # LLVM 23. Until then it takes LLVM 22, the newest that is cached
-          # there; the default LLVM 21 will not do, since its ASan hangs
-          # before main on macOS 26 and later.
-          llvmPackages =
-            if pkgs.stdenv.hostPlatform.isDarwin then pkgs.llvmPackages_22 else pkgs.llvmPackages_latest;
+          llvmPackages = pkgs.llvmPackages_latest;
 
           lean4 = pkgs.callPackage ./lean4.nix { };
 
-          # Nixpkgs builds .NET from source, and Hydra's Darwin builds of these
-          # prereleases come and go: none is cached for this lock, so the shell
-          # would compile the whole SDK there. Microsoft's binaries of the same
-          # release take its place on Darwin. Buck's C# toolchain downloads its
-          # own SDK either way; this one is only for running dotnet and
-          # dotnet-trace by hand.
-          dotnetSdk =
-            if pkgs.stdenv.hostPlatform.isDarwin then
-              pkgs.dotnetCorePackages.sdk_11_0-bin
-            else
-              pkgs.dotnetCorePackages.sdk_11_0;
+          # Buck's C# toolchain downloads its own SDK; this one is only for
+          # running dotnet and dotnet-trace by hand.
+          dotnetSdk = pkgs.dotnetCorePackages.sdk_11_0;
 
-          # This dotnet-trace build is published to the dotnet-tools feed
-          # instead of nuget.org, so the package's nuget.org fetch is swapped
-          # out for a direct fetch of the nupkg.
-          dotnetTraceVersion = "10.0.731102";
-          dotnetTrace =
-            (pkgs.dotnetCorePackages.buildDotnetGlobalTool {
-              pname = "dotnet-trace";
-              version = dotnetTraceVersion;
-              nugetHash = lib.fakeHash;
-              executables = [ "dotnet-trace" ];
-              dotnet-sdk = dotnetSdk;
-              dotnet-runtime = dotnetSdk.runtime;
-            }).overrideAttrs
-              (_: {
-                buildInputs = [
-                  (pkgs.dotnetCorePackages.fetchNupkg {
-                    pname = "dotnet-trace";
-                    version = dotnetTraceVersion;
-                    url = "https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet-tools/nuget/v3/flat2/dotnet-trace/${dotnetTraceVersion}/dotnet-trace.${dotnetTraceVersion}.nupkg";
-                    hash = "sha256-BrnJ73Amfab5I92L6eGnV9acmANq+mtRVgTec1vt8K4=";
-                    installable = true;
-                  })
-                ];
-              });
+          dotnetTrace = pkgs.dotnetCorePackages.buildDotnetGlobalTool {
+            pname = "dotnet-trace";
+            version = "10.0.750501";
+            nugetHash = "sha256-7xfyVySlX5aFv6+FBqd46ofCtieD7KLKcyYyJhKLDU4=";
+            executables = [ "dotnet-trace" ];
+            dotnet-sdk = dotnetSdk;
+            dotnet-runtime = dotnetSdk.runtime;
+          };
 
           # these are needed in both devShell and buildInputs
           darwinDeps = with pkgs; lib.optionals stdenv.hostPlatform.isDarwin [ ];
