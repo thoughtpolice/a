@@ -174,16 +174,6 @@ var rustExceptions = []exception{
 		ID:     "RUSTSEC-2026-0253",
 		Reason: "lru use-after-free in LruCache::pop(); fixed in lru 0.18.2, but sapling-streampager 0.12 (via jj-cli) requires lru 0.16, awaiting an upstream streampager bump",
 	},
-	// scc enters through dial9-perf-self-profile's memory profiler, which
-	// requires scc 2 while the fix landed in 3.8.4. The unsound path is
-	// `Array::insert` unwinding out of a user comparison, and dial9 only ever
-	// instantiates `scc::HashIndex<u64, (u64, u64), FxBuildHasher>`, whose key
-	// comparison is a primitive integer compare that cannot panic. Remove this
-	// once dial9-perf-self-profile moves to scc 3.
-	{
-		ID:     "RUSTSEC-2026-0205",
-		Reason: "scc Array::insert double-free if the comparison panics; fixed in scc 3.8.4, but dial9-perf-self-profile requires scc 2, and its only key type is u64",
-	},
 	// The im-rc stack is unmaintained with no fixed releases -- every version
 	// is affected -- and enters through egglog, which builds its persistent
 	// data structures on im-rc. Remove these once egglog drops im-rc.
@@ -211,82 +201,6 @@ var rustExceptions = []exception{
 	{
 		ID:     "RUSTSEC-2024-0449",
 		Reason: "unsafe-libyaml is unmaintained; pulled in by slatedb via figment and serde_yaml for settings files the cache server never loads, awaiting slatedb/figment moving off serde_yaml",
-	},
-	// GHSA-qwgh-2vcv-g2f7 covers every block-buffer release before 0.12.1,
-	// but the bug is in the inline cursor that 0.11 introduced: EagerBuffer
-	// keeps its position in the block's last byte and ReadBuffer in its
-	// first, so a panicking callback can leave input bytes there. 0.10.4,
-	// which the whole digest 0.10 stack (sha1, sha2, sha3, blake2, jj-lib,
-	// argon2) still requires, keeps the position in a separate `pos: u8`
-	// field that no callback can reach and that is only ever assigned a
-	// valid value, so a panic leaves the previous position intact. Remove
-	// this once nothing depends on digest 0.10.
-	{
-		ID:     "GHSA-qwgh-2vcv-g2f7",
-		Reason: "block-buffer inline cursor corrupted by a panicking callback; 0.10.4 (digest 0.10) stores the cursor in a separate field callbacks cannot write, awaiting the digest 0.10 users moving to digest 0.11",
-	},
-	// zstd 0.14.3 / zstd-safe 8.2.0 fix these, and depot's own zstd uses
-	// them, but foyer-storage 0.22.6 (via slatedb), the newest release, still
-	// requires zstd 0.13, which has no fixed release; neither has zstd-safe 7.
-	// foyer only calls zstd::Encoder::new and zstd::Decoder::new (the
-	// stream::write encoder and the stream::read decoder, each on a fresh
-	// context) over cache entries it wrote itself, and the build enables
-	// neither the experimental, zstdmt nor seekable feature. That path reaches
-	// none of the APIs below: no context reuse via with_context, no one-shot
-	// calls, no dictionaries or training, no try_clone, no around_pos, and the
-	// legacy-frame bug is in the write-side decoder only. Remove these once
-	// foyer moves to zstd 0.14.3+.
-	{
-		ID:     "RUSTSEC-2026-0391",
-		Reason: "zstd 0.13 with_context leaks an abandoned stream into the next; foyer-storage (via slatedb) pins 0.13 and only uses fresh contexts, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0395",
-		Reason: "zstd-safe 7 use-after-free with CParameter::StableInBuffer, an experimental-feature parameter; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0396",
-		Reason: "zstd-safe 7 Seekable reads a NULL or out-of-bounds seek table; seekable feature; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0397",
-		Reason: "zstd-safe 7 OutBuffer::around_pos exposes uninitialized memory; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0398",
-		Reason: "zstd-safe 7 Seekable::decompress over-long Vec length; seekable feature; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0399",
-		Reason: "zstd-safe 7 use-after-free through init_using_cdict/init_using_ddict, experimental feature; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0400",
-		Reason: "zstd-safe 7 dictionary use-after-free after a one-shot call on a context with an open stream; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0401",
-		Reason: "zstd-safe 7 out-of-bounds read in train_from_buffer with overflowing sample sizes; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0402",
-		Reason: "zstd-safe 7 heap overflow in CCtx::try_clone on a multithreaded context, experimental and zstdmt features; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0403",
-		Reason: "zstd-safe 7 uninitialized memory from stream::write::Decoder after a failed legacy frame; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0404",
-		Reason: "zstd-safe 7 double free in DCtx::try_clone, experimental feature; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0405",
-		Reason: "zstd-safe 7 out-of-bounds read with an out-of-range InBuffer::pos in SeekableCStream; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
-	},
-	{
-		ID:     "RUSTSEC-2026-0406",
-		Reason: "zstd-safe 7 use-after-free changing a multithreaded context with an unfinished frame, zstdmt feature; foyer-storage's zstd 0.13 stream encoder/decoder never reach it, awaiting a foyer release on zstd 0.14.3+",
 	},
 	// chrono's maintainers have retired it, and humantime, which they also
 	// kept, with it: every version of both is affected and neither has a
@@ -403,38 +317,138 @@ var wolfiExceptions = []exception{
 		ID:     "CGA-mj3q-7hxc-pp4g",
 		Reason: "GNU tar CVE-2026-18477: incremental restore rename race with local writers; temporarily accepted for development images until a fixed Wolfi version clears OSV",
 	},
-	// GO-2026-5932 declares golang.org/x/crypto/openpgp unsafe by design and
-	// covers every version of the module with no fix, so it fires on any Go
-	// binary that links x/crypto at all. Chainguard files it against the
-	// container-host packages as "pending upstream fix". The pins are already
-	// Wolfi's newest builds, and neither containerd nor nerdctl speaks OpenPGP;
-	// the module arrives transitively. Remove these when the binaries stop
-	// linking x/crypto/openpgp or Chainguard marks the advisories fixed.
-	// https://osv.dev/vulnerability/GO-2026-5932
+	// libexpat 2.11.0 advisories filed December 2026. Chainguard lists them
+	// all as "pending upstream fix" and 2.11.0-r0 is Wolfi's newest build.
+	// minimos ships libexpat1 only for dbus, which parses its own config
+	// files; the devcontainer has it for git. Neither parses untrusted XML.
+	// Remove these when a fixed Wolfi libexpat1 clears OSV.
 	{
-		ID:     "CGA-9r9j-62j2-9gp8",
-		Reason: "containerd-2 GO-2026-5932: x/crypto/openpgp is unmaintained and has no fixed version; the package does not use OpenPGP, accepted until Chainguard marks it fixed",
+		ID:     "CGA-63cx-pp5h-g7v3",
+		Reason: "libexpat1 CVE-2026-137951: out-of-bounds read in storeSelfEntityValue; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
 	},
 	{
-		ID:     "CGA-m2hc-4chw-x5vv",
-		Reason: "containerd-2 GO-2026-5932: x/crypto/openpgp is unmaintained and has no fixed version; the package does not use OpenPGP, accepted until Chainguard marks it fixed",
+		ID:     "CGA-jjp2-fcfv-6qhw",
+		Reason: "libexpat1 CVE-2026-137951: out-of-bounds read in storeSelfEntityValue; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
 	},
 	{
-		ID:     "CGA-fmx9-qp76-j672",
-		Reason: "nerdctl GO-2026-5932: x/crypto/openpgp is unmaintained and has no fixed version; the package does not use OpenPGP, accepted until Chainguard marks it fixed",
+		ID:     "CGA-7277-4rgw-f2cf",
+		Reason: "libexpat1 CVE-2026-139881: short /dev/urandom read weakens the hash salt; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
 	},
 	{
-		ID:     "CGA-jwh8-4j76-c7cc",
-		Reason: "nerdctl GO-2026-5932: x/crypto/openpgp is unmaintained and has no fixed version; the package does not use OpenPGP, accepted until Chainguard marks it fixed",
+		ID:     "CGA-gprm-jj6v-qrhg",
+		Reason: "libexpat1 CVE-2026-139881: short /dev/urandom read weakens the hash salt; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
 	},
-	// Chainguard's advisory page lists this cni-plugins stdlib finding
-	// (CVE-2026-78669, GO-2026-6611 in the dhcp plugin) as fixed in 1.9.1-r16,
-	// the pinned build, but OSV's copy has no fixed event yet. Remove this
-	// once the check reports it unused.
-	// https://images.chainguard.dev/security/CGA-8j2h-p468-v3g6
 	{
-		ID:     "CGA-8j2h-p468-v3g6",
-		Reason: "cni-plugins CVE-2026-78669: Chainguard marks it fixed in 1.9.1-r16, the pinned version, but OSV's record lacks the fixed event; accepted until OSV catches up",
+		ID:     "CGA-9q42-pjc3-4q8c",
+		Reason: "libexpat1 CVE-2026-141595: denial of service via storeAtts default attributes; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-q5jg-3m24-m822",
+		Reason: "libexpat1 CVE-2026-141595: denial of service via storeAtts default attributes; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-9w7c-fxr5-8gfq",
+		Reason: "libexpat1 CVE-2026-141596: NULL dereference on entity CDATA suspension; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-q348-w5mw-47xj",
+		Reason: "libexpat1 CVE-2026-141596: NULL dereference on entity CDATA suspension; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-jx85-7mw9-46f9",
+		Reason: "libexpat1 CVE-2026-137992: denial of service via duplicate defineAttribute declarations; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-v8pw-cvpg-43wc",
+		Reason: "libexpat1 CVE-2026-137992: denial of service via duplicate defineAttribute declarations; no fixed Wolfi version, and minimos (dbus) and the devcontainer (git) parse no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	// libxml2 advisories against every release through 2.15.4, so no fixed
+	// build exists; Chainguard has them at "detection". Only the devcontainer
+	// installs libxml2, as a library dependency, and it parses no untrusted
+	// XML there. Remove these when a fixed Wolfi libxml2 clears OSV.
+	{
+		ID:     "CGA-7fwm-3gwx-874x",
+		Reason: "libxml2 CVE-2026-137073: double free in xmlReaderNewWalker after xmlTextReaderClose; no fixed release, and only the devcontainer installs it and parses no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-xxg5-69j3-3rhh",
+		Reason: "libxml2 CVE-2026-137073: double free in xmlReaderNewWalker after xmlTextReaderClose; no fixed release, and only the devcontainer installs it and parses no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-mv9q-93gv-434f",
+		Reason: "libxml2 CVE-2026-137082: NULL dereference in xmlParseStartTag2 on parser context reuse after SAX1; no fixed release, and only the devcontainer installs it and parses no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-qv7r-pf25-j8p3",
+		Reason: "libxml2 CVE-2026-137082: NULL dereference in xmlParseStartTag2 on parser context reuse after SAX1; no fixed release, and only the devcontainer installs it and parses no untrusted XML, accepted until a fixed Wolfi version clears OSV",
+	},
+	// GCC 16.2 libstdc++ advisories, all "pending upstream fix" in Chainguard;
+	// 16.2.0-r1 is the pinned devcontainer toolchain. Only the devcontainer
+	// installs these packages, to build and run the repository's own code.
+	// Remove these when a fixed Wolfi libstdc++ clears OSV.
+	{
+		ID:     "CGA-396v-7vrh-xr27",
+		Reason: "libstdc++ CVE-2026-125709: streambuf left inconsistent after an overflow I/O error; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-4cjg-6276-qv2j",
+		Reason: "libstdc++ CVE-2026-125709: streambuf left inconsistent after an overflow I/O error; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-m498-2mcj-cwcc",
+		Reason: "libstdc++ CVE-2026-115456: out-of-bounds read in std::from_chars; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-mxrq-8359-fj56",
+		Reason: "libstdc++ CVE-2026-115456: out-of-bounds read in std::from_chars; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-4mx2-cxx2-pq9p",
+		Reason: "libstdc++-dev CVE-2026-125709: streambuf left inconsistent after an overflow I/O error; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-vhjr-6xxc-7mch",
+		Reason: "libstdc++-dev CVE-2026-125709: streambuf left inconsistent after an overflow I/O error; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-9mq5-r75x-xrrv",
+		Reason: "libstdc++-dev CVE-2026-115456: out-of-bounds read in std::from_chars; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-j5wv-3x6m-95x7",
+		Reason: "libstdc++-dev CVE-2026-115456: out-of-bounds read in std::from_chars; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-5r8f-3mv4-fgg2",
+		Reason: "libstdc++-dev CVE-2026-114691: integer wrap in the std::vector<bool> size constructor; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-xcm9-hp3j-xr8q",
+		Reason: "libstdc++-dev CVE-2026-114691: integer wrap in the std::vector<bool> size constructor; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-9vf8-8jh4-hqm7",
+		Reason: "libstdc++-dev CVE-2026-114690: out-of-bounds access in the parallel-mode std::search; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-jpm5-wq8q-46mw",
+		Reason: "libstdc++-dev CVE-2026-114690: out-of-bounds access in the parallel-mode std::search; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-f782-m5pv-6vp6",
+		Reason: "libstdc++-dev CVE-2026-115455: stack overflow in std::bitset; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-h663-c475-3g4x",
+		Reason: "libstdc++-dev CVE-2026-115455: stack overflow in std::bitset; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-qxp8-4hmm-cqv6",
+		Reason: "libstdc++-dev CVE-2026-102010: use-after-free in binary heap erase_if; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-rqrp-c3wh-w9j3",
+		Reason: "libstdc++-dev CVE-2026-102010: use-after-free in binary heap erase_if; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
 	},
 	// binutils advisories with no fixed version. Wolfi's 2.47-r2 is its newest
 	// build. The devcontainer runs binutils only on objects its own build
@@ -570,14 +584,6 @@ var wolfiExceptions = []exception{
 	{
 		ID:     "CGA-r254-q9vp-5wqf",
 		Reason: "gnutar-rmt CVE-2026-18508: no fixed Wolfi version; rmt is installed with GNU tar and never run, accepted until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-582v-r7g5-w5rq",
-		Reason: "gnutar-rmt CVE-2026-5704: no fixed Wolfi version; rmt is installed with GNU tar and never run, accepted until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-x5hq-xw39-hh38",
-		Reason: "gnutar-rmt CVE-2026-5704: no fixed Wolfi version; rmt is installed with GNU tar and never run, accepted until a fixed Wolfi version clears OSV",
 	},
 	// python-3.13 advisories with no fixed version, in Wolfi's newest build.
 	// The devcontainer's python3 runs only check.py and doctor.py; Buck2's
@@ -924,19 +930,6 @@ var wolfiExceptions = []exception{
 	{
 		ID:     "CGA-v6xf-4jgm-wmg5",
 		Reason: "python-3.13 CVE-2026-116566: no fixed Wolfi version; the devcontainer runs only the repository's own scripts with it, accepted until a fixed Wolfi version clears OSV",
-	},
-	// CVE-2026-119586 is in the sqlite3 shell through 3.54.1. Its .recover
-	// copies dot-commands planted in a database's schema into its output,
-	// which run when that output is piped back into sqlite3. Chainguard
-	// files it against sqlite-libs, which carries only libsqlite3 and no
-	// shell, and still detects it in 3.54.1-r0, Wolfi's newest build.
-	{
-		ID:     "CGA-3466-5x3q-qphw",
-		Reason: "sqlite-libs CVE-2026-119586: the flaw is in the sqlite3 shell, which sqlite-libs does not ship, and no fixed Wolfi version exists; accepted until a fixed Wolfi version clears OSV",
-	},
-	{
-		ID:     "CGA-rrf8-5g96-7xjm",
-		Reason: "sqlite-libs CVE-2026-119586: the flaw is in the sqlite3 shell, which sqlite-libs does not ship, and no fixed Wolfi version exists; accepted until a fixed Wolfi version clears OSV",
 	},
 	// Two more against podman-6.0, in Go modules it links: opentelemetry-go's
 	// attribute length limit can be exceeded with U+FFFD runes
