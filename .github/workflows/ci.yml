@@ -58,6 +58,10 @@ jobs:
           - os: ubuntu-24.04
             abi: x86_64-unknown-linux-gnu
             container: ghcr.io/thoughtpolice/a/devcontainer:canon
+            # It has the most to build (the images and their boot smokes,
+            # QEMU), and testing everything from a cold buck-out took 85-90
+            # minutes in December 2026: the 90 the others get ran out.
+            timeout: 120
           - os: ubuntu-24.04-arm
             abi: aarch64-unknown-linux-gnu
           - os: macos-15
@@ -79,7 +83,8 @@ jobs:
       options: --privileged --volume /:/host
     # A change to the build configuration, or a determination that fails,
     # tests everything, so this is sized for that rather than the common case.
-    # The Windows runners are slower, and name their own.
+    # The Windows runners are slower, and name their own, as does x86_64
+    # Linux, which has the most to build.
     timeout-minutes: ${{ matrix.timeout || 90 }}
 
     steps:
