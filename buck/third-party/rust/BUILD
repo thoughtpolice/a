@@ -32570,20 +32570,21 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "serde_json-1.0.154.crate",
-    sha256 = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6",
-    strip_prefix = "serde_json-1.0.154",
-    urls = ["https://static.crates.io/crates/serde_json/1.0.154/download"],
+    name = "serde_json-1.0.157.crate",
+    sha256 = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+    strip_prefix = "serde_json-1.0.157",
+    urls = ["https://static.crates.io/crates/serde_json/1.0.157/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "serde_json-1",
-    srcs = [":serde_json-1.0.154.crate"],
+    srcs = [":serde_json-1.0.157.crate"],
     crate = "serde_json",
-    crate_root = "serde_json-1.0.154.crate/src/lib.rs",
+    crate_root = "serde_json-1.0.157.crate/src/lib.rs",
     edition = "2021",
     env = {
+        "CARGO_PKG_VERSION_PATCH": "157",
         "OUT_DIR": "$(location :serde_json-1-build-script-run[out_dir])",
     },
     features = [
@@ -32598,7 +32599,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "serde_json",
-            "version": "1.0.154",
+            "version": "1.0.157",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32616,10 +32617,13 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "serde_json-1-build-script-build",
-    srcs = [":serde_json-1.0.154.crate"],
+    srcs = [":serde_json-1.0.157.crate"],
     crate = "build_script_build",
-    crate_root = "serde_json-1.0.154.crate/build.rs",
+    crate_root = "serde_json-1.0.157.crate/build.rs",
     edition = "2021",
+    env = {
+        "CARGO_PKG_VERSION_PATCH": "157",
+    },
     features = [
         "alloc",
         "default",
@@ -32632,7 +32636,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "serde_json",
-            "version": "1.0.154",
+            "version": "1.0.157",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32643,6 +32647,9 @@ third_party_rust.buildscript_run(
     name = "serde_json-1-build-script-run",
     package_name = "serde_json",
     buildscript_rule = ":serde_json-1-build-script-build",
+    env = {
+        "CARGO_PKG_VERSION_PATCH": "157",
+    },
     features = [
         "alloc",
         "default",
@@ -32652,7 +32659,7 @@ third_party_rust.buildscript_run(
         "raw_value",
         "std",
     ],
-    version = "1.0.154",
+    version = "1.0.157",
 )
 
 shims.http_archive(
