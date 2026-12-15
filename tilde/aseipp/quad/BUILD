@@ -694,7 +694,7 @@ shims.command_test(
         test "`$quad -q --eval '(map mesh-target? (list "rock-stir-duct-feed-slick-showy" "/tmp/quad.sock" "a-b"))'`" = "(#t #f #f)"
         $quad -q --daemon --mesh > $dir/daemon.log 2>&1 &
         daemon=$!
-        for i in `seq 200`; do grep -q "the ticket" $dir/daemon.log && break; sleep 0.05; done
+        for i in `seq 1200`; do grep -q "the ticket" $dir/daemon.log && break; sleep 0.05; done
         ticket=`sed -n 's/.*the ticket: quad --connect=//p' $dir/daemon.log`
         test -n "$ticket"
         # Only iroh reaches it: there is no socket where this client looks.
@@ -711,7 +711,7 @@ shims.command_test(
         # Listening again makes up new credentials.
         $quad -q --daemon --mesh > $dir/daemon2.log 2>&1 &
         daemon=$!
-        for i in `seq 200`; do grep -q "the ticket" $dir/daemon2.log && break; sleep 0.05; done
+        for i in `seq 1200`; do grep -q "the ticket" $dir/daemon2.log && break; sleep 0.05; done
         again=`sed -n 's/.*the ticket: quad --connect=//p' $dir/daemon2.log`
         test -n "$again" && test "$again" != "$ticket"
         test "`QUAD_SOCKET=$dir/none $quad --connect=$again --eval '(+ 2 2)'`" = 4
@@ -724,15 +724,19 @@ shims.command_test(
         # (SIGTERM), it says goodbye and exits; killed, its clients notice
         # within seconds, not QUIC's half a minute. Seconds can be many:
         # QUIC waits out at least three probe timeouts, which round trips on
-        # a busy machine stretch (18 s, once, on a CI runner).
+        # a busy machine stretch (18 s, once, on a CI runner). Each wait for
+        # the daemon or its client allows a minute for the same reason: a
+        # daemon killed before its client attached fails the client's
+        # connect rather than testing what the client notices.
         for how in TERM:3000 KILL:25000; do
             $quad -q --daemon --mesh > $dir/daemon3.log 2>&1 &
             daemon=$!
-            for i in `seq 200`; do grep -q "the ticket" $dir/daemon3.log && break; sleep 0.05; done
+            for i in `seq 1200`; do grep -q "the ticket" $dir/daemon3.log && break; sleep 0.05; done
             QUAD_TICKET=`sed -n 's/.*the ticket: quad --connect=//p' $dir/daemon3.log` QUAD_LOST_WITHIN=${how#*:} \
                 QUAD_SOCKET=$dir/none $quad -q --batch $(location :tests)/tests/lost.ss > $dir/lost.log 2>&1 &
             client=$!
-            for i in `seq 200`; do grep -q attached $dir/lost.log && break; sleep 0.05; done
+            for i in `seq 1200`; do grep -q attached $dir/lost.log && break; sleep 0.05; done
+            grep -q attached $dir/lost.log || { cat $dir/lost.log; exit 1; }
             kill -${how%:*} $daemon
             wait $client || { cat $dir/lost.log; exit 1; }
             status=0; wait $daemon || status=$?
