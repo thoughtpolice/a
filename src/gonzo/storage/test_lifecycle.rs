@@ -7,16 +7,26 @@ use super::*;
 
 use std::time::Duration;
 
+/// Settings for a store on the local disk with no free-space reserve: the
+/// default reserve is a share of the disk, which a nearly full CI runner's
+/// disk fails to meet, so tests that are not about the reserve turn it off.
+fn local_settings() -> CacheStoreSettings {
+    CacheStoreSettings {
+        disk_reserve_bytes: Some(0),
+        ..Default::default()
+    }
+}
+
 /// A second writer opening the store fences the first: the first's writes
 /// fail from then on, and `failed` says why, so the server can stop.
 #[tokio::test]
 async fn a_second_writer_fences_the_first() {
     let dir = tempfile::tempdir().expect("temp dir");
     let backend = || StoreBackend::LocalFs(dir.path().to_path_buf());
-    let first = CacheStore::open(backend(), CacheStoreSettings::default())
+    let first = CacheStore::open(backend(), local_settings())
         .await
         .expect("open first");
-    let second = CacheStore::open(backend(), CacheStoreSettings::default())
+    let second = CacheStore::open(backend(), local_settings())
         .await
         .expect("open second");
 
@@ -66,7 +76,7 @@ async fn a_clean_close_is_not_a_failure() {
 async fn each_kind_of_key_has_its_own_tree() {
     let dir = tempfile::tempdir().expect("temp dir");
     let backend = || StoreBackend::LocalFs(dir.path().to_path_buf());
-    let store = CacheStore::open(backend(), CacheStoreSettings::default())
+    let store = CacheStore::open(backend(), local_settings())
         .await
         .expect("open");
     // Too large to be stored in its manifest: a chunk and a manifest.
@@ -85,7 +95,7 @@ async fn each_kind_of_key_has_its_own_tree() {
     assert_eq!(segments, [&b"a"[..], b"c", b"m"]);
     store.close().await.expect("close");
 
-    let store = CacheStore::open(backend(), CacheStoreSettings::default())
+    let store = CacheStore::open(backend(), local_settings())
         .await
         .expect("reopen");
     assert_eq!(store.cas_get_blob(&digest).await.expect("get"), Some(data));
