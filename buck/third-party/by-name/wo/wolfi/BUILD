@@ -219,12 +219,12 @@ DEVTOOLS = {
 # latches module loading off before anything could load one.
 CONTAINERS = {
     "cni-plugins": ("1.9.1-r16", "fdc7dcd4160ea4083cb5d7e97a3152066c76ed6551cca7913aca7cfd7c60096f"),
-    "containerd-2": ("2.4.3-r0", "f0e1912aa4fb901146212fd1f776c1f74aa2fae86503254b66f59223dd9563ed"),
-    "ctr-2": ("2.4.3-r0", "165886cc5c649ce580cb020c4a3d09932e52a7cbe0fce53c8279807719f9788f"),
+    "containerd-2": ("2.4.3-r2", "17e1aae059d8f18fc70dcc3e1be618a01544729bea80183f70fc4b85bab31bc2"),
+    "ctr-2": ("2.4.3-r2", "719e7e6d0214f038efefe2d15f60f208abaeb1324649da28bebe49eedd4d8880"),
     "iptables": ("1.8.13-r4", "696cbf0f9ca46dd1a0f0c74a73c0c8b16ece2cdc15542b2b40a6ee20de0615e2"),
     "libmnl": ("1.0.5-r8", "916046fd5e2a6e707b00b6f2f3ae9534eca0eec3426a5e6a2a849bfa6d39c388"),
     "libnftnl": ("1.3.2-r0", "845c6e710018d5bbd6640658929f4d61db9ec9bce918cdec1682d98954e2e936"),
-    "nerdctl": ("2.4.2-r1", "606ba229bc7f906f12cc8814df0c202fd0a714d36b8e2e1f1f5fe9bb55695add"),
+    "nerdctl": ("2.4.3-r2", "d693741d07e87ec41402e3af859d2031f0094d525c23e4b6c16d3bb972d411c1"),
 }
 
 wolfi_apks(MINIMOS_BASE)
