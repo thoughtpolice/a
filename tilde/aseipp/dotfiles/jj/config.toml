@@ -44,7 +44,6 @@ hunk-level = "word"
 
 [git]
 auto-local-bookmark = false
-private-commits = 'blacklist()'
 #colocate = true
 write-change-id-header = true
 
@@ -85,6 +84,9 @@ log-graph-prioritize = 'coalesce(@, megamerge(), trunk())'
 
 # Fix things!
 fix = 'stack(@, 1)'
+
+# All private commits are in the blacklist
+private-commits = 'blacklist()'
 
 [revset-aliases]
 # Useful on Windows. Technically conflicts with any bookmark/tag named 'at', but
