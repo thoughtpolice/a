@@ -4,7 +4,6 @@
 load("@prelude//cxx:cxx_context.bzl", "get_cxx_toolchain_info")
 load("@prelude//decls:toolchains_common.bzl", "toolchains_common")
 load("@prelude//rust:rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo")
-load("@prelude//rust/tools:attrs.bzl", "internal_tool_attrs")
 load("@root//buck/shims:shims.bzl", "shims")
 
 _DEFAULT_TRIPLE = select({
@@ -65,26 +64,21 @@ def _vendored_rust_toolchain_impl(ctx):
             panic_runtime = PanicRuntime(ctx.attrs.panic_runtime),
             deny_lints = ctx.attrs.deny_lints,
             doctests = ctx.attrs.doctests,
-            failure_filter_action = ctx.attrs.failure_filter_action[RunInfo],
             report_unused_deps = ctx.attrs.report_unused_deps,
-            rustc_action = ctx.attrs.rustc_action[RunInfo],
             rustc_binary_flags = ctx.attrs.rustc_binary_flags,
             rustc_flags = ctx.attrs.rustc_flags,
             rustc_target_triple = ctx.attrs.rustc_target_triple,
             rustc_test_flags = ctx.attrs.rustc_test_flags,
             rustdoc = RunInfo(args = cmd_args([rustdoc])),
             rustdoc_flags = ctx.attrs.rustdoc_flags,
-            rustdoc_test_with_resources = ctx.attrs.rustdoc_test_with_resources[RunInfo],
-            rustdoc_coverage = ctx.attrs.rustdoc_coverage[RunInfo],
             sysroot_path = sysroot_path,
-            transitive_dependency_symlinks_tool = ctx.attrs.transitive_dependency_symlinks_tool[RunInfo],
             warn_lints = ctx.attrs.warn_lints,
         ),
     ]
 
 vendored_rust_toolchain = rule(
     impl = _vendored_rust_toolchain_impl,
-    attrs = internal_tool_attrs | {
+    attrs = {
         "toolchain": attrs.exec_dep(),
         "panic_runtime": attrs.enum(PanicRuntime.values(), default = "unwind"),
         "allow_lints": attrs.list(attrs.string(), default = []),

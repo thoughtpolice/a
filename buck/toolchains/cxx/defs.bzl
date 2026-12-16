@@ -8,6 +8,8 @@
 
 load(
     "@prelude//cxx:cxx_toolchain_types.bzl",
+    "AsCompilerInfo",
+    "AsmCompilerInfo",
     "BinaryUtilitiesInfo",
     "CCompilerInfo",
     "CvtresCompilerInfo",
@@ -15,6 +17,8 @@ load(
     "CxxInternalTools",
     "CxxPlatformInfo",
     "CxxToolchainInfo",
+    "DepTrackingMode",
+    "HeaderMode",
     "LinkerInfo",
     "LinkerType",
     "PicBehavior",
@@ -23,11 +27,10 @@ load(
     "ShlibInterfacesMode",
 )
 load("@prelude//cxx:debug.bzl", "SplitDebugMode")
-load("@prelude//cxx:headers.bzl", "HeaderMode")
 load("@prelude//cxx:linker.bzl", "is_pdb_generated")
 load("@prelude//decls:common.bzl", "buck")
-load("@prelude//linking:link_info.bzl", "LinkOrdering", "LinkStyle")
-load("@prelude//linking:lto.bzl", "LtoMode")
+load("@prelude//linking:link_info.bzl", "LinkOrdering")
+load("@prelude//linking:types.bzl", "LinkStyle", "LtoMode")
 load("@prelude//os_lookup:defs.bzl", "Os", "OsLookup")
 
 CxxToolsInfo = provider(
@@ -202,12 +205,12 @@ def _cxx_toolchain_from_cxx_tools_info(ctx: AnalysisContext, cxx_tools_info: Cxx
             compiler_flags = ctx.attrs.c_flags,
             compiler_type = cxx_tools_info.compiler_type,
         ),
-        as_compiler_info = CCompilerInfo(
+        as_compiler_info = AsCompilerInfo(
             compiler = _compiler_run_info(ctx, cxx_tools_info.compiler),
             compiler_type = cxx_tools_info.compiler_type,
             compiler_flags = ctx.attrs.as_flags,
         ),
-        asm_compiler_info = CCompilerInfo(
+        asm_compiler_info = AsmCompilerInfo(
             compiler = _compiler_run_info(ctx, cxx_tools_info.asm_compiler),
             compiler_type = cxx_tools_info.asm_compiler_type,
             compiler_flags = ctx.attrs.asm_flags,
@@ -226,7 +229,7 @@ def _cxx_toolchain_from_cxx_tools_info(ctx: AnalysisContext, cxx_tools_info: Cxx
         ),
         header_mode = HeaderMode("symlink_tree_only"),
         split_debug_mode = SplitDebugMode(ctx.attrs.split_debug_mode or "none"),
-        cpp_dep_tracking_mode = ctx.attrs.cpp_dep_tracking_mode,
+        cpp_dep_tracking_mode = DepTrackingMode(ctx.attrs.cpp_dep_tracking_mode),
         pic_behavior = pic_behavior,
         llvm_link = llvm_link,
     )
@@ -291,7 +294,7 @@ system_cxx_toolchain = rule(
         "compiler": attrs.option(attrs.string(), default = None),
         "compiler_type": attrs.option(attrs.string(), default = None),  # one of CxxToolProviderType
         "compiler_wrapper": attrs.option(attrs.source(), default = None),
-        "cpp_dep_tracking_mode": attrs.string(default = "makefile"),
+        "cpp_dep_tracking_mode": attrs.enum(DepTrackingMode.values(), default = "makefile"),
         "cvtres_compiler": attrs.option(attrs.string(), default = None),
         "cvtres_flags": attrs.list(attrs.string(), default = []),
         "cxx_compiler": attrs.option(attrs.string(), default = None),
@@ -358,7 +361,7 @@ cxx_tools_info_toolchain = rule(
         "asm_flags": attrs.list(attrs.string(), default = []),
         "c_flags": attrs.list(attrs.string(), default = []),
         "compiler_wrapper": attrs.option(attrs.source(), default = None),
-        "cpp_dep_tracking_mode": attrs.string(default = "makefile"),
+        "cpp_dep_tracking_mode": attrs.enum(DepTrackingMode.values(), default = "makefile"),
         "cvtres_flags": attrs.list(attrs.string(), default = []),
         "cxx_flags": attrs.list(attrs.string(), default = []),
         "cxx_tools_info": attrs.exec_dep(providers = [CxxToolsInfo], default = select({

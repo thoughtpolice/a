@@ -67,7 +67,7 @@ def _execution_platform_impl(ctx: AnalysisContext) -> list[Provider]:
 
     # EXPERIMENTAL(aseipp): enable sandboxing of local actions for this executor
     # if asked. 'symlink' or 'landlock'. linux only right now.
-    sandbox_choice = read_root_config("buck2", "local_sandbox_mode", "disabled")
+    sandbox_choice = ctx.attrs.sandbox_mode
     if sandbox_choice != "disabled":
         cec_args["local_sandbox_mode"] = sandbox_choice
 
@@ -86,7 +86,7 @@ def _execution_platform_impl(ctx: AnalysisContext) -> list[Provider]:
         cec_args["remote_dep_file_cache_enabled"] = True
 
         # Whether to upload local actions to the RE cache
-        cec_args["allow_cache_uploads"] = (read_root_config("buck2_re_client", "cache_upload", "false") == "true")
+        cec_args["allow_cache_uploads"] = ctx.attrs.cache_upload
 
         # How to express output paths to RE. This is used internally for the
         # FB RE implementation and the FOSS implementation; strict means that
@@ -99,26 +99,14 @@ def _execution_platform_impl(ctx: AnalysisContext) -> list[Provider]:
         # Whether or not to force remote execution. If true, all eligible
         # actions will be sent to RE. Otherwise, the hybrid executor will be
         # used, and actions will be mixed between local and remote execution.
-        force_remote_exe = read_root_config(
-            "buck2_re_client",
-            "force_remote",
-            "false",
-        ) == "true"
+        force_remote_exe = ctx.attrs.force_remote
 
         # If true, then if the preferred executor fails, the other executor will
         # be tried. This is mostly useful for remote-to-local fallback.
-        allow_local_fallback = read_root_config(
-            "buck2_re_client",
-            "allow_local_fallback",
-            "false",
-        ) == "true"
+        allow_local_fallback = ctx.attrs.allow_local_fallback
 
         # If true, then if the preferred executor fails, the other executor will
-        allow_local_fallback_on_failure = read_root_config(
-            "buck2_re_client",
-            "allow_local_fallback_on_failure",
-            "false",
-        ) == "true"
+        allow_local_fallback_on_failure = ctx.attrs.allow_local_fallback_on_failure
 
         # Enable remote execution for this platform
         cec_args["remote_enabled"] = True
@@ -195,6 +183,11 @@ _execution_platform_rule = rule(
         "local_enabled": attrs.bool(),
         "remote_enabled": attrs.bool(),
         "container_image": attrs.string(),
+        "sandbox_mode": attrs.string(),
+        "cache_upload": attrs.bool(),
+        "force_remote": attrs.bool(),
+        "allow_local_fallback": attrs.bool(),
+        "allow_local_fallback_on_failure": attrs.bool(),
         "sandbox_read_paths": attrs.option(attrs.list(attrs.string()), default = None),
         "sandbox_write_paths": attrs.option(attrs.list(attrs.string()), default = None),
     },
@@ -204,8 +197,18 @@ def _sandbox_paths(kind: str) -> list[str] | None:
     paths = read_root_config("buck2", "local_sandbox_{}_paths".format(kind), "")
     return [p.strip() for p in paths.split(",")] if paths else None
 
+def _re_flag(key: str) -> bool:
+    return read_root_config("buck2_re_client", key, "false") == "true"
+
+# Buck forbids reading buckconfig during analysis, so the executor settings are
+# read here, as the targets are declared, and handed to the rule as attributes.
 def __execution_platform(**kwargs):
     _execution_platform_rule(
+        sandbox_mode = read_root_config("buck2", "local_sandbox_mode", "disabled"),
+        cache_upload = _re_flag("cache_upload"),
+        force_remote = _re_flag("force_remote"),
+        allow_local_fallback = _re_flag("allow_local_fallback"),
+        allow_local_fallback_on_failure = _re_flag("allow_local_fallback_on_failure"),
         # The image remote Linux actions run in.
         container_image = read_root_config("buck2_re_client", "container_image", "nix-bb-runner"),
         # Comma-separated paths that replace Buck's default lists of what a

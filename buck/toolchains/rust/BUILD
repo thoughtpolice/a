@@ -122,7 +122,7 @@ system_rust_toolchain(
     name = "rust",
     default_edition = "2021",
     rustc_flags = rustc_flags,
-    rustc_target_triple = rustc_target_triple,
+    target_triple = rustc_target_triple,
 )
 
 shims.lint_package()

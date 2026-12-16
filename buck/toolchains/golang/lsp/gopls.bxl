@@ -14,7 +14,7 @@
 
 load("@prelude//go:compile.bzl", "infer_package_root")
 load("@prelude//go:package_root.bzl", "strip_package_root")
-load("@prelude//go:packages.bzl", "GoPackageInfo")
+load("@prelude//go:packages.bzl", "GoPkgDriverInfo")
 load("@toolchains//golang/x:defs.bzl", "GoImportableInfo")
 
 _LIBRARY_KINDS = "^(go_library|go_x_library)$"
@@ -54,13 +54,13 @@ def _abs(ctx: bxl.Context, artifact: Artifact):
         return get_path_without_materialization(artifact, ctx, abs = True)
     return ctx.output.ensure(artifact).abs_path()
 
-def _package_root(ctx: bxl.Context, node: bxl.ConfiguredTargetNode, info: GoPackageInfo) -> str:
+def _package_root(ctx: bxl.Context, node: bxl.ConfiguredTargetNode, info: GoPkgDriverInfo) -> str:
     """The directory a Go target's sources are named relative to, as the
     prelude's package_builder.bzl decides it."""
     root = node.resolved_attrs_eager(ctx).package_root
     return root if root != None else infer_package_root(info.srcs)
 
-def _go_list(ctx: bxl.Context, node: bxl.ConfiguredTargetNode, info: GoPackageInfo) -> Artifact:
+def _go_list(ctx: bxl.Context, node: bxl.ConfiguredTargetNode, info: GoPkgDriverInfo) -> Artifact:
     """The `go list` output for a Go target's package. The prelude reads it
     into a DynamicValue, not a provider, so this finds the action writing it,
     which go_list.bzl names for the package. A go_test has another, for its
@@ -175,7 +175,7 @@ def _packages_impl(ctx: bxl.Context) -> None:
             }
             continue
 
-        info = result.unwrap().providers()[GoPackageInfo]
+        info = result.unwrap().providers()[GoPkgDriverInfo]
         if root and by_path.get(id) and info.pkg_import_path not in import_paths:
             continue
 
