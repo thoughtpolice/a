@@ -6,12 +6,13 @@
 `lean --server` runs `$LAKE setup-file <file> -` for every file it opens
 and reads back where each imported module's files are. `lake` here answers
 that from Buck: it finds the target owning the file, builds the file's
-import closure, and prints the paths Buck built. Lake never runs.
+import closure, and prints the paths Buck built. Lake itself runs only for
+`#print axioms` (below).
 
 | File | Role |
 | --- | --- |
 | `bin/lean` | put on an editor's PATH; for `--server` it runs `lake serve`, otherwise the real `lean` |
-| `lake` | the Lake stand-in: `setup-file`, `serve`, `src-path` |
+| `lake` | the Lake stand-in: `setup-file`, `collect-axioms`, `serve`, `src-path` |
 | `lean.bxl` | the Buck queries `lake` makes |
 
 `lake serve` builds every Lean module in the repository, then execs
@@ -80,6 +81,11 @@ instead.
   otherwise. `lake` ignores that and builds every time.
 - A file that belongs to no Lean target gets exit status 2, and the server
   falls back to LEAN_PATH.
+- `#print axioms` of an imported declaration whose proof is private to
+  its module has the worker run `$LAKE collect-axioms`, which needs the
+  modules' private data. `lake` builds the file's imports, links them
+  into a temporary search path, and passes the request to the real Lake
+  from the Lean it runs with.
 - The setup carries the target's `package`, `options` and precompiled
   libraries, so the editor elaborates the way the build does.
 - The index is as fresh as the server. References to code built after the

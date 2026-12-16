@@ -8,11 +8,13 @@ Each Lean file worker runs `$LAKE setup-file <file> -` with the file's
 import header on stdin, and reads a module setup from stdout: which file
 holds each module the header imports, plus the package and options to
 elaborate with. This program finds the Buck target owning the file, builds
-the import closure with Buck, and prints that setup. Lean's own Lake never
-runs.
+the import closure with Buck, and prints that setup. Lean's own Lake runs
+only for `collect-axioms`, on modules Buck built.
 
 Commands:
   setup-file FILE [-]   build the imports of FILE and print its setup
+  collect-axioms FILE   answer `#print axioms` of FILE's imported
+                        declarations, the request on stdin
   src-path              print LEAN_SRC_PATH for every Lean target
   serve [-- ARGS]       build every Lean module, then run `lean --server` with
                         the environment set up
@@ -49,7 +51,7 @@ SRC_PATTERNS = os.environ.get("DEPOT_LEAN_PATTERNS", "").split() or ["root//..."
 # the ones the outer command started with.
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
-from tool import import_arts, native_libs  # noqa: E402
+from tool import import_arts, link_tree, native_libs  # noqa: E402
 
 STDLIB_ROOTS = {"Init", "Lake", "LakeMain", "Lean", "LeanChecker", "LeanExport", "LeanIR", "Leanc", "Std"}
 
@@ -121,10 +123,9 @@ def topo(names: list[str], graph: dict) -> list[str]:
     return order
 
 
-def setup_file(argv: list[str]):
-    file = os.path.realpath(argv[0])
-    header = json.load(sys.stdin) if "-" in argv[1:] else None
-
+def find_target(file: str) -> tuple[str, dict, dict]:
+    """The project root, the Buck target owning `file` and the import graph
+    of its modules; exit 2, as Lake does, if no Lean target owns it."""
     root = project_root(os.path.dirname(file))
     target = bxl(root, "target", ["--file", file], "Finding the Buck target")
     if not target:
@@ -134,6 +135,27 @@ def setup_file(argv: list[str]):
     for path in target["graphs"]:
         with open(path) as f:
             graph.update(json.load(f))
+    return root, target, graph
+
+
+def build_imports(root: str, target: dict, needed: list[str]) -> dict:
+    """Build `needed`, modules of the target or its dependencies, and return
+    each one's output directories."""
+    if not needed:
+        return {}
+    return bxl(
+        root,
+        "build",
+        ["--target", target["target"]] + [arg for m in needed for arg in ("--module", m)],
+        "Building {} imported module(s) of {}".format(len(needed), target["target"]),
+    )
+
+
+def setup_file(argv: list[str]):
+    file = os.path.realpath(argv[0])
+    header = json.load(sys.stdin) if "-" in argv[1:] else None
+
+    root, target, graph = find_target(file)
 
     module = target.get("module")
     if header is None:
@@ -146,16 +168,8 @@ def setup_file(argv: list[str]):
         }
 
     needed = closure([i["module"] for i in header["imports"]], graph, set(target["modules"]))
-    arts = {}
-    built = {}
-    if needed:
-        built = bxl(
-            root,
-            "build",
-            ["--target", target["target"]] + [arg for m in needed for arg in ("--module", m)],
-            "Building {} imported module(s) of {}".format(len(needed), target["target"]),
-        )
-        arts = import_arts(["{}={}".format(m, ",".join(built[m]["dirs"])) for m in needed])
+    built = build_imports(root, target, needed)
+    arts = import_arts(["{}={}".format(m, ",".join(built[m]["dirs"])) for m in needed])
 
     # In a precompiled target, the imports from the target itself load module
     # by module after what their code refers to, as in the build.
@@ -176,6 +190,41 @@ def setup_file(argv: list[str]):
         },
         sys.stdout,
     )
+
+
+def collect_axioms(argv: list[str]):
+    """Answer `#print axioms` of declarations imported into FILE.
+
+    Under the module system an imported proof is not loaded, so a file
+    worker asks `$LAKE collect-axioms FILE` (with a JSON request on stdin:
+    the file's imports, its search path and the declarations) to load the
+    modules' private data and collect their axioms. The real Lake finds
+    modules on the request's search path, so the import closure Buck builds
+    goes first on it, as a tree of links, and Lake answers from that.
+    """
+    file = os.path.realpath(argv[0])
+    request = json.load(sys.stdin)
+
+    root, target, graph = find_target(file)
+    needed = closure([i["module"] for i in request["imports"]], graph, set(target["modules"]))
+    built = build_imports(root, target, needed)
+
+    prefix = subprocess.run(["lean", "--print-prefix"], capture_output=True, text=True, check=True).stdout.strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        lib = os.path.join(tmp, "lib")
+        link_tree(["{}={}".format(m, ",".join(built[m]["dirs"])) for m in needed], lib, symlink=True)
+        request["searchPath"] = [lib] + request["searchPath"]
+        # Run from the temporary directory, where Lake finds no workspace.
+        proc = subprocess.run(
+            [os.path.join(prefix, "bin", "lake"), "collect-axioms", file] + argv[1:],
+            input=json.dumps(request) + "\n",
+            capture_output=True,
+            text=True,
+            cwd=tmp,
+        )
+    sys.stdout.write(proc.stdout)
+    sys.stderr.write(proc.stderr)
+    sys.exit(proc.returncode)
 
 
 def index(root: str, build: bool) -> dict:
@@ -276,6 +325,8 @@ def main():
         print("Lake version 5.0.0 (buck2 shim)")
     elif command == "setup-file":
         setup_file(rest)
+    elif command == "collect-axioms":
+        collect_axioms(rest)
     elif command == "src-path":
         print(os.pathsep.join(index(project_root(os.getcwd()), build=False)["roots"]))
     elif command == "serve":

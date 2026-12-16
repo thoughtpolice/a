@@ -8,7 +8,8 @@ Opens buck/toolchains/lean/tests/Main.lean, whose imports live in two other
 Buck targets, and checks that the server reports no errors, hovers a
 definition from one of them, and jumps to its source. NativeEval.lean and
 NativeLocal/Eval.lean check that precompiled code loads, both a whole
-library and a module of the same target, and Greeting/Basic.lean that
+library and a module of the same target, Proofs.lean that `#print axioms`
+reaches imported proofs, and Greeting/Basic.lean that
 references reach files the server never opened. The shim's Buck
 calls run in the shared Buck daemon that runs this test.
 """
@@ -133,6 +134,9 @@ def main():
         # NativeLocal.Ffi's, from a target that precompiles module by module.
         open_file(server, os.path.join(tests, "NativeEval.lean"))
         open_file(server, os.path.join(tests, "NativeLocal/Eval.lean"))
+
+        # Its #print axioms of an imported theorem asks `lake collect-axioms`.
+        open_file(server, os.path.join(tests, "Proofs.lean"))
 
         uri, text = open_file(server, os.path.join(tests, "Main.lean"))
         doc = {"uri": uri}

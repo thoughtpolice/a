@@ -108,6 +108,46 @@ def native_libs(dynlibs: list[str]) -> tuple[list[str], list[str]]:
     return [os.path.abspath(d) for d in dynlibs], [os.path.join(libdir, lake)]
 
 
+def scratch_dir() -> str | None:
+    """Buck's scratch directory for the action, if any: it is on buck-out's
+    filesystem, so link_tree's hard links into it work where ones into /tmp
+    would fall back to copying every file."""
+    path = os.environ.get("BUCK_SCRATCH_PATH")
+    if path:
+        os.makedirs(path, exist_ok=True)
+    return path or None
+
+
+def link_tree(imports: list[str], root: str, symlink: bool = False) -> dict:
+    """Lay the modules of NAME=DIR[,DIR...] arguments out under root as a
+    search path, root/A/B/C.olean for module A.B.C, by hard links (or copies
+    across filesystems), or by symbolic links with `symlink`. Returns the
+    .ilean of each module that has one.
+    """
+    ileans = {}
+    for spec in imports:
+        name, _, dirs = spec.partition("=")
+        dest_dir = os.path.join(root, *name.split(".")[:-1])
+        os.makedirs(dest_dir, exist_ok=True)
+        leaf = name.split(".")[-1]
+        for d in dirs.split(","):
+            if os.path.exists(os.path.join(d, name + ".ilean")):
+                ileans[name] = os.path.join(d, name + ".ilean")
+            for suffix in OLEAN_LEVELS + IR_LEVELS:
+                src = os.path.join(d, name + suffix)
+                if not os.path.exists(src):
+                    continue
+                dest = os.path.join(dest_dir, leaf + suffix)
+                if symlink:
+                    os.symlink(os.path.abspath(src), dest)
+                    continue
+                try:
+                    os.link(src, dest)
+                except OSError:
+                    shutil.copyfile(src, dest)
+    return ileans
+
+
 def write_setup(tmp: str, args, arts: dict, options: dict) -> str:
     dynlibs, plugins = native_libs(getattr(args, "dynlibs", []))
     setup = {
@@ -342,7 +382,7 @@ def cmd_elab(args):
         os.makedirs(os.path.dirname(args.c_out) or ".", exist_ok=True)
 
     cmd = ["lean", args.src]
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=scratch_dir()) as tmp:
         cmd += ["--setup", write_setup(tmp, args, import_arts(args.imports), options)]
         cmd += [
             "-o",
@@ -355,7 +395,14 @@ def cmd_elab(args):
         if not args.allow_sorry:
             cmd += ["-E", "hasSorry"]
         cmd += args.lean_flags
-        report(run(cmd, capture_output=True, text=True), "lean " + args.module)
+        # Lean finds the imports through the setup file, but `#print axioms`
+        # of an imported declaration whose proof is private to its module
+        # asks `lake collect-axioms`, which loads the modules' private data
+        # from the search path; the closure goes on LEAN_PATH for it.
+        root = os.path.join(tmp, "lib")
+        link_tree(args.imports, root)
+        env = dict(os.environ, LEAN_PATH=root)
+        report(run(cmd, capture_output=True, text=True, env=env), "lean " + args.module)
 
 
 # MARK: ir
@@ -400,27 +447,9 @@ def cmd_check(args):
     The modules go on LEAN_PATH as a tree of hard links (or copies across
     filesystems), as `lean` reads them.
     """
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=scratch_dir()) as tmp:
         root = os.path.join(tmp, "lib")
-        ileans = {}
-        for spec in args.imports:
-            name, _, dirs = spec.partition("=")
-            dest_dir = os.path.join(root, *name.split(".")[:-1])
-            os.makedirs(dest_dir, exist_ok=True)
-            leaf = name.split(".")[-1]
-            for d in dirs.split(","):
-                if os.path.exists(os.path.join(d, name + ".ilean")):
-                    ileans[name] = os.path.join(d, name + ".ilean")
-                for suffix in OLEAN_LEVELS + IR_LEVELS:
-                    src = os.path.join(d, name + suffix)
-                    if not os.path.exists(src):
-                        continue
-                    dest = os.path.join(dest_dir, leaf + suffix)
-                    try:
-                        os.link(src, dest)
-                    except OSError:
-                        shutil.copyfile(src, dest)
-
+        ileans = link_tree(args.imports, root)
         env = dict(os.environ, LEAN_PATH=root)
         checked = 0
         for module in args.modules:
