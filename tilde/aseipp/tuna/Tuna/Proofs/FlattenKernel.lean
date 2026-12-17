@@ -750,7 +750,7 @@ def KNodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle
     (RT : Body.State (leafDen O ch)) : {I : Interface} → Module I → Prop
   | _, .reg _ => True
   | _, .mem _ => True
-  | _, .extern _ _ => True
+  | _, .extern _ _ _ => True
   | _, @Module.node S body children =>
     ∀ (o : Nat), (∀ j, Placed ch (children j) (o + Module.childStart children j)) →
       ∀ (s : Body.State (childDen O children)),
@@ -1022,7 +1022,7 @@ theorem knodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
   induction M with
   | reg r => trivial
   | mem m => trivial
-  | extern e I => trivial
+  | extern e I args => trivial
   | @node S body children ih =>
     intro o hpl s hs Γ τ a
     induction a with
@@ -1231,7 +1231,7 @@ def KidsPlaced {T : Scope} (ch : (p : Fin T.length) → Module T[p].2) :
     {I : Interface} → Module I → Nat → Prop
   | _, .reg _, _ => True
   | _, .mem _, _ => True
-  | _, .extern _ _, _ => True
+  | _, .extern _ _ _, _ => True
   | _, .node _ children, o => ∀ j, Placed ch (children j) (o + Module.childStart children j)
 
 theorem kidsPlaced_of_placed {T : Scope} {ch : (p : Fin T.length) → Module T[p].2}
@@ -1242,14 +1242,14 @@ theorem kidsPlaced_of_placed {T : Scope} {ch : (p : Fin T.length) → Module T[p
 
 /-- The rules of a subtree, in the flat module and in the kernel. -/
 theorem krulesSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
-    (hO : ∀ e I, (O.denot e I).rules = []) {I : Interface} (M : Module I) (o : Nat)
+    (hO : ∀ e I args, (O.denot e I args).rules = []) {I : Interface} (M : Module I) (o : Nat)
     (p : List String) (hpl : KidsPlaced ch M o) :
     Forall₂ (KRuleRel (ch := ch) M o p) (M.flatRules T p o) (M.denot .fjfj O).rules := by
   induction M generalizing o p with
   | reg r => exact .nil
   | mem m => exact .nil
-  | extern e I =>
-    show Forall₂ _ [] (O.denot e I).rules
+  | extern e I args =>
+    show Forall₂ _ [] (O.denot e I args).rules
     rw [hO]; exact .nil
   | @node S body children ih =>
     show Forall₂ _ (_ ++ _)
@@ -1291,12 +1291,12 @@ theorem krulesSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : O
 
 /-! ## The kernel meaning of a flattened module -/
 
-theorem Module.leaves_rules_nil {O : Oracle} (hO : ∀ e I, (O.denot e I).rules = [])
+theorem Module.leaves_rules_nil {O : Oracle} (hO : ∀ e I args, (O.denot e I args).rules = [])
     {I : Interface} (M : Module I) : ∀ x ∈ M.leaves, (x.2.denot .fjfj O).rules = [] := by
   induction M with
   | reg r => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
   | mem m => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
-  | extern e I => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; exact hO e I
+  | extern e I args => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; exact hO e I args
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
@@ -1304,7 +1304,7 @@ theorem Module.leaves_rules_nil {O : Oracle} (hO : ∀ e I, (O.denot e I).rules 
     · exact ih j x hx
     · rfl
 
-theorem flat_liftedRules_nil {O : Oracle} (hO : ∀ e I, (O.denot e I).rules = []) {S : Scope}
+theorem flat_liftedRules_nil {O : Oracle} (hO : ∀ e I args, (O.denot e I args).rules = []) {S : Scope}
     (children : (j : Fin S.length) → Module S[j].2) :
     Body.liftedRules (leafDen O (flatChildren children)) = [] := by
   unfold Body.liftedRules
@@ -1354,7 +1354,7 @@ theorem Module.flatten_denot_value {I : Interface} (M : Module I) (O : Oracle)
   cases M with
   | reg r => exact Agree.refl _
   | mem mm => exact Agree.refl _
-  | extern e I => exact Agree.refl _
+  | extern e I args => exact Agree.refl _
   | @node S body children =>
     have hsim := knodeSim ((Module.node body children).flatState O s) (.node body children) 0
       (placed_children₀ children) s (stateAt_flatState₀ O body children s) (body.values m)
@@ -1400,7 +1400,7 @@ theorem Module.flatten_denot_action {I : Interface} (M : Module I) (O : Oracle)
   cases M with
   | reg r => exact Agree.mono (Agree.refl _) fun _ _ h => h
   | mem mm => exact Agree.mono (Agree.refl _) fun _ _ h => h
-  | extern e I => exact Agree.mono (Agree.refl _) fun _ _ h => h
+  | extern e I args => exact Agree.mono (Agree.refl _) fun _ _ h => h
   | @node S body children =>
     have hsim := knodeSim ((Module.node body children).flatState O s) (.node body children) 0
       (placed_children₀ children) s (stateAt_flatState₀ O body children s) (body.actions m)
@@ -1421,7 +1421,7 @@ theorem Module.flatten_denot_init {I : Interface} (M : Module I) (O : Oracle) :
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I args => rfl
   | node body children =>
     exact eq_flatState O body children _ _ fun j =>
       StateAt.init (children j) _ (placed_children children j)
@@ -1434,7 +1434,7 @@ theorem Module.flatten_reset {I : Interface} (M : Module I) (O : Oracle) (cs : L
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I args => rfl
   | node body children =>
     exact eq_flatState O body children _ _ fun j => StateAt.reset cs rs (children j) _
       (placed_children children j) _ (s j) (stateAt_flatState O body children s j)
@@ -1443,7 +1443,7 @@ theorem Module.flatten_reset {I : Interface} (M : Module I) (O : Oracle) (cs : L
 the same names and the same effects. The externs' own rules (an oracle's)
 are not among the module's rules but are the flat module's last ones, so
 they are assumed away. -/
-theorem Module.flatten_denot_rules {O : Oracle} (hO : ∀ e I, (O.denot e I).rules = [])
+theorem Module.flatten_denot_rules {O : Oracle} (hO : ∀ e I args, (O.denot e I args).rules = [])
     {I : Interface} (M : Module I) :
     Forall₂ (fun r₁ r₂ => r₁.1 = r₂.1 ∧
         ∀ s, Agree (fun s₁ s₂ => s₁ = M.flatState O s₂) (r₁.2 (M.flatState O s)) (r₂.2 s))
@@ -1451,8 +1451,8 @@ theorem Module.flatten_denot_rules {O : Oracle} (hO : ∀ e I, (O.denot e I).rul
   cases M with
   | reg r => exact .nil
   | mem m => exact .nil
-  | extern e I =>
-    show Forall₂ _ (O.denot e I).rules (O.denot e I).rules
+  | extern e I args =>
+    show Forall₂ _ (O.denot e I args).rules (O.denot e I args).rules
     rw [hO]; exact .nil
   | @node S body children =>
     show Forall₂ _ ((flatRulesOf body children).map
@@ -1479,23 +1479,23 @@ own; a module without externs needs nothing of the oracle. -/
 /-- An extern of a child is an extern of its parent. -/
 theorem Module.mem_externs_child {S : Scope} {body : Body S}
     {children : (j : Fin S.length) → Module S[j].2} (j : Fin S.length) {p : List String}
-    {e : String} {J : Interface} (h : (p, e, J) ∈ (children j).externs) :
-    (S[j].1 :: p, e, J) ∈ (Module.node body children).externs := by
+    {e : String} {J : Interface} {args : ExternArgs} (h : (p, e, J, args) ∈ (children j).externs) :
+    (S[j].1 :: p, e, J, args) ∈ (Module.node body children).externs := by
   simp only [Module.externs, List.mem_flatMap, List.mem_finRange, true_and, List.mem_map]
-  exact ⟨j, (p, e, J), h, rfl⟩
+  exact ⟨j, (p, e, J, args), h, rfl⟩
 
 /-- `krulesSim`, assuming only that the subtree's externs have no rules. -/
 theorem krulesSim_of {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     {I : Interface} (M : Module I)
-    (hO : ∀ q e J, (q, e, J) ∈ M.externs → (O.denot e J).rules = []) (o : Nat)
+    (hO : ∀ q e J args, (q, e, J, args) ∈ M.externs → (O.denot e J args).rules = []) (o : Nat)
     (p : List String) (hpl : KidsPlaced ch M o) :
     Forall₂ (KRuleRel (ch := ch) M o p) (M.flatRules T p o) (M.denot .fjfj O).rules := by
   induction M generalizing o p with
   | reg r => exact .nil
   | mem m => exact .nil
-  | extern e I =>
-    show Forall₂ _ [] (O.denot e I).rules
-    rw [hO [] e I (by simp [Module.externs])]; exact .nil
+  | extern e I args =>
+    show Forall₂ _ [] (O.denot e I args).rules
+    rw [hO [] e I args (by simp [Module.externs])]; exact .nil
   | @node S body children ih =>
     show Forall₂ _ (_ ++ _)
       (body.rules.map (fun r => (r.name, Body.runRule .fjfj (childDen O children) r)) ++
@@ -1514,7 +1514,7 @@ theorem krulesSim_of {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O 
       rfl
     · -- the children's rules, lifted
       refine Forall₂.flatMap_of _ fun j _ => Forall₂.map_right ((ih j
-        (fun q e J h => hO _ e J (Module.mem_externs_child j h)) _ (p ++ [S[j].1])
+        (fun q e J args h => hO _ e J args (Module.mem_externs_child j h)) _ (p ++ [S[j].1])
         (kidsPlaced_of_placed _ _ (hpl j))).mono ?_)
       rintro rT r ⟨hn, hr⟩
       refine ⟨hn.trans (intercalate_dot p _ _).symm, fun RT s hs => ?_⟩
@@ -1538,26 +1538,27 @@ theorem krulesSim_of {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O 
 /-- `Module.leaves_rules_nil`, assuming only that the tree's externs have no
 rules. -/
 theorem Module.leaves_rules_nil_of {O : Oracle} {I : Interface} (M : Module I)
-    (hO : ∀ q e J, (q, e, J) ∈ M.externs → (O.denot e J).rules = []) :
+    (hO : ∀ q e J args, (q, e, J, args) ∈ M.externs → (O.denot e J args).rules = []) :
     ∀ x ∈ M.leaves, (x.2.denot .fjfj O).rules = [] := by
   induction M with
   | reg r => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
   | mem m => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
-  | extern e I =>
+  | extern e I args =>
     intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx
-    exact hO [] e I (by simp [Module.externs])
+    exact hO [] e I args (by simp [Module.externs])
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
     rintro x (⟨j, hx⟩ | rfl)
-    · exact ih j (fun q e J h => hO _ e J (Module.mem_externs_child j h)) x hx
+    · exact ih j (fun q e J args h => hO _ e J args (Module.mem_externs_child j h)) x hx
     · rfl
 
 /-- `flat_liftedRules_nil`, assuming only that the node's externs have no
 rules. -/
 theorem flat_liftedRules_nil_of {O : Oracle} {S : Scope} {body : Body S}
     {children : (j : Fin S.length) → Module S[j].2}
-    (hO : ∀ q e J, (q, e, J) ∈ (Module.node body children).externs → (O.denot e J).rules = []) :
+    (hO : ∀ q e J args, (q, e, J, args) ∈ (Module.node body children).externs →
+      (O.denot e J args).rules = []) :
     Body.liftedRules (leafDen O (flatChildren children)) = [] := by
   unfold Body.liftedRules
   rw [List.flatMap_eq_nil_iff]
@@ -1571,7 +1572,7 @@ theorem flat_liftedRules_nil_of {O : Oracle} {S : Scope} {body : Body S}
   simp only [List.mem_flatMap, List.mem_finRange, true_and] at hmem
   obtain ⟨j, hj⟩ := hmem
   have h := (children j).leaves_rules_nil_of
-    (fun q e J h => hO _ e J (Module.mem_externs_child j h)) _ hj
+    (fun q e J args h => hO _ e J args (Module.mem_externs_child j h)) _ hj
   rw [← hx] at h
   show List.map _ ((flatChildren children k).denot .fjfj O).rules = []
   rw [h]; rfl
@@ -1579,16 +1580,16 @@ theorem flat_liftedRules_nil_of {O : Oracle} {S : Scope} {body : Body S}
 /-- `Module.flatten_denot_rules`, assuming only that the module's externs
 have no rules. -/
 theorem Module.flatten_denot_rules_of {O : Oracle} {I : Interface} (M : Module I)
-    (hO : ∀ q e J, (q, e, J) ∈ M.externs → (O.denot e J).rules = []) :
+    (hO : ∀ q e J args, (q, e, J, args) ∈ M.externs → (O.denot e J args).rules = []) :
     Forall₂ (fun r₁ r₂ => r₁.1 = r₂.1 ∧
         ∀ s, Agree (fun s₁ s₂ => s₁ = M.flatState O s₂) (r₁.2 (M.flatState O s)) (r₂.2 s))
       (M.flatten.denot .fjfj O).rules (M.denot .fjfj O).rules := by
   cases M with
   | reg r => exact .nil
   | mem m => exact .nil
-  | extern e I =>
-    show Forall₂ _ (O.denot e I).rules (O.denot e I).rules
-    rw [hO [] e I (by simp [Module.externs])]; exact .nil
+  | extern e I args =>
+    show Forall₂ _ (O.denot e I args).rules (O.denot e I args).rules
+    rw [hO [] e I args (by simp [Module.externs])]; exact .nil
   | @node S body children =>
     show Forall₂ _ ((flatRulesOf body children).map
         (fun r => (r.name, Body.runRule .fjfj (leafDen O (flatChildren children)) r)) ++

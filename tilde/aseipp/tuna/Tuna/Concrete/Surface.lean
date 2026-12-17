@@ -13,7 +13,8 @@ What `Tuna.Parse` makes of a design written in the concrete syntax, before
 IR, but untyped and named. (It is the surface of the IR's own syntax, not
 the richer surface language of a front end, which stays out of the
 core.) Instances, methods, rules and variables are
-strings here, to be resolved to positions; types are widths; a literal may
+strings here, to be resolved to positions; types are as written, widths
+or bundles (`SType`), which erase to widths; a literal may
 lack a width, to be taken from where it is used; and every node that an
 error can be about carries the position of its first token (an infix
 operation, of its operator). The section "Concrete syntax" of
@@ -41,14 +42,64 @@ structure Error where
 /-- `line:col: message`, as compilers print it after a file name. -/
 def Error.toString (e : Error) : String := s!"{e.pos.line}:{e.pos.col}: {e.msg}"
 
+/-- `a, b and c`, for messages. -/
+def listing : List String → String
+  | [] => "none"
+  | [x] => x
+  | xs => ", ".intercalate xs.dropLast ++ " and " ++ xs.getLast!
+
+/-- A type as written: `bits n`, `bool`, `unit`, or a bundle by its name
+(`type decoded = { pc : bits 16; … }`), with the width it erases to, the
+sum of its fields'. The IR knows only the width (`SType.width`); the
+elaborator keeps the bundle to resolve field accesses (`Expr.field`). -/
+inductive SType where
+  | bits (n : Nat)
+  | bool
+  | unit
+  | bundle (name : String) (width : Nat)
+  deriving Inhabited, DecidableEq, Repr
+
+/-- The width the type erases to. -/
+def SType.width : SType → Nat
+  | .bits n => n
+  | .bool => 1
+  | .unit => 0
+  | .bundle _ w => w
+
+/-- The type as written, for messages. -/
+def SType.name : SType → String
+  | .bits n => s!"bits {n}"
+  | .bool => "bool"
+  | .unit => "unit"
+  | .bundle b _ => b
+
+/-- A field of a bundle: its name, its type, and its low bit in the
+bundle's erasure, the first field the most significant. -/
+structure Field where
+  name : String
+  ty : SType
+  lo : Nat
+  deriving Inhabited, Repr
+
+/-- A bundle type, `type name = { f : t; … }`: its fields in the order
+written, and its width, the sum of theirs. -/
+structure Bundle where
+  pos : Pos
+  name : String
+  fields : List Field
+  width : Nat
+  deriving Inhabited, Repr
+
 /-- A literal: a value and, if the text gives one, a width. `0x2a#8` has the
-width 8 and `0b101` the three of its digits; `42` and `0x2a` have none, and
-take it from where they are used. `tt` and `skip` are unit's value, `0` of
-width 0. -/
+width 8; `42`, `0x2a` and `0b101` have none, and take it from where they
+are used. A binary one where nothing gives a width has as many bits as
+digits, `digits`, as in the Kôika paper. `tt` and `skip` are unit's value,
+`0` of width 0. -/
 structure Lit where
   pos : Pos
   value : Nat
   width : Option Nat
+  digits : Option Nat := none
   deriving Inhabited, Repr
 
 /-- The unary operators, with their parameters (`Tuna.Unop`). -/
@@ -60,10 +111,12 @@ inductive Unop where
   | «repeat» (k : Nat)
   deriving Inhabited, Repr
 
-/-- The binary operators (`Tuna.Binop`). `sel` is written `a[b]`. -/
+/-- The binary operators (`Tuna.Binop`), and `&&` and `||`, which are `&`
+and `|` on bool operands (an error on others) at a lower precedence; the
+printer never writes them. `sel` is written `a[b]`. -/
 inductive Binop where
   | and | or | xor | add | sub | mul | shl | lshr | ashr | concat
-  | eq | ult | ule | slt | sle | sel
+  | eq | ult | ule | slt | sle | sel | land | lor
   deriving Inhabited, DecidableEq, Repr
 
 /-- The symbol a binary operator is written with: comparisons say whether
@@ -74,17 +127,44 @@ def Binop.symbol : Binop → String
   | .and => "&" | .or => "|" | .xor => "^" | .add => "+" | .sub => "-" | .mul => "*"
   | .shl => "<<" | .lshr => ">>" | .ashr => ">>>" | .concat => "++" | .eq => "=="
   | .ult => "<u" | .ule => "<=u" | .slt => "<s" | .sle => "<=s" | .sel => "[]"
+  | .land => "&&" | .lor => "||"
 
 /-- The operators written infix, between their operands with their
 `symbol`: all but `sel`. -/
 def Binop.infix : List Binop :=
-  [.and, .or, .xor, .add, .sub, .mul, .shl, .lshr, .ashr, .concat, .eq, .ult, .ule, .slt, .sle]
+  [.and, .or, .xor, .add, .sub, .mul, .shl, .lshr, .ashr, .concat, .eq, .ult, .ule, .slt, .sle,
+   .land, .lor]
+
+/-- The infix operators by precedence, the tightest first, every one of them
+left-associative: the one table the parser reads by and the printer prints
+by. Besides the operators of `Binop.infix` there are `!=`, `not (a == b)`,
+and `>u`, `>=u`, `>s` and `>=s`, which are `<u`, `<=u`, `<s` and `<=s`
+with their operands swapped (the parser's `Parse.infixOp`). Unary
+operators, calls, `a[b]`, literals, variables and parenthesized actions
+bind tighter than all of them. -/
+def precedence : List (List String) :=
+  [["*"], ["+", "-"], ["<<", ">>", ">>>"], ["++"],
+   ["==", "!=", "<u", "<=u", ">u", ">=u", "<s", "<=s", ">s", ">=s"],
+   ["&"], ["^"], ["|"], ["&&"], ["||"]]
+
+/-- The precedence of an infix symbol, if it is one: the higher, the
+tighter, from 1 for `||` to 10 for `*`. -/
+def infixPrec? (s : String) : Option Nat :=
+  (precedence.findIdx? (·.contains s)).map (precedence.length - ·)
+
+/-- The precedence of what is not an infix operation: tighter than any
+(`infixPrec?`). -/
+def atomPrec : Nat := precedence.length + 1
+
+/-- The precedence of a binary operator (`precedence`); `sel`, written
+`a[b]`, binds as tightly as an atom. -/
+def Binop.prec (op : Binop) : Nat := (infixPrec? op.symbol).getD atomPrec
 
 /-- Whether the operator's operands have one type, so that one operand's
 type gives the other's: the arithmetic and bitwise operators and the
 comparisons. -/
 def Binop.sameWidth : Binop → Bool
-  | .and | .or | .xor | .add | .sub | .mul | .eq | .ult | .ule | .slt | .sle => true
+  | .and | .or | .xor | .add | .sub | .mul | .eq | .ult | .ule | .slt | .sle | .land | .lor => true
   | _ => false
 
 /-- An action: a statement or an expression, as written. A call names an
@@ -103,22 +183,43 @@ inductive Expr where
   | call (pos : Pos) (inst meth : String)
   | call1 (pos : Pos) (inst meth : String) (arg : Expr)
   | call2 (pos : Pos) (inst meth : String) (hi lo : Expr)
-  /-- `(e : bits w)`: `e` at the type `bits w`. -/
-  | ascribe (pos : Pos) (e : Expr) (width : Nat)
+  /-- `(e : t)`: `e` at the type `t`, whose width it has; a bundle's
+  constructor is one too (`Parse.atom`). -/
+  | ascribe (pos : Pos) (e : Expr) (ty : SType)
+  /-- `e.f`, a field of a value of a bundle type, at the field's name: the
+  slice of `e` that holds it (`Elab.elabExpr`). `x.f` and `q.m.f` are read
+  as calls (`call`), and the elaborator tells them apart. -/
+  | field (pos : Pos) (e : Expr) (name : String)
+  /-- What a `match` without a default (`| _ =>`) does when no arm matches,
+  at the `match`: `skip`, so its arms must be of type `unit`, which the
+  elaborator says if they are not. -/
+  | unmatched (pos : Pos)
   deriving Inhabited, Repr
 
 /-- Where the action starts (an infix operation: where its operator is). -/
 def Expr.pos : Expr → Pos
   | .lit l => l.pos
   | .var p _ | .abort p | .let_ p .. | .seq p .. | .ite p .. | .unop p .. | .binop p .. => p
-  | .call p .. | .call1 p .. | .call2 p .. | .ascribe p .. => p
+  | .call p .. | .call1 p .. | .call2 p .. | .ascribe p .. | .unmatched p | .field p .. => p
 
-/-- `value name : arg -> ret @clock`, the types as widths. -/
+/-- Every name the action uses or binds as a variable, with repeats: what a
+variable that the parser introduces (`Parse.matchExpr`) must not be
+called. -/
+def Expr.vars : Expr → List String
+  | .var _ x => [x]
+  | .let_ _ x e b => x :: e.vars ++ b.vars
+  | .seq _ a b | .binop _ _ a b | .call2 _ _ _ a b => a.vars ++ b.vars
+  | .ite _ c t e => c.vars ++ t.vars ++ e.vars
+  | .unop _ _ a | .call1 _ _ _ a | .ascribe _ a _ | .field _ a _ => a.vars
+  | .call _ inst _ => [(inst.splitOn ".").headD ""]
+  | .lit _ | .abort _ | .unmatched _ => []
+
+/-- `value name : arg -> ret @clock`. -/
 structure ValueSig where
   pos : Pos
   name : String
-  arg : Nat
-  ret : Nat
+  arg : SType
+  ret : SType
   clock : String
   deriving Inhabited, Repr
 
@@ -126,7 +227,7 @@ structure ValueSig where
 structure ActionSig where
   pos : Pos
   name : String
-  arg : Nat
+  arg : SType
   clock : String
   deriving Inhabited, Repr
 
@@ -172,23 +273,35 @@ structure Schedule where
   deriving Inhabited, Repr
 
 /-- A memory's initial contents: one value for every entry; the entries
-from address 0 on, the ones not listed holding 0; or a value for every
-entry but those listed by address, each with where its address is. -/
+from address 0 on, the ones not listed holding 0; a value for every entry
+but those listed by address, each with where its address is; or the image
+in a file, `file "rom.hex"`, by its path relative to the design file's
+directory (`Tuna.MemFile`). -/
 inductive MemInit where
   | all (l : Lit)
   | entries (pos : Pos) (ls : List Lit)
   | sparse (default : Lit) (entries : List (Pos × Nat × Lit))
+  | file (pos : Pos) (path : String)
+  deriving Inhabited, Repr
+
+/-- An argument of an extern instance, as written: a number, or an image,
+written as a memory's contents are (`MemInit`), whose widths the extern
+gives. -/
+inductive ExternArg where
+  | nat (pos : Pos) (n : Nat)
+  | image (pos : Pos) (init : MemInit)
   deriving Inhabited, Repr
 
 /-- An instance declaration, a module of the tree: a register, a memory, an
-extern (its instance name and the name its oracle knows it by), or a module
-with its instances, rules, methods and schedules, each kind in the order
-written. -/
+extern (its instance name, the name its oracle knows it by, its interface
+and its arguments, by name, in the order written: `= contents` is the
+argument `image`, then `with name = value` each other), or a module with its
+instances, rules, methods and schedules, each kind in the order written. -/
 inductive Module where
-  | reg (pos : Pos) (name : String) (width : Nat) (clock : String) (init : Lit)
+  | reg (pos : Pos) (name : String) (ty : SType) (clock : String) (init : Lit)
       (reset : Option String)
   | mem (pos : Pos) (name : String) (addr data : Nat) (clock : String) (init : MemInit)
-  | extern (pos : Pos) (name ext : String) (iface : Iface)
+  | extern (pos : Pos) (name ext : String) (iface : Iface) (args : List (Pos × String × ExternArg))
   | node (pos : Pos) (name : String) (iface : Iface) (children : List Module) (rules : List Rule)
       (methods : List Method) (schedules : List Schedule)
   deriving Inhabited, Repr
@@ -200,6 +313,16 @@ def Module.pos : Module → Pos
 /-- The instance name the declaration gives. -/
 def Module.name : Module → String
   | .reg _ n .. | .mem _ n .. | .extern _ n .. | .node _ n .. => n
+
+/-- The image files the declaration and those inside it name (`file
+"rom.hex"`), by the path as written, in the order written. -/
+def Module.imagePaths : Module → List String
+  | .mem _ _ _ _ _ (.file _ path) => [path]
+  | .extern _ _ _ _ args => args.filterMap fun
+    | (_, _, .image _ (.file _ path)) => some path
+    | _ => none
+  | .node _ _ _ children _ _ _ => children.flatMap fun c => c.imagePaths
+  | _ => []
 
 /-- `clock name`. -/
 structure Clock where
@@ -215,13 +338,21 @@ structure Reset where
   clock : String
   deriving Repr
 
-/-- A design: its name, clocks and resets, and its top module. -/
+/-- A design: its name, clocks and resets, its bundle types, and its top
+module, in which the named modules it defines are instantiated
+(`Parse.designP`). -/
 structure Design where
   pos : Pos
   name : String
   clocks : List Clock
   resets : List Reset
+  bundles : List Bundle := []
   top : Module
   deriving Inhabited, Repr
+
+/-- The image files the design names, by the path as written, each once,
+in the order written: what the driver reads before it elaborates the
+design (`Driver.filesToRead`). -/
+def Design.imagePaths (d : Design) : List String := d.top.imagePaths.eraseDups
 
 end Tuna.Surface

@@ -121,7 +121,7 @@ itself at a register or an extern. -/
 def Forced (O : Oracle) : {I : Interface} → Module I → Type
   | _, reg r => r.ty.denote
   | _, mem m => MemTable m
-  | _, extern name I => (O.denot name I).State
+  | _, extern name I args => (O.denot name I args).State
   | _, @node S _ children => FinTable S.length fun j => (children j).State O
 
 /-- The state a forced state stands for: at a node or a memory, the
@@ -129,7 +129,7 @@ function that reads the table. -/
 def ofForced (O : Oracle) : {I : Interface} → (M : Module I) → M.Forced O → M.State O
   | _, reg _, v => v
   | _, mem _, t => t.get
-  | _, extern _ _, x => x
+  | _, extern _ _ _, x => x
   | _, node _ _, t => t.get
 
 /-- The state `s` forced: a memory's entries tabulated, and at a node the
@@ -138,7 +138,7 @@ table of its children's states, each forced if forcing tabulates it
 def forced (O : Oracle) (mems : Nat) : {I : Interface} → (M : Module I) → M.State O → M.Forced O
   | _, reg _, v => v
   | _, mem _, f => MemTable.ofFn f
-  | _, extern _ _, x => x
+  | _, extern _ _ _, x => x
   | _, node _ children, s =>
     FinTable.ofFn fun j =>
       if (children j).forces mems then (children j).ofForced O ((children j).forced O mems (s j))
@@ -148,7 +148,7 @@ theorem ofForced_forced (O : Oracle) (mems : Nat) : {I : Interface} → (M : Mod
     (s : M.State O) → M.ofForced O (M.forced O mems s) = s
   | _, reg _, _ => rfl
   | _, mem _, f => MemTable.get_ofFn f
-  | _, extern _ _, _ => rfl
+  | _, extern _ _ _, _ => rfl
   | _, node _ children, s => by
     show (FinTable.ofFn fun j => if (children j).forces mems then
       (children j).ofForced O ((children j).forced O mems (s j)) else s j).get = s
@@ -186,7 +186,7 @@ but an extern's, forced (`ExternLog.force`). -/
 def LogForced : {I : Interface} → Module I → Type
   | _, reg r => RegLog r.ty
   | _, mem m => MemLog m
-  | _, extern _ I => ExternLog I
+  | _, extern _ I _ => ExternLog I
   | _, @node S _ children => FinTable S.length fun j => (children j).Log
 
 /-- The log a forced log stands for: at a node, the function that reads
@@ -194,7 +194,7 @@ the table. -/
 def Log.ofForced : {I : Interface} → (M : Module I) → M.LogForced → M.Log
   | _, reg _, l => l
   | _, mem _, l => l
-  | _, extern _ _, l => l
+  | _, extern _ _ _, l => l
   | _, node _ _, t => t.get
 
 /-- The log `l` forced: an extern's functions tabulated, and at a node the
@@ -202,7 +202,7 @@ table of its children's logs, each forced. -/
 def Log.forced : {I : Interface} → (M : Module I) → M.Log → M.LogForced
   | _, reg _, l => l
   | _, mem _, l => l
-  | _, extern _ _, l => ExternLog.force l
+  | _, extern _ _ _, l => ExternLog.force l
   | _, node _ children, l =>
     FinTable.ofFn fun j => Log.ofForced (children j) (Log.forced (children j) (l j))
 
@@ -210,7 +210,7 @@ theorem Log.ofForced_forced : {I : Interface} → (M : Module I) → (l : M.Log)
     Log.ofForced M (Log.forced M l) = l
   | _, reg _, _ => rfl
   | _, mem _, _ => rfl
-  | _, extern _ _, l => ExternLog.force_eq l
+  | _, extern _ _ _, l => ExternLog.force_eq l
   | _, node _ children, l => by
     show (FinTable.ofFn fun j => Log.ofForced (children j) (Log.forced (children j) (l j))).get = l
     rw [FinTable.get_ofFn]
@@ -240,7 +240,7 @@ def runScheduleForced (mode : Mode) (O : Oracle) (c : String) :
       M.Log × TickOut I × Fired
   | _, reg _, _, _, _, L => (L, TickOut.empty _, Fired.empty)
   | _, mem _, _, _, _, L => (L, TickOut.empty _, Fired.empty)
-  | _, extern _ _, _, _, _, L => (L, TickOut.empty _, Fired.empty)
+  | _, extern _ _ _, _, _, _, L => (L, TickOut.empty _, Fired.empty)
   | _, @node S body children, env, path, R, L =>
     (body.schedule c).foldl
       (fun acc item =>
@@ -258,7 +258,7 @@ theorem runSchedule_eq_forced_at (mode : Mode) (O : Oracle) (c : String) :
       M.runSchedule mode O c env path R L = M.runScheduleForced mode O c env path R L
   | _, reg _, _, _, _, _ => rfl
   | _, mem _, _, _, _, _ => rfl
-  | _, extern _ _, _, _, _, _ => rfl
+  | _, extern _ _ _, _, _, _, _ => rfl
   | _, @node S body children, env, path, R, L => by
     have ih : ∀ (j : Fin S.length) (p : List String) (Rj : (children j).State O)
         (Lj : (children j).Log),

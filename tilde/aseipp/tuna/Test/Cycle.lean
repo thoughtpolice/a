@@ -278,6 +278,28 @@ cycle 2 on, `consume` takes what `produce` put in the cycle before and
   "q.valid: rd0, rd1, wr0 := 0x0#1, wr1 := 0x1#1\nq.data: rd0, wr0 := 0x01#8\n" ++
     "counter: rd0, wr0 := 0x02#8\nsink: wr0 := 0x00#8"
 
+/-! ## Two FIFOs in series: `fifoPipe2`
+
+`move` is scheduled between `consume` and `produce`: in cycle 1 only
+`produce` fires, in cycle 2 `move` carries its element on, and from cycle
+3 on all three fire every cycle, `sink` two cycles behind `counter`. -/
+
+#guard ticks O₀ fifoPipe2.design 4 (fifoPipe2.design.init O₀) ==
+  [([("q.q1.valid", 1), ("q.q1.data", 0), ("q.q2.valid", 0), ("q.q2.data", 0), ("counter", 1),
+     ("sink", 0)],
+    fired ["produce"]
+      [("consume", .inMethod "q" "first" (.inMethod "q2" "first" .abort)),
+       ("q.move", .inMethod "q1" "first" .abort)]),
+   ([("q.q1.valid", 1), ("q.q1.data", 1), ("q.q2.valid", 1), ("q.q2.data", 0), ("counter", 2),
+     ("sink", 0)],
+    fired ["q.move", "produce"] [("consume", .inMethod "q" "first" (.inMethod "q2" "first" .abort))]),
+   ([("q.q1.valid", 1), ("q.q1.data", 2), ("q.q2.valid", 1), ("q.q2.data", 1), ("counter", 3),
+     ("sink", 0)],
+    fired ["consume", "q.move", "produce"]),
+   ([("q.q1.valid", 1), ("q.q1.data", 3), ("q.q2.valid", 1), ("q.q2.data", 2), ("counter", 4),
+     ("sink", 1)],
+    fired ["consume", "q.move", "produce"])]
+
 /-! ## Fjfj's restriction: `fjfjViolation`
 
 A rule may call at most one action method of an instance, in every
@@ -384,7 +406,7 @@ def design : Design where
   clocks := ["clk"]
   resets := []
   iface := .empty
-  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+  top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end accum
 
@@ -464,7 +486,7 @@ def design (rules : List (Rule scope)) : Design where
   iface := .empty
   top :=
     .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
-    (.cons "x" (.extern "byte" iface) (.cons "seen" (.reg seen) .nil))
+    (.cons "x" (.extern "byte" iface []) (.cons "seen" (.reg seen) .nil))
 
 /-- One tick of the rules from the initial state: the state after it,
 printed, and the rules that fired and failed. -/
@@ -666,7 +688,7 @@ def design : Design where
   clocks := ["clk", "clk2"]
   resets := [⟨"rst", "clk", .sync⟩, ⟨"rst2", "clk2", .sync⟩]
   iface := .empty
-  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+  top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 /-- The states after each event, from the initial state, printed. -/
 def run (events : List (Design.CycleEvent design)) : List String :=

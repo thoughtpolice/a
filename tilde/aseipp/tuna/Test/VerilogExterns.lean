@@ -37,15 +37,27 @@ namespace Tuna.VerilogExternsTest
 def words (line : String) : List String :=
   ((line.splitOn " ").flatMap (·.splitOn ",")).filter (· != "")
 
-/-- The width a range says, `[31:0]` for 32, if it is one from 0. -/
-def rangeWidth (r : String) : Option Nat :=
+/-- The value of a bound of a range, a number or a sum of numbers and of the
+parameters `params` gives, `ADDR+DATA-1`, if it is one. -/
+def boundValue (params : List (String × Nat)) (e : String) : Option Nat :=
+  let (sum, minus) := match e.splitOn "-" with
+    | [a] => (a, 0)
+    | [a, b] => (a, b.toNat?.getD 0)
+    | _ => ("?", 0)
+  let terms := (sum.splitOn "+").mapM fun t => t.toNat? <|> params.lookup t
+  terms.map fun ts => ts.sum - minus
+
+/-- The width a range says, `[31:0]` for 32 or `[DATA-1:0]` for the
+parameter `DATA` plus 0, if it is one from 0. -/
+def rangeWidth (params : List (String × Nat)) (r : String) : Option Nat :=
   match ((r.dropWhile (· == '[')).takeWhile (· != ']')).toString.splitOn ":" with
-  | [hi, "0"] => hi.toNat?.map (· + 1)
+  | [hi, "0"] => (boundValue params hi).map (· + 1)
   | _ => none
 
 /-- A port as a module declares it, `input logic [15:0] read_arg,`: its
-name, whether it is an input, its width. -/
-def portDecl? (line : String) : Option (String × Bool × Nat) :=
+name, whether it is an input, its width, its range's bounds read with the
+module's `params`. -/
+def portDecl? (params : List (String × Nat)) (line : String) : Option (String × Bool × Nat) :=
   let dir : String → Option Bool
     | "input" => some true
     | "output" => some false
@@ -54,22 +66,35 @@ def portDecl? (line : String) : Option (String × Bool × Nat) :=
   | [d, "logic", name] => (dir d).map fun i => (name, i, 1)
   | [d, "logic", r, name] => do
     let i ← dir d
-    let w ← rangeWidth r
+    let w ← rangeWidth params r
     return (name, i, w)
   | _ => none
 
-/-- The ports module `name` of `text` declares, in order: the lines from
-`module name (` to `);`, each a port; none if there is no such module or a
-line between is no port declaration. -/
-def modulePorts (text name : String) : Option (List (String × Bool × Nat)) :=
-  match (text.splitOn "\n").dropWhile (· != s!"module {name} (") with
-  | [] => none
-  | _ :: rest => (rest.takeWhile (· != ");")).mapM portDecl?
+/-- The parameters a module's header declares with their defaults,
+`#(parameter int ADDR = 8, …)`: the numeric ones. -/
+def headerParams (header : String) : List (String × Nat) :=
+  ((header.splitOn "parameter ").drop 1).filterMap fun p =>
+    match words ((p.replace "=" " = ").replace ")" " ") with
+    | "int" :: k :: "=" :: v :: _ => v.toNat?.map (k, ·)
+    | _ => none
 
-/-- The ports the emitter connects for an instance of the library's `e`, as
+/-- The ports module `name` of `text` declares, in order, their widths
+those of its parameters' defaults: the lines from `module name (`, or
+`module name #(…) (`, to `);`, each a port; none if there is no such module
+or a line between is no port declaration. -/
+def modulePorts (text name : String) : Option (List (String × Bool × Nat)) :=
+  match (text.splitOn "\n").dropWhile
+      (fun l => !(l == s!"module {name} (" || (l.startsWith s!"module {name} #(" &&
+        l.endsWith ") ("))) with
+  | [] => none
+  | header :: rest => (rest.takeWhile (· != ");")).mapM (portDecl? (headerParams header))
+
+/-- The ports the emitter connects for an instance of the library's `e`
+with the parameters `e.sample`, those of its module's defaults, as
 `modulePorts` reads them. -/
 def expected (e : Externs.Extern) : List (String × Bool × Nat) :=
-  (libraryPorts (e.iface Externs.placeholder)).map fun p => (p.name, p.input, p.width)
+  (libraryPorts (e.iface (e.moduleParams e.sample) Externs.placeholder)).map fun p =>
+    (p.name, p.input, p.width)
 
 /-- The names of the modules `text` declares, in order. -/
 def moduleNames (text : String) : List String :=
@@ -79,19 +104,29 @@ def moduleNames (text : String) : List String :=
 /-- What is wrong with `text` as the library's modules: every module of
 `Externs.all`, in its order and no other, with the ports `expected` says. -/
 def problems (text : String) : List String :=
-  (if moduleNames text == Externs.all.map (·.name) then []
+  (if moduleNames text == Externs.all.map (·.module) then []
    else [s!"the modules are {moduleNames text}, not those of the library in its order"]) ++
   Externs.all.filterMap fun e =>
-    match modulePorts text e.name with
-    | none => some s!"module {e.name}: no module, or a port declaration that does not read"
+    match modulePorts text e.module with
+    | none => some s!"module {e.module}: no module, or a port declaration that does not read"
     | some ps =>
       if ps == expected e then none
-      else some s!"module {e.name} declares the ports {ps}, and the emitter connects {expected e}"
+      else some s!"module {e.module} declares the ports {ps}, and the emitter connects {expected e}"
 
 -- Each module, alone and in the file, has the ports the emitter connects.
-#guard Externs.all.all fun e => modulePorts e.verilog e.name == some (expected e)
+#guard Externs.all.all fun e => modulePorts e.verilog e.module == some (expected e)
 #guard problems Externs.verilogFile == []
-#guard moduleNames Externs.verilogFile == ["tick", "random", "ddr"]
+#guard moduleNames Externs.verilogFile == ["tick", "random", "ddr", "tuna_bram"]
+-- `bram`'s, with the widths of its parameters' defaults, `ADDR = 8` and
+-- `DATA = 32`, those of `bram.sample`: a ROM's instance connects the same
+-- ports, its write idle.
+#guard modulePorts Externs.verilogFile "tuna_bram" == some
+  [("clk", true, 1), ("rst", true, 1), ("arst", true, 1), ("read_resp_ret", false, 32),
+   ("read_req_rdy_arg", true, 8), ("read_req_rdy", false, 1), ("read_req_en", true, 1),
+   ("read_req_arg", true, 8), ("write_rdy_arg", true, 40), ("write_rdy", false, 1),
+   ("write_en", true, 1), ("write_arg", true, 40)]
+#guard headerParams "module tuna_bram #(parameter int ADDR = 8, parameter int DATA = 32, parameter INIT_FILE = \"\") (" ==
+  [("ADDR", 8), ("DATA", 32)]
 -- The ports, written out for one: the clock and the two resets, then no
 -- `deq_arg` or `deq_rdy_arg`, since `deq` takes unit.
 #guard modulePorts Externs.verilogFile "ddr" == some
@@ -109,7 +144,7 @@ def problems (text : String) : List String :=
 #guard Externs.verilogFile.startsWith "// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp\n"
 #guard Externs.all.all fun e => (Externs.verilogFile.splitOn e.verilog).length == 2
 #guard Externs.all.all fun e =>
-  e.verilog.endsWith "endmodule\n" && e.verilog.startsWith s!"// {e.name} "
+  e.verilog.endsWith "endmodule\n" && e.verilog.startsWith s!"// {e.module} "
 
 /-! ## Instances -/
 
@@ -126,21 +161,24 @@ def instances (v : String) : List (String × String × List String) :=
         let port := ((l.dropWhile (· == ' ')).drop 1).takeWhile (· != '(')
         (acc.1, some (m, i, ps ++ [port.toString]))
     | none =>
-      match words l with
-      | [m, i, "("] =>
-        if l.startsWith "  " && !l.startsWith "   " then (acc.1, some (m, i, [])) else acc
-      | _ => acc
+      -- `  m i (`, or `  m #(.P(v), …) i (` for a module with parameters.
+      match words l, (words l).reverse with
+      | m :: _ :: _, "(" :: i :: _ =>
+        if l.startsWith "  " && !l.startsWith "   " &&
+            ((words l).length == 3 || (l.splitOn " #(").length == 2)
+        then (acc.1, some (m, i, [])) else acc
+      | _, _ => acc
   ((v.splitOn "\n").foldl step ([], none)).1
 
 /-- The instances of library modules `v` prints, and whether each connects
 exactly the ports of its module, as `expected` says. -/
 def libraryInstances (v : String) : List (String × Bool) :=
   (instances v).filterMap fun (m, i, ps) =>
-    (Externs.all.find? (·.name == m)).map fun e => (i, ps == (expected e).map (·.1))
+    (Externs.all.find? (·.module == m)).map fun e => (i, ps == (expected e).map (·.1))
 
 /-- How many instances of library externs `D` has (`Externs.find?`). -/
 def boundCount (D : Design) : Nat :=
-  (D.externs.filter fun (_, e, I) => (Externs.find? e I).isSome).length
+  (D.externs.filter fun (_, e, I, _) => (Externs.find? e I).isSome).length
 
 /-- A design with `ddr` read on `clk` only, through a method, and resets on
 both of its clocks: its instance connects every port, the unused ones idle,
@@ -157,9 +195,30 @@ def peek : Design := (Design.parse peekText).toOption.getD collatz.design
 
 #guard peek.name == "peek"
 
+/-- A design with a `bram` RAM and a ROM with an image: both instances of
+`tuna_bram`, the ROM's write idle, with their widths and the ROM's file. -/
+def bramsText : String :=
+  "design brams\nclock clk\nmodule top : { value word : unit -> bits 16 @clk }\n" ++
+  "  extern ram = bram : { value read_resp : unit -> bits 8 @clk; " ++
+    "action read_req : bits 4 @clk; action write : bits 12 @clk }\n" ++
+  "  extern rom = bram : { value read_resp : unit -> bits 8 @clk; " ++
+    "action read_req : bits 4 @clk } = [1, 2, 3]\n" ++
+  "  rule go @clk =\n    ram.read_req(1);\n    ram.write(2, rom.read_resp);\n" ++
+  "    rom.read_req(slice[0, 4](ram.read_resp))\n" ++
+  "  method word(arg) =\n    ram.read_resp ++ rom.read_resp\n  schedule clk = [value word; go]\n"
+
+/-- `bramsText`, elaborated. -/
+def brams : Design := (Design.parse bramsText).toOption.getD collatz.design
+
+#guard brams.name == "brams"
+#guard ((brams.toVerilog.toOption.getD "").splitOn "\n").filter
+    (·.startsWith "  tuna_bram") ==
+  ["  tuna_bram #(.ADDR(4), .DATA(8)) ram (",
+   "  tuna_bram #(.ADDR(4), .DATA(8), .INIT_FILE(\"brams_rom.hex\")) rom ("]
+
 /-- The designs whose library instances are checked: every example,
-flattened, and `peek`. -/
-def designs : List Design := (all.map (·.design.flatten)) ++ [peek]
+flattened, `peek` and `brams`. -/
+def designs : List Design := (all.map (·.design.flatten)) ++ [peek, brams]
 
 -- Every instance of a library extern connects exactly its module's ports,
 -- and every one is printed.
@@ -168,7 +227,7 @@ def designs : List Design := (all.map (·.design.flatten)) ++ [peek]
   | .ok v => (libraryInstances v).all (·.2) && (libraryInstances v).length == boundCount D
   | .error _ => false
 #guard (designs.map fun D => (D.toVerilog.toOption.map (libraryInstances · |>.length)).getD 0) ==
-  (List.replicate 18 0 ++ [3, 4, 0, 1])
+  (List.replicate 19 0 ++ [3, 4, 0, 1, 2])
 -- The idle ports of `peek`'s instance, and its resets.
 #guard ((peek.toVerilog.toOption.getD "").splitOn "\n").filter (·.startsWith "    .") ==
   ["    .clk(clk),", "    .rst(r1),", "    .arst(r2),", "    .valid_ret(),",
@@ -197,6 +256,6 @@ def main (args : List String) : IO UInt32 := do
       return 1
     if !ps.isEmpty then return 1
     for e in Externs.all do
-      IO.println s!"{path}: module {e.name}: the {(expected e).length} ports the emitter connects"
+      IO.println s!"{path}: module {e.module}: the {(expected e).length} ports the emitter connects"
     return 0
   | _ => IO.eprintln "usage: verilog-externs--bin (print | check <file>)"; return 2

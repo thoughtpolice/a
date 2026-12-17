@@ -34,6 +34,12 @@ the simulation (`Body.denot_refinesSpec_ofDenot`,
 `Body.denotRel_ofDenot_refines`). `Module.denotRel_replace_refines`
 replaces a child of a module tree by a specification it refines.
 
+What a successful outcome of the relational semantics says happened
+(`Body.evalRel_seq_ok`, `Body.evalRel_callValue_ok`,
+`Body.evalRel_callAction_ok`, `Body.runRuleRel_ok`, ...) is for proofs
+about a particular body over relational children, such as `fifo2`'s in
+Test/Refinement.lean.
+
 The simulation of a body is pointwise, as for denotations: the state of
 a body is the product of its children's, every step of the body is a rule
 whose calls each concern one child, or one child's own step, and every
@@ -380,6 +386,135 @@ theorem denotRel_steps_pi (mode : Mode) (body : Body S) (specs : (j : Fin S.leng
       by_cases hjj : j = j₀
       · subst hjj; rw [updateAt_same]; exact .refl _
       · rw [updateAt_ne _ _ hjj]; exact hs j
+
+/-! ## Inverting the relational semantics
+
+What a successful outcome of `evalRel`, `runRuleRel`, `runValueRel` or
+`runActionRel` says happened, for proofs about a particular body over
+relational children: the outcome of each part, the result each child
+related, and the α and β they left. -/
+
+section Inversion
+
+variable {mode : Mode} {specs : (j : Fin S.length) → Spec S[j].2} {s : SpecState specs}
+  {Γ : Ctx} {ρ : Env Γ} {α α' : SpecWritten specs} {β β' : Called S}
+
+/-- A constant returns itself and changes nothing. -/
+theorem evalRel_const_ok {τ : Ty} {c v : τ.denote}
+    (h : evalRel mode specs s (.const c) ρ α β (.ok (v, α', β'))) :
+    v = c ∧ α' = α ∧ β' = β := by
+  cases h
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- A variable returns its value in the environment and changes
+nothing. -/
+theorem evalRel_var_ok {τ : Ty} {x : Var Γ τ} {v : τ.denote}
+    (h : evalRel mode specs s (.var x) ρ α β (.ok (v, α', β'))) :
+    v = ρ.lookup x ∧ α' = α ∧ β' = β := by
+  cases h
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- `seq a b` succeeds when `a` does and `b` does after it. -/
+theorem evalRel_seq_ok {τ : Ty} {a : Action S Γ .unit} {b : Action S Γ τ} {v : τ.denote}
+    (h : evalRel mode specs s (.seq a b) ρ α β (.ok (v, α', β'))) :
+    ∃ u α₁ β₁, evalRel mode specs s a ρ α β (.ok (u, α₁, β₁)) ∧
+      evalRel mode specs s b ρ α₁ β₁ (.ok (v, α', β')) := by
+  obtain ⟨o₁, h₁, h₂⟩ := h
+  rcases o₁ with f | ⟨u, α₁, β₁⟩
+  · cases h₂
+  · exact ⟨u, α₁, β₁, h₁, h₂⟩
+
+/-- A value call succeeds when its argument does, with a result the
+child relates to the argument in the state the invocation started in,
+and, in `Mode.strict`, the method not called before; it leaves α as the
+argument did and records the call in β. -/
+theorem evalRel_callValue_ok {j : Fin S.length} {m : Fin S[j].2.values.length}
+    {arg : Action S Γ S[j].2.values[m].arg} {v : S[j].2.values[m].ret.denote}
+    (h : evalRel mode specs s (.callValue j m arg) ρ α β (.ok (v, α', β'))) :
+    ∃ a β₁, evalRel mode specs s arg ρ α β (.ok (a, α', β₁)) ∧
+      ¬(mode = .strict ∧ (j, m.val) ∈ β₁) ∧ (specs j).value m (s j) a v ∧
+      β' = (j, m.val) :: β₁ := by
+  obtain ⟨o₁, h₁, h₂⟩ := h
+  rcases o₁ with f | ⟨a, α₁, β₁⟩
+  · cases h₂
+  · dsimp only at h₂
+    by_cases hs : mode = .strict ∧ (j, m.val) ∈ β₁
+    · rw [ite_eq_left hs] at h₂
+      cases h₂
+    · rw [ite_eq_right hs] at h₂
+      rcases h₂ with ⟨r, hr, he⟩ | ⟨_, he⟩
+      · cases he
+        exact ⟨a, β₁, h₁, hs, hr, rfl⟩
+      · cases he
+
+/-- An action call succeeds when its argument does, on a child that has
+had no action call in the invocation, with a successor state the child
+relates to the argument; it records that state in α and leaves β as the
+argument did. -/
+theorem evalRel_callAction_ok {j : Fin S.length} {m : Fin S[j].2.actions.length}
+    {arg : Action S Γ S[j].2.actions[m].arg} {v : BitVec 0}
+    (h : evalRel mode specs s (.callAction j m arg) ρ α β (.ok (v, α', β'))) :
+    ∃ a α₁, evalRel mode specs s arg ρ α β (.ok (a, α₁, β')) ∧ α₁ j = none ∧
+      ∃ t, (specs j).action m (s j) a t ∧ α' = updateAt α₁ j (some t) := by
+  obtain ⟨o₁, h₁, h₂⟩ := h
+  rcases o₁ with f | ⟨a, α₁, β₁⟩
+  · cases h₂
+  · dsimp only at h₂
+    cases hj : α₁ j with
+    | some _ =>
+      rw [hj] at h₂
+      cases h₂
+    | none =>
+      rw [hj] at h₂
+      rcases h₂ with ⟨t, ht, he⟩ | ⟨_, he⟩
+      · cases he
+        exact ⟨a, α₁, h₁, hj, t, ht, rfl⟩
+      · cases he
+
+/-- A rule that succeeds commits the α of an invocation of its body that
+succeeds. -/
+theorem runRuleRel_ok {r : Rule S} {t : SpecState specs}
+    (h : runRuleRel mode specs r s (.ok t)) :
+    ∃ u α₁ β₁, evalRel mode specs s r.body .nil (fun _ => none) [] (.ok (u, α₁, β₁)) ∧
+      t = commitRel s α₁ := by
+  obtain ⟨o₁, h₁, h₂⟩ := h
+  rcases o₁ with f | ⟨u, α₁, β₁⟩
+  · cases h₂
+  · exact ⟨u, α₁, β₁, h₁, Except.ok.inj h₂⟩
+
+/-- A value method that succeeds returns the value of an invocation of
+its body that succeeds and makes no action call. -/
+theorem runValueRel_ok {body : Body S} {m : Fin body.iface.values.length}
+    {arg : body.iface.values[m].arg.denote} {v : body.iface.values[m].ret.denote}
+    (h : runValueRel mode body specs m s arg (.ok v)) :
+    ∃ α₁ β₁, evalRel mode specs s (body.values m) (.cons arg .nil) (fun _ => none) []
+        (.ok (v, α₁, β₁)) ∧ firstWrittenRel α₁ = none := by
+  obtain ⟨o₁, h₁, h₂⟩ := h
+  rcases o₁ with f | ⟨w, α₁, β₁⟩
+  · cases h₂
+  · dsimp only at h₂
+    cases hw : firstWrittenRel α₁ with
+    | some j =>
+      rw [hw] at h₂
+      cases h₂
+    | none =>
+      rw [hw] at h₂
+      cases h₂
+      exact ⟨α₁, β₁, h₁, hw⟩
+
+/-- An action method that succeeds commits the α of an invocation of its
+body that succeeds. -/
+theorem runActionRel_ok {body : Body S} {m : Fin body.iface.actions.length}
+    {arg : body.iface.actions[m].arg.denote} {t : SpecState specs}
+    (h : runActionRel mode body specs m s arg (.ok t)) :
+    ∃ u α₁ β₁, evalRel mode specs s (body.actions m) (.cons arg .nil) (fun _ => none) []
+        (.ok (u, α₁, β₁)) ∧ t = commitRel s α₁ := by
+  obtain ⟨o₁, h₁, h₂⟩ := h
+  rcases o₁ with f | ⟨u, α₁, β₁⟩
+  · cases h₂
+  · exact ⟨u, α₁, β₁, h₁, Except.ok.inj h₂⟩
+
+end Inversion
 
 /-! ## The congruence over relational children -/
 

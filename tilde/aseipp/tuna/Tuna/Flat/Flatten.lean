@@ -184,7 +184,7 @@ its token, `name.tok`. -/
 def leafOf (name : String) : {I : Interface} → Module I → List (String × SomeModule)
   | _, reg r => [(name, ⟨_, reg r⟩)]
   | _, mem m => [(name, ⟨_, mem m⟩)]
-  | _, extern e I => [(name, ⟨_, extern e I⟩)]
+  | _, extern e I args => [(name, ⟨_, extern e I args⟩)]
   | _, @node S body children =>
     (List.finRange S.length).flatMap (fun j => (children j).leafOf (name ++ "." ++ S[j].1)) ++
       [(name ++ ".tok", ⟨_, token body.iface⟩)]
@@ -194,7 +194,7 @@ def leafOf (name : String) : {I : Interface} → Module I → List (String × So
 def leaves : {I : Interface} → Module I → List SomeModule
   | _, reg r => [⟨_, reg r⟩]
   | _, mem m => [⟨_, mem m⟩]
-  | _, extern e I => [⟨_, extern e I⟩]
+  | _, extern e I args => [⟨_, extern e I args⟩]
   | _, @node S body children =>
     (List.finRange S.length).flatMap (fun j => (children j).leaves) ++ [⟨_, token body.iface⟩]
 
@@ -203,7 +203,7 @@ the flat module (`Module.flatRules`). -/
 def ruleCount : {I : Interface} → Module I → Nat
   | _, reg _ => 0
   | _, mem _ => 0
-  | _, extern _ _ => 0
+  | _, extern _ _ _ => 0
   | _, @node S body children =>
     body.rules.length + ((List.finRange S.length).map fun j => (children j).ruleCount).sum
 
@@ -213,7 +213,7 @@ theorem leafOf_snd (name : String) {I : Interface} (M : Module I) :
   induction M generalizing name with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I _ => rfl
   | node body children ih =>
     simp only [leafOf, leaves, List.map_append, List.map_flatMap, ih]
     rfl
@@ -223,7 +223,7 @@ theorem length_leaves {I : Interface} (M : Module I) : M.leaves.length = M.size 
   induction M with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I _ => rfl
   | node body children ih =>
     simp only [leaves, size, List.length_append, length_flatMap_finRange, ih, sum_map_finRange]
     rfl
@@ -398,7 +398,7 @@ node's method bodies translated in turn. -/
 def callTr (T : Scope) : {I : Interface} → Module I → Nat → CallTr T I
   | _, reg r, o => .leafAt T r.iface o
   | _, mem m, o => .leafAt T m.iface o
-  | _, extern _ I, o => .leafAt T I o
+  | _, extern _ I _, o => .leafAt T I o
   | _, @node S body children, o =>
     .inlined T body.iface (o + childTotal children)
       (fun m => (body.values m).inline fun j => (children j).callTr T (o + childStart children j))
@@ -415,7 +415,7 @@ their path (`q.rule`) and translated, then its children's, in order. -/
 def flatRules (T : Scope) : {I : Interface} → Module I → List String → Nat → List (Rule T)
   | _, reg _, _, _ => []
   | _, mem _, _, _ => []
-  | _, extern _ _, _, _ => []
+  | _, extern _ _ _, _, _ => []
   | _, @node S body children, path, o =>
     body.rules.map (fun r =>
         { name := String.intercalate "." (path ++ [r.name]), clock := r.clock,
@@ -453,7 +453,7 @@ def subSchedule (T : Scope) (I₀ : Interface) (n : Nat) (c : String) :
     {I : Interface} → Module I → Nat → List (SchedItem T I₀ n)
   | _, reg _, _ => []
   | _, mem _, _ => []
-  | _, extern _ _, _ => []
+  | _, extern _ _ _, _ => []
   | _, @node S body children, ro =>
     (body.schedule c).flatMap (subItems ro fun j =>
       (children j).subSchedule T I₀ n c (ro + childRuleStart body children j))
@@ -521,7 +521,7 @@ register, a memory or an extern is already flat. -/
 def Module.flatten : {I : Interface} → Module I → Module I
   | _, reg r => reg r
   | _, mem m => mem m
-  | _, extern e I => extern e I
+  | _, extern e I args => extern e I args
   | _, node body children => node (flatBody body children) (flatChildren children)
 
 /-- A design with its top module flattened. -/
@@ -562,14 +562,14 @@ or a node over the empty scope, such as a token. -/
 def isAtom : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
-  | _, extern _ _ => true
+  | _, extern _ _ _ => true
   | _, @node S _ _ => S.isEmpty
 
 /-- Whether a module is flat (`Module.IsFlat`). -/
 def isFlat : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
-  | _, extern _ _ => true
+  | _, extern _ _ _ => true
   | _, @node S _ children => (List.finRange S.length).all fun j => (children j).isAtom
 
 /-- A module is flat: a leaf, or a node whose children have no children
@@ -603,8 +603,8 @@ from position `o` on. -/
 def Placed : {I : Interface} → Module I → Nat → Prop
   | _, .reg r, o => o < T.length ∧ ∀ h : o < T.length, (⟨_, ch ⟨o, h⟩⟩ : SomeModule) = ⟨_, .reg r⟩
   | _, .mem m, o => o < T.length ∧ ∀ h : o < T.length, (⟨_, ch ⟨o, h⟩⟩ : SomeModule) = ⟨_, .mem m⟩
-  | _, .extern e I, o =>
-    o < T.length ∧ ∀ h : o < T.length, (⟨_, ch ⟨o, h⟩⟩ : SomeModule) = ⟨_, .extern e I⟩
+  | _, .extern e I args, o =>
+    o < T.length ∧ ∀ h : o < T.length, (⟨_, ch ⟨o, h⟩⟩ : SomeModule) = ⟨_, .extern e I args⟩
   | _, @Module.node S body children, o =>
     (∀ j, Placed (children j) (o + Module.childStart children j)) ∧
       o + Module.childTotal children < T.length ∧
@@ -654,7 +654,7 @@ theorem placed_of_leaves {I : Interface} (M : Module I) (o : Nat)
   induction M generalizing o with
   | reg r => obtain ⟨hp, he⟩ := h 0 (by simp [Module.size]); exact ⟨hp, fun _ => Option.some.inj he⟩
   | mem m => obtain ⟨hp, he⟩ := h 0 (by simp [Module.size]); exact ⟨hp, fun _ => Option.some.inj he⟩
-  | extern e I =>
+  | extern e I _ =>
     obtain ⟨hp, he⟩ := h 0 (by simp [Module.size]); exact ⟨hp, fun _ => Option.some.inj he⟩
   | node body children ih =>
     have hsize := Module.size_node body children
@@ -710,7 +710,7 @@ module hold, from position `o` on, the value `s` of `M`, leaf by leaf. -/
 def ValAt (V : (p : Fin T.length) → F (ch p)) : {I : Interface} → (M : Module I) → Nat → F M → Prop
   | _, .reg _, o, s => ∀ p : Fin T.length, p.val = o → HEq (V p) s
   | _, .mem _, o, s => ∀ p : Fin T.length, p.val = o → HEq (V p) s
-  | _, .extern _ _, o, s => ∀ p : Fin T.length, p.val = o → HEq (V p) s
+  | _, .extern _ _ _, o, s => ∀ p : Fin T.length, p.val = o → HEq (V p) s
   | _, @Module.node S _ children, o, s =>
     ∀ j, ValAt V (children j) (o + Module.childStart children j) (split s j)
 
@@ -719,7 +719,7 @@ def leafVals (tok : (I : Interface) → F (Module.token I)) :
     {I : Interface} → (M : Module I) → F M → List (Σ x : SomeModule, F x.2)
   | _, .reg r, s => [⟨⟨_, .reg r⟩, s⟩]
   | _, .mem m, s => [⟨⟨_, .mem m⟩, s⟩]
-  | _, .extern e I, s => [⟨⟨_, .extern e I⟩, s⟩]
+  | _, .extern e I args, s => [⟨⟨_, .extern e I args⟩, s⟩]
   | _, @Module.node S body children, s =>
     (List.finRange S.length).flatMap (fun j => leafVals tok (children j) (split s j)) ++
       [⟨⟨_, Module.token body.iface⟩, tok body.iface⟩]
@@ -732,7 +732,7 @@ theorem leafVals_fst (tok : (I : Interface) → F (Module.token I)) {I : Interfa
   induction M with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I _ => rfl
   | node body children ih =>
     simp only [leafVals, Module.leaves, List.map_append, List.map_flatMap, ih]
     rfl
@@ -810,7 +810,7 @@ def readVal
     {I : Interface} → (M : Module I) → (o : Nat) → Placed ch M o → F M
   | _, .reg _, o, h => leafCast (F := fun x => F x.2) (h.2 h.1) (V ⟨o, h.1⟩)
   | _, .mem _, o, h => leafCast (F := fun x => F x.2) (h.2 h.1) (V ⟨o, h.1⟩)
-  | _, .extern _ _, o, h => leafCast (F := fun x => F x.2) (h.2 h.1) (V ⟨o, h.1⟩)
+  | _, .extern _ _ _, o, h => leafCast (F := fun x => F x.2) (h.2 h.1) (V ⟨o, h.1⟩)
   | _, .node _ children, o, h =>
     merge fun j => readVal merge V (children j) (o + Module.childStart children j) (h.1 j)
 
@@ -844,7 +844,7 @@ place, a token's (it has none) at its own. -/
 def flatState (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → M.flatten.State O
   | _, reg _, s => s
   | _, mem _, s => s
-  | _, extern _ _, s => s
+  | _, extern _ _ _, s => s
   | _, node _ children, R =>
     flatValOf children (@Module.State O) (fun s => s) (fun _ j => j.elim0) R
 
@@ -852,7 +852,7 @@ def flatState (O : Oracle) : {I : Interface} → (M : Module I) → M.State O �
 def flatLog : {I : Interface} → (M : Module I) → M.Log → M.flatten.Log
   | _, reg _, l => l
   | _, mem _, l => l
-  | _, extern _ _, l => l
+  | _, extern _ _ _, l => l
   | _, node _ children, L => flatValOf children @Module.Log (fun s => s) (fun _ j => j.elim0) L
 
 /-- The state of `M` from one of `M.flatten`: every leaf's state read off
@@ -860,7 +860,7 @@ its place; the inverse of `flatState` (`unflatState_flatState`). -/
 def unflatState (O : Oracle) : {I : Interface} → (M : Module I) → M.flatten.State O → M.State O
   | _, reg _, s => s
   | _, mem _, s => s
-  | _, extern _ _, s => s
+  | _, extern _ _ _, s => s
   | _, node _ children, RT => fun j =>
     readVal (leafChildren (flatLeaves children)).get (F := @Module.State O) (fun f => f) RT
       (children j) (childStart children j) (placed_children children j)
@@ -869,7 +869,7 @@ def unflatState (O : Oracle) : {I : Interface} → (M : Module I) → M.flatten.
 def unflatLog : {I : Interface} → (M : Module I) → M.flatten.Log → M.Log
   | _, reg _, l => l
   | _, mem _, l => l
-  | _, extern _ _, l => l
+  | _, extern _ _ _, l => l
   | _, node _ children, LT => fun j =>
     readVal (leafChildren (flatLeaves children)).get (F := @Module.Log) (fun f => f) LT
       (children j) (childStart children j) (placed_children children j)

@@ -223,7 +223,7 @@ and only resets of that clock asserted. Proved by applying the flat
 theorem to the flattening, whose leaves are the tree's registers, memories
 and externs and the tokens of its sub-modules. -/
 theorem oraat_tree_externs (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
-    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hrules : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (hwf : D.WF)
     (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
     (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
     (R : D.State O) :
@@ -236,7 +236,7 @@ whatever its nesting: under `oraat_tree_externs`'s hypotheses, the kernel
 events of a tick run from the state the tick starts in to the state it
 commits. -/
 theorem oraat_tree_externs_run (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
-    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hrules : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (hwf : D.WF)
     (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
     (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
     (R : D.State O) :
@@ -251,7 +251,7 @@ every output the environment reads successfully in a tick returns the
 same in the kernel, in the state that the kernel events before the read
 reach. -/
 theorem oraat_tree_externs_value (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
-    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hrules : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (hwf : D.WF)
     (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
     (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
     (R : D.State O) {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}
@@ -356,7 +356,7 @@ input and resetting from a flattened state agree with the design's up to
 why something failed (`Agree`), ending in the flattened state. In
 `Mode.fjfj`; the oracle's externs have no rules of their own (which the
 flattening would otherwise list last). -/
-theorem flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I, (O.denot e I).rules = []) :
+theorem flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I args, (O.denot e I args).rules = []) :
     (D.flatten.denot .fjfj O).init = D.flatState O (D.denot .fjfj O).init ∧
       (D.flatten.denot .fjfj O).rules.map Prod.fst = (D.denot .fjfj O).rules.map Prod.fst ∧
       (∀ name s, Agree (fun s₁ s₂ => s₁ = D.flatState O s₂)

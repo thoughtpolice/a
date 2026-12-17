@@ -99,30 +99,41 @@ end Tuna.Externs
 
 namespace Tuna.Externs
 
-/-- `oracleWith` is `Oracle.ofList` of `own` and then of the library on the
-clock of the instance's methods (`table`). -/
-theorem oracleWith_denot (own : List (String × (Σ I : Interface, Denot I))) (name : String)
-    (I : Interface) :
-    (oracleWith own).denot name I =
-      Oracle.ofList.find name I (own ++ ((soleClock? I).map table).getD []) := by
-  have lib : ∀ (c : String) (es : List Extern), oracleWith.library c name I es =
-      Oracle.ofList.find name I (es.map fun e => (e.name, ⟨e.iface c, e.denot c⟩)) := by
-    intro c es
-    induction es with
-    | nil => rfl
-    | cons e es ih => simp only [oracleWith.library, List.map_cons, Oracle.ofList.find, ih]
+/-- `oracleWith` gives an instance the first entry of `own` of its name and
+interface, whatever its arguments, before the library. -/
+theorem oracleWith_own (own : List (String × (Σ I : Interface, Denot I))) (name : String)
+    (I : Interface) (args : ExternArgs) (d : Denot I) (h : oracleWith.find? name I own = some d) :
+    (oracleWith own).denot name I args = d := by
+  simp only [oracleWith, h]
+
+/-- `oracleWith.find?` is `Oracle.ofList.find` where it finds an entry. -/
+theorem oracleWith_find? (own : List (String × (Σ I : Interface, Denot I))) (name : String)
+    (I : Interface) (d : Denot I) (h : oracleWith.find? name I own = some d) :
+    Oracle.ofList.find name I own = d := by
   induction own with
-  | nil =>
-    simp only [oracleWith, oracleWith.find?, List.nil_append]
-    cases h : soleClock? I with
-    | none => rfl
-    | some c => exact lib c all
+  | nil => cases h
   | cons x own ih =>
-    obtain ⟨n, J, d⟩ := x
-    simp only [oracleWith, oracleWith.find?, List.cons_append, Oracle.ofList.find] at ih ⊢
-    by_cases h : n = name ∧ J = I
-    · rw [dite_eq_left h, dite_eq_left h]
-    · rw [dite_eq_right h, dite_eq_right h]
-      exact ih
+    obtain ⟨n, J, d'⟩ := x
+    simp only [oracleWith.find?] at h
+    simp only [Oracle.ofList.find]
+    by_cases hc : n = name ∧ J = I
+    · rw [dite_eq_left hc] at h ⊢
+      exact Option.some.inj h
+    · rw [dite_eq_right hc] at h ⊢
+      exact ih h
+
+/-! ### `bram` -/
+
+/-- A `bram` is call-driven (`Denot.CallDriven`), whatever its widths,
+clock and image: a tick changes nothing, and no action method refuses. So
+the ORAAT theorems with externs apply to designs that use it. -/
+theorem Bram.callDriven (p : Params) (c : String) (args : ExternArgs) :
+    (Bram.denot p c args).CallDriven where
+  tick _ _ := rfl
+  ready m' m _ s s' a' a _ _ := by
+    match m, a with
+    | ⟨0, _⟩, _ => exact ⟨_, rfl⟩
+    | ⟨1, _⟩, _ => exact ⟨_, rfl⟩
+    | ⟨_ + 2, h⟩, _ => exact absurd h (by simp only [Bram.iface]; split <;> simp)
 
 end Tuna.Externs

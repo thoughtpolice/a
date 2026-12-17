@@ -1,0 +1,463 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// The pipelined 6502-style CPU of the Kôika prototype (examples/cpu.lean
+// there, `mkCpu`), transcribed: an 8-bit accumulator machine with index
+// registers `x` and `y`, a stack at page $01, the flags Z, C, N and V, and
+// 48 operations, booted from fixtures/cpu.mif (the prototype's array-sum
+// demo, read relative to this file). See notes/design.md, "A larger
+// example: the CPU".
+//
+// An instruction is one 32-bit word of the ROM, `opcode(8) ++ operand(16)
+// ++ mode(4) ++ 0(4)`: the opcode's high nibble is the group (0 loads, 1
+// stores, 2 ALU, 3 compares, 4 shifts, 5 memory inc/dec, 6 index inc/dec,
+// 7 transfers, 8 branches, 9 jumps, a stack, b flags, c NOP/HLT) and its low
+// nibble the member; the mode is one of 0 implied, 1 accumulator, 2
+// immediate, 3 absolute, 4 absolute,X, 5 absolute,Y, 6 indirect, 7 (zp,X)
+// and 8 (zp),Y. The data RAM has 512 bytes, indexed by an address's low 9
+// bits; $FFFF is an output port and $FFFE an input port, decoded on all 16.
+//
+// The pipeline: `fetch_req` asks the ROM for the word at `pc`, `fetch_resp`
+// takes it a cycle later, `decode` takes its fields, `agen` computes the
+// effective address and the plan of memory accesses, and `mem_and_execute`
+// runs that plan one access per cycle (the state `mem_pending`, below) and then
+// executes and retires the instruction. One instruction is in the memory
+// stage at a time. A taken branch, a jump, a call or a return writes `pc` and
+// flips `epoch`, and `agen` drops the instructions fetched under the other
+// epoch. The rules are scheduled from the back of the pipeline to the front,
+// so each stage frees its FIFO before the stage behind it fills it, and
+// `fetch_resp` reads the ROM's output register before `fetch_req` asks for
+// the next word, as the port discipline of `bram` asks.
+
+design cpu
+clock clk
+// The opcode groups, the opcode's high nibble.
+const LOAD = 0x0#4
+const STORE = 0x1#4
+const ALU = 0x2#4
+const CMP = 0x3#4
+const SHIFT = 0x4#4
+const INCDEC = 0x5#4
+const INDEX = 0x6#4
+const XFER = 0x7#4
+const BRANCH = 0x8#4
+const JUMP = 0x9#4
+const STACK = 0xa#4
+const FLAG = 0xb#4
+// The addressing modes.
+const IMPLIED = 0x0#4
+const ACC = 0x1#4
+const IMM = 0x2#4
+const ABS = 0x3#4
+const ABSX = 0x4#4
+const ABSY = 0x5#4
+const IND = 0x6#4
+const IZX = 0x7#4
+const IZY = 0x8#4
+// The output port and the input port.
+const OUT_PORT = 0xffff#16
+const IN_PORT = 0xfffe#16
+// What the stages hand each other, the first field the most significant:
+// IF1 a pc and its epoch, IF2 the word fetched too, DE its fields and where a
+// load writes back.
+type fetched = { pc : bits 16; epoch : bool }
+type word = { opg : bits 4; opm : bits 4; operand : bits 16; mode : bits 4; pad : bits 4 }
+type decodedRaw = { pc : bits 16; instr : word; epoch : bool }
+type decoded = {
+    pc : bits 16; opg : bits 4; opm : bits 4; operand : bits 16; mode : bits 4; wbSel : bits 3;
+    epoch : bool }
+// The one-element FIFO between two stages, of any type `t`, the prototype's
+// `mkFIFO`: `deq` and `first` on port 0 and `enq` on port 1, so a stage can
+// take a FIFO's element and the stage behind it put the next one in the same
+// cycle.
+module fifo(t) : { value first : unit -> t @clk; action deq : unit @clk; action enq : t @clk }
+  reg valid : bits 1 @clk = 0
+  reg data : t @clk = 0
+  method first(arg) when valid.rd0 =
+    data.rd0
+  method deq(arg) when valid.rd0 =
+    valid.wr0(0)
+  method enq(x) =
+    if valid.rd1 then abort
+    else
+      data.wr0(x);
+      valid.wr1(1)
+module top : { value halted : unit -> bits 1 @clk; value out_port : unit -> bits 8 @clk }
+  // The FIFOs between the first four stages.
+  inst if1_if2 = fifo(fetched)
+  inst if2_de = fifo(decodedRaw)
+  inst de_ag = fifo(decoded)
+  // The instruction ROM, 256 words of 32 bits indexed by pc[7:0], and the
+  // data RAM, 512 bytes: the library's block RAM, whose read is registered.
+  extern imem = bram : { value read_resp : unit -> bits 32 @clk; action read_req : bits 8 @clk }
+      = file "../fixtures/cpu.mif"
+  extern dmem = bram : {
+      value read_resp : unit -> bits 8 @clk;
+      action read_req : bits 9 @clk;
+      action write : bits 17 @clk }
+  // The architectural state. `in_port` is the input port's fixed pin.
+  reg a : bits 8 @clk = 0
+  reg x : bits 8 @clk = 0
+  reg y : bits 8 @clk = 0
+  reg sp : bits 8 @clk = 0xff
+  reg pc : bits 16 @clk = 0
+  reg fz : bits 1 @clk = 0
+  reg fc : bits 1 @clk = 0
+  reg fn : bits 1 @clk = 0
+  reg fv : bits 1 @clk = 0
+  reg halted : bits 1 @clk = 0
+  reg epoch : bits 1 @clk = 0
+  reg out_port : bits 8 @clk = 0
+  reg in_port : bits 8 @clk = 0x2a
+  // The memory stage: the instruction in it (as `de_ag` holds it), its
+  // effective address, the byte loaded, and the next memory access,
+  // `mem_pending`:
+  //
+  //   0  none: execute and retire
+  //   1  load the operand at ea[8:0] ($FFFE reads `in_port` instead) -> 0
+  //   2  indirect, high byte at (ea + 1)[8:0]: ea = (byte ++ m) (+ y for
+  //      mode 8) -> 1 if the operation loads its operand, else 0
+  //   3  indirect, low byte at ea[8:0] into m -> 2
+  //   4  RTS, high byte at $1, sp + 2: ea = byte ++ m -> 0
+  //   5  RTS, low byte at $1, sp + 1 into m -> 4
+  //   6  PLA, the byte at $1, sp + 1 into m -> 0
+  //   7  JSR, write (pc + 1)[15:8] at $1, sp -> 8
+  //   8  JSR, write (pc + 1)[7:0] at $1, sp - 1 -> 0
+  //
+  // A read is issued in one cycle (`mem_pendingResp` set) and its byte
+  // taken in the next (`mem_pendingResp` cleared); a write takes one cycle.
+  reg mem_busy : bits 1 @clk = 0
+  reg mem_pendingResp : bits 1 @clk = 0
+  reg mem_instr : decoded @clk = 0
+  reg mem_ea : bits 16 @clk = 0
+  reg mem_m : bits 8 @clk = 0
+  reg mem_pending : bits 4 @clk = 0
+  reg mem_needLoad : bits 1 @clk = 0
+  // IF1: ask for the word at `pc` and advance it, on port 1, after a
+  // redirect of the cycle's retiring instruction.
+  rule fetch_req @clk when not(halted.rd1) =
+    let pcv = pc.rd1 in
+    let ev = epoch.rd1 in
+    imem.read_req(slice[0,8](pcv));
+    if1_if2.enq(fetched { pc = pcv, epoch = ev });
+    pc.wr1(pcv + 1)
+  // IF2: take the word asked for in the cycle before.
+  rule fetch_resp @clk when not(halted.rd1) =
+    let p = if1_if2.first in
+    if1_if2.deq();
+    let pcv = p.pc in
+    let ev = p.epoch in
+    let instr = imem.read_resp in
+    if2_de.enq(decodedRaw { pc = pcv, instr, epoch = ev })
+  // DE: the instruction's fields, and where a load writes back (`wbSel`: 1
+  // a, 2 x, 3 y, 0 not a load).
+  rule decode @clk when not(halted.rd1) =
+    let p = if2_de.first in
+    if2_de.deq();
+    let pcv = p.pc in
+    let instr = p.instr in
+    let epF = p.epoch in
+    let opg = instr.opg in
+    let opm = instr.opm in
+    let operand = instr.operand in
+    let mode = instr.mode in
+    let wbSel = match opg with
+      | LOAD => match opm with | 0 => 0x1#3 | 1 => 2 | _ => 3 end
+      | _ => 0 end in
+    de_ag.enq(decoded { pc = pcv, opg, opm, operand, mode, wbSel, epoch = epF })
+  // AG: drop an instruction of the other epoch; otherwise compute the
+  // effective address of modes 3, 4, 5 and 7, the base of the indirect ones,
+  // and the first memory access, and hand the instruction to the memory
+  // stage when it is free.
+  rule agen @clk when not(halted.rd1) && mem_busy.rd1 == 0 =
+    let di = de_ag.first in
+    de_ag.deq();
+    let opg = di.opg in
+    let opm = di.opm in
+    let operand = di.operand in
+    let mode = di.mode in
+    let epF = di.epoch in
+    let ce = epoch.rd1 in
+    if epF == ce then
+      let xv = x.rd1 in
+      let yv = y.rd1 in
+      // The operations that read their operand: loads, ALU, compares,
+      // memory inc/dec, and shifts other than of the accumulator.
+      let opIsLoad = opg == LOAD || opg == ALU || (opg == CMP || opg == INCDEC) in
+      let opIsShiftMem = opg == SHIFT && mode != ACC in
+      let isOperandLoadOp = opIsLoad || opIsShiftMem in
+      // The modes whose operand is in memory.
+      let memOperandMode = mode != IMPLIED && mode != ACC && mode != IMM in
+      let isIndir = mode == IND || mode == IZX || mode == IZY in
+      let isJsr = opg == JUMP && opm == 1 in
+      let isRts = opg == JUMP && opm == 2 in
+      let isPla = opg == STACK && opm == 1 in
+      let initialPending = (if isJsr then 0x7#4
+        else if isRts then 5
+        else if isPla then 6
+        else if isIndir then 3
+        else if isOperandLoadOp && memOperandMode then 1
+        else 0) in
+      let initialEa = match mode with
+        | ABS => operand
+        | ABSX => operand + (0x00#8 ++ xv)
+        | ABSY => operand + (0x00#8 ++ yv)
+        | IND => operand
+        | IZX => 0x00#8 ++ slice[0,8](operand) + xv
+        | IZY => 0x00#8 ++ slice[0,8](operand)
+        | _ => 0 end in
+      // An indirect mode is followed by a load of the operand only for an
+      // operation that reads one (not for JMP (abs) or a store).
+      let needLoad = (if isIndir && isOperandLoadOp then 0x1#1 else 0) in
+      mem_busy.wr1(1);
+      mem_instr.wr1(di);
+      mem_ea.wr1(initialEa);
+      mem_m.wr1(0);
+      mem_pending.wr1(initialPending);
+      mem_needLoad.wr1(needLoad);
+      mem_pendingResp.wr1(0)
+  // MEM and EX: take the byte of a read issued in the cycle before, or
+  // execute and retire when no access is left, or issue the next access.
+  // One rule, so that the calls of `dmem` by the three are in one body, as
+  // in the prototype; its branches exclude each other.
+  rule mem_and_execute @clk when mem_busy.rd0 == 1 =
+    let pending = mem_pending.rd0 in
+    let pendingResp = mem_pendingResp.rd0 in
+    let ea = mem_ea.rd0 in
+    let m = mem_m.rd0 in
+    let di = mem_instr.rd0 in
+    let needLoad = mem_needLoad.rd0 in
+    let pcF = di.pc in
+    let opg = di.opg in
+    let opm = di.opm in
+    let operand = di.operand in
+    let mode = di.mode in
+    let wbSel = di.wbSel in
+    let av = a.rd0 in
+    let xv = x.rd0 in
+    let yv = y.rd0 in
+    let spv = sp.rd0 in
+    let cf0 = fc.rd0 in
+    let ce = epoch.rd0 in
+    if pendingResp == 1 then
+      // Consume: the byte read in the cycle before.
+      let v = dmem.read_resp in
+      match pending with
+      | 1 =>
+        mem_m.wr0(v);
+        mem_pending.wr0(0);
+        mem_pendingResp.wr0(0)
+      | 2 =>
+        let new_ea = (v ++ m) + (if mode == IZY then 0x00#8 ++ yv else 0) in
+        mem_ea.wr0(new_ea);
+        mem_pending.wr0(if needLoad == 1 then 1 else 0);
+        mem_pendingResp.wr0(0)
+      | 3 =>
+        mem_m.wr0(v);
+        mem_pending.wr0(2);
+        mem_pendingResp.wr0(0)
+      | 4 =>
+        mem_ea.wr0(v ++ m);
+        mem_pending.wr0(0);
+        mem_pendingResp.wr0(0)
+      | 5 =>
+        mem_m.wr0(v);
+        mem_pending.wr0(4);
+        mem_pendingResp.wr0(0)
+      | 6 =>
+        mem_m.wr0(v);
+        mem_pending.wr0(0);
+        mem_pendingResp.wr0(0)
+      end
+    else if pending == 0 then
+      // Execute: the memory plan is done; retire.
+      let m_op = match mode with
+        | IMM => slice[0,8](operand)
+        | ACC => av
+        | IMPLIED => 0
+        | _ => m end in
+      match opg with
+      | LOAD =>
+        // Loads, written back where `wbSel` says.
+        match wbSel with | 1 => a.wr0(m_op) | 2 => x.wr0(m_op) | _ => y.wr0(m_op) end;
+        fz.wr0(m_op == 0);
+        fn.wr0(slice[7,1](m_op))
+      | STORE =>
+        // Stores; $FFFF is the output port.
+        let sv = match opm with | 0 => av | 1 => xv | _ => yv end in
+        if ea == OUT_PORT then out_port.wr0(sv) else dmem.write(slice[0,9](ea), sv)
+      | ALU =>
+        // ALU on a: ADC, SBC (adding the complement), AND, ORA, EOR.
+        let isSbc = opm == 1 in
+        let useAdder = opm == 0 || isSbc in
+        let addend = (if isSbc then not(m_op) else m_op) in
+        let cin = 0x00#7 ++ cf0 in
+        let s1 = av + addend in
+        let radd = s1 + cin in
+        let rlog = match opm with | 2 => av & m_op | 3 => av | m_op | _ => av ^ m_op end in
+        let r = (if useAdder then radd else rlog) in
+        a.wr0(r);
+        fz.wr0(r == 0);
+        fn.wr0(slice[7,1](r));
+        if useAdder then
+          fc.wr0(s1 <u av || cin != 0 && radd <u s1);
+          fv.wr0(slice[7,1]((av ^ radd) & (addend ^ radd)))
+      | CMP =>
+        // Compares: flags only.
+        let rv = match opm with | 0 => av | 1 => xv | _ => yv end in
+        let cd = rv - m_op in
+        fc.wr0(rv >=u m_op);
+        fz.wr0(rv == m_op);
+        fn.wr0(slice[7,1](cd))
+      | SHIFT =>
+        // Shifts and rotates, of a or of memory.
+        let r = match opm with
+          | 0 => m_op << 0x01#8
+          | 1 => m_op >> 0x01#8
+          | 2 => m_op << 0x01#8 | 0x00#7 ++ cf0
+          | _ => m_op >> 0x01#8 | cf0 ++ 0x00#7 end in
+        let cout = match opm with
+          | 1 => slice[0,1](m_op) | 3 => slice[0,1](m_op) | _ => slice[7,1](m_op) end in
+        if mode == ACC then a.wr0(r)
+        else if ea == OUT_PORT then out_port.wr0(r)
+        else dmem.write(slice[0,9](ea), r);
+        fc.wr0(cout);
+        fz.wr0(r == 0);
+        fn.wr0(slice[7,1](r))
+      | INCDEC =>
+        // Memory increment and decrement.
+        let r = (if opm == 0 then m_op + 1 else m_op - 1) in
+        if ea == OUT_PORT then out_port.wr0(r) else dmem.write(slice[0,9](ea), r);
+        fz.wr0(r == 0);
+        fn.wr0(slice[7,1](r))
+      | INDEX =>
+        // Index increment and decrement.
+        match opm with
+        | 0 =>
+          let r = xv + 1 in
+          x.wr0(r);
+          fz.wr0(r == 0);
+          fn.wr0(slice[7,1](r))
+        | 1 =>
+          let r = xv - 1 in
+          x.wr0(r);
+          fz.wr0(r == 0);
+          fn.wr0(slice[7,1](r))
+        | 2 =>
+          let r = yv + 1 in
+          y.wr0(r);
+          fz.wr0(r == 0);
+          fn.wr0(slice[7,1](r))
+        | _ =>
+          let r = yv - 1 in
+          y.wr0(r);
+          fz.wr0(r == 0);
+          fn.wr0(slice[7,1](r))
+        end
+      | XFER =>
+        // Transfers: TAX, TAY, TXA, TYA, TSX, TXS.
+        match opm with
+        | 0 =>
+          x.wr0(av);
+          fz.wr0(av == 0);
+          fn.wr0(slice[7,1](av))
+        | 1 =>
+          y.wr0(av);
+          fz.wr0(av == 0);
+          fn.wr0(slice[7,1](av))
+        | 2 =>
+          a.wr0(xv);
+          fz.wr0(xv == 0);
+          fn.wr0(slice[7,1](xv))
+        | 3 =>
+          a.wr0(yv);
+          fz.wr0(yv == 0);
+          fn.wr0(slice[7,1](yv))
+        | 4 =>
+          x.wr0(spv);
+          fz.wr0(spv == 0);
+          fn.wr0(slice[7,1](spv))
+        | _ => sp.wr0(xv) end
+      | BRANCH =>
+        // Branches: the member is flag * 2 + the value taken on (flags Z,
+        // C, N, V); a taken branch redirects.
+        let fsel = slice[1,2](opm) in
+        let flag = match fsel with | 0 => fz.rd0 | 1 => fc.rd0 | 2 => fn.rd0 | _ => fv.rd0 end in
+        let taken = flag == slice[0,1](opm) in
+        if taken then
+          pc.wr0(operand);
+          epoch.wr0(not(ce))
+      | JUMP =>
+        // Jumps: `mem_ea` holds the target of JMP (abs) and of RTS.
+        match opm with
+        | 0 =>
+          pc.wr0(if mode == IND then ea else operand);
+          epoch.wr0(not(ce))
+        | 1 =>
+          // JSR: the return address was pushed by states 7 and 8.
+          sp.wr0(spv - 2);
+          pc.wr0(operand);
+          epoch.wr0(not(ce))
+        | _ =>
+          // RTS: the target was popped by states 5 and 4.
+          sp.wr0(spv + 2);
+          pc.wr0(ea);
+          epoch.wr0(not(ce))
+        end
+      | STACK =>
+        // The stack: PHA writes a; PLA's byte is in `mem_m`.
+        if opm == 0 then
+          dmem.write(0x1#1 ++ spv, av);
+          sp.wr0(spv - 1)
+        else
+          sp.wr0(spv + 1);
+          a.wr0(m);
+          fz.wr0(m == 0);
+          fn.wr0(slice[7,1](m))
+      | FLAG =>
+        // Flags: CLC, SEC, CLV.
+        match opm with | 0 => fc.wr0(0) | 1 => fc.wr0(1) | _ => fv.wr0(0) end
+      | _ =>
+        // NOP and HLT.
+        if opm == 1 then halted.wr0(1)
+      end;
+      mem_busy.wr0(0)
+    else
+      // Issue: the next access of the plan.
+      match pending with
+      | 1 =>
+        if ea == IN_PORT then
+          mem_m.wr0(in_port.rd1);
+          mem_pending.wr0(0)
+        else
+          dmem.read_req(slice[0,9](ea));
+          mem_pendingResp.wr0(1)
+      | 2 =>
+        dmem.read_req(slice[0,9](ea + 1));
+        mem_pendingResp.wr0(1)
+      | 3 =>
+        dmem.read_req(slice[0,9](ea));
+        mem_pendingResp.wr0(1)
+      | 4 =>
+        dmem.read_req(0x1#1 ++ spv + 2);
+        mem_pendingResp.wr0(1)
+      | 5 =>
+        dmem.read_req(0x1#1 ++ spv + 1);
+        mem_pendingResp.wr0(1)
+      | 6 =>
+        dmem.read_req(0x1#1 ++ spv + 1);
+        mem_pendingResp.wr0(1)
+      | 7 =>
+        let ret = pcF + 1 in
+        dmem.write(0x1#1 ++ spv, slice[8,8](ret));
+        mem_pending.wr0(8)
+      | 8 =>
+        let ret = pcF + 1 in
+        dmem.write(0x1#1 ++ spv - 1, slice[0,8](ret));
+        mem_pending.wr0(0)
+      end
+  method halted(arg) =
+    halted.rd0
+  method out_port(arg) =
+    out_port.rd0
+  schedule clk = [value halted; value out_port; mem_and_execute; agen; decode; fetch_resp; fetch_req; inst if1_if2; inst if2_de; inst de_ag]

@@ -147,11 +147,11 @@ def otherBody : Body S₃ where
 
 /-- The children of a node over `S₃`: two registers and an extern. -/
 def cs : Children S₃ :=
-  .cons "r" (.reg r8) (.cons "b" (.reg rb) (.cons "o" (.extern "o" other) .nil))
+  .cons "r" (.reg r8) (.cons "b" (.reg rb) (.cons "o" (.extern "o" other []) .nil))
 
 example : cs.get ⟨0, by decide⟩ = .reg r8 := rfl
 example : cs.get ⟨1, by decide⟩ = .reg rb := rfl
-example : cs.get ⟨2, by decide⟩ = .extern "o" other := rfl
+example : cs.get ⟨2, by decide⟩ = .extern "o" other [] := rfl
 
 /-- A node offering `other`, over the children. -/
 def inner : Module other := .node' otherBody cs
@@ -165,11 +165,11 @@ def tree : Module .empty :=
 
 #guard tree.regs.map (·.1) == [["inner", "r"], ["inner", "b"], ["r"]]
 #guard tree.regs.map (·.2.ty) == [.bits 8, .bool, .bits 8]
-#guard tree.externs == [(["inner", "o"], "o", other)]
+#guard tree.externs == [(["inner", "o"], "o", other, [])]
 #guard tree.rules == [([], "poke", "clk")]
 #guard tree.size == 6
 #guard (Module.reg r8).regs.map (·.1) == [[]]
-#guard (Module.extern "x" other).externs == [([], "x", other)]
+#guard (Module.extern "x" other []).externs == [([], "x", other, [])]
 
 example : tree.size = 6 := by decide
 

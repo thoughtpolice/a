@@ -19,8 +19,13 @@
 // (`Tuna.Cpp.providerNames`).
 // Arguments and results are of the type the generated code computes a value
 // of their width in (`Tuna.Cpp.cty`: a uint64_t up to 64 bits, a u128 up to
-// 128, a tuna::wide above): every method here has at most 64 bits, so a
-// uint64_t, the value in the low bits and the bits above 0.
+// 128, a tuna::wide above): every method of the externs of fixed widths
+// here has at most 64 bits, so a uint64_t, the value in the low bits and the
+// bits above 0; `bram`'s, generic in their widths, take any integer type.
+//
+// An extern generic in its widths (`bram`) is a class template of its
+// parameters (`Extern.cppParams`): an instance is a `bram<9, 8>`, and one with
+// an image is constructed with it, `{{0x0ull, 0x13ull}, ...}`.
 //
 // A provider knows no clock. A library extern is generic in its clock (a
 // design puts its methods on any one clock), and the code `tuna cpp`
@@ -28,16 +33,18 @@
 // instance's clock: its `e_tick(clock_id c)` tests `c`.
 //
 // Adding an extern: its specification in Tuna/Externs.lean, a class here of
-// the name its `cpp` field gives, and a design that uses it with a `sim-*`
-// test that compares the traces (see notes/design.md, "Externs").
+// the extern's name, and a design that uses it with a `sim-*` test that
+// compares the traces (see notes/design.md, "Externs").
 
 #pragma once
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tuna::ext {
@@ -51,6 +58,27 @@ inline std::string hex(std::uint64_t v, unsigned w) {
   std::string s = "0x";
   for (unsigned i = digits; i-- > 0;) s += "0123456789abcdef"[(v >> (4 * i)) & 15];
   return s + "#" + std::to_string(w);
+}
+
+// 64-bit FNV-1a of the hash h and then the word v of w bits (w <= 64): its
+// (w + 7) / 8 bytes, the least significant first, as Lean's
+// `Externs.fnvWord` and the generated program's `entries` digest a memory.
+inline std::uint64_t fnv_word(std::uint64_t h, std::uint64_t v, unsigned w) {
+  for (unsigned k = 0; k < (w + 7) / 8; k++) {
+    h ^= (v >> (8 * k)) & 0xffull;
+    h *= 0x100000001b3ull;
+  }
+  return h;
+}
+
+// The offset basis of 64-bit FNV-1a (`Externs.fnvBasis`).
+constexpr std::uint64_t fnv_basis = 0xcbf29ce484222325ull;
+
+// A digest as the trace prints it: 0x and sixteen hexadecimal digits.
+inline std::string digest(std::uint64_t h) {
+  std::string s = "0x";
+  for (unsigned i = 16; i-- > 0;) s += "0123456789abcdef"[(h >> (4 * i)) & 15];
+  return s;
 }
 
 }  // namespace detail
@@ -188,6 +216,59 @@ struct ddr {
 
  private:
   bool ready() const { return !reads.empty() && reads.front().left == 0; }
+};
+
+// `bram` (`Externs.Bram.denot`): a block RAM of 2^A words of D bits, its read
+// registered: `read_req a` makes the output register the word at a at the
+// commit, and `read_resp` reads the register as the cycle started;
+// `write (a ++ w)`, the address above the word, replaces the word at a at the
+// commit, after the cycle's read (read-first). A ROM is an instance whose
+// design never calls `write`. Neither refuses, a tick changes nothing, and a
+// reset changes nothing either: a block RAM has no reset. The words start as
+// the image the instance is constructed with, every other 0.
+template <unsigned A, unsigned D>
+struct bram {
+  static_assert(A >= 1 && A <= 20, "an address of 1 to 20 bits");
+  static_assert(D >= 1 && D <= 64, "a word of 1 to 64 bits");
+  static constexpr std::size_t words = std::size_t(1) << A;
+  static constexpr std::uint64_t mask = D == 64 ? ~0ull : (1ull << D) - 1;
+
+  std::vector<std::uint64_t> mem = std::vector<std::uint64_t>(words, 0);
+  std::uint64_t out = 0;  // the output register
+
+  bram() = default;
+  // The image: (address, word) pairs; an address past the last word is
+  // dropped and a word cut to D bits, as `Bram.State.ofImage` does.
+  bram(std::initializer_list<std::pair<std::uint64_t, std::uint64_t>> image) {
+    for (const auto& [a, v] : image)
+      if (a < words) mem[a] = v & mask;
+  }
+
+  bool read_resp(std::uint64_t, std::uint64_t& ret) const {
+    ret = out;
+    return true;
+  }
+  template <class V> bool read_req_ready(const V&) const { return true; }
+  template <class V> bool read_req(const V& a) {
+    out = mem[std::size_t(a) & (words - 1)];
+    return true;
+  }
+  // The argument is the address (A bits) above the word (D bits): a
+  // uint64_t, or an unsigned __int128 when A + D > 64.
+  template <class V> bool write_ready(const V&) const { return true; }
+  template <class V> bool write(const V& v) {
+    mem[std::size_t(v >> D) & (words - 1)] = std::uint64_t(v) & mask;
+    return true;
+  }
+  void on_tick() {}
+  void on_reset() {}
+  // (out 0x13#8, mem #fnv64 0x...), as `Externs.Bram.State.format` prints
+  // it: the output register and the digest of every word.
+  std::string show() const {
+    std::uint64_t h = detail::fnv_basis;
+    for (std::uint64_t w : mem) h = detail::fnv_word(h, w, D);
+    return "(out " + detail::hex(out, D) + ", mem #fnv64 " + detail::digest(h) + ")";
+  }
 };
 
 }  // namespace tuna::ext

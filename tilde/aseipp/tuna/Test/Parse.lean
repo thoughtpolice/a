@@ -144,7 +144,7 @@ def design : Design where
   iface := iface
   top := .node' body
     (.cons "r" (.reg r) (.cons "t" (.reg t) (.cons "same" (.mem same)
-      (.cons "sparse" (.mem sparse) (.cons "f" (.extern "ext" ext) .nil)))))
+      (.cons "sparse" (.mem sparse) (.cons "f" (.extern "ext" ext []) .nil)))))
 
 end corner
 
@@ -319,12 +319,207 @@ def printed (body : String) : String :=
   "design d\nclock clk\nmodule top : {}\n  reg r : bits 8 @clk = 0x00#8\n  rule a @clk =\n" ++
     body ++ "\n  schedule clk = [a]"
 
--- Literals without a width take the width of their position; `0b` ones
--- have as many bits as digits.
-#guard reprint (rule "    r.wr0((r.rd0 * 3) + 1)\n") ==
-  printed "    r.wr0((r.rd0 * 0x03#8) + 0x01#8)"
+-- Literals without a width take the width of their position: the other
+-- operand's, an argument's, a condition's (bool's, 0 or 1), the other
+-- branch's, a pattern's (the value's), a register's; in decimal,
+-- hexadecimal or binary alike. A binary one where nothing gives a width has
+-- as many bits as digits.
+#guard reprint (rule "    r.wr0(r.rd0 * 3 + 1)\n") ==
+  printed "    r.wr0(r.rd0 * 0x03#8 + 0x01#8)"
 #guard reprint (rule "    if slice[0,2](r.rd0) == 0b10 then r.wr0(0x2a)\n") ==
   printed "    if slice[0,2](r.rd0) == 0x2#2 then r.wr0(0x2a#8)"
+#guard reprint (rule "    if r.rd0 == 0b1 && 1 then r.wr0(0b11)\n") ==
+  printed "    if r.rd0 == 0x01#8 & 0x1#1 then r.wr0(0x03#8)"
+#guard reprint (rule "    let x = (if r.rd0 <u 0xf then 1 else r.rd1) in\n    r.wr0(x)\n") ==
+  printed "    let x = (if r.rd0 <u 0x0f#8 then 0x01#8 else r.rd1) in\n    r.wr0(x)"
+#guard reprint (rule "    let x = 0b101 in\n    r.wr0(zext[8](x ++ 0b1 ++ x))\n") ==
+  printed "    let x = 0x5#3 in\n    r.wr0(zext[8](x ++ 0x1#1 ++ x))"
+#guard reprint (rule "    if 0b101 == 0b111 then r.wr0(0)\n") ==
+  printed "    if 0x5#3 == 0x7#3 then r.wr0(0x00#8)"
+
+-- Precedence, from `*` to `||`, every operator left-associative
+-- (`Surface.precedence`); the printer writes the parentheses it needs and
+-- no others.
+#guard reprint (rule "    r.wr0(r.rd0 + 1 * 2)\n") ==
+  printed "    r.wr0(r.rd0 + 0x01#8 * 0x02#8)"
+#guard reprint (rule "    r.wr0((r.rd0 + 1) * 2)\n") ==
+  printed "    r.wr0((r.rd0 + 0x01#8) * 0x02#8)"
+#guard reprint (rule "    r.wr0(r.rd0 - 1 - 2)\n") ==
+  printed "    r.wr0(r.rd0 - 0x01#8 - 0x02#8)"
+#guard reprint (rule "    r.wr0(r.rd0 - (1 - 2))\n") ==
+  printed "    r.wr0(r.rd0 - (0x01#8 - 0x02#8))"
+#guard reprint (rule "    r.wr0(r.rd0 << 1#3 | r.rd1 >> 2#3 ^ r.rd0 & 3)\n") ==
+  printed "    r.wr0(r.rd0 << 0x1#3 | r.rd1 >> 0x2#3 ^ r.rd0 & 0x03#8)"
+#guard reprint (rule "    r.wr0((r.rd0 | r.rd1) & 3)\n") ==
+  printed "    r.wr0((r.rd0 | r.rd1) & 0x03#8)"
+-- `a ++ b ++ c` is `(a ++ b) ++ c`, which a call prints as two arguments;
+-- `++` binds looser than `+`.
+#guard reprint (rule "    r.wr0(slice[0,2](r.rd0) ++ slice[0,3](r.rd1) ++ slice[0,3](r.rd0))\n") ==
+  printed "    r.wr0(slice[0,2](r.rd0) ++ slice[0,3](r.rd1), slice[0,3](r.rd0))"
+#guard reprint (rule "    r.wr0(0x1#4 ++ slice[0,4](r.rd0) + 1)\n") ==
+  printed "    r.wr0(0x1#4, slice[0,4](r.rd0) + 0x1#4)"
+-- Comparisons bind tighter than `&`, `^` and `|`.
+#guard reprint (rule "    if r.rd0 == 0 & r.rd1 <u 3 | r.rd0 <=s r.rd1 then r.wr0(1)\n") ==
+  printed "    if r.rd0 == 0x00#8 & r.rd1 <u 0x03#8 | r.rd0 <=s r.rd1 then r.wr0(0x01#8)"
+-- `!=` is `not(a == b)`, and `>u`, `>=u`, `>s` and `>=s` are `<u`, `<=u`,
+-- `<s` and `<=s` with the operands swapped.
+#guard reprint (rule "    if r.rd0 != 0 then r.wr0(1)\n") ==
+  printed "    if not(r.rd0 == 0x00#8) then r.wr0(0x01#8)"
+#guard reprint (rule ("    if r.rd0 >u 1 then r.wr0(1);\n    if r.rd0 >=u 2 then r.wr0(2);\n" ++
+    "    if r.rd0 >s 3 then r.wr0(3);\n    if r.rd0 >=s r.rd1 then r.wr0(4)\n")) ==
+  printed ("    if 0x01#8 <u r.rd0 then r.wr0(0x01#8);\n    if 0x02#8 <=u r.rd0 then r.wr0(0x02#8);\n" ++
+    "    if 0x03#8 <s r.rd0 then r.wr0(0x03#8);\n    if r.rd1 <=s r.rd0 then r.wr0(0x04#8)")
+-- `&&` and `||` are `&` and `|` on bool operands, looser than `|`, `&&`
+-- tighter than `||`.
+#guard reprint (rule "    if r.rd0 == 0 || r.rd1 == 1 && r.rd0 <u 2 then r.wr0(1)\n") ==
+  printed "    if r.rd0 == 0x00#8 | r.rd1 == 0x01#8 & r.rd0 <u 0x02#8 then r.wr0(0x01#8)"
+#guard reprint (rule "    if (r.rd0 == 0 || r.rd1 == 1) && 1 then r.wr0(1)\n") ==
+  printed "    if (r.rd0 == 0x00#8 | r.rd1 == 0x01#8) & 0x1#1 then r.wr0(0x01#8)"
+#guard reprint (rule "    if slice[0,1](r.rd0) | slice[1,1](r.rd0) && 1 then r.wr0(1)\n") ==
+  printed "    if (slice[0,1](r.rd0) | slice[1,1](r.rd0)) & 0x1#1 then r.wr0(0x01#8)"
+
+-- A guard, `when c`, is `if c then body else abort`, as the printer
+-- writes it; a method may have one too.
+#guard reprint (withReg "  rule a @clk when r.rd0 == 0 =\n    r.wr0(1)\n  schedule clk = [a]\n") ==
+  printed "    if r.rd0 == 0x00#8 then r.wr0(0x01#8) else abort"
+#guard reprint (withReg
+    "  rule a @clk when r.rd0 != 0 && r.rd1 <u 4 =\n    r.wr0(1);\n    r.wr1(2)\n  schedule clk = [a]\n") ==
+  printed "    if not(r.rd0 == 0x00#8) & r.rd1 <u 0x04#8 then\n      r.wr0(0x01#8);\n      r.wr1(0x02#8)\n    else abort"
+#guard reprint ("design d\nclock clk\nmodule top : { value get : bits 8 -> bits 8 @clk }\n" ++
+    "  reg r : bits 8 @clk = 0\n  method get(x) when x <u 3 =\n    r.rd0 + x\n") ==
+  "design d\nclock clk\nmodule top : { value get : bits 8 -> bits 8 @clk }\n" ++
+    "  reg r : bits 8 @clk = 0x00#8\n  method get(arg) =\n    if arg <u 0x03#8 then r.rd0 + arg else abort"
+
+-- `match` is the chain of `if`s on the value: patterns are literals of its
+-- width or `_`, the arms blocks on lines of their own or expressions on the
+-- line of `=>`, a `|` before a pattern and `=>` the next arm rather than an
+-- operator. A variable is matched as it is.
+#guard reprint (rule ("    let v = r.rd0 in\n    match v with\n    | 0 => r.wr0(1)\n" ++
+    "    | 0x3#8 =>\n      r.wr0(2);\n      r.wr1(3)\n    | _ => r.wr0(4)\n    end\n")) ==
+  printed ("    let v = r.rd0 in\n    if v == 0x00#8 then r.wr0(0x01#8)\n" ++
+    "    else if v == 0x03#8 then\n      r.wr0(0x02#8);\n      r.wr1(0x03#8)\n    else r.wr0(0x04#8)")
+-- Any other value is bound once, `let m = e in`, and without `_` the chain
+-- has no last `else`, which arms of type unit allow.
+#guard reprint (rule "    match r.rd0 with | 1 => r.wr0(2) | 2 => r.wr0(3) end\n") ==
+  printed ("    let m = r.rd0 in\n    if m == 0x01#8 then r.wr0(0x02#8)\n" ++
+    "    else if m == 0x02#8 then r.wr0(0x03#8)")
+-- The bound name is one the arms do not use.
+#guard reprint (rule "    let m = r.rd1 in\n    match r.rd0 with | 1 => r.wr0(m) | _ => skip end\n") ==
+  reprint (rule "    let m = r.rd1 in\n    let m_1 = r.rd0 in\n    if m_1 == 1 then r.wr0(m)\n")
+-- A `match` is an expression too, ended by `end`; `|` between operands is
+-- still `|`, and a `match` nests, the outer one's name avoiding the inner
+-- one's.
+#guard reprint (rule ("    r.wr0(match slice[0,2](r.rd0) with | 0 => 1 | 1 => r.rd1 | r.rd0 " ++
+    "| _ => match r.rd1 with | 0 => 2 | _ => 3 end end + 1);\n    r.wr1(0)\n")) ==
+  reprint (rule ("    r.wr0((let m_1 = slice[0,2](r.rd0) in if m_1 == 0 then 1 else if m_1 == 1 then " ++
+    "r.rd1 | r.rd0 else (let m = r.rd1 in if m == 0 then 2 else 3)) + 1);\n    r.wr1(0)\n"))
+#guard reprint (rule ("    match r.rd0 with\n    | 0 =>\n      match r.rd1 with\n" ++
+    "      | 1 => r.wr0(1)\n      end;\n      r.wr1(2)\n    | _ => skip\n    end;\n    r.wr0(3)\n")) ==
+  reprint (rule ("    (let m_1 = r.rd0 in\n    if m_1 == 0 then\n      (let m = r.rd1 in\n" ++
+    "      if m == 1 then r.wr0(1));\n      r.wr1(2));\n    r.wr0(3)\n"))
+
+-- Named constants: a literal with a width is a value, a number without
+-- one also a width, a slice's or an operator's parameter and a literal that
+-- takes its width from where it is used; a module's hide the design's, and
+-- variables hide both. They are substituted, so the design prints without
+-- them.
+#guard reprint ("design d\nclock clk\nconst W = 8\nconst K = 0x3#4\nconst ONE = 1\n" ++
+    "module top : { value get : bits W -> bits W @clk }\n  const K = 0x05#8\n" ++
+    "  reg r : bits W @clk = ONE\n  reg s : bits 4 @clk = 0\n  mem m : [bits 2] bits W @clk = [ONE, K]\n" ++
+    "  rule a @clk =\n    let v = zext[W](slice[ONE,4](r.rd0)) in\n    r.wr0(v + K);\n" ++
+    "    match s.rd0 with | ONE => s.wr0(ONE + 1) | _ => skip end;\n" ++
+    "    let K = r.rd1 in\n    r.wr1(K)\n  method get(ONE) =\n    r.rd0 + ONE\n" ++
+    "  schedule clk = [a; value get]\n") ==
+  reprint ("design d\nclock clk\nmodule top : { value get : bits 8 -> bits 8 @clk }\n" ++
+    "  reg r : bits 8 @clk = 1\n  reg s : bits 4 @clk = 0\n  mem m : [bits 2] bits 8 @clk = [1, 0x05#8]\n" ++
+    "  rule a @clk =\n    let v = zext[8](slice[1,4](r.rd0)) in\n    r.wr0(v + 0x05#8);\n" ++
+    "    (let m = s.rd0 in\n    if m == 1 then s.wr0(1 + 1));\n" ++
+    "    let K = r.rd1 in\n    r.wr1(K)\n  method get(x) =\n    r.rd0 + x\n" ++
+    "  schedule clk = [a; value get]\n")
+-- A sub-module sees the constants of the modules around it, and a constant
+-- may name one before it.
+#guard reprint ("design d\nclock clk\nconst A = 0x2#4\nconst B = A\nmodule top : {}\n" ++
+    "  const C = 4\n  inst q =\n    module q : {}\n      reg r : bits C @clk = B\n") ==
+  "design d\nclock clk\nmodule top : {}\n  inst q =\n    module q : {}\n      reg r : bits 4 @clk = 0x2#4"
+
+/-- A design with the bundle types `in2`, 4 bits, and `out`, 16, which has
+an `in2` inside, an interface and a register of `out` and a register `s` of
+8 bits, then `rest`. -/
+def bundled (rest : String) : String :=
+  "design d\nclock clk\ntype in2 = { hi : bits 3; flag : bool }\n" ++
+    "type out = { a : bits 8; n : in2; z : bits 4 }\n" ++
+    "module top : { value get : unit -> out @clk; action put : out @clk }\n" ++
+    "  reg r : out @clk = out { z = 0x3, n = in2 { flag = 1, hi = 5 }, a = 7 }\n" ++
+    "  reg s : bits 8 @clk = 0\n" ++ rest
+
+/-- What `bundled` prints as, given the printed methods. -/
+def bundledPrinted (methods : String) : String :=
+  "design d\nclock clk\nmodule top : { value get : unit -> bits 16 @clk; action put : bits 16 @clk }\n" ++
+    "  reg r : bits 16 @clk = 0x07b3#16\n  reg s : bits 8 @clk = 0x00#8\n" ++ methods
+
+-- Bundles erase to bits, the first field the most significant: a
+-- constructor of literals is the literal of their bits (`a` 7, then `n`,
+-- `hi` 5 and `flag` 1, then `z` 3), a constructor the concatenation of its
+-- fields in the order the type declares them, whatever the order written,
+-- and a field the slice that holds it; a method's argument, a register's
+-- read and an ascription have the bundle's type.
+#guard reprint (bundled ("  method get(arg) =\n    r.rd0\n  method put(v) =\n" ++
+    "    r.wr0(out { n = v.n, a = v.a + 1, z = (v : out).z })\n")) ==
+  bundledPrinted ("  method get(arg) =\n    r.rd0\n  method put(arg) =\n" ++
+    "    r.wr0(slice[8,8](arg) + 0x01#8 ++ slice[4,4](arg), slice[0,4](arg))")
+-- Nested fields, a `let`'s variable of the type of its value, a nested
+-- constructor, and a field written alone, the variable of its name.
+#guard reprint (bundled ("  method get(arg) =\n    let x = r.rd0 in\n    let a = x.a in\n" ++
+    "    out { z = x.z, a, n = in2 { hi = x.n.hi, flag = 0 } }\n  method put(v) =\n" ++
+    "    s.wr0(zext[8](r.rd1.n.flag ++ v.z))\n")) ==
+  bundledPrinted ("  method get(arg) =\n    let x = r.rd0 in\n    let a = slice[8,8](x) in\n" ++
+    "    a ++ (slice[1,3](slice[4,4](x)) ++ 0x0#1) ++ slice[0,4](x)\n  method put(arg) =\n" ++
+    "    s.wr0(zext[8](slice[0,1](slice[4,4](r.rd1)) ++ slice[0,4](arg)))")
+-- A variable of a bundle type hides an instance of its name in `x.f`; one
+-- of another type does not, and a call with arguments is a call.
+#guard reprint (bundled ("  method get(arg) =\n    let r = r.rd0 in\n    out { a = r.a, n = r.n, z = 0 }\n" ++
+    "  method put(s) =\n    let v = s.a in\n    s.wr0(v)\n  rule t @clk =\n" ++
+    "    let s = s.rd0 in\n    s.wr0(s.rd1 + s)\n")) ==
+  bundledPrinted ("  rule t @clk =\n    let s = s.rd0 in\n    s.wr0(s.rd1 + s)\n" ++
+    "  method get(arg) =\n    let r = r.rd0 in\n    slice[8,8](r) ++ slice[4,4](r) ++ 0x0#4\n" ++
+    "  method put(arg) =\n    let v = slice[8,8](arg) in\n    s.wr0(v)")
+
+/-- A named module of one parameter, a one-element FIFO of `t`. -/
+def fifoT : String :=
+  "module fifo(t) : { value first : unit -> t @clk; action enq : t @clk }\n" ++
+    "  reg data : t @clk = 0\n  method first(arg) =\n    data.rd0\n  method enq(x) =\n" ++
+    "    data.wr0(x)\n"
+
+/-- `fifoT` instantiated at `ty`, written out as instance `q` at the
+indentation `ind`. -/
+def fifoAt (ind q ty : String) : String :=
+  s!"{ind}inst {q} =\n{ind}  module {q} : \{ value first : unit -> {ty} @clk; action enq : {ty} @clk }\n" ++
+    s!"{ind}    reg data : {ty} @clk = 0\n{ind}    method first(arg) =\n{ind}      data.rd0\n" ++
+    s!"{ind}    method enq(arg) =\n{ind}      data.wr0(arg)\n"
+
+-- A named module is its instances written out, each its own module (named
+-- as the instance), its parameters the types given: none, `name()`; one;
+-- two, one a bundle; and a named module instantiating one defined before
+-- it, with its own parameter. A call's result of a bundle type has fields,
+-- `f.first.pc` as `f.first().pc`.
+#guard reprint ("design d\nclock clk\nmodule tick() : { value get : unit -> bits 4 @clk }\n" ++
+    "  reg n : bits 4 @clk = 1\n  method get(arg) =\n    n.rd0\n" ++
+    "module top : {}\n  inst c = tick()\n  inst e = tick()\n") ==
+  reprint ("design d\nclock clk\nmodule top : {}\n" ++
+    "  inst c =\n    module c : { value get : unit -> bits 4 @clk }\n      reg n : bits 4 @clk = 1\n" ++
+    "      method get(arg) =\n        n.rd0\n" ++
+    "  inst e =\n    module e : { value get : unit -> bits 4 @clk }\n      reg n : bits 4 @clk = 1\n" ++
+    "      method get(arg) =\n        n.rd0\n")
+#guard reprint ("design d\nclock clk\ntype p = { pc : bits 4; ok : bool }\n" ++ fifoT ++
+    "module pair(a, b) : { value get : unit -> b @clk }\n  inst q = fifo(a)\n" ++
+    "  reg y : b @clk = 0\n  method get(arg) =\n    y.rd0\n" ++
+    "module top : {}\n  inst x = pair(p, bits 2)\n  inst f = fifo(p)\n  reg s : bits 4 @clk = 0\n" ++
+    "  rule r @clk =\n    s.wr0(f.first.pc);\n    f.enq(p { pc = 1, ok = f.first().ok })\n") ==
+  reprint ("design d\nclock clk\nmodule top : {}\n" ++
+    "  inst x =\n    module x : { value get : unit -> bits 2 @clk }\n" ++ fifoAt "      " "q" "bits 5" ++
+    "      reg y : bits 2 @clk = 0\n      method get(arg) =\n        y.rd0\n" ++
+    fifoAt "  " "f" "bits 5" ++ "  reg s : bits 4 @clk = 0\n" ++
+    "  rule r @clk =\n    s.wr0(slice[1,4](f.first));\n    f.enq(0x1#4 ++ slice[0,1](f.first()))\n")
 
 -- A `;` after an `if` on one line: what follows runs after the `if`, at
 -- the column of the `if`, and in its branch when indented under it.
@@ -427,9 +622,92 @@ def errorOf (src : String) : String :=
 #guard errorOf "design d\nclock clk\nmodule top : {}\n  reg r : bits 8 = 0\n" ==
   "4:18: expected `@` and a clock, found `=`"
 #guard errorOf (withReg "  wire w : bits 8 @clk\n") ==
-  "5:3: expected a declaration: `reg`, `mem`, `extern`, `inst`, `rule`, `method` or `schedule`, found `wire`"
-#guard errorOf (rule "    r.wr0(r.rd0 + 1 + 2)\n") ==
-  "6:21: an operand of `+` that is an infix operation is written in parentheses"
+  "5:3: expected a declaration: `const`, `reg`, `mem`, `extern`, `inst`, `rule`, `method` or `schedule`, found `wire`"
+#guard errorOf (withReg "  rule a @clk r.wr0(1)\n") ==
+  "5:15: expected `when` or `=` and the rule's body, found `r`"
+#guard errorOf (withReg "  rule a @clk when r.rd0 == 0 r.wr0(1)\n") ==
+  "5:31: expected `=` and the rule's body, found `r`"
+#guard errorOf (rule "    match r.rd0 with\n    | 1 => r.wr0(1)\n    | 0x01 => r.wr0(2)\n    end\n") ==
+  "8:7: the pattern 0x01 is given twice"
+#guard errorOf (rule "    match r.rd0 with\n    | _ => r.wr0(1)\n    | 2 => r.wr0(2)\n    end\n") ==
+  "8:5: an arm after `| _ =>`, which is never taken"
+#guard errorOf (rule "    match r.rd0 with\n    | 1 => r.wr0(1)\n") ==
+  "8:3: expected `|` and an arm, or `end`, found `schedule`"
+#guard errorOf (rule "    match r.rd0 with\n    end\n") == "6:5: a `match` without arms"
+#guard errorOf (rule "    match r.rd0 with | 1 => r.wr0(1); r.wr0(2) end\n") ==
+  "6:37: expected `|` and an arm, or `end`, found `;`"
+#guard errorOf "design d\nconst A = 1\nconst A = 2\nmodule top : {}\n" ==
+  "3:1: constant A is declared twice"
+#guard errorOf (withReg "  const A = 1\n") ==
+  "5:3: constant A comes after other declarations; a module's constants come first"
+#guard errorOf "design d\nmodule top : {}\n  const A = 1\n  const A = 2\n" ==
+  "4:3: constant A is declared twice"
+#guard errorOf "design d\nconst A = 0x1#4\nmodule top : {}\n  reg r : bits A @clk = 0\n" ==
+  "4:16: expected the width after `bits`, found the constant A, a value of 4 bits, 1#4"
+#guard errorOf "design d\nmodule top : {}\n  reg r : bits N @clk = 0\n" ==
+  "3:16: expected the width after `bits`, found `N`"
+-- Bundles: their declarations, constructors and fields.
+#guard errorOf "design d\ntype e = { a : bits 0 }\nmodule top : {}\n" ==
+  "2:1: the bundle e has no bits; its fields have none together"
+#guard errorOf "design d\ntype e = { a : unit }\nmodule top : {}\n" ==
+  "2:16: the field a is of type unit; a field is bits n, bool or a bundle"
+#guard errorOf "design d\ntype e = { a : bool; a : bool }\nmodule top : {}\n" ==
+  "2:22: the field a of e is declared twice"
+#guard errorOf "design d\ntype e = { a : bool }\ntype e = { b : bool }\nmodule top : {}\n" ==
+  "3:1: type e is declared twice"
+#guard errorOf "design d\ntype e = { a : f }\nmodule top : {}\n" ==
+  "2:16: unknown type f; a type is `unit`, `bool`, `bits n` or a bundle's name"
+#guard errorOf (bundled "  reg t : bits out @clk = 0\n") ==
+  "8:16: expected the width after `bits`, found the type out; a width is a number"
+#guard errorOf (bundled "  reg t : out @clk = out { a = 1, n = in2 { hi = 9, flag = 0 }, z = 0 }\n") ==
+  "8:50: 9 does not fit in 3 bits"
+#guard errorOf (bundled "  reg t : out @clk = out { a = 1, n = in2 { hi = 0x1#4, flag = 0 }, z = 0 }\n") ==
+  "8:50: type mismatch in the field hi: expected bits 3, found bits 4"
+#guard errorOf (bundled "  method get(arg) =\n    out { a = 1, z = 2 }\n") ==
+  "9:5: the constructor of out does not give its field n; it gives every field"
+#guard errorOf (bundled "  method get(arg) =\n    out { a = 1, a = 2 }\n") ==
+  "9:18: the field a of out is given twice"
+#guard errorOf (bundled "  method get(arg) =\n    out { b = 1 }\n") ==
+  "9:11: out has no field b; its fields are a, n and z"
+#guard errorOf (bundled "  method get(arg) =\n    foo { a = 1 }\n") ==
+  "9:5: unknown type foo; a constructor names a bundle type"
+#guard errorOf (bundled "  method get(arg) =\n    let v = s.rd0 in\n    v.a\n") ==
+  "10:5: `.a` of a value of type bits 8, which is not a bundle; only a bundle has fields"
+#guard errorOf (bundled "  method get(arg) =\n    (s.rd0 + 1).a\n") ==
+  "9:17: `.a` of a value of type bits 8, which is not a bundle; only a bundle has fields"
+#guard errorOf (bundled "  method get(arg) =\n    (r.rd0).q\n") ==
+  "9:13: out has no field q; its fields are a, n and z"
+#guard errorOf (bundled "  method get(arg) =\n    r.rd0.a.b\n") ==
+  "9:5: `.b` of a value of type bits 8, which is not a bundle; only a bundle has fields"
+-- Named modules: what an instance names, how many types it gives, and what
+-- a parameter is, a whole type. An error inside an instance is where the
+-- named module says it.
+#guard errorOf "design d\nclock clk\nmodule top : {}\n  inst q = nope()\n" ==
+  "4:12: unknown module nope; the design defines no named modules"
+#guard errorOf ("design d\nclock clk\n" ++ fifoT ++ "module top : {}\n  inst q = fofo(bits 1)\n") ==
+  "10:12: unknown module fofo; the named modules are fifo"
+#guard errorOf ("design d\nclock clk\n" ++ fifoT ++ "module top : {}\n  inst q = fifo(bits 1, bits 2)\n") ==
+  "10:12: fifo takes 1 type parameter, t, and 2 are given"
+#guard errorOf ("design d\nclock clk\n" ++ fifoT ++ "module top : {}\n  inst q = fifo()\n") ==
+  "10:12: fifo takes 1 type parameter, t, and 0 are given"
+#guard errorOf "design d\nclock clk\nmodule m() : {}\nmodule top : {}\n  inst q = m(bool)\n" ==
+  "5:12: m takes no type parameters, and 1 is given"
+#guard errorOf "design d\nclock clk\nmodule m(a, b) : {}\nmodule top : {}\n  inst q = m(bool)\n" ==
+  "5:12: m takes 2 type parameters, a and b, and 1 is given"
+#guard errorOf "design d\nclock clk\nmodule m(t) : {}\n  reg r : bits t @clk = 0\nmodule top : {}\n" ==
+  ("4:16: expected the width after `bits`, found the type parameter t; a parameter stands for " ++
+    "a whole type, `t`, and a width is a number")
+#guard errorOf "design d\nclock clk\nmodule m(t) : {}\n  reg r : t @clk = t { a = 1 }\nmodule top : {}\n" ==
+  "4:20: t is a type parameter; a constructor names a bundle type"
+#guard errorOf "design d\nclock clk\nmodule m(t, t) : {}\nmodule top : {}\n" ==
+  "3:13: the type parameter t is declared twice"
+#guard errorOf "design d\nclock clk\nmodule m() : {}\nmodule m() : {}\nmodule top : {}\n" ==
+  "4:1: module m is defined twice"
+#guard errorOf "design d\nclock clk\nmodule m() : {}\n  inst q = n()\nmodule n() : {}\nmodule top : {}\n" ==
+  "4:12: unknown module n; the design defines no named modules"
+#guard errorOf ("design d\nclock clk\nmodule m(t) : {}\n  reg r : t @clk = 0x1#4\n" ++
+    "module top : {}\n  inst a = m(bits 4)\n  inst b = m(bits 8)\n") ==
+  "4:20: type mismatch in the initial value of r: expected bits 8, found bits 4"
 #guard errorOf (rule "    r.wr0(1) r.wr0(2)\n") == "6:14: expected `;` or the end of the line, found `r`"
 #guard errorOf (rule "    r.wr0(1);\n     r.wr0(2)\n") ==
   "7:6: a statement after `;` starts a line at the column of the statements before it"
@@ -470,6 +748,16 @@ def errorOf (src : String) : String :=
   "6:11: type mismatch in the argument of r.wr0: expected bits 8, found bits 4"
 #guard errorOf (rule "    r.wr0(r.rd0 + 0x1#4)\n") ==
   "6:19: type mismatch in the operands of `+`: expected bits 8, found bits 4"
+#guard errorOf (rule "    r.wr0(zext[8](r.rd0 && r.rd1))\n") ==
+  "6:19: type mismatch in the operands of `&&`: expected bits 1, found bits 8"
+#guard errorOf (rule "    if r.rd0 || 1 then skip\n") ==
+  "6:8: type mismatch in the operands of `||`: expected bits 1, found bits 8"
+#guard errorOf (withReg "  rule a @clk when r.rd0 =\n    skip\n") ==
+  "5:20: type mismatch in the condition: expected bits 1, found bits 8"
+#guard errorOf (rule "    match r.rd0 with | 0x1#4 => skip | _ => skip end\n") ==
+  "6:24: type mismatch in the operands of `==`: expected bits 8, found bits 4"
+#guard errorOf (rule "    r.wr0(match r.rd1 with | 1 => 3 end)\n") ==
+  "6:11: a `match` without `| _ =>` does nothing when no arm matches, so its arms are of type unit, not bits 8"
 #guard errorOf (rule "    if r.rd0 then skip\n") ==
   "6:8: type mismatch in the condition: expected bits 1, found bits 8"
 #guard errorOf (rule "    r.rd0\n") ==
@@ -479,9 +767,12 @@ def errorOf (src : String) : String :=
 #guard errorOf (rule "    let x = abort in\n    skip\n") ==
   "6:13: the type of `abort` is not known here; give it one, `(abort : bits n)`"
 #guard errorOf (rule "    let x = 3 in\n    skip\n") ==
-  "6:13: the width of 3 is not known here; give it one, 3#w"
+  "6:13: literal 3 has no width here; write it with one, 3#w"
 #guard errorOf (rule "    r.wr0(r.rd0 >> 1)\n") ==
-  "6:20: the width of 1 is not known here; give it one, 1#w"
+  "6:20: literal 1 has no width here; write it with one, 1#w"
+#guard errorOf (rule "    if 1 == 2 then skip\n") ==
+  "6:10: the operands of `==` have no width here; write one of them with one, as 1#w, or (e : bits w)"
+#guard errorOf (rule "    r.wr0(0x1ff)\n") == "6:11: 511 does not fit in 8 bits"
 
 -- Arity, methods and bodies.
 #guard errorOf (rule "    r.wr0()\n") == "6:5: r.wr0 takes an argument, of type bits 8"
@@ -509,6 +800,57 @@ def errorOf (src : String) : String :=
 -- (`Mem.unsupported?`).
 #guard errorOf "design d\nmodule top : {}\n  mem big : [bits 21] bits 8 @clk\n" ==
   "3:3: memory big has 2 ^ 21 entries (up to 2 ^ 20 are supported)"
+
+/-! ## Extern arguments
+
+An extern instance's arguments (`Module.extern`, `ExternArgs`) print after
+its interface: the first, `image`, as `= contents`, the others as `with
+name = value`; nothing for none, so that the declarations of the externs
+that take none print as they always did. -/
+
+namespace externArgs
+
+/-- An extern with a number argument, `with depth = 4`, then another. -/
+def design : Design where
+  name := "args"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top :=
+    .node' (.noMethods [] (Body.singleClock "clk" []))
+      (.cons "f" (.extern "fifo" (Externs.Tick.iface "clk") [("depth", .nat 4), ("width", .nat 8)])
+        (.cons "g" (.extern "tick" (Externs.Tick.iface "clk") []) .nil))
+
+#guard design.toString.contains
+  "  extern f = fifo : { value count : unit -> bits 32 @clk }\n      with depth = 4 with width = 8\n"
+#guard design.toString.contains "\n  extern g = tick : { value count : unit -> bits 32 @clk }"
+-- It reads back, arguments in order.
+#guard match reparse design with
+  | .ok d => d.toString == design.toString &&
+      d.externs.map (·.2.2.2) == [[("depth", .nat 4), ("width", .nat 8)], []]
+  | .error _ => false
+
+-- An image printed in the sparse form: values without a width, the
+-- addresses in order, each once, without the zeros.
+#guard (ExternArg.prettyImage [(3, 0x10), (0, 0xa20), (5, 0), (3, 0x11)]).pretty 80 ==
+  "[default 0; 0: 0xa20, 3: 0x11]"
+#guard (ExternArg.prettyImage []).pretty 80 == "[]"
+#guard (Module.externLine "rom" "x" .empty [("image", .image [(1, 2)])]).pretty 80 ==
+  "extern rom = x : {} = [default 0; 1: 0x2]"
+#guard (Module.externLine "rom" "x" .empty [("n", .nat 1), ("image", .image [])]).pretty 80 ==
+  "extern rom = x : {} with n = 1 with image = []"
+
+-- An image needs the widths of the memory the extern keeps, which the
+-- library gives for its externs that keep one; for any other it is an
+-- error at the image.
+#guard errorOf ("design d\nclock clk\nmodule top : {}\n" ++
+    "  extern t = tick : { value count : unit -> bits 32 @clk } = [1, 2]\n") ==
+  "4:62: t = tick takes no image: the library has no extern tick with this interface that keeps a memory"
+#guard errorOf ("design d\nclock clk\nmodule top : {}\n" ++
+    "  extern t = tick : { value count : unit -> bits 32 @clk } with n = 1 with n = 2\n") ==
+  "4:76: the argument n is declared twice"
+
+end externArgs
 
 /-! ## The driver on design files -/
 

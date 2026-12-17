@@ -23,9 +23,17 @@ as an extern the oracle gives that denotation.
 
 Then relational specifications (`Tuna.Spec`), which no `Denot` can
 write down: an input stream that may give any byte and a queue of any
-capacity whose `canEnq` may refuse at will, put in the place of a child
-by the congruence with relational children (`Body.denotRel_refines`), and
-the relational semantics of a body run on `fifoPipe`.
+capacity whose `canEnq` and `canDeq` may refuse at will, put in the place
+of a child by the congruence with relational children
+(`Body.denotRel_refines`), and the relational semantics of a body run on
+`fifoPipe`.
+
+Last, a pipelined FIFO in the spirit of Fjfj §6: two arbitrary queues in
+series are an arbitrary queue, proved by hand over the relational semantics of
+`fifo2`'s body, so `fifo2` over any two queues that refine the arbitrary
+queue refines it, as do `fifo2` over `fifo1`s, the four-element FIFO over
+`fifo2`s and `fifoPipe2` over `fifo2` its pipeline's specification; and
+`fifo2` refines no list queue, of any capacity.
 -/
 
 -- Exposed so that the code generator sees the definitions here as other
@@ -224,7 +232,7 @@ def queueOracle : Oracle := .ofList [("queue", ⟨fifo1.iface, queueSpec 1⟩)]
 
 /-- The extern `queue` means the list queue. -/
 theorem extern_queue (mode : Mode) :
-    (Module.extern "queue" fifo1.iface).denot mode queueOracle = queueSpec 1 := rfl
+    (Module.extern "queue" fifo1.iface []).denot mode queueOracle = queueSpec 1 := rfl
 
 /-- The same with the specification as a module of the tree, an extern:
 `fifoPipe` refines `fifoPipe` with its FIFO replaced by the extern
@@ -232,9 +240,9 @@ theorem extern_queue (mode : Mode) :
 theorem fifoPipe_refines_extern (mode : Mode) :
     (fifoPipe.module.denot mode queueOracle).Refines
       ((Module.node fifoPipe.body
-        (updateAt children qIdx (.extern "queue" fifo1.iface))).denot mode queueOracle) := by
+        (updateAt children qIdx (.extern "queue" fifo1.iface []))).denot mode queueOracle) := by
   have := Module.denot_update_refines mode queueOracle fifoPipe.body children qIdx
-    fifo1.module (.extern "queue" fifo1.iface)
+    fifo1.module (.extern "queue" fifo1.iface [])
     (fifo1_refines mode queueOracle)
   rwa [show updateAt children qIdx fifo1.module = children from updateAt_eq_self children qIdx]
     at this
@@ -246,7 +254,7 @@ end QueueSpec
 Specifications no `Denot` can write down (`Tuna.Spec`;
 `anyByte_not_denot`, `anyQueue_not_denot`): an input stream that may give
 any byte, and a queue whose capacity is chosen when it starts and whose
-`canEnq` may refuse at will. With the congruence with relational children
+`canEnq` and `canDeq` may refuse at will. With the congruence with relational children
 (`Module.denotRel_replace_refines`), the pipeline refines its body over
 the arbitrary stream whatever the oracle, so one specification covers
 every input stream, and `fifoPipe` refines its body over the arbitrary
@@ -299,9 +307,9 @@ def pipelineChildren : (j : Fin pipeline.scope.length) → Module pipeline.scope
   (Children.cons "clock" (.reg pipeline.clock) (.cons "input" (.reg pipeline.input)
     (.cons "r" (.reg pipeline.r) (.cons "empty" (.reg pipeline.empty)
       (.cons "out" (.reg pipeline.out)
-        (.cons "input_stream" (.extern "input_stream" byteFunction)
-          (.cons "f1" (.extern "f1" byteFunction)
-            (.cons "f2" (.extern "f2" byteFunction) .nil)))))))).get
+        (.cons "input_stream" (.extern "input_stream" byteFunction [])
+          (.cons "f1" (.extern "f1" byteFunction [])
+            (.cons "f2" (.extern "f2" byteFunction []) .nil)))))))).get
 
 example : pipeline.module = .node pipeline.body pipelineChildren := rfl
 
@@ -368,13 +376,15 @@ def fedInput (f : BitVec 8 → BitVec 8) : Except Failure (BitVec 8) :=
 #guard fedInput id == .ok 0
 #guard fedInput (fun _ => 42) == .ok 42
 
-/-! ### A queue of any capacity, with a reluctant `canEnq` -/
+/-! ### A queue of any capacity, with a reluctant `canEnq` and `canDeq` -/
 
 /-- A queue of bytes, as a list, of some capacity `n ≥ 1` chosen when it
 starts and kept with the list, with `fifo1`'s interface. `first` is the
-head, `canDeq` whether it holds anything, `deq` drops the head and `enq`
-appends if there is room; `canEnq` may answer false at will, and true
-only when there is room. It has no steps and no reset. -/
+head, `deq` drops the head and `enq` appends if there is room; `canEnq`
+and `canDeq` may answer false at will, and true only when there is room,
+or something to dequeue: a queue with latency, such as `fifo2`, is not
+ready for everything it has room for or holds. It has no steps and no
+reset. -/
 def anyQueue : Spec fifo1.iface where
   State := List (BitVec 8) × Nat
   init s := s.1 = [] ∧ 1 ≤ s.2
@@ -382,7 +392,7 @@ def anyQueue : Spec fifo1.iface where
   value
     | ⟨0, _⟩, s, _, v => s.1.head? = some v
     | ⟨1, _⟩, s, _, v => v = 0#1 ∨ s.1.length < s.2
-    | ⟨2, _⟩, s, _, v => v = if s.1.isEmpty then 0#1 else 1#1
+    | ⟨2, _⟩, s, _, v => v = 0#1 ∨ s.1 ≠ []
     | ⟨_ + 3, h⟩, _, _, _ => absurd h (by simp [fifo1.iface])
   action
     | ⟨0, _⟩, s, _, t => s.1 ≠ [] ∧ t = (s.1.tail, s.2)
@@ -393,6 +403,9 @@ def anyQueue : Spec fifo1.iface where
 /-- `canEnq`. -/
 def canEnqIdx : Fin fifo1.iface.values.length := ⟨1, by decide⟩
 
+/-- `canDeq`. -/
+def canDeqIdx : Fin fifo1.iface.values.length := ⟨2, by decide⟩
+
 -- With room, `canEnq` may answer either way; on a full queue only false.
 example : anyQueue.value canEnqIdx ([7], 2) 0 0#1 := .inl rfl
 example : anyQueue.value canEnqIdx ([7], 2) 0 1#1 := .inr (by decide)
@@ -402,6 +415,14 @@ example : ¬anyQueue.value canEnqIdx ([7], 1) 0 1#1 := by
   · have h' : (1#1 : BitVec 1) = 0#1 := h
     exact absurd h' (by decide)
   · exact absurd h (by decide)
+-- With an element, `canDeq` may answer either way; on an empty queue only false.
+example : anyQueue.value canDeqIdx ([7], 2) 0 0#1 := .inl rfl
+example : anyQueue.value canDeqIdx ([7], 2) 0 1#1 := .inr (List.cons_ne_nil 7 [])
+example : ¬anyQueue.value canDeqIdx ([], 2) 0 1#1 := by
+  rintro (h | h)
+  · have h' : (1#1 : BitVec 1) = 0#1 := h
+    exact absurd h' (by decide)
+  · exact h rfl
 -- `enq` appends while there is room, and is refused on a full queue.
 example : anyQueue.action enq ([7], 2) 8 ([7, 8], 2) := ⟨by decide, rfl⟩
 example (t : List (BitVec 8) × Nat) : ¬anyQueue.action enq ([7, 8], 2) 9 t :=
@@ -428,7 +449,9 @@ theorem queueSpec_refines_anyQueue (n : Nat) (hn : 1 ≤ n) :
       · exact Or.inl (show (if l.length < n then (1#1 : BitVec 1) else 0#1) = 0#1 by
           rw [ite_eq_right h])
     · cases hv
-      rfl
+      cases l with
+      | nil => exact Or.inl rfl
+      | cons x rest => exact Or.inr (List.cons_ne_nil x rest)
     · exfalso; simp [fifo1.iface] at hk <;> omega
   · rintro l s l' rfl ⟨r, hr, _⟩
     have : (queueSpec n).rules = [] := rfl
@@ -599,5 +622,370 @@ example (O : Oracle) :
   · exfalso; simp [fifoPipe.scope] at hk <;> omega
 
 end RelSpec
+
+/-! ## A pipelined FIFO: two queues in series
+
+`fifo2`, a pipelined FIFO in the spirit of Fjfj §6, offers `fifo1`'s
+interface over two FIFOs, `q1` and `q2`, with a rule, `move`, that carries the head of `q1`
+into `q2`. Two arbitrary queues in series are an arbitrary queue
+(`fifo2_body_refines`, by hand, over the relational semantics of the
+body), so by the congruence `fifo2` over any two queues that refine the
+arbitrary queue refines it too (`fifo2_over_refinesSpec`): `fifo2` over
+two `fifo1`s, and the four-element FIFO over two `fifo2`s. No list
+queue will do (`fifo2_not_refines_queueSpec`): after one `enq`, `fifo2`
+holds an element it is not ready to dequeue. Then `fifoPipe2`, the
+pipeline over `fifo2`, refines its body over the arbitrary queue and the
+two registers, the children's specifications of `fifoPipe_refinesSpec`
+(`pipeSpecs`). -/
+
+namespace PipelinedFifo
+
+open QueueSpec RelSpec
+
+/-- `q1` of `fifo2`, which `enq` and `canEnq` call. -/
+def q1Idx : Fin fifo2.scope.length := ⟨0, by decide⟩
+
+/-- `q2` of `fifo2`, which `first`, `canDeq` and `deq` call. -/
+def q2Idx : Fin fifo2.scope.length := ⟨1, by decide⟩
+
+/-- The children of `fifo2` as specifications: both arbitrary queues. -/
+def twoQueues : (j : Fin fifo2.scope.length) → Spec fifo2.scope[j].2
+  | ⟨0, _⟩ => anyQueue
+  | ⟨1, _⟩ => anyQueue
+  | ⟨_ + 2, h⟩ => absurd h (by simp [fifo2.scope])
+
+/-- The simulation relation of `fifo2` over two arbitrary queues by one
+arbitrary queue: its list is `q2`'s followed by `q1`'s, since `q2` holds
+the older elements, its capacity is the sum of theirs, and each child's
+list is within its own capacity, which `canEnq` needs: room in `q1` is
+room in the whole only if `q2` is not over its capacity. -/
+def Rel (s : Body.SpecState twoQueues) (t : anyQueue.State) : Prop :=
+  t.1 = (s q2Idx).1 ++ (s q1Idx).1 ∧ t.2 = (s q1Idx).2 + (s q2Idx).2 ∧
+    (s q1Idx).1.length ≤ (s q1Idx).2 ∧ (s q2Idx).1.length ≤ (s q2Idx).2
+
+/-- `first` returns the head of `q2`. -/
+theorem first_ok {mode : Mode} {s : Body.SpecState twoQueues} (p : 0 < fifo1.iface.values.length)
+    {arg : BitVec 0} {v : BitVec 8}
+    (h : Body.runValueRel mode fifo2.body twoQueues ⟨0, p⟩ s arg (.ok v)) :
+    (s q2Idx).1.head? = some v := by
+  obtain ⟨α, β, he, -⟩ := Body.runValueRel_ok h
+  obtain ⟨_, _, -, -, hv, -⟩ :=
+    Body.evalRel_callValue_ok (j := q2Idx) (m := ⟨0, by decide⟩) (arg := .const 0#0) he
+  exact hv
+
+/-- `canEnq` returns `q1`'s answer: false, or true when `q1` has
+room. -/
+theorem canEnq_ok {mode : Mode} {s : Body.SpecState twoQueues}
+    (p : 1 < fifo1.iface.values.length) {arg : BitVec 0} {v : BitVec 1}
+    (h : Body.runValueRel mode fifo2.body twoQueues ⟨1, p⟩ s arg (.ok v)) :
+    v = 0#1 ∨ (s q1Idx).1.length < (s q1Idx).2 := by
+  obtain ⟨α, β, he, -⟩ := Body.runValueRel_ok h
+  obtain ⟨_, _, -, -, hv, -⟩ :=
+    Body.evalRel_callValue_ok (j := q1Idx) (m := ⟨1, by decide⟩) (arg := .const 0#0) he
+  exact hv
+
+/-- `canDeq` returns `q2`'s answer: false, or true when `q2` holds
+something. -/
+theorem canDeq_ok {mode : Mode} {s : Body.SpecState twoQueues}
+    (p : 2 < fifo1.iface.values.length) {arg : BitVec 0} {v : BitVec 1}
+    (h : Body.runValueRel mode fifo2.body twoQueues ⟨2, p⟩ s arg (.ok v)) :
+    v = 0#1 ∨ (s q2Idx).1 ≠ [] := by
+  obtain ⟨α, β, he, -⟩ := Body.runValueRel_ok h
+  obtain ⟨_, _, -, -, hv, -⟩ :=
+    Body.evalRel_callValue_ok (j := q2Idx) (m := ⟨2, by decide⟩) (arg := .const 0#0) he
+  exact hv
+
+/-- `deq` drops the head of `q2`, which holds something, and leaves `q1`
+alone. -/
+theorem deq_ok {mode : Mode} {s s' : Body.SpecState twoQueues}
+    (p : 0 < fifo1.iface.actions.length) {arg : BitVec 0}
+    (h : Body.runActionRel mode fifo2.body twoQueues ⟨0, p⟩ s arg (.ok s')) :
+    (s q2Idx).1 ≠ [] ∧ s' q1Idx = s q1Idx ∧ s' q2Idx = ((s q2Idx).1.tail, (s q2Idx).2) := by
+  obtain ⟨u, α, β, he, rfl⟩ := Body.runActionRel_ok h
+  obtain ⟨a, α₁, hc, -, t, ht, rfl⟩ :=
+    Body.evalRel_callAction_ok (j := q2Idx) (m := ⟨0, by decide⟩) (arg := .const 0#0) he
+  obtain ⟨rfl, rfl, rfl⟩ := Body.evalRel_const_ok hc
+  obtain ⟨hne, rfl⟩ := ht
+  exact ⟨hne, rfl, rfl⟩
+
+/-- `enq` appends its argument to `q1`, which has room, and leaves `q2`
+alone. -/
+theorem enq_ok {mode : Mode} {s s' : Body.SpecState twoQueues}
+    (p : 1 < fifo1.iface.actions.length) {arg : BitVec 8}
+    (h : Body.runActionRel mode fifo2.body twoQueues ⟨1, p⟩ s arg (.ok s')) :
+    (s q1Idx).1.length < (s q1Idx).2 ∧ s' q1Idx = ((s q1Idx).1.concat arg, (s q1Idx).2) ∧
+      s' q2Idx = s q2Idx := by
+  obtain ⟨u, α, β, he, rfl⟩ := Body.runActionRel_ok h
+  obtain ⟨a, α₁, hc, -, t, ht, rfl⟩ :=
+    Body.evalRel_callAction_ok (j := q1Idx) (m := ⟨1, by decide⟩) (arg := .var .here) he
+  obtain ⟨rfl, rfl, rfl⟩ := Body.evalRel_var_ok hc
+  obtain ⟨hlen, rfl⟩ := ht
+  exact ⟨hlen, rfl, rfl⟩
+
+/-- `move` takes the head `x` of `q1` and appends it to `q2`, which has
+room. In `Mode.strict` its one value call, `q1.first()`, is the first of
+the invocation, so β never refuses it. -/
+theorem move_ok {mode : Mode} {s s' : Body.SpecState twoQueues}
+    (h : Body.runRuleRel mode twoQueues fifo2.move s (.ok s')) :
+    ∃ x, (s q1Idx).1.head? = some x ∧ (s q2Idx).1.length < (s q2Idx).2 ∧
+      s' q1Idx = ((s q1Idx).1.tail, (s q1Idx).2) ∧
+      s' q2Idx = ((s q2Idx).1.concat x, (s q2Idx).2) := by
+  obtain ⟨u, α, β, he, rfl⟩ := Body.runRuleRel_ok h
+  -- `q2.enq(q1.first())`, then `q1.deq()`.
+  obtain ⟨u₁, α₁, β₁, he₁, he₂⟩ := Body.evalRel_seq_ok he
+  obtain ⟨x, α₀, he₀, -, t₂, ht₂, rfl⟩ :=
+    Body.evalRel_callAction_ok (j := q2Idx) (m := ⟨1, by decide⟩) he₁
+  obtain ⟨a, β₀, hc, -, hx, -⟩ :=
+    Body.evalRel_callValue_ok (j := q1Idx) (m := ⟨0, by decide⟩) (arg := .const 0#0) he₀
+  obtain ⟨rfl, rfl, rfl⟩ := Body.evalRel_const_ok hc
+  obtain ⟨y, α₂, hc', -, t₁, ht₁, rfl⟩ :=
+    Body.evalRel_callAction_ok (j := q1Idx) (m := ⟨0, by decide⟩) (arg := .const 0#0) he₂
+  obtain ⟨rfl, rfl, rfl⟩ := Body.evalRel_const_ok hc'
+  obtain ⟨hlen, rfl⟩ := ht₂
+  obtain ⟨-, rfl⟩ := ht₁
+  exact ⟨x, hx, hlen, rfl, rfl⟩
+
+/-- **Two arbitrary queues in series are an arbitrary queue**: the body of
+`fifo2` over two arbitrary queues refines the arbitrary queue, in either
+mode, with `Rel`. `move` changes nothing the relation sees, the head of
+`q1` going to the end of `q2`, so the specification matches it with no
+step; `first`, `canDeq` and `deq` are `q2`'s and act on the front of the
+list, `canEnq` and `enq` are `q1`'s and act on its end. -/
+theorem fifo2_body_refines (mode : Mode) :
+    (fifo2.body.denotRel mode twoQueues).Refines anyQueue := by
+  refine ⟨Rel, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
+  · intro s hs
+    obtain ⟨h1, c1⟩ := hs q1Idx
+    obtain ⟨h2, c2⟩ := hs q2Idx
+    refine ⟨([], (s q1Idx).2 + (s q2Idx).2), ⟨rfl, by omega⟩, ?_⟩
+    simp [Rel, h1, h2]
+  · intro s t m arg v ⟨ht1, ht2, hb1, hb2⟩ hv
+    rcases m with ⟨_ | _ | _ | k, hk⟩
+    · show t.1.head? = some v
+      rw [ht1, List.head?_append, first_ok hk hv]
+      rfl
+    · show v = 0#1 ∨ t.1.length < t.2
+      rcases canEnq_ok hk hv with h | h
+      · exact .inl h
+      · right
+        rw [ht1, ht2, List.length_append]
+        omega
+    · show v = 0#1 ∨ t.1 ≠ []
+      rcases canDeq_ok hk hv with h | h
+      · exact .inl h
+      · right
+        rw [ht1]
+        simp [h]
+    · exfalso; simp [fifo2.body, fifo1.iface] at hk <;> omega
+  · rintro s t s' ⟨ht1, ht2, hb1, hb2⟩ (⟨r, hr, hrun⟩ | ⟨j, u, hj, -⟩)
+    · have : fifo2.body.rules = [fifo2.move] := rfl
+      rw [this, List.mem_singleton] at hr
+      subst hr
+      obtain ⟨x, hx, hlen, e1, e2⟩ := move_ok hrun
+      refine ⟨t, .refl _, ?_⟩
+      -- `q1` is `x :: rest`; `x` moves to the end of `q2`.
+      obtain ⟨rest, hrest⟩ : ∃ rest, (s q1Idx).1 = x :: rest := by
+        cases h : (s q1Idx).1 with
+        | nil => rw [h] at hx; cases hx
+        | cons y rest =>
+          rw [h] at hx
+          cases hx
+          exact ⟨rest, rfl⟩
+      unfold Rel
+      rw [e1, e2]
+      refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [ht1, ht2, hrest] at * <;> omega
+    · -- The children have no steps.
+      rcases j with ⟨_ | _ | k, hk⟩
+      · exact (hj : False).elim
+      · exact (hj : False).elim
+      · exfalso; simp [fifo2.scope] at hk <;> omega
+  · intro s t m arg s' ⟨ht1, ht2, hb1, hb2⟩ ha
+    rcases m with ⟨_ | _ | k, hk⟩
+    · obtain ⟨hne, e1, e2⟩ := deq_ok hk ha
+      refine ⟨(t.1.tail, t.2), _, ⟨?_, rfl⟩, .refl _, ?_⟩
+      · rw [ht1]
+        simp [hne]
+      · unfold Rel
+        rw [e1, e2]
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · show t.1.tail = _
+          rw [ht1, List.tail_append_of_ne_nil hne]
+        · exact ht2
+        · exact hb1
+        · simp only [List.length_tail]
+          omega
+    · -- The argument as a byte, for the lemmas on lists.
+      obtain ⟨x, rfl⟩ : ∃ x : BitVec 8, x = arg := ⟨arg, rfl⟩
+      obtain ⟨hlen, e1, e2⟩ := enq_ok hk ha
+      refine ⟨(t.1.concat x, t.2), _, ⟨?_, rfl⟩, .refl _, ?_⟩
+      · rw [ht1, ht2, List.length_append]
+        omega
+      · unfold Rel
+        rw [e1, e2]
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · show t.1.concat x = _
+          simp [ht1]
+        · exact ht2
+        · show ((s q1Idx).1.concat x).length ≤ (s q1Idx).2
+          rw [List.length_concat]
+          omega
+        · exact hb2
+    · exfalso; simp [fifo2.body, fifo1.iface] at hk <;> omega
+  · intro s t rs s' hφ hr
+    -- The children's resets change nothing, nor does the specification's.
+    have e : s' = s := by
+      funext j
+      rcases j with ⟨_ | _ | k, hk⟩
+      · exact hr ⟨0, hk⟩
+      · exact hr ⟨1, hk⟩
+      · exfalso; simp [fifo2.scope] at hk <;> omega
+    subst e
+    exact ⟨t, rfl, hφ⟩
+
+/-- The children of `fifo2.over q1 q2`. -/
+def overChildren (q1 q2 : Module fifo1.iface) :
+    (j : Fin fifo2.scope.length) → Module fifo2.scope[j].2 :=
+  (Children.cons "q1" q1 (.cons "q2" q2 .nil)).get
+
+example (q1 q2 : Module fifo1.iface) : fifo2.over q1 q2 = .node fifo2.body (overChildren q1 q2) :=
+  rfl
+
+/-- **`fifo2` over two queues that refine the arbitrary queue refines
+it**: by the congruence with relational children
+(`Module.denotRel_node_refines`) it refines its body over two arbitrary
+queues, which refines the arbitrary queue (`fifo2_body_refines`). -/
+theorem fifo2_over_refinesSpec (mode : Mode) (O : Oracle) (q1 q2 : Module fifo1.iface)
+    (h1 : RefinesSpec (q1.denot mode O) anyQueue) (h2 : RefinesSpec (q2.denot mode O) anyQueue) :
+    RefinesSpec ((fifo2.over q1 q2).denot mode O) anyQueue :=
+  (Module.denotRel_node_refines mode O fifo2.body (overChildren q1 q2) twoQueues fun j => by
+    rcases j with ⟨_ | _ | k, hk⟩
+    · exact h1
+    · exact h2
+    · exfalso; simp [fifo2.scope] at hk <;> omega).trans (fifo2_body_refines mode)
+
+/-- **`fifo2` refines the arbitrary queue**, over two `fifo1`s
+(`fifo1_refinesSpec`), in either mode and under any oracle. -/
+theorem fifo2_refinesSpec (mode : Mode) (O : Oracle) :
+    RefinesSpec (fifo2.module.denot mode O) anyQueue :=
+  fifo2_over_refinesSpec mode O _ _ (fifo1_refinesSpec mode O) (fifo1_refinesSpec mode O)
+
+/-- The four-element FIFO, `fifo2` over two `fifo2`s, refines the
+arbitrary queue too. -/
+theorem fifo4_refinesSpec (mode : Mode) (O : Oracle) :
+    RefinesSpec ((fifo2.over fifo2.module fifo2.module).denot mode O) anyQueue :=
+  fifo2_over_refinesSpec mode O _ _ (fifo2_refinesSpec mode O) (fifo2_refinesSpec mode O)
+
+/-- Trace inclusion: whatever the environment sees of `fifo2`, it could
+see of the arbitrary queue, started at some capacity. -/
+theorem fifo2_anyQueue_behaviors (mode : Mode) (O : Oracle)
+    {l : List (Denot.Interaction fifo1.iface)} {e : fifo2.module.State O}
+    (h : (fifo2.module.denot mode O).Behavior l (fifo2.module.denot mode O).init e) :
+    ∃ s e', anyQueue.init s ∧ anyQueue.Behavior l s e' :=
+  (fifo2_refinesSpec mode O).behaviors h
+
+/-! ### No list queue will do -/
+
+/-- `canEnq` and `canDeq` of `fifo2` after `enqs` and then the rules
+`fires`, from its initial state. -/
+def ready (enqs : List (BitVec 8)) (fires : List String) :
+    Except Failure (BitVec 1 × BitVec 1) := do
+  let d := fifo2.module.denot .fjfj .empty
+  let s ← enqs.foldlM (fun s x => d.action enq s x) d.init
+  let s ← fires.foldlM (fun s n =>
+    match d.rules.lookup n with
+    | some f => f s
+    | none => .error (.noSuchRule n)) s
+  let e ← d.value canEnqIdx s 0
+  let q ← d.value canDeqIdx s 0
+  return (e, q)
+
+-- Empty, `fifo2` can enqueue and not dequeue. After one `enq`, it can do
+-- neither, although it holds one element of two: the element is in `q1`.
+-- After `move`, it can do both.
+#guard ready [] [] == .ok (1#1, 0#1)
+#guard ready [7] [] == .ok (0#1, 0#1)
+#guard ready [7] ["move"] == .ok (1#1, 1#1)
+#guard ready [7, 8] ["move"] == .error (.inMethod "q1" "enq" .abort)
+
+/-- The list queue has no rules, so its rule steps go nowhere. -/
+theorem steps_queueSpec {n : Nat} {l l' : (queueSpec n).State} (h : (queueSpec n).Steps l l') :
+    l' = l := by
+  induction h with
+  | refl => rfl
+  | step hr _ _ =>
+    have : (queueSpec n).rules = [] := rfl
+    rw [this] at hr
+    cases hr
+
+/-- **`fifo2` refines no list queue**, of any capacity, in either mode and
+under any oracle: after `enq 7` from the initial state the list queue
+holds `[7]` and must answer true to `canDeq`, which `fifo2` answers false
+while the element is in `q1`. Hence the relational specification. -/
+theorem fifo2_not_refines_queueSpec (mode : Mode) (O : Oracle) (n : Nat) :
+    ¬(fifo2.module.denot mode O).Refines (queueSpec n) := by
+  rintro ⟨φ, hsim⟩
+  obtain ⟨s, hs, hd⟩ : ∃ s, (fifo2.module.denot mode O).action enq
+      (fifo2.module.denot mode O).init (7 : BitVec 8) = .ok s ∧
+      (fifo2.module.denot mode O).value canDeqIdx s 0 = .ok 0#1 := by
+    cases mode <;> exact ⟨_, rfl, rfl⟩
+  obtain ⟨l, l', hl, hsteps, hφ⟩ := hsim.action _ _ enq (7 : BitVec 8) s hsim.init hs
+  -- The list queue enqueues `7` in its empty list, then has no rules.
+  have hl' : (if ([] : List (BitVec 8)).length < n then
+      Except.ok (([] : List (BitVec 8)).concat 7) else Except.error Failure.abort) =
+      Except.ok l := hl
+  have e : l = [7] := by
+    split at hl'
+    · cases hl'
+      rfl
+    · cases hl'
+  subst e
+  obtain rfl := steps_queueSpec hsteps
+  have h := hsim.value _ _ canDeqIdx 0 0#1 hφ hd
+  have h' : (1#1 : BitVec 1) = 0#1 := Except.ok.inj h
+  exact absurd h' (by decide)
+
+/-! ### The pipeline over `fifo2` -/
+
+/-- The children of `fifoPipe2`: `fifo2` as `q`, `counter`, `sink`. -/
+def pipeChildren : (j : Fin fifoPipe.scope.length) → Module fifoPipe.scope[j].2 :=
+  (Children.cons "q" fifo2.module
+    (.cons "counter" (.reg fifoPipe.counter) (.cons "sink" (.reg fifoPipe.sink) .nil))).get
+
+example : fifoPipe2.module = .node fifoPipe2.body pipeChildren := rfl
+
+/-- **`fifoPipe2` refines `fifoPipe`'s specification**: its body over the
+arbitrary queue and the two registers (`pipeSpecs`), as `fifoPipe` does
+(`fifoPipe_refinesSpec`), since `fifo2` refines the arbitrary queue. The
+two pipelines' children differ only in the queue, which the specification
+replaces. -/
+theorem fifoPipe2_refinesSpec (mode : Mode) (O : Oracle) :
+    RefinesSpec (fifoPipe2.design.denot mode O)
+      (fifoPipe2.body.denotRel mode (pipeSpecs mode O)) := by
+  have e : updateAt (fun j => Spec.ofDenot ((pipeChildren j).denot mode O)) qIdx anyQueue =
+      pipeSpecs mode O := by
+    funext j
+    rcases j with ⟨_ | _ | _ | k, hk⟩
+    · rfl
+    · rfl
+    · rfl
+    · exfalso; simp [fifoPipe.scope] at hk <;> omega
+  rw [← e]
+  exact Module.denotRel_replace_refines mode O fifoPipe2.body pipeChildren qIdx anyQueue
+    (fifo2_refinesSpec mode O)
+
+-- The two results use no axioms beyond Lean's, and in particular no `sorryAx`.
+/--
+info: 'PipelinedFifo.fifo2_refinesSpec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms fifo2_refinesSpec
+
+/--
+info: 'PipelinedFifo.fifo2_not_refines_queueSpec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms fifo2_not_refines_queueSpec
+
+end PipelinedFifo
 
 end

@@ -178,26 +178,17 @@ bytes of every entry in address order, each entry's value as the
 `(data + 7) / 8` bytes of its `data` bits, the least significant first
 (none at 0 bits). From the offset basis `0xcbf29ce484222325`, each byte is
 XORed into the hash, which is then multiplied by the prime
-`0x100000001b3`, modulo `2 ^ 64`. The C++ program's `entries` computes the
-same. -/
+`0x100000001b3`, modulo `2 ^ 64` (`Externs.fnvWord`, which a `bram`'s
+digest folds too). The C++ program's `entries` computes the same. -/
 def memDigest {addr data : Nat} (f : BitVec addr → BitVec data) : UInt64 := Id.run do
-  let mut h : UInt64 := 0xcbf29ce484222325
+  let mut h : UInt64 := Externs.fnvBasis
   for a in [0:2 ^ addr] do
-    -- The entry 64 bits at a time, the least significant first, so that a
-    -- wide one is shifted once per word rather than once per byte.
-    let mut v := (f (BitVec.ofNat addr a)).toNat
-    let mut left := (data + 7) / 8
-    while 0 < left do
-      let word := v.toUInt64
-      for k in [0:min left 8] do
-        h := (h ^^^ ((word >>> (8 * k).toUInt64) &&& 0xff)) * 0x100000001b3
-      v := v >>> 64
-      left := left - min left 8
+    h := Externs.fnvWord h data (f (BitVec.ofNat addr a)).toNat
   return h
 
 /-- A digest as the trace prints it: `0x` and sixteen hexadecimal
-digits. -/
-def showDigest (h : UInt64) : String := "0x" ++ h.toBitVec.toHex
+digits (`Externs.showDigest`). -/
+def showDigest (h : UInt64) : String := Externs.showDigest h
 
 /-- A memory's contents as the trace prints them, `[0x00#8, 0x03#8] #fnv64
 0x08328507b4eb6ad4`: its first `maxEntries` entries, then `...` if it has
@@ -226,8 +217,8 @@ def stateLines (O : Oracle) (rtl : Bool) :
     {I : Interface} → (M : Module I) → List String → M.State O → List String
   | _, .reg _, p, s => [s!"  {".".intercalate p} = {showValue s}"]
   | _, .mem _, p, s => [s!"  {".".intercalate p} = {showMem s}"]
-  | _, .extern e I, p, s =>
-    if rtl then [] else [s!"  {".".intercalate p} = {oneLine ((O.denot e I).format s)}"]
+  | _, .extern e I args, p, s =>
+    if rtl then [] else [s!"  {".".intercalate p} = {oneLine ((O.denot e I args).format s)}"]
   | _, @Module.node S _ children, p, s =>
     (List.finRange S.length).flatMap fun j =>
       stateLines O rtl (children j) (p ++ [S[j].1]) (s j)
@@ -869,6 +860,10 @@ structure Info where
   reset : String := ""
   showFn : String := ""
   provider : Option (String × String × String) := none
+  /-- The braces that construct the provider, with the image of an
+  instance that has one (`Extern.imageWidths`): `{{0x0ull, 0x13ull}, …}`, the
+  `(address, word)` of each entry; nothing to construct it empty. -/
+  providerInit : String := ""
   deriving Inhabited
 
 /-- The member functions of a C++ provider of an extern at interface `J`
@@ -953,7 +948,7 @@ def leafValue (info : Info) : {J : Interface} → Leaf J → (m : Fin J.values.l
     checkRead info 1
     return { code :=
       s!"((log.{id}.wr0 && log.{id}.addr0 == {a.code}) ? log.{id}.data0 : {read a})" }
-  | _, .extern _ J, m, a => do
+  | _, .extern _ J _, m, a => do
     let id := info.id
     let sig := J.values[m]
     let anyCall :=
@@ -1002,7 +997,7 @@ def leafAction (info : Info) : {J : Interface} → Leaf J → (m : Fin J.actions
     emit s!"acc.{id}.addr{p} = {addr};"
     emit s!"acc.{id}.data{p} = {data};"
     setDirty
-  | _, .extern _ J, m, v => do
+  | _, .extern _ J _, m, v => do
     let id := info.id
     let sig := J.actions[m]
     for k in List.range J.actions.length do
@@ -1974,23 +1969,33 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
     let id := ids.getD j.val ""
     let base : Info := { name := S[j].1, id, kind := kind j, written := written j }
     match kind j with
-    | .extern e J =>
+    | .extern e J args =>
       let (values, ns) := extNames.freshAll (J.values.map fun s => id ++ "_" ++ s.name)
       let (ready, ns) := ns.freshAll (J.actions.map fun s => id ++ "_" ++ s.name ++ "_ready")
       let (apply, ns) := ns.freshAll (J.actions.map fun s => id ++ "_" ++ s.name)
       let (fixed, ns) := ns.freshAll [id ++ "_tick", id ++ "_reset", id ++ "_show"]
       -- An instance of a library extern holds its provider in a member.
-      let (provider, ns) := match Externs.findIn lib e J with
-        | some (x, clk) =>
+      -- Its class is a template of the parameters of an extern generic in
+      -- its widths, `bram<9, 8>`, and it is constructed with its image.
+      let (provider, providerInit, ns) := match Externs.findIn lib e J with
+        | some (x, p, clk) =>
           let (member, ns) := ns.fresh (id ++ "_impl")
-          (some (x.name, member, clk), ns)
-        | none => (none, ns)
+          let targs := match x.cppParams p with
+            | [] => ""
+            | ts => "<" ++ ", ".intercalate (ts.map toString) ++ ">"
+          let init := match x.imageWidths p, args.lookup "image" with
+            | some _, some (.image es@(_ :: _)) =>
+              "{" ++ ", ".intercalate ((MemFile.normalize es).map fun (a, v) =>
+                s!"\{0x{MemFile.hexDigits 1 a}ull, 0x{MemFile.hexDigits 1 v}ull}") ++ "}"
+            | _, _ => ""
+          (some (x.name ++ targs, member, clk), init, ns)
+        | none => (none, "", ns)
       extNames := ns
       let ext : Info :=
         { base with
           values := values.toArray, ready := ready.toArray, apply := apply.toArray,
           tick := fixed.getD 0 "", reset := fixed.getD 1 "", showFn := fixed.getD 2 "",
-          provider }
+          provider, providerInit }
       infos := infos.push ext
     | _ => infos := infos.push base
   let info (j : Fin n) : Info := infos.getD j.val default
@@ -2121,7 +2126,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "  virtual ~externs() = default;"] ++
     infos.toList.flatMap fun i =>
       match i.kind with
-      | .extern e J =>
+      | .extern e J _ =>
         -- Bound to the library's provider, every method calls it, and the
         -- ticks of the instance's clock tick it, those of other clocks not;
         -- else every method is a stub.
@@ -2140,7 +2145,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
         let provider := match i.provider with
           | some (cls, _, _) =>
             [s!"  // The library's {e} on {clk}, by its provider tuna::ext::{cls}.",
-             s!"  ::tuna::ext::{cls} {member};"]
+             s!"  ::tuna::ext::{cls} {member}{i.providerInit};"]
           | none => []
         let tick :=
           if clocks.contains clk then
@@ -2208,7 +2213,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
       | .mem m =>
         [s!"  struct \{ bool rd1, wr0, wr1; {cty m.addr} addr0, addr1; " ++
           s!"{cty m.data} data0, data1; } {i.id};"]
-      | .extern _ J =>
+      | .extern _ J _ =>
         let ens := (List.range J.actions.length).map (s!"en{·}")
         let args := (List.finRange J.actions.length).filterMap fun m =>
           if 0 < J.actions[m].arg.width then some s!" {cty J.actions[m].arg.width} arg{m.val};"
@@ -2227,7 +2232,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
   let usesResets (c : String) : Bool :=
     infos.toList.any fun i => match i.kind with
       | .reg r => r.clock == c && (r.reset.bind resetId?).isSome
-      | .extern _ J => !(externResets J c).isEmpty
+      | .extern _ J _ => !(externResets J c).isEmpty
       | _ => false
   let cycles := clocks.flatMap fun c =>
     let items := body.schedule c
@@ -2276,7 +2281,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
           [s!"    if (log.{i.id}.wr0) state.{i.id}[log.{i.id}.addr0] = log.{i.id}.data0;",
            s!"    if (log.{i.id}.wr1) state.{i.id}[log.{i.id}.addr1] = log.{i.id}.data1;",
            s!"    if (log.{i.id}.wr0 || log.{i.id}.wr1) {shownOf i.id}.clear();"]
-      | .extern _ J =>
+      | .extern _ J _ =>
         (if i.written then
           (List.finRange J.actions.length).map fun m =>
             let arg := if 0 < J.actions[m].arg.width then s!"log.{i.id}.arg{m.val}" else "0"
@@ -2309,7 +2314,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
               if reg.reset == some rs then
                 [s!"      state.{i.id} = {litCode reg.ty.width reg.init.toNat};"]
               else []
-            | .extern _ J =>
+            | .extern _ J _ =>
               if (D.resetClocks rs).any J.hasClock then [s!"      ext.{i.reset}(r);"] else []
             | _ => []) ++ ["    }"])
       ++ ["  }"]
@@ -2323,7 +2328,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
       match i.kind with
       | .reg r => some (line s!"hex(state.{i.id}, {r.ty.width})")
       | .mem m => some (line s!"{shownOf i.id}.of(state.{i.id}, {m.data})")
-      | .extern _ _ => some (line s!"ext.{i.showFn}()")
+      | .extern _ _ _ => some (line s!"ext.{i.showFn}()")
       | .childless => none) ++ ["  }"] ++
     (if memIds.isEmpty then []
      else ["", "  // What it prints of each memory, kept until a commit writes the memory."] ++
@@ -2418,7 +2423,7 @@ def designPart (D : Design) (lib : List Externs.Extern := Externs.all) : Except 
 /-- The headers the model includes for the providers of the externs of
 `D` that `lib` has: the library's (`Externs.cppHeader`) if it has one. -/
 def providerHeaders (D : Design) (lib : List Externs.Extern) : List String :=
-  if D.externs.any fun (_, e, I) => (Externs.findIn lib e I).isSome then [Externs.cppHeader]
+  if D.externs.any fun (_, e, I, _) => (Externs.findIn lib e I).isSome then [Externs.cppHeader]
   else []
 
 /-- The design as one C++17 translation unit (see the module's

@@ -428,8 +428,10 @@ inductive Module : Interface → Type
   | mem (m : Mem) : Module m.iface
   /-- An instance whose meaning the environment supplies: an external
   combinational function, a vendor RAM, a synchronizer, an axiomatic
-  specification. `name` says which. -/
-  | extern (name : String) (I : Interface) : Module I
+  specification. `name` says which, and `args` which instance of it: none
+  for most, the initial contents of a RAM or a ROM for one that has them
+  (`ExternArgs`). -/
+  | extern (name : String) (I : Interface) (args : ExternArgs) : Module I
   /-- A body over the scope `S`, and the instance at each position of `S`. -/
   | node {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2) :
       Module body.iface
@@ -464,7 +466,7 @@ Children are visited in scope order. -/
 def regs : {I : Interface} → Module I → List (List String × Reg)
   | _, reg r => [([], r)]
   | _, mem _ => []
-  | _, extern _ _ => []
+  | _, extern _ _ _ => []
   | _, @node S _ children =>
     (List.finRange S.length).flatMap fun j =>
       (children j).regs.map fun (p, r) => (S[j].1 :: p, r)
@@ -473,16 +475,17 @@ def regs : {I : Interface} → Module I → List (List String × Reg)
 def mems : {I : Interface} → Module I → List (List String × Mem)
   | _, reg _ => []
   | _, mem m => [([], m)]
-  | _, extern _ _ => []
+  | _, extern _ _ _ => []
   | _, @node S _ children =>
     (List.finRange S.length).flatMap fun j =>
       (children j).mems.map fun (p, m) => (S[j].1 :: p, m)
 
-/-- Every extern in the tree, with its path, its name and its interface. -/
-def externs : {I : Interface} → Module I → List (List String × String × Interface)
+/-- Every extern in the tree, with its path, its name, its interface and
+its arguments. -/
+def externs : {I : Interface} → Module I → List (List String × String × Interface × ExternArgs)
   | _, reg _ => []
   | _, mem _ => []
-  | _, extern name I => [([], name, I)]
+  | _, extern name I args => [([], name, I, args)]
   | _, @node S _ children =>
     (List.finRange S.length).flatMap fun j =>
       (children j).externs.map fun (p, e) => (S[j].1 :: p, e)
@@ -492,7 +495,7 @@ and its clock. A node's own rules come before its children's. -/
 def rules : {I : Interface} → Module I → List (List String × String × String)
   | _, reg _ => []
   | _, mem _ => []
-  | _, extern _ _ => []
+  | _, extern _ _ _ => []
   | _, @node S body children =>
     body.rules.map (fun r => ([], r.name, r.clock)) ++
       (List.finRange S.length).flatMap fun j =>
@@ -502,7 +505,7 @@ def rules : {I : Interface} → Module I → List (List String × String × Stri
 def size : {I : Interface} → Module I → Nat
   | _, reg _ => 1
   | _, mem _ => 1
-  | _, extern _ _ => 1
+  | _, extern _ _ _ => 1
   | _, @node S _ children => ((List.finRange S.length).map fun j => (children j).size).sum + 1
 
 end Module
@@ -525,8 +528,9 @@ def regs (d : Design) : List (List String × Reg) := d.top.regs
 /-- Every memory of the design, with its path from the top. -/
 def mems (d : Design) : List (List String × Mem) := d.top.mems
 
-/-- Every extern of the design, with its path, name and interface. -/
-def externs (d : Design) : List (List String × String × Interface) := d.top.externs
+/-- Every extern of the design, with its path, name, interface and
+arguments. -/
+def externs (d : Design) : List (List String × String × Interface × ExternArgs) := d.top.externs
 
 /-- Every rule of the design, with the path of its node, its name and its
 clock. -/

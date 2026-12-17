@@ -578,7 +578,7 @@ theorem invoker_value_name {O : Oracle} {I : Interface} (M : Module I) (n n' : S
     · simp only [Module.invoker, Module.memInvoker, MemLog.read1]
       split <;> first | trivial | exact rfl
     · simp [Mem.iface] at hk; omega
-  | extern e I =>
+  | extern e I args =>
     simp only [Module.invoker, Module.externInvoker]
     repeat' split
     all_goals first | trivial | exact rfl
@@ -607,7 +607,7 @@ theorem invoker_action_name {O : Oracle} {I : Interface} (M : Module I) (n n' : 
     · simp only [Module.invoker, Module.memInvoker, MemLog.write1]
       split <;> first | trivial | exact rfl
     · simp [Mem.iface] at hk; omega
-  | extern e I =>
+  | extern e I args =>
     simp only [Module.invoker, Module.externInvoker]
     repeat' split
     all_goals first | trivial | exact rfl
@@ -1000,7 +1000,7 @@ def NodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (RT : Body.ChildState O ch) (LT : Body.ChildLog ch) : {I : Interface} → Module I → Prop
   | _, .reg _ => True
   | _, .mem _ => True
-  | _, .extern _ _ => True
+  | _, .extern _ _ _ => True
   | _, @Module.node S body children =>
     ∀ (o : Nat), (∀ j, Placed ch (children j) (o + Module.childStart children j)) →
       ∀ (R : Body.ChildState O children) (L : Body.ChildLog children),
@@ -1343,7 +1343,7 @@ theorem nodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Ora
   induction M with
   | reg r => trivial
   | mem m => trivial
-  | extern e I => trivial
+  | extern e I args => trivial
   | @node S body children ih =>
     intro o hpl R L hR hL Γ τ a
     induction a with
@@ -1570,7 +1570,7 @@ theorem Module.length_flatRules (T : Scope) {I : Interface} (M : Module I) (p : 
   induction M generalizing p o with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I args => rfl
   | node body children ih =>
     simp only [flatRules, ruleCount, List.length_append, List.length_map, length_flatMap_finRange,
       ih, sum_map_finRange]
@@ -1724,7 +1724,7 @@ def SchedSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle
     (envB : Option (TickEnv B.iface)) (c : String) : {I : Interface} → Module I → Prop
   | _, .reg _ => True
   | _, .mem _ => True
-  | _, .extern _ _ => True
+  | _, .extern _ _ _ => True
   | _, @Module.node S body children =>
     ∀ (o ro : Nat) (p : List String), Placed ch (.node body children) o →
       RulesAt B.rules (.node body children) p o ro →
@@ -1789,7 +1789,7 @@ theorem schedSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
   induction M with
   | reg r => trivial
   | mem m => trivial
-  | extern e I => trivial
+  | extern e I args => trivial
   | @node S body children ih =>
     intro o ro p hpl hrules R hR L LT outT fT hL
     simp only [Module.runSchedule, Module.subSchedule, List.foldl_flatMap]
@@ -2142,7 +2142,7 @@ theorem Module.flatten_tick {I : Interface} (M : Module I) (O : Oracle) (c : Str
   cases M with
   | reg r => exact ⟨rfl, rfl, rfl, rfl⟩
   | mem m => exact ⟨rfl, rfl, rfl, rfl⟩
-  | extern e I => exact ⟨rfl, rfl, rfl, rfl⟩
+  | extern e I args => exact ⟨rfl, rfl, rfl, rfl⟩
   | node body children =>
     have h := topSched O body children c env R (Log.empty (.node body children))
       (Log.empty (Module.node body children).flatten)

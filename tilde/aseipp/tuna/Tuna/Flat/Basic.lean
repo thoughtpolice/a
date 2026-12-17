@@ -51,7 +51,7 @@ its schedule, whatever it is, does nothing below the top. -/
 inductive Leaf : Interface → Type
   | reg (r : Reg) : Leaf r.iface
   | mem (m : Mem) : Leaf m.iface
-  | extern (name : String) (I : Interface) : Leaf I
+  | extern (name : String) (I : Interface) (args : ExternArgs) : Leaf I
   | childless (body : Body []) (h : body.rules = []) : Leaf body.iface
 
 namespace Leaf
@@ -61,7 +61,7 @@ backends look at to print a leaf. -/
 inductive Kind where
   | reg (r : Reg)
   | mem (m : Mem)
-  | extern (name : String) (I : Interface)
+  | extern (name : String) (I : Interface) (args : ExternArgs)
   | childless
 
 instance : Inhabited Kind := ⟨.childless⟩
@@ -70,14 +70,14 @@ instance : Inhabited Kind := ⟨.childless⟩
 def kind : {I : Interface} → Leaf I → Kind
   | _, reg r => .reg r
   | _, mem m => .mem m
-  | _, extern name I => .extern name I
+  | _, extern name I args => .extern name I args
   | _, childless _ _ => .childless
 
 /-- The leaf as a module. -/
 def toModule : {I : Interface} → Leaf I → Module I
   | _, reg r => .reg r
   | _, mem m => .mem m
-  | _, extern name I => .extern name I
+  | _, extern name I args => .extern name I args
   | _, childless body _ => .node body fun j => j.elim0
 
 /-- The state of the leaf under the oracle `O`: its module's, so a value,
@@ -102,8 +102,8 @@ def value (O : Oracle) : {I : Interface} → (l : Leaf I) → l.State O →
   | _, mem _, R, ⟨0, _⟩, a => R a
   | _, mem _, R, ⟨1, _⟩, a => R a
   | _, mem _, _, ⟨_ + 2, h⟩, _ => absurd h (by simp [Mem.iface])
-  | _, extern e I, R, m, a =>
-    match (O.denot e I).value m R a with
+  | _, extern e I args, R, m, a =>
+    match (O.denot e I args).value m R a with
     | .ok v => v
     | .error _ => 0
   | _, childless _ _, _, _, _ => 0
@@ -117,8 +117,8 @@ def ready (O : Oracle) : {I : Interface} → (l : Leaf I) → l.State O →
     (m : Fin I.actions.length) → I.actions[m].arg.denote → Bool
   | _, reg _, _, _, _ => true
   | _, mem _, _, _, _ => true
-  | _, extern e I, R, m, a =>
-    match (O.denot e I).action m R a with
+  | _, extern e I args, R, m, a =>
+    match (O.denot e I args).action m R a with
     | .ok _ => true
     | .error _ => false
   | _, childless _ _, _, _, _ => true
@@ -132,7 +132,7 @@ or a node without children and without rules. -/
 def toLeaf? : {I : Interface} → Module I → Option (Leaf I)
   | _, reg r => some (.reg r)
   | _, mem m => some (.mem m)
-  | _, extern name I => some (.extern name I)
+  | _, extern name I args => some (.extern name I args)
   | _, @node [] body _ => if h : body.rules = [] then some (.childless body h) else none
   | _, node _ _ => none
 
@@ -142,7 +142,7 @@ theorem toLeaf?_toModule : {I : Interface} → {M : Module I} → {l : Leaf I} �
     M.toLeaf? = some l → l.toModule = M
   | _, reg _, _, h => by cases h; rfl
   | _, mem _, _, h => by cases h; rfl
-  | _, extern _ _, _, h => by cases h; rfl
+  | _, extern _ _ _, _, h => by cases h; rfl
   | _, @node [] body children, _, h => by
     simp only [toLeaf?] at h
     split at h
@@ -222,7 +222,7 @@ def Module.toFlat? : {I : Interface} → Module I → Option (FlatModule I)
   | _, node body children => (allSome? fun j => (children j).toLeaf?).map (FlatModule.mk body)
   | _, reg _ => none
   | _, mem _ => none
-  | _, extern _ _ => none
+  | _, extern _ _ _ => none
 
 /-- The flat module of a design's top, if it is flat. -/
 def Design.toFlat? (D : Design) : Option (FlatModule D.iface) := D.top.toFlat?
@@ -254,6 +254,6 @@ theorem Module.toFlat?_toModule : {I : Interface} → {M : Module I} → {F : Fl
     exact toLeaf?_toModule (allSome?_eq_some hl j)
   | _, reg _, _, h => by cases h
   | _, mem _, _, h => by cases h
-  | _, extern _ _, _, h => by cases h
+  | _, extern _ _ _, _, h => by cases h
 
 end Tuna

@@ -41,6 +41,7 @@ open Tuna Tuna.Examples
 #guard oraat.design.problems == []
 #guard pipeline.design.problems == []
 #guard fifoPipe.design.problems == []
+#guard fifoPipe2.design.problems == []
 -- Two action calls on one instance are a dynamic failure (Fjfj's α), not
 -- a static one: the rule is well formed and aborts whenever it runs.
 #guard fjfjViolation.design.problems == []
@@ -121,7 +122,7 @@ def betaDesign (a : Action Sβ [] .unit) : Design where
   top :=
     .node' (S := Sβ)
       (.noMethods [⟨"rule", "clk", a⟩] (Body.singleClock "clk" [.ruleAt 0 Nat.zero_lt_one]))
-      (.cons "r" (.reg r8) (.cons "f" (.extern "f" byteFunction) .nil))
+      (.cons "r" (.reg r8) (.cons "f" (.extern "f" byteFunction []) .nil))
 
 #guard (betaDesign twoApplies).problems == [.repeatedValueCall [] "rule" "f" "apply"]
 #guard (betaDesign bothBranches).problems == []
@@ -377,6 +378,7 @@ def twoReads : Design where
 -- observes and Tuna's environment cannot, since neither design has methods.
 #guard pipeline.design.lints == [.registerNeverRead [] "out"]
 #guard fifoPipe.design.lints == [.registerNeverRead [] "sink"]
+#guard fifoPipe2.design.lints == [.registerNeverRead [] "sink"]
 #guard io.design.lints == []
 #guard swap.design.lints == []
 -- `memSum`'s memory is a ROM, which nothing writes.
@@ -425,7 +427,7 @@ def mute : Design where
     .node' (S := [("r", r8.iface), ("e", .empty)])
       (.noMethods [⟨"bump", "clk", .wr .p0 0 (inc (.rd .p0 0))⟩]
         (Body.singleClock "clk" [.ruleAt 0]))
-      (.cons "r" (.reg r8) (.cons "e" (.extern "e" .empty) .nil))
+      (.cons "r" (.reg r8) (.cons "e" (.extern "e" .empty []) .nil))
 
 #guard mute.problems == []
 #guard mute.lints == [.externWithoutMethods [] "e"]

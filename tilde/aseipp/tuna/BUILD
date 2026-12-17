@@ -23,6 +23,7 @@ depot.lean.library(
         "Tuna/Circuit/Basic.lean",
         "Tuna/Circuit/Compile.lean",
         "Tuna/Concrete/Elab.lean",
+        "Tuna/Concrete/MemFile.lean",
         "Tuna/Concrete/Parse.lean",
         "Tuna/Concrete/Pretty.lean",
         "Tuna/Concrete/Surface.lean",
@@ -198,6 +199,24 @@ depot.lean.test(
     **LEAN
 )
 
+# Memory image files (Tuna/Concrete/MemFile.lean): the readers of `.hex`,
+# `.bin` and `.mif` and their errors, the writer of `.hex` read back, and a
+# design whose memory is read from a file, while the test elaborates; then
+# the files of fixtures/ read as the test's texts are.
+depot.filegroup(
+    name = "fixture-files",
+    srcs = glob(["fixtures/*"]),
+)
+
+depot.lean.test(
+    name = "memfile",
+    srcs = ["Test/MemFile.lean"],
+    args = ["$(location :fixture-files)/fixtures"],
+    executable = True,
+    deps = DRIVER,
+    **LEAN
+)
+
 # The C++ simulator: names, the plain trace, goldens of the generated code,
 # and designs for the `sim-*` targets below. `:cpp--bin` is the `tuna` program
 # with those designs beside the examples, and takes its arguments.
@@ -270,20 +289,25 @@ depot.command_test(
 # The design files of examples/, in the concrete syntax.
 depot.filegroup(
     name = "example-files",
-    srcs = glob(["examples/*.tuna"]),
+    srcs = glob(["examples/*.tuna"]) + ["fixtures/cpu.mif"],
 )
 
 # The program on the design files: each parses, prints and runs as the example
-# it is written after does, and every other command takes it. `dma`, whose
+# it is written after does (`fifoParam`, `fifoPipe` with its FIFO a named
+# module, as `fifoPipe`), and every other command takes it. `dma`, whose
 # externs are the library's, also runs its stimulus as the example does, and
-# compiles to the same simulator.
+# compiles to the same simulator. The designs that are files only, `bram` and
+# `cpu`, parse, check, flatten, and print to a text that parses and prints the
+# same.
 depot.command_test(
     name = "cli-files",
     script = """
         tuna="$(exe :tuna)"
         dir="$(location :example-files)/examples"
-        for example in collatz fifoPipe memSum dma; do
-            file="$dir/$example.tuna"
+        # A file named otherwise than its example is `file:example`.
+        for example in collatz fifoPipe fifoPipe2 memSum dma fifoParam:fifoPipe; do
+            file="$dir/${example%%:*}.tuna"
+            example="${example##*:}"
             "$tuna" parse "$file"
             diff <("$tuna" print "$file") <("$tuna" print "$example")
             diff <("$tuna" run "$file" 8) <("$tuna" run "$example" 8)
@@ -298,6 +322,48 @@ depot.command_test(
             <("$tuna" run --plain dma --stimulus "$stim")
         diff <("$tuna" cpp --flatten "$dir/dma.tuna") <("$tuna" cpp --flatten dma)
         "$tuna" check "$dir/dma.tuna"
+        tmp="`mktemp -d`"
+        trap 'rm -rf "$tmp"' EXIT
+        for design in bram cpu; do
+            file="$dir/$design.tuna"
+            "$tuna" parse "$file"
+            "$tuna" check "$file"
+            "$tuna" flatten "$file" >/dev/null
+            "$tuna" print "$file" > "$tmp/$design.tuna"
+            "$tuna" parse "$tmp/$design.tuna"
+            diff "$tmp/$design.tuna" <("$tuna" print "$tmp/$design.tuna")
+        done
+    """,
+)
+
+# The CPU (examples/cpu.tuna) runs the prototype's demo to its end: after 150
+# cycles a and the output port hold 0xfc (the sum of 10, 20, ..., 60 and the
+# input port's 0x2a), x is 0, y 6 and sp back at 0xff, and `halted` was set at
+# the commit of cycle 117, as `HLT` retired. Backticks as in `EXPECT_ERROR`.
+depot.command_test(
+    name = "cli-cpu",
+    script = """
+        tuna="$(exe :tuna)"
+        tmp="`mktemp -d`"
+        trap 'rm -rf "$tmp"' EXIT
+        "$tuna" run --plain "$(location :example-files)/examples/cpu.tuna" 150 > "$tmp/trace"
+        # The state after the last cycle: the lines after its "tick" line.
+        awk '/^tick 150 /{ last = 1; next } last' "$tmp/trace" > "$tmp/final"
+        cat "$tmp/final"
+        for line in "a = 0xfc#8" "out_port = 0xfc#8" "halted = 0x1#1" "x = 0x00#8" \
+            "y = 0x06#8" "sp = 0xff#8"; do
+            if ! grep -qxF "  $line" "$tmp/final"; then
+                echo "expected the final state to have $line" >&2
+                exit 1
+            fi
+        done
+        # The first cycle after whose commit `halted` is 1.
+        first="`awk '/^tick /{ t = $2 } /^  halted = 0x1#1$/ { print t; exit }' "$tmp/trace"`"
+        echo "halted after cycle $first"
+        if [ "$first" != 117 ]; then
+            echo "expected HLT to retire at cycle 117" >&2
+            exit 1
+        fi
     """,
 )
 
@@ -316,11 +382,37 @@ depot.command_test(
         expect_error "bad.tuna:5:5: unknown instance nope; the module has no instances" \\
             print "$tmp/bad.tuna"
         expect_error "cannot read $tmp/missing.tuna" run "$tmp/missing.tuna"
+        # The sugar is checked as what it stands for: a literal without a
+        # width where nothing gives one, inside a guarded rule's `match`.
+        printf 'design sugar\\nclock clk\\nmodule top : {}\\n  reg r : bits 8 @clk = 0\\n  rule a @clk when r.rd0 != 0 =\\n    match r.rd0 with | 1 => r.wr0(2) | _ => (let x = 3 in r.wr0(x)) end\\n' \
+            > "$tmp/sugar.tuna"
+        expect_error "sugar.tuna:6:54: literal 3 has no width here; write it with one, 3#w" \\
+            check "$tmp/sugar.tuna"
+        # A bundle's field that it does not have.
+        printf 'design bun\\nclock clk\\ntype p = { hi : bits 4; lo : bits 4 }\\nmodule top : {}\\n  reg r : bits 8 @clk = 0\\n  rule a @clk =\\n    r.wr0((r.rd0 : p).mid)\\n' \\
+            > "$tmp/bun.tuna"
+        expect_error "bun.tuna:7:23: p has no field mid; its fields are hi and lo" check "$tmp/bun.tuna"
+        # A named module given more types than it has parameters.
+        printf 'design nm\\nclock clk\\nmodule fifo(t) : {}\\n  reg r : t @clk = 0\\nmodule top : {}\\n  inst q = fifo(bits 8, bool)\\n' \\
+            > "$tmp/nm.tuna"
+        expect_error "nm.tuna:6:12: fifo takes 1 type parameter, t, and 2 are given" check "$tmp/nm.tuna"
         # A memory larger than the backends support, refused with their message.
         printf 'design big\\nclock clk\\nmodule top : {}\\n  mem m : [bits 21] bits 8 @clk\\n' \
             > "$tmp/big.tuna"
         expect_error "big.tuna:4:3: memory m has 2 ^ 21 entries (up to 2 ^ 20 are supported)" \\
             check "$tmp/big.tuna"
+        # A memory's image file, read relative to the design's directory: one
+        # that is missing, and one with a word too wide for the memory.
+        printf 'design rom\\nclock clk\\nmodule top : {}\\n  mem m : [bits 3] bits 8 @clk = file "rom.hex"\\n' \\
+            > "$tmp/rom.tuna"
+        expect_error "rom.tuna:4:39: cannot read rom.hex" print "$tmp/rom.tuna"
+        printf '00\\n1ff\\n' > "$tmp/rom.hex"
+        expect_error "rom.tuna:4:39: rom.hex:2: the word 1ff does not fit in 8 bits" \\
+            run "$tmp/rom.tuna"
+        printf '00\\n@8 01\\n' > "$tmp/rom.hex"
+        expect_error "rom.tuna:4:39: rom.hex:2: the address 8 is past the end" check "$tmp/rom.tuna"
+        printf 'ff\\n' > "$tmp/rom.hex"
+        "$tuna" print "$tmp/rom.tuna" | grep -qF '= [0xff#8]'
     """,
 )
 
@@ -361,7 +453,7 @@ END
                 exit 1
             fi
         }
-        expect "  unbound extern: mem = dram: no extern named dram; the library has tick, random, ddr (tuna externs)"
+        expect "  unbound extern: mem = dram: no extern named dram; the library has tick, random, ddr, bram (tuna externs)"
         expect "  unbound extern: m2 = ddr: not the interface of ddr: value data must return bits 32, not bits 16; the action methods must come in the order deq, read, write"
         expect "  unbound extern: rng = random: not the interface of random: methods on more than one clock, clk, sys, where random's are on one"
         expect "bad: well formed, 3 unbound externs, 1 lint"
@@ -400,6 +492,7 @@ SIM_EXAMPLES = [
     "parallel",
     "oraat",
     "fifoPipe",
+    "fifoPipe2",
     "fjfjViolation",
     "twoClocks",
     "io",
@@ -415,6 +508,7 @@ SIM_DESIGNS = [
     "corners",
     "bigMem",
     "wideOps",
+    "bramTest",
 ]
 
 SIM_FLAGS = [
@@ -450,27 +544,38 @@ SIM_TUNA = '"$(exe :tuna)" --flatten'
 
 SIM_CPP_BIN = '"$(exe :cpp--bin)"'
 
-# Every simulator: the name of its design, its program (above), the cycles
-# they are compared for, and the file of Test/ that implements its externs, if
-# they are not the library's.
-SIMS = [(name, SIM_TUNA, 8, None) for name in SIM_EXAMPLES] + [
-    ("pipeline", SIM_TUNA, 8, "PipelineExterns.cpp"),
-    ("resetDomains", SIM_TUNA, 8, "ResetDomainsExterns.cpp"),
-] + [(name, SIM_TUNA, 80, None) for name in SIM_LIBRARY] + [
-    (name, SIM_CPP_BIN, 32, None)
+# The design files of examples/ that the simulators are compared on, by the
+# name of their targets, with the file and the cycles they are compared for:
+# `bram`, the library's block RAM as a ROM booted from fixtures/cpu.mif and a
+# RAM it is copied to, and `cpu`, the Kôika prototype's pipelined CPU booted
+# from that image, which halts at its 117th cycle.
+SIM_FILES = [
+    ("bram", "$(location :example-files)/examples/bram.tuna", 40),
+    ("cpu", "$(location :example-files)/examples/cpu.tuna", 150),
+]
+
+# Every simulator: the name of its targets, its program (above), the cycles
+# they are compared for, the file of Test/ that implements its externs, if
+# they are not the library's, and the design the program takes: a name of its
+# registry (the targets' name), or a design file.
+SIMS = [(name, SIM_TUNA, 8, None, name) for name in SIM_EXAMPLES] + [
+    ("pipeline", SIM_TUNA, 8, "PipelineExterns.cpp", "pipeline"),
+    ("resetDomains", SIM_TUNA, 8, "ResetDomainsExterns.cpp", "resetDomains"),
+] + [(name, SIM_TUNA, 80, None, name) for name in SIM_LIBRARY] + [
+    (name, SIM_CPP_BIN, 32, None, name)
     for name in SIM_DESIGNS
 ] + [
-    ("calls", SIM_CPP_BIN, 32, "CallsExterns.cpp"),
-    ("wideState", SIM_CPP_BIN, 32, "WideExterns.cpp"),
-]
+    ("calls", SIM_CPP_BIN, 32, "CallsExterns.cpp", "calls"),
+    ("wideState", SIM_CPP_BIN, 32, "WideExterns.cpp", "wideState"),
+] + [(name, SIM_TUNA, cycles, None, path) for (name, path, cycles) in SIM_FILES]
 
 [
     depot.genrule(
         name = "cpp-" + name,
         out = name + ".cpp",
-        cmd = program + " cpp " + name + " > $OUT",
+        cmd = program + " cpp " + design + " > $OUT",
     )
-    for (name, program, _, _) in SIMS
+    for (name, program, _, _, design) in SIMS
 ]
 
 [
@@ -480,7 +585,7 @@ SIMS = [(name, SIM_TUNA, 8, None) for name in SIM_EXAMPLES] + [
         compiler_flags = SIM_FLAGS,
         deps = [":tuna-externs"],
     )
-    for (name, _, _, externs) in SIMS
+    for (name, _, _, externs, _) in SIMS
     if not externs
 ]
 
@@ -493,7 +598,7 @@ SIMS = [(name, SIM_TUNA, 8, None) for name in SIM_EXAMPLES] + [
         headers = {name + ".inc": ":cpp-" + name},
         deps = [":tuna-externs"],
     )
-    for (name, _, _, externs) in SIMS
+    for (name, _, _, externs, _) in SIMS
     if externs
 ]
 
@@ -504,13 +609,13 @@ SIMS = [(name, SIM_TUNA, 8, None) for name in SIM_EXAMPLES] + [
         script = """
             tmp="`mktemp -d`"
             trap 'rm -rf "$tmp"' EXIT
-            """ + program + " run --plain " + name + " " + str(cycles) + """ > "$tmp/expected"
+            """ + program + " run --plain " + design + " " + str(cycles) + """ > "$tmp/expected"
             "$(exe :sim-""" + name + """)" """ + str(cycles) + """ > "$tmp/actual"
             diff -u "$tmp/expected" "$tmp/actual"
             head -n 3 "$tmp/actual"
         """,
     )
-    for (name, program, cycles, _) in SIMS
+    for (name, program, cycles, _, design) in SIMS
 ]
 
 # The stimuli of stimuli/, which drive inputs and assert resets (see
@@ -531,6 +636,7 @@ SIM_STIMULI = [
     "dma",
     "clockDomains",
     "resetDomains",
+    "bramTest",
 ]
 
 # Each stimulus run by the cycle semantics (`<program> run --plain`, as in
@@ -544,14 +650,14 @@ SIM_STIMULI = [
             trap 'rm -rf "$tmp"' EXIT
             stim="$(location :stimulus-files)/stimuli/""" + name + """.stim"
             for n in "" 3 12; do
-                """ + program + " run --plain " + name + """ $n --stimulus "$stim" > "$tmp/expected"
+                """ + program + " run --plain " + design + """ $n --stimulus "$stim" > "$tmp/expected"
                 "$(exe :sim-""" + name + """)" $n --stimulus "$stim" > "$tmp/actual"
                 diff -u "$tmp/expected" "$tmp/actual"
                 echo "same trace for $n cycles: `wc -l < "$tmp/actual"` lines"
             done
         """,
     )
-    for (name, program, _, _) in SIMS
+    for (name, program, _, _, design) in SIMS
     if name in SIM_STIMULI
 ]
 
@@ -607,16 +713,33 @@ RTL_VERILATOR = " ".join([
             set -e
             dir="$TMP/rtl"
             mkdir -p "$dir"
-            """ + program + " verilog --externs " + name + """ > "$dir/design.sv"
-            """ + program + " testbench " + name + """ > "$dir/testbench.cpp"
+            """ + program + " verilog --externs " + design + """ > "$dir/design.sv"
+            """ + program + " testbench " + design + """ > "$dir/testbench.cpp"
             """ + RTL_VERILATOR + """ --Mdir "$dir/obj" -o testbench \
                 "$dir/design.sv" $SRCS "$dir/testbench.cpp" > "$dir/verilator.log" 2>&1 ||
                 { cat "$dir/verilator.log" >&2; exit 1; }
             cp "$dir/obj/testbench" "$OUT"
         """,
     )
-    for (name, program, _, externs) in SIMS
+    for (name, program, _, externs, design) in SIMS
 ]
+
+# The `$readmemh` files of a design's images (`<program> images`), which its
+# SystemVerilog's library instances read by a name without a directory
+# (`INIT_FILE`), and which Verilator's model reads when it starts: `images
+# <design>` writes them into "$tmp/run" (none for a design without one), and
+# `in_run <program> <argument>...` runs a program there, its path and the
+# stimulus's made absolute first. For the scripts below, after they set `tmp`.
+# Backticks as in `EXPECT_ERROR`.
+IN_RUN = """
+        mkdir -p "$tmp/run"
+        abs() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
+        in_run() {
+            bin="`abs "$1"`"
+            shift
+            (cd "$tmp/run" && exec "$bin" "$@")
+        }
+"""
 
 # Each simulated design's trace for as many cycles as its simulator's, compared
 # byte for byte with the cycle semantics' as the RTL shows it (`<program> run
@@ -628,8 +751,10 @@ RTL_VERILATOR = " ".join([
         script = """
             tmp="`mktemp -d`"
             trap 'rm -rf "$tmp"' EXIT
-            """ + program + " run --plain --rtl " + name + " " + str(cycles) + """ > "$tmp/expected"
-            "$(location :rtl-""" + name + """)" """ + str(cycles) + """ > "$tmp/actual"
+""" + IN_RUN + """
+            """ + program + " images " + design + """ "$tmp/run"
+            """ + program + " run --plain --rtl " + design + " " + str(cycles) + """ > "$tmp/expected"
+            in_run "$(location :rtl-""" + name + """)" """ + str(cycles) + """ > "$tmp/actual"
             if ! cmp -s "$tmp/expected" "$tmp/actual"; then
                 diff -u "$tmp/expected" "$tmp/actual"
                 exit 1
@@ -637,7 +762,7 @@ RTL_VERILATOR = " ".join([
             head -n 3 "$tmp/actual"
         """,
     )
-    for (name, program, cycles, _) in SIMS
+    for (name, program, cycles, _, design) in SIMS
 ]
 
 # Each stimulus run by the cycle semantics and by the simulated SystemVerilog,
@@ -648,10 +773,12 @@ RTL_VERILATOR = " ".join([
         script = """
             tmp="`mktemp -d`"
             trap 'rm -rf "$tmp"' EXIT
-            stim="$(location :stimulus-files)/stimuli/""" + name + """.stim"
+""" + IN_RUN + """
+            """ + program + " images " + design + """ "$tmp/run"
+            stim="`abs "$(location :stimulus-files)/stimuli/""" + name + """.stim"`"
             for n in "" 3 12; do
-                """ + program + " run --plain --rtl " + name + """ $n --stimulus "$stim" > "$tmp/expected"
-                "$(location :rtl-""" + name + """)" $n --stimulus "$stim" > "$tmp/actual"
+                """ + program + " run --plain --rtl " + design + """ $n --stimulus "$stim" > "$tmp/expected"
+                in_run "$(location :rtl-""" + name + """)" $n --stimulus "$stim" > "$tmp/actual"
                 if ! cmp -s "$tmp/expected" "$tmp/actual"; then
                     diff -u "$tmp/expected" "$tmp/actual"
                     exit 1
@@ -660,7 +787,7 @@ RTL_VERILATOR = " ".join([
             done
         """,
     )
-    for (name, program, _, _) in SIMS
+    for (name, program, _, _, design) in SIMS
     if name in SIM_STIMULI
 ]
 
@@ -702,16 +829,79 @@ depot.filegroup(
         script = """
             tmp="`mktemp -d`"
             trap 'rm -rf "$tmp"' EXIT
-            """ + program + " verilog --externs " + name + """ > "$tmp/design.sv"
+            mkdir -p "$tmp/run"
+            """ + program + " images " + design + """ "$tmp/run" > /dev/null
+            """ + program + " verilog --externs " + design + """ > "$tmp/run/design.sv"
             """ + ("cat \"$(location :test-sv-files)/Test/" + externs.replace(".cpp", ".sv") +
-                   "\" >> \"$tmp/design.sv\"" if externs else "") + """
-            yosys -q -p "read_verilog -sv $tmp/design.sv; hierarchy -check -top """ + name + """; proc; synth -top """ + name + """; check -assert"
+                   "\" >> \"$tmp/run/design.sv\"" if externs else "") + """
+            cd "$tmp/run"
+            yosys -q -p "read_verilog -sv design.sv; hierarchy -check -top """ + name + """; proc; synth -top """ + name + """; check -assert"
             echo "synthesized """ + name + """"
         """,
     )
-    for (name, program, _, externs) in SIMS
+    for (name, program, _, externs, design) in SIMS
     if name not in SYNTH_SKIP
 ]
+
+# Hardware accuracy of the library's `bram`: Yosys maps `bramTest`'s RAM (2 ^ 9
+# words of 8 bits) and ROM (2 ^ 8 words of 32 bits, booted from its image) to
+# the block RAMs of an iCE40, SB_RAM40_4K, and not to flip-flops: the netlist
+# has block RAMs and fewer flip-flops than the design's registers and output
+# registers could take with some to spare, where the RAM alone as flip-flops
+# would be 4096. The images are written where Yosys reads them, as for the
+# `synth-*` targets.
+depot.command_test(
+    name = "synth-bramTest-ice40",
+    script = """
+        tmp="`mktemp -d`"
+        trap 'rm -rf "$tmp"' EXIT
+        mkdir -p "$tmp/run"
+        """ + SIM_CPP_BIN + """ images bramTest "$tmp/run"
+        """ + SIM_CPP_BIN + """ verilog --externs bramTest > "$tmp/run/design.sv"
+        cd "$tmp/run"
+        yosys -q -p "read_verilog -sv design.sv; synth_ice40 -top bramTest; tee -q -o stat.txt stat" \
+            > yosys.log 2>&1 || { cat yosys.log >&2; exit 1; }
+        # The cell counts of the netlist, as "<count> <cell>" lines.
+        cells="`awk '$2 ~ /^SB_/ { print $1, $2 }' stat.txt | sort -u -k2`"
+        echo "$cells"
+        brams="`echo "$cells" | awk '$2 == "SB_RAM40_4K" { n += $1 } END { print n + 0 }'`"
+        ffs="`echo "$cells" | awk '$2 ~ /^SB_DFF/ { n += $1 } END { print n + 0 }'`"
+        echo "SB_RAM40_4K: $brams, flip-flops: $ffs"
+        if [ "$brams" -lt 1 ] || [ "$ffs" -gt 128 ]; then
+            echo "expected block RAMs and at most 128 flip-flops" >&2
+            exit 1
+        fi
+    """,
+)
+
+# The same of `cpu`: its ROM (2 ^ 8 words of 32 bits, booted from
+# fixtures/cpu.mif) and RAM (2 ^ 9 bytes) are three SB_RAM40_4K, two for the
+# ROM and one for the RAM, and its flip-flops are at most its registers' 266
+# bits, the output registers of the RAMs being in the block RAMs.
+depot.command_test(
+    name = "synth-cpu-ice40",
+    script = """
+        tmp="`mktemp -d`"
+        trap 'rm -rf "$tmp"' EXIT
+        mkdir -p "$tmp/run"
+        design="$(location :example-files)/examples/cpu.tuna"
+        """ + SIM_TUNA + """ images "$design" "$tmp/run"
+        """ + SIM_TUNA + """ verilog --externs "$design" > "$tmp/run/design.sv"
+        cd "$tmp/run"
+        yosys -q -p "read_verilog -sv design.sv; synth_ice40 -top cpu; tee -q -o stat.txt stat" \
+            > yosys.log 2>&1 || { cat yosys.log >&2; exit 1; }
+        # The cell counts of the netlist, as "<count> <cell>" lines.
+        cells="`awk '$2 ~ /^SB_/ { print $1, $2 }' stat.txt | sort -u -k2`"
+        echo "$cells"
+        brams="`echo "$cells" | awk '$2 == "SB_RAM40_4K" { n += $1 } END { print n + 0 }'`"
+        ffs="`echo "$cells" | awk '$2 ~ /^SB_DFF/ { n += $1 } END { print n + 0 }'`"
+        echo "SB_RAM40_4K: $brams, flip-flops: $ffs"
+        if [ "$brams" -ne 3 ] || [ "$ffs" -gt 266 ]; then
+            echo "expected 3 block RAMs and at most 266 flip-flops" >&2
+            exit 1
+        fi
+    """,
+)
 
 # A stimulus that does not parse: `tuna run` and the simulator both exit with
 # 2 and report the same line and message, after their own names.

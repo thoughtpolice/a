@@ -64,7 +64,7 @@ reading an output and driving an input from a flattened state agree with
 the design's, up to why something failed, and end in the flattened state;
 so do resets. The oracle's externs are assumed to have no rules of their
 own (`Oracle.empty` and `Denot.ofFunction` have none). -/
-theorem Design.flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I, (O.denot e I).rules = []) :
+theorem Design.flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I args, (O.denot e I args).rules = []) :
     (D.flatten.denot .fjfj O).init = D.flatState O (D.denot .fjfj O).init ∧
       (D.flatten.denot .fjfj O).rules.map Prod.fst = (D.denot .fjfj O).rules.map Prod.fst ∧
       (∀ name s, Agree (fun s₁ s₂ => s₁ = D.flatState O s₂)
@@ -96,7 +96,7 @@ firing it in the design (`Design.flatten_denot`'s third part), assuming
 only that the design's own externs have no rules: for every oracle when
 the design has no externs. -/
 theorem Design.flatten_fire (D : Design) (O : Oracle)
-    (hO : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (name : String)
+    (hO : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (name : String)
     (s : D.State O) :
     Agree (fun s₁ s₂ => s₁ = D.flatState O s₂) (D.flatten.fire .fjfj O name (D.flatState O s))
       (D.fire .fjfj O name s) := by

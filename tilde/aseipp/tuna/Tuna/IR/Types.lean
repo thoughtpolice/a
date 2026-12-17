@@ -132,6 +132,21 @@ the interface it offers. Code refers to an instance by its position,
 `Fin S.length`, as it refers to a variable. -/
 abbrev Scope := List (String × Interface)
 
+/-- An argument of an extern instance, which says which instance of the
+extern it is (`Module.extern`): a number, or an image, the initial contents
+of a memory the extern keeps, as the entries that do not hold 0, `(address,
+value)`, in address order (`MemFile.Image`). An extern says which arguments
+it takes, and with which values (`Externs.Extern.checkArgs`). -/
+inductive ExternArg where
+  | nat (n : Nat)
+  | image (entries : List (Nat × Nat))
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The arguments of an extern instance, by name, in the order written:
+none for most, `[("image", .image entries)]` for a RAM or ROM with
+initial contents. -/
+abbrev ExternArgs := List (String × ExternArg)
+
 /-- When a reset takes effect. Both kinds are sampled at a tick of the
 reset's clock; an asynchronous reset also takes effect between ticks. A
 reset reaches the registers that name it and the externs with a method on

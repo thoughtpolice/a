@@ -268,7 +268,7 @@ is on it (`ExternNext`), and nothing for a childless node. -/
 def Next (S : Scope) (I : Interface) : {J : Interface} → Leaf J → Type
   | _, reg r => Circuit S I r.ty
   | _, mem m => WritePort S I m × WritePort S I m
-  | _, extern _ J => ExternNext S I J
+  | _, extern _ J _ => ExternNext S I J
   | _, childless _ _ => Unit
 
 /-- The address of a memory write's argument, its high bits
@@ -304,7 +304,7 @@ def callValue : {J : Interface} → Leaf J → (L ℓ : LeafLog S I J) →
       (memData m (L.data (m.wr .p0))) raw,
      ℓ.markRead ⟨1, h⟩, .one)
   | _, mem _, _, _, ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Mem.iface])
-  | _, extern _ _, _, ℓ, m, _, raw => (raw, ℓ.markRead m, .one)
+  | _, extern _ _ _, _, ℓ, m, _, raw => (raw, ℓ.markRead m, .one)
   | _, childless body _, _, ℓ, m, a, _ =>
     match compileClosed (body.values m) (.cons a .nil) .one with
     | (r, ok) => (r, ℓ, ok)
@@ -343,7 +343,7 @@ def callAction : {J : Interface} → Leaf J → LeafLog S I J → (m : Fin J.act
   | _, mem m, ℓ, ⟨1, h⟩, v, _ =>
     (ℓ.markWrite ⟨1, h⟩ v, portsWrite ℓ (m.rd .p1) (m.wr .p0) (m.wr .p1) .p1)
   | _, mem _, _, ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Mem.iface])
-  | _, extern _ J, ℓ, m, v, ready =>
+  | _, extern _ J _, ℓ, m, v, ready =>
     (ℓ.markWrite m v, andS (allS (actionsFrom J m) fun k => notS (ℓ.wr k)) ready)
   | _, childless body _, ℓ, m, v, _ => (ℓ, (compileClosed (body.actions m) (.cons v .nil) .one).2)
 
@@ -363,7 +363,7 @@ calls action method `m`; always for a childless node. -/
 def wf : {J : Interface} → Leaf J → LeafLog S I J → LeafLog S I J → Circuit S I .bool
   | _, reg r, L, ℓ => portsWf L ℓ (r.rd .p0) (r.rd .p1) (r.wr .p0) (r.wr .p1)
   | _, mem m, L, ℓ => portsWf L ℓ (m.rd .p0) (m.rd .p1) (m.wr .p0) (m.wr .p1)
-  | _, extern _ J, L, ℓ =>
+  | _, extern _ J _, L, ℓ =>
     let idle := allS (List.finRange J.actions.length) fun k => notS (L.wr k)
     andS (allS (List.finRange J.values.length) fun m => impliesS (ℓ.rd m) idle)
       (allS (List.finRange J.actions.length) fun m =>
@@ -402,7 +402,7 @@ def next (c : String) (rdecls : List ResetDecl) :
       (memPort m (L.wr (m.wr .p0)) (L.data (m.wr .p0)),
         memPort m (L.wr (m.wr .p1)) (L.data (m.wr .p1)))
     else (⟨.zero, .const 0, .const 0⟩, ⟨.zero, .const 0, .const 0⟩)
-  | _, extern _ J, L, _ =>
+  | _, extern _ J _, L, _ =>
     { ports := fun k => ⟨L.wr k, L.data k⟩
       resets :=
         if J.hasClock c then
@@ -427,11 +427,11 @@ def step (O : Oracle) (c : String) (ev : {τ : Ty} → Circuit S I τ → τ.den
     {J : Interface} → (l : Leaf J) → l.Next S I → l.State O → l.State O
   | _, reg _, next, _ => ev next
   | _, mem _, ports, R => MemLog.apply ⟨false, false, ports.1.eval ev, ports.2.eval ev⟩ R
-  | _, extern e J, next, R =>
+  | _, extern e J args, next, R =>
     next.resets.foldl
-      (fun s rs => if ev rs.2 = 1#1 then (O.denot e J).reset rs.1 s else s)
-      ((O.denot e J).tick c
-        (ExternLog.apply (O.denot e J)
+      (fun s rs => if ev rs.2 = 1#1 then (O.denot e J args).reset rs.1 s else s)
+      ((O.denot e J args).tick c
+        (ExternLog.apply (O.denot e J args)
           ⟨fun _ => false, fun k =>
             if ev (next.ports k).en = 1#1 then some (ev (next.ports k).arg) else none⟩
           R))

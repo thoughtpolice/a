@@ -273,8 +273,8 @@ end nested
 -- The names agree with the denotation's on every example.
 #guard [increment.design, swap.design, aborts.design, conditionalAbort.design, collatz.design,
     collatzEhr.design, fwd.design, blocked.design, parallel.design, oraat.design,
-    pipeline.design, fifoPipe.design, fjfjViolation.design, twoClocks.design, io.design,
-    memSum.design, memFwd.design, memConflict.design].all
+    pipeline.design, fifoPipe.design, fifoPipe2.design, fjfjViolation.design, twoClocks.design,
+    io.design, memSum.design, memFwd.design, memConflict.design].all
   fun D => D.ruleNames == names (D.denot .fjfj O₀).rules
 
 /-! ## Modes -/
@@ -522,7 +522,7 @@ example (O : Oracle) (mode : Mode) {I : Interface} (M : Module I) :
 -- The kernel's denotation presents a reset to every leaf, which is
 -- `Module.reset` when every extern is on one of the reset's clocks.
 example (O : Oracle) (mode : Mode) {I : Interface} (M : Module I) (cs : List String)
-    (h : ∀ x ∈ M.externs, cs.any x.2.2.hasClock = true) :
+    (h : ∀ x ∈ M.externs, cs.any x.2.2.1.hasClock = true) :
     (M.denot mode O).reset = M.reset O cs :=
   Module.denot_reset M cs h
 

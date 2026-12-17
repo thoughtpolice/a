@@ -49,7 +49,16 @@ compile their simulators and compare their traces with `runPlain`'s:
   trace lists, an input of 200 bits, an output that takes 200 bits and
   returns 512, and an extern whose methods take 300 and 192 bits and
   return 256 (Test/WideExterns.cpp implements it as `wideState.oracle`
-  does).
+  does);
+- `bramTest`: the library's `bram`, a RAM of `2 ^ 9` words of 8 bits and
+  a ROM of `2 ^ 8` words of 32 bits booted from an image written in the
+  design: writes then reads, a read and a write of one address in one
+  cycle (the read gets the word the write replaces), a read of an address
+  never written, an input that writes and an output that reads the RAM,
+  and a reset, which reaches the registers and neither memory (its
+  stimulus asserts it). Its simulator binds the library's provider, its
+  SystemVerilog the library's `tuna_bram`, and its `synth-bramTest-ice40`
+  target checks that Yosys maps both to iCE40 block RAMs.
 
 `main` prints a design's model (`cpp <design>`), its plain trace (`run
 <design> [<cycles>] [--stimulus <file>]`, as `tuna run --plain` does) or
@@ -248,7 +257,7 @@ struct model {
 
   // rule multiply @clk =
   //   let v = r.rd0 in
-  //   if slice[0,1](v) == 0x1#1 then r.wr0((0x03#8 * v) + 0x01#8)
+  //   if slice[0,1](v) == 0x1#1 then r.wr0(0x03#8 * v + 0x01#8)
   bool rule_multiply() {
     if (log.r.wr0 || log.r.wr1) return fail("r.rd0 after a write earlier in the cycle");
     const uint64_t v = state.r;
@@ -1074,7 +1083,7 @@ def design : Design where
   iface := iface
   top := .node' body
     (.cons "k" (.reg k) (.cons "x" (.reg x) (.cons "y" (.reg y)
-      (.cons "acc" (.extern "acc" accIface) (.cons "z" (.reg z) .nil)))))
+      (.cons "acc" (.extern "acc" accIface []) (.cons "z" (.reg z) .nil)))))
 
 end calls
 
@@ -1402,7 +1411,7 @@ def design : Design where
   resets := []
   iface := iface
   top := .node' body (.cons "n" (.reg n) (.cons "big" (.reg big) (.cons "m" (.mem m)
-    (.cons "held" (.reg held) (.cons "ring" (.extern "ring" ringIface) (.cons "seen" (.reg seen)
+    (.cons "held" (.reg held) (.cons "ring" (.extern "ring" ringIface []) (.cons "seen" (.reg seen)
       .nil))))))
 
 -- An extern's methods take and return their arguments and results in the
@@ -1446,6 +1455,115 @@ def design : Design where
 
 end wideState
 
+/-! ## `bramTest`: the library's block RAM and ROM -/
+
+namespace bramTest
+
+/-- The design, in the concrete syntax: `ram` is a `bram` of `2 ^ 9` words
+of 8 bits, `rom` one of `2 ^ 8` words of 32 bits without a write, its image
+the first words of the prototype's CPU's boot image. `fill` writes `p +
+0x10` at `p` in the first eight cycles, and in the ninth `0x55` at 3, which
+`access` reads in that cycle (it gets `0x13`, the word before the write)
+and the next (`0x55`); in the eleventh it reads 200, never written (0), and
+otherwise `(p - 1) & 7`, the address written in the cycle before. `observe` takes both output registers, so `got` is the
+word read in the cycle before, and `total`, an output, the sum of the ROM's
+words read. `peek` reads the RAM's output register,
+and `poke` writes it, which aborts in a cycle in which `fill` wrote. `rst`
+puts `phase` back to 0, and leaves both memories and their output
+registers as they are. -/
+def text : String :=
+  "design bramTest\nclock clk\nreset rst : sync @clk\n" ++
+  "module top : { value peek : unit -> bits 8 @clk; value total : unit -> bits 32 @clk; " ++
+    "action poke : bits 17 @clk }\n" ++
+  "  reg phase : bits 8 @clk = 0 reset rst\n" ++
+  "  reg got : bits 8 @clk = 0\n" ++
+  "  reg acc : bits 32 @clk = 0\n" ++
+  "  extern ram = bram : { value read_resp : unit -> bits 8 @clk; " ++
+    "action read_req : bits 9 @clk; action write : bits 17 @clk }\n" ++
+  "  extern rom = bram : { value read_resp : unit -> bits 32 @clk; " ++
+    "action read_req : bits 8 @clk } = [0xa20, 0x10004030, 0x1420, 0x10004130, 0x1e20, " ++
+    "0x10004230, 0x2820, 0x10004330]\n" ++
+  "  rule observe @clk =\n" ++
+  "    got.wr0(ram.read_resp);\n" ++
+  "    acc.wr0(acc.rd0 + rom.read_resp)\n" ++
+  "  rule access @clk =\n" ++
+  "    let p = phase.rd0 in\n" ++
+  "    if p == 10 then ram.read_req(200)\n" ++
+  "    else if (p == 8) | (p == 9) then ram.read_req(3)\n" ++
+  "    else ram.read_req(zext[9]((p - 1) & 7));\n" ++
+  "    rom.read_req(p)\n" ++
+  "  rule fill @clk =\n" ++
+  "    let p = phase.rd0 in\n" ++
+  "    if p <u 8 then ram.write(zext[9](p), p + 0x10)\n" ++
+  "    else if p == 8 then ram.write(3#9, 0x55#8)\n" ++
+  "  rule step @clk =\n" ++
+  "    phase.wr0(phase.rd0 + 1)\n" ++
+  "  method peek(arg) =\n" ++
+  "    ram.read_resp\n" ++
+  "  method total(arg) =\n" ++
+  "    acc.rd0\n" ++
+  "  method poke(arg) =\n" ++
+  "    ram.write(arg)\n" ++
+  "  schedule clk = [value total; observe; value peek; access; fill; action poke; step]\n"
+
+/-- `text`, elaborated. -/
+def design : Design := (Design.parse text).toOption.getD collatz.design
+
+#guard design.name == "bramTest"
+-- Both are the library's `bram`, the RAM with a write and the ROM without,
+-- and neither is unbound.
+#guard design.externs.map (fun (p, e, I, _) =>
+    ((Externs.find? e I).map fun (x, ps, c) => (p, x.name, ps, c))) ==
+  [some (["ram"], "bram", Externs.Bram.params 9 8, "clk"),
+   some (["rom"], "bram", Externs.Bram.params 8 32 false, "clk")]
+#guard Externs.unbound [] design == []
+-- It prints with the ROM's image in the sparse form, and reads back as it
+-- printed.
+#guard design.toString.contains "      = [default 0; 0: 0xa20, 1: 0x10004030, 2: 0x1420,"
+#guard (Design.parse design.toString).toOption.map (·.toString) == some design.toString
+-- The cycles: `got` is the word read in the cycle before, `acc` the sum of
+-- the ROM's words read.
+#guard
+  let trace := Cpp.runPlain .fjfj Externs.oracle design 14
+  let lines := trace.splitOn "\n"
+  -- The initial state, then a line per cycle. The ninth cycle reads 3 and
+  -- writes 0x55 there: the tenth sees 0x13, the word before the write, the
+  -- eleventh 0x55, and the twelfth 0, from 200, never written.
+  (lines.filter (·.startsWith "  got = ")).take 13 ==
+    ["  got = 0x00#8", "  got = 0x00#8", "  got = 0x00#8", "  got = 0x10#8", "  got = 0x11#8",
+     "  got = 0x12#8", "  got = 0x13#8", "  got = 0x14#8", "  got = 0x15#8", "  got = 0x16#8",
+     "  got = 0x13#8", "  got = 0x55#8", "  got = 0x00#8"]
+-- Its C++ binds the provider, a template of the widths, and constructs the
+-- ROM with its image.
+#guard
+  let ls := cppLines design
+  ["  ::tuna::ext::bram<9, 8> ram_impl;",
+   "  ::tuna::ext::bram<8, 32> rom_impl{{0x0ull, 0xa20ull}, {0x1ull, 0x10004030ull}, " ++
+     "{0x2ull, 0x1420ull}, {0x3ull, 0x10004130ull}, {0x4ull, 0x1e20ull}, " ++
+     "{0x5ull, 0x10004230ull}, {0x6ull, 0x2820ull}, {0x7ull, 0x10004330ull}};"].all ls.contains
+-- Its SystemVerilog instantiates `tuna_bram` with the widths, and the ROM
+-- with the file of its image, which `tuna images` writes.
+#guard
+  let ls := (design.toVerilog.toOption.getD "").splitOn "\n"
+  ["  tuna_bram #(.ADDR(9), .DATA(8)) ram (",
+   "  tuna_bram #(.ADDR(8), .DATA(32), .INIT_FILE(\"bramTest_rom.hex\")) rom ("].all ls.contains
+#guard (Driver.exec ["images", "bramTest", "out"] [] [.of design]).files.map (·.1) ==
+  ["out/bramTest_rom.hex"]
+-- The file is every word of the ROM, which the reader reads back as the image.
+#guard match (Driver.exec ["images", "bramTest", "out"] [] [.of design]).files with
+  | [(_, text)] =>
+    (text.splitOn "\n").length == 2 ^ 8 + 3 &&
+      (match MemFile.read "rom.hex" text 8 32 with
+       | .ok img => img == [(0, 0xa20), (1, 0x10004030), (2, 0x1420), (3, 0x10004130),
+           (4, 0x1e20), (5, 0x10004230), (6, 0x2820), (7, 0x10004330)]
+       | .error _ => false)
+  | _ => false
+-- A design without an image has no file.
+#guard (Driver.exec ["images", "collatz", "out"]).files == [] &&
+  (Driver.exec ["images", "collatz", "out"]).out == ""
+
+end bramTest
+
 -- A memory of 4 entries, all different, is initialized entry by entry.
 #guard (cppLines ports.design).contains "      static const uint8_t init[4] = {"
 
@@ -1453,14 +1571,14 @@ end wideState
 def designs : List Entry :=
   [.of ops.design, .of ports.design, .of methods.design, .of calls.design calls.oracle,
    .of corners.design, .of bigMem.design, .of wideOps.design,
-   .of wideState.design wideState.oracle]
+   .of wideState.design wideState.oracle, .of bramTest.design]
 
 -- Every design compiles, and in each, some rule fails in some cycle but
 -- in `ops` and `wideOps`, where every rule fires in every cycle (`bigMem`
 -- and `wideState` are checked with their traces above).
 #guard designs.all fun e => e.design.toCpp.toOption.isSome
 #guard designs.all fun e =>
-  ["ops", "wideOps", "bigMem", "wideState"].contains e.name ||
+  ["ops", "wideOps", "bigMem", "wideState", "bramTest"].contains e.name ||
     someFails (Cpp.runPlain .fjfj e.oracle e.design 32)
 #guard !someFails (Cpp.runPlain .fjfj .empty ops.design 32)
 #guard !someFails (Cpp.runPlain .fjfj .empty wideOps.design 32)

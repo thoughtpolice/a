@@ -23,6 +23,7 @@ public import Tuna.Backend.Cpp
 public import Tuna.Backend.Testbench
 public import Tuna.Concrete.Surface
 public import Tuna.Concrete.Parse
+public import Tuna.Concrete.MemFile
 public import Tuna.Concrete.Elab
 public import Tuna.Concrete.Pretty
 public import Tuna.Externs

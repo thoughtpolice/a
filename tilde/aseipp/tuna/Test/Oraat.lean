@@ -501,7 +501,7 @@ theorem denot_callDriven : denot.CallDriven where
 /-- The oracle with the byte. -/
 def O : Oracle := .ofList [("byte", ⟨iface, denot⟩)]
 
-theorem O_byte : O.denot "byte" iface = denot := by
+theorem O_byte : O.denot "byte" iface [] = denot := by
   show Oracle.ofList.find "byte" iface [("byte", ⟨iface, denot⟩)] = denot
   unfold Oracle.ofList.find
   split
@@ -541,12 +541,12 @@ def design (rules : List (Rule scope)) : Design where
   iface := .empty
   top :=
     .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
-    (.cons "x" (.extern "byte" iface) (.cons "seen" (.reg seen) .nil))
+    (.cons "x" (.extern "byte" iface []) (.cons "seen" (.reg seen) .nil))
 
 /-- The design's one extern is the byte, which is call-driven. -/
 theorem callDrivenOn (rules : List (Rule scope)) : O.CallDrivenOn (design rules) := by
-  intro p name I h
-  have he : (design rules).externs = [(["x"], "byte", iface)] := rfl
+  intro p name I args h
+  have he : (design rules).externs = [(["x"], "byte", iface, [])] := rfl
   rw [he, List.mem_singleton] at h
   cases h
   rw [O_byte]
@@ -731,8 +731,8 @@ theorem accDenot_callDriven (c : String) : (accDenot c).CallDriven where
 of the table is: an extern the table does not cover is `Denot.stuck`,
 whose calls all fail. -/
 theorem ofList_callDriven (table : List (String × (Σ I : Interface, Denot I)))
-    (h : ∀ x ∈ table, x.2.2.CallDriven) (name : String) (I : Interface) :
-    ((Oracle.ofList table).denot name I).CallDriven := by
+    (h : ∀ x ∈ table, x.2.2.CallDriven) (name : String) (I : Interface) (args : ExternArgs) :
+    ((Oracle.ofList table).denot name I args).CallDriven := by
   show (Oracle.ofList.find name I table).CallDriven
   induction table with
   | nil =>
@@ -748,10 +748,10 @@ theorem ofList_callDriven (table : List (String × (Σ I : Interface, Denot I)))
     · exact ih fun y hy => h y (List.mem_cons_of_mem _ hy)
 
 /-- Both accumulators are call-driven. -/
-theorem callDrivenOn : oracle.CallDrivenOn design := fun _ name I _ =>
+theorem callDrivenOn : oracle.CallDrivenOn design := fun _ name I args _ =>
   ofList_callDriven table (fun x hx => by
     simp only [table, List.mem_cons, List.not_mem_nil, or_false] at hx
-    rcases hx with rfl | rfl <;> exact accDenot_callDriven _) name I
+    rcases hx with rfl | rfl <;> exact accDenot_callDriven _) name I args
 
 /-- The resets of `clkA`, both kinds. -/
 def resetsA : String → Bool := fun r => r == "rstA" || r == "arstA"
@@ -866,7 +866,7 @@ def qBody : Body qScope where
   schedule := Body.singleClock "clk" [.ruleAt 0]
 
 /-- `q`. -/
-def q : Module qIface := .node' qBody (.cons "x" (.extern "byte" byte.iface) .nil)
+def q : Module qIface := .node' qBody (.cons "x" (.extern "byte" byte.iface []) .nil)
 
 /-- `q`, `seen`. -/
 def scope : Scope := [("q", qIface), ("seen", byte.seen.iface)]
@@ -890,9 +890,10 @@ def outOfOrder : List (SchedItem scope Interface.empty 2) := [.instAt 0, .ruleAt
 
 theorem callDrivenOn (items : List (SchedItem scope Interface.empty 2)) :
     byte.O.CallDrivenOn (design items) ∧
-      ∀ p e J, (p, e, J) ∈ (design items).externs → (byte.O.denot e J).rules = [] := by
-  have he : (design items).externs = [(["q", "x"], "byte", byte.iface)] := rfl
-  refine ⟨fun p name I h => ?_, fun p name I h => ?_⟩
+      ∀ p e J args, (p, e, J, args) ∈ (design items).externs →
+        (byte.O.denot e J args).rules = [] := by
+  have he : (design items).externs = [(["q", "x"], "byte", byte.iface, [])] := rfl
+  refine ⟨fun p name I args h => ?_, fun p name I args h => ?_⟩
   all_goals
     rw [he, List.mem_singleton] at h
     cases h

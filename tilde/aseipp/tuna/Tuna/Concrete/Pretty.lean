@@ -5,6 +5,7 @@ module
 
 public import Tuna.Semantics.Force
 public import Tuna.Concrete.Surface
+public import Tuna.Concrete.MemFile
 
 /-!
 # A concrete syntax
@@ -31,8 +32,9 @@ expressions stays on one line when it fits, and otherwise starts `else` on
 the next line. Indentation therefore shows where a branch ends, as in the
 paper. Expressions are written on one line and break only when they are
 longer than the page; an infix operation that is an operand of another is
-always in parentheses, so precedence never matters, and so is a statement
-where an expression is expected.
+in parentheses only where the precedence the parser reads by
+(`Surface.precedence`) needs them, and a statement where an expression is
+expected always is.
 
 A module lists its instances in the order of its scope, which is what
 positions refer to, then its rules, its methods and a schedule per clock;
@@ -197,10 +199,23 @@ inductive Pos where
   /-- A condition, or the value a `let` binds: statements are put in
   parentheses, operations are not. -/
   | inner
-  /-- An operand of an infix operator: statements and infix operations are
-  put in parentheses. -/
-  | operand
+  /-- An operand of an infix operator that binds with the precedence `prec`
+  or tighter (`Surface.precedence`): statements, and infix operations of a
+  lower precedence, are put in parentheses. -/
+  | operand (prec : Nat)
   deriving DecidableEq
+
+/-- Whether the position is an operand of an infix operator. -/
+def Pos.isOperand : Pos → Bool
+  | .operand _ => true
+  | _ => false
+
+/-- Whether an infix operation of precedence `prec` is put in parentheses at
+`p`: as an operand that needs a tighter one. -/
+def Pos.parens (p : Pos) (prec : Nat) : Bool :=
+  match p with
+  | .operand q => prec < q
+  | _ => false
 
 /-- Whether the action is a `let_`, a `seq` or an `ite`, the forms laid out
 as statements. -/
@@ -275,13 +290,13 @@ def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String �
   | _, _, p, @Action.let_ _ _ σ _ x e body, names =>
     let x' := freshName x names.contains names.length
     let value := if e.synth then fmt .inner e names else ascribed (fmt .arg e names) σ
-    parenIf (p = .inner || p = .operand)
+    parenIf (p = .inner || p.isOperand)
       (Format.text ("let " ++ x' ++ " = ") ++ Format.nest 2 value ++ " in" ++
         hardLine ++ fmt .stmt body (x' :: names))
   | _, _, p, .seq a b, names =>
     -- A `let` before `;` is in parentheses: its body is not indented, so
     -- without them the statements after the `;` would read as part of it.
-    parenIf (p = .inner || p = .operand)
+    parenIf (p = .inner || p.isOperand)
       (fmt (if a.isLet then .inner else .stmt) a names ++ ";" ++ hardLine ++
         fmt .stmt b names)
   | _, _, p, .ite c t e, names =>
@@ -304,7 +319,7 @@ def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String �
           else Format.group (Format.text "else" ++ Format.nest 2 (Format.line ++ fmt .stmt e names))
         if t.isStmt || e.isStmt then thenPart ++ hardLine ++ elsePart
         else Format.group (thenPart ++ Format.line ++ elsePart)
-    parenIf (p = .inner || p = .operand) whole
+    parenIf (p = .inner || p.isOperand) whole
   | _, _, _, @Action.unop _ _ σ _ op a, names =>
     op.pretty (if a.synth then fmt .arg a names else ascribed (fmt .arg a names) σ)
   | _, _, p, @Action.binop _ _ σ₁ σ₂ _ op a b, names =>
@@ -316,13 +331,18 @@ def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String �
     let ascB := !one && !b.synth
     let opA (q : Pos) := if ascA then ascribed (fmt .arg a names) σ₁ else fmt q a names
     let opB (q : Pos) := if ascB then ascribed (fmt .arg b names) σ₂ else fmt q b names
-    if op.isSel then opA .operand ++ "[" ++ Format.nest 2 (opB .arg) ++ "]"
+    -- The fewest parentheses: an operand that is an infix operation has
+    -- them if it binds looser than the operator, or as tightly on its right,
+    -- since every operator is left-associative.
+    let prec := op.toSurface.prec
+    if op.isSel then opA (.operand Surface.atomPrec) ++ "[" ++ Format.nest 2 (opB .arg) ++ "]"
     else if p = .args && op.isConcat then
       Format.group (opA .arg ++ "," ++ Format.line ++ opB .arg)
     else
-      parenIf (p = .operand)
+      parenIf (p.parens prec)
         (Format.group (Format.nest 2
-          (opA .operand ++ Format.text (" " ++ op.symbol) ++ Format.line ++ opB .operand)))
+          (opA (.operand prec) ++ Format.text (" " ++ op.symbol) ++ Format.line ++
+            opB (.operand (prec + 1)))))
   | _, _, _, .callValue i m arg, names =>
     let callee := Format.text (S[i].1 ++ "." ++ S[i].2.values[m].name)
     if arg.isSkip then callee else callee ++ "(" ++ Format.nest 2 (fmt .arg arg names) ++ ")"
@@ -444,6 +464,37 @@ look the same; the interface says which is which. -/
 def Body.prettyMethod (name : String) (body : Format) : Format :=
   Format.text ("method " ++ name ++ "(arg) =") ++ Format.nest 2 (Format.line ++ body)
 
+/-- An image, an extern's argument (`ExternArg.image`), as a memory's
+contents are written (`Mem.prettyInit`) in the sparse form, every address
+not listed holding 0, the values in hexadecimal without a width, which the
+extern's word width gives: `[default 0; 0: 0xa20, 1: 0x10004030]`, or
+`[]` if every entry holds 0. The entries print in address order, each
+address once, without the zeros (`MemFile.normalize`). -/
+def ExternArg.prettyImage (entries : List (Nat × Nat)) : Format :=
+  match MemFile.normalize entries with
+  | [] => "[]"
+  | es =>
+    Format.bracketFill "["
+      ("default 0;" ++ Format.line ++
+        Format.joinSep (es.map fun (a, v) => Format.text s!"{a}: 0x{MemFile.hexDigits 1 v}")
+          ("," ++ Format.line))
+      "]"
+
+/-- An extern argument's value: a number, or an image (`prettyImage`). -/
+def ExternArg.pretty : ExternArg → Format
+  | .nat n => toString n
+  | .image es => prettyImage es
+
+/-- What follows an extern's interface in its declaration, its arguments,
+one item each: `= contents` for a first argument `image` that is one, as a
+memory's contents are written, and `with name = value` for each other, in
+order. -/
+def externArgItems (args : ExternArgs) : List Format :=
+  let (head, rest) : List Format × ExternArgs := match args with
+    | ("image", .image es) :: rest => (["= " ++ ExternArg.prettyImage es], rest)
+    | _ => ([], args)
+  head ++ rest.map fun (k, v) => Format.text s!"with {k} = " ++ v.pretty
+
 namespace Module
 
 /-- Every clock the tree names, in a register, a memory, an extern's or a
@@ -458,7 +509,7 @@ where
   go : {I : Interface} → Module I → List String
     | _, reg r => [r.clock]
     | _, mem m => [m.clock]
-    | _, extern _ I => I.clocks
+    | _, extern _ I _ => I.clocks
     | _, @node S body children =>
       body.iface.clocks ++ body.rules.map (·.clock) ++
         (List.finRange S.length).flatMap fun j => go (children j)
@@ -469,16 +520,24 @@ def isNode {I : Interface} : Module I → Bool
   | _ => false
 
 /-- `extern name : iface`, or `extern name = ext : iface` when the extern
-the oracle knows as `ext` is instantiated under another name. -/
-def externLine (inst ext : String) (I : Interface) : Format :=
-  Format.text ("extern " ++ inst ++ (if ext = inst then "" else " = " ++ ext) ++ " : ") ++
-    I.pretty
+the oracle knows as `ext` is instantiated under another name, followed by
+its arguments (`externArgItems`), if it has any. -/
+def externLine (inst ext : String) (I : Interface) (args : ExternArgs := []) : Format :=
+  let head := Format.text ("extern " ++ inst ++ (if ext = inst then "" else " = " ++ ext) ++
+    " : ") ++ I.pretty
+  match externArgItems args with
+  | [] => head
+  | items =>
+    -- On the line of the interface if they fit, and otherwise on lines of
+    -- their own below it, which the parser reads as the same declaration.
+    Format.group (head ++
+      Format.nest 4 (Format.line ++ Format.fill (Format.joinSep items Format.line)))
 
 /-- `Module.pretty`, with the clocks whose schedules are printed. -/
 def prettyWith (clocks : List String) : {I : Interface} → String → Module I → Format
   | _, name, reg r => r.pretty name
   | _, name, mem m => m.pretty name
-  | _, name, extern e I => externLine name e I
+  | _, name, extern e I args => externLine name e I args
   | _, name, @node S body children =>
     let kids := (List.finRange S.length).map fun j =>
       let f := prettyWith clocks S[j].1 (children j)

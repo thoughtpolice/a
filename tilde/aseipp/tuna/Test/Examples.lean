@@ -103,8 +103,8 @@ def ruleOrder {S : Scope} {I : Interface} {n : Nat} (items : List (SchedItem S I
 
 #guard pipeline.design.regs.map (·.1) == [["clock"], ["input"], ["r"], ["empty"], ["out"]]
 #guard pipeline.design.externs ==
-  [(["input_stream"], "input_stream", byteFunction), (["f1"], "f1", byteFunction),
-   (["f2"], "f2", byteFunction)]
+  [(["input_stream"], "input_stream", byteFunction, []), (["f1"], "f1", byteFunction, []),
+   (["f2"], "f2", byteFunction, [])]
 #guard pipeline.design.rules ==
   [([], "feed_pipeline", "clk"), ([], "do_f2", "clk"), ([], "do_f1", "clk")]
 #guard pipeline.design.size == 9
@@ -135,6 +135,20 @@ example : fifo1.body.actions ⟨1, by decide⟩ = fifo1.enq := rfl
 #guard fifoPipe.design.rules == [([], "produce", "clk"), ([], "consume", "clk")]
 #guard fifoPipe.design.externs.isEmpty
 #guard fifoPipe.design.size == 6
+
+-- `fifoPipe2`: the same rules over `fifo2`, whose `move` is a rule of `q`
+-- that reads `q1`'s head and calls `q2.enq` and `q1.deq`.
+example : fifo2.body.values ⟨0, by decide⟩ = fifo2.first := rfl
+example : fifo2.body.actions ⟨1, by decide⟩ = fifo2.enq := rfl
+#guard fifo2.move.body.valueCalls.map (fun (i, m) => (i.val, m)) == [(0, 0)]
+#guard fifo2.move.body.actionCalls.map (fun (i, m) => (i.val, m)) == [(1, 1), (0, 0)]
+#guard ruleOrder (fifoPipe2.body.schedule "clk") == [1, 0]
+#guard fifoPipe2.design.regs.map (·.1) ==
+  [["q", "q1", "valid"], ["q", "q1", "data"], ["q", "q2", "valid"], ["q", "q2", "data"],
+   ["counter"], ["sink"]]
+#guard fifoPipe2.design.rules ==
+  [([], "produce", "clk"), ([], "consume", "clk"), (["q"], "move", "clk")]
+#guard fifoPipe2.design.size == 10
 
 -- Two action calls on the FIFO: legal syntax.
 #guard fjfjViolation.enq_deq.body.actionCalls.map (fun (i, m) => (i.val, m)) == [(0, 1), (0, 0)]
@@ -201,9 +215,9 @@ example : pipeline.module = .node pipeline.body (Children.get
     (.cons "clock" (.reg pipeline.clock) (.cons "input" (.reg pipeline.input)
       (.cons "r" (.reg pipeline.r) (.cons "empty" (.reg pipeline.empty)
         (.cons "out" (.reg pipeline.out)
-          (.cons "input_stream" (.extern "input_stream" byteFunction)
-            (.cons "f1" (.extern "f1" byteFunction)
-              (.cons "f2" (.extern "f2" byteFunction) .nil))))))))) := rfl
+          (.cons "input_stream" (.extern "input_stream" byteFunction [])
+            (.cons "f1" (.extern "f1" byteFunction [])
+              (.cons "f2" (.extern "f2" byteFunction []) .nil))))))))) := rfl
 
 /-- The children of `fifoPipe`, as its module lists them. -/
 def fifoPipeChildren : Children fifoPipe.scope :=
@@ -220,14 +234,14 @@ example : fifoPipeChildren.get ⟨2, by decide⟩ = .reg fifoPipe.sink := rfl
 def designs : List Design :=
   [increment.design, swap.design, aborts.design, conditionalAbort.design, collatz.design,
    collatzEhr.design, fwd.design, blocked.design, parallel.design, oraat.design,
-   pipeline.design, fifoPipe.design, fjfjViolation.design, twoClocks.design, io.design,
-   memSum.design, memFwd.design, memConflict.design, dma.design, clockDomains.design,
-   resetDomains.design]
+   pipeline.design, fifoPipe.design, fifoPipe2.design, fjfjViolation.design, twoClocks.design,
+   io.design, memSum.design, memFwd.design, memConflict.design, dma.design,
+   clockDomains.design, resetDomains.design]
 
 #guard designs.map (·.name) ==
   ["increment", "swap", "aborts", "conditionalAbort", "collatz", "collatzEhr", "fwd",
-   "blocked", "parallel", "oraat", "pipeline", "fifoPipe", "fjfjViolation", "twoClocks", "io",
-   "memSum", "memFwd", "memConflict", "dma", "clockDomains", "resetDomains"]
+   "blocked", "parallel", "oraat", "pipeline", "fifoPipe", "fifoPipe2", "fjfjViolation",
+   "twoClocks", "io", "memSum", "memFwd", "memConflict", "dma", "clockDomains", "resetDomains"]
 -- Every rule is on a declared clock, and every register and memory too.
 #guard designs.all fun d => d.rules.all fun (_, _, c) => d.clocks.contains c
 #guard designs.all fun d => d.regs.all fun (_, r) => d.clocks.contains r.clock

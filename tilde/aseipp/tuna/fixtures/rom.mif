@@ -1,0 +1,15 @@
+-- SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+-- SPDX-License-Identifier: Apache-2.0
+
+-- rom.mif, from the Kôika prototype (Tests/fixtures/mem): Altera MIF, 8-bit words.
+% a block comment %
+DEPTH = 8;
+WIDTH = 8;
+ADDRESS_RADIX = HEX;
+DATA_RADIX = HEX;
+CONTENT BEGIN
+  0 : 11;
+  1 : 22;
+  [2..4] : AA;   -- range fill
+  5 : 33;
+END;

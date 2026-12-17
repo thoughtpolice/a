@@ -459,11 +459,11 @@ def addCircuitWith (ctx : Nat) (prev : {τ : Ty} → Circuit S I τ → StateM (
         match (leaves j).kind with
         | .reg _ => node (.reg j w)
         | .mem _ => node (.memRead j w (← addCircuitWith ctx prev arg))
-        | .extern _ _ => node (.extValue j m w (← addCircuitWith ctx prev arg))
+        | .extern _ _ _ => node (.extValue j m w (← addCircuitWith ctx prev arg))
         | .childless => node (.const w 0)
       | _, .leafReady j m arg => do
         match (leaves j).kind with
-        | .extern _ _ => node (.extReady j m (← addCircuitWith ctx prev arg))
+        | .extern _ _ _ => node (.extReady j m (← addCircuitWith ctx prev arg))
         | _ => node (.const 1 1)
       | _, .inputArg m => node (.inputArg m I.values[m].arg.width)
       | _, .inputEn m => node (.inputEn m)
@@ -805,12 +805,29 @@ def libraryPorts (I : Interface) : List ModulePort :=
         input (.en s.name) 1 "1'b0" ++ input (.actionArg s.name) s.arg.width "'0"
 
 /-- The library's module of an instance of a library extern: the
-extern's name, the port of the clock the instance is on (`Externs.findIn`)
-and the module's ports (`libraryPorts`). -/
+extern's name, the port of the clock the instance is on (`Externs.findIn`),
+the module's ports (`libraryPorts`), the parameters the instance sets
+(`Extern.verilogParams`), and the image of its memory, if it keeps one that
+an image initializes and has an image (`Extern.imageWidths`): the width of
+its addresses and words and the entries, which `tuna images` writes to a
+`$readmemh` file
+(`imageFile`) that the module's `INIT_FILE` names. -/
 structure LibraryModule where
   name : String
   clock : String
   ports : List ModulePort
+  params : List (String × Nat) := []
+  image : Option (Nat × Nat × List (Nat × Nat)) := none
+  /-- Whether every action method accepts every call (`Extern.alwaysReady`):
+  then the readiness the design asks of it is `1'b1`, whatever the
+  argument, and not a port. -/
+  alwaysReady : Bool := false
+
+/-- The `$readmemh` file of the image of the library instance `inst` of
+the module `design`, which `tuna images` writes and the instance's
+`INIT_FILE` names: `design_inst.hex`, both names as the SystemVerilog
+writes them, so that every instance's file is its own. -/
+def imageFile (design inst : String) : String := s!"{design}_{inst}.hex"
 
 /-- An extern instance: its name, the extern's name and its module's,
 the clocks of its methods, the design's resets on those clocks (in
@@ -876,7 +893,7 @@ def planLeaf (j : Nat) (name : String) (clockName : String → String)
       | none => pure []
     let init := if m.data = 0 then none else some m.image
     return .mem ⟨name, m.addr, m.data, init, clockName m.clock, ports⟩
-  | _, .extern e J, nextOf => do
+  | _, .extern e J args, nextOf => do
     let actions ← (List.finRange J.actions.length).mapM fun k => do
       match nextOf J.actions[k].clock with
       | some (next, add) =>
@@ -887,9 +904,18 @@ def planLeaf (j : Nat) (name : String) (clockName : String → String)
     -- its methods (`Module.reset`, `Module.externResets`).
     let resets := (J.reachingResets rdecls).map fun d =>
       (resetName d.name, d.kind == .async, clockName d.clock)
-    let library := (Externs.findIn lib e J).map fun (x, clk) =>
-      ⟨x.name, clockName clk, libraryPorts J⟩
-    return .extern ⟨name, e, sanitize e, J.clocks.map clockName, resets, actions, library⟩
+    let library : Option LibraryModule := (Externs.findIn lib e J).map fun (x, p, clk) =>
+      { name := x.name, clock := clockName clk,
+        ports := libraryPorts (x.iface (x.moduleParams p) clk), params := x.verilogParams p,
+        alwaysReady := x.alwaysReady,
+        image := (x.imageWidths p).bind fun (a, d) =>
+          match args.lookup "image" with
+          | some (.image es) => some (a, d, es)
+          | _ => none }
+    let module := match (Externs.findIn lib e J) with
+      | some (x, _, _) => x.module
+      | none => sanitize e
+    return .extern ⟨name, e, module, J.clocks.map clockName, resets, actions, library⟩
   | _, .childless _ _, _ => return .childless
 
 end Plan
@@ -952,6 +978,10 @@ order the design declares the clocks. -/
 structure Emitted where
   text : String
   module : String
+  /-- The `$readmemh` files the module's library instances read, by name
+  (`imageFile`): each with the widths of its addresses and words and its
+  image. -/
+  images : List (String × Nat × Nat × MemFile.Image) := []
   clocks : List (String × String)
   resets : List (String × String)
   values : List (Option String × Option String × String)
@@ -1102,8 +1132,15 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
         uses := uses.modify a (· + 1)
         if partSelects b node then named := named.set! a true
       if let .gate .ashr _ _ := node then named := named.set! i true
-  -- The calls of each extern instance whose results are read.
+  -- The calls of each extern instance whose results are read. The readiness
+  -- of an instance of a library extern that accepts every call is 1 (its
+  -- module's `m_rdy` is `1'b1` whatever `m_rdy_arg`), so it is no call: the
+  -- design may ask it of any number of arguments.
+  let alwaysReady (j : Nat) : Bool := match plans[j]? with
+    | some (.extern e) => e.library.any (·.alwaysReady)
+    | _ => false
   let mut extCalls : Array (Array ExtCall) := Array.replicate n #[]
+  let mut readyNodes : Array Nat := #[]
   for i in List.range b.nodes.size do
     if uses[i]! > 0 then
       match b.get i with
@@ -1111,8 +1148,10 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
         let meth := (F.S[j]?.bind fun s => s.2.values[m]?.map (·.name)).getD s!"value{m}"
         extCalls := extCalls.modify j (·.push ⟨false, m, meth, a, i, w⟩)
       | .extReady j m a =>
-        let meth := (F.S[j]?.bind fun s => s.2.actions[m]?.map (·.name)).getD s!"action{m}"
-        extCalls := extCalls.modify j (·.push ⟨true, m, meth, a, i, 1⟩)
+        if alwaysReady j then readyNodes := readyNodes.push i
+        else
+          let meth := (F.S[j]?.bind fun s => s.2.actions[m]?.map (·.name)).getD s!"action{m}"
+          extCalls := extCalls.modify j (·.push ⟨true, m, meth, a, i, 1⟩)
       | _ => pure ()
   -- Each call with its number among those of its method, if it has
   -- several: its ports are numbered.
@@ -1216,7 +1255,9 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
     let loop ← fresh "a"
     return (inputNames, fireNames, results, others, loop)
   let (inputNames, fireNames, results, others, loop) := naming.run' taken
-  let extResults : HashMap Nat String := HashMap.ofList (results.map fun (c, w) => (c.result, w))
+  let extResults : HashMap Nat String :=
+    HashMap.ofList (results.map (fun (c, w) => (c.result, w)) ++
+      readyNodes.toList.map (·, "1'b1"))
   let extDecls := results.map fun (c, w) => s!"  wire {range c.width}{w};"
   -- A wire of a root has the root's name (the first root's, if several
   -- give it one).
@@ -1320,8 +1361,22 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
           | .inl i => ref i
           | .inr t => t
         s!"    .{port.name}({to})"
-      [s!"  {e.module} {e.inst} ("] ++ [",\n".intercalate conns] ++ ["  );"]
+      -- A library module's parameters, and the file of its image.
+      let params := ((e.library.map (·.params)).getD []).map (fun (k, v) => s!".{k}({v})") ++
+        match e.library.bind (·.image) with
+        | some _ => [s!".INIT_FILE(\"{imageFile moduleName e.inst}\")"]
+        | none => []
+      let head := match params with
+        | [] => s!"  {e.module} {e.inst} ("
+        | ps => s!"  {e.module} #({", ".intercalate ps}) {e.inst} ("
+      [head] ++ [",\n".intercalate conns] ++ ["  );"]
     | _ => []
+  -- The images of the library instances that have one, by the file their
+  -- module reads.
+  let images := plans.filterMap fun
+    | .extern e => (e.library.bind (·.image)).map fun (a, d, es) =>
+      (imageFile moduleName e.inst, a, d, MemFile.normalize es)
+    | _ => none
   -- Registers: one `always_ff` per clock and reset.
   let regPlans := plans.filterMap fun
     | .reg r => if r.width = 0 || (!r.changes && r.reset.isNone) then none else some r
@@ -1390,7 +1445,7 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
         rest))
     (#[], fireNames)
   return .ok
-    { text, module := moduleName, clocks := clockPorts, resets := resetPorts
+    { text, module := moduleName, images, clocks := clockPorts, resets := resetPorts
       values := valuePorts, actions := actionPorts
       leaves := (List.finRange n).map fun j => (F.S[j].1, match plans[j.val]? with
         | some (LeafPlan.reg r) => LeafName.reg r.name r.width

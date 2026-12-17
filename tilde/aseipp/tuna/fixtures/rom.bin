@@ -1,0 +1,9 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// rom.bin, from the Kôika prototype (Tests/fixtures/mem): $readmemb, 8-bit words.
+// Exercises an `@` address directive: addresses 2 and 3 zero-fill.
+00000001  // addr 0
+00000010  // addr 1
+@4
+11111111  // addr 4

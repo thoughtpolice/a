@@ -31,6 +31,7 @@ tuna run <example> [cycles=5] [--mode M]     the cycle semantics, cycle by cycle
          [--plain] [--stimulus F]            ... driven by the stimulus F
 tuna fire <example> <rule>... [--mode M]     the kernel, one rule at a time
 tuna verilog <example> [--externs]           the design compiled to SystemVerilog
+tuna images <example> <dir>                  the $readmemh files its SystemVerilog reads
 tuna parse <file>                            whether a design file parses and elaborates
 tuna cpp <example>                           the design as a C++ simulator
 tuna testbench <example>                     a Verilator harness for its SystemVerilog
@@ -50,8 +51,9 @@ cannot run or simulate, or cannot be written down. `externs` prints the library,
 the declaration a design file makes to use it, on a placeholder clock that
 the design replaces with its own. `exec` stays pure:
 `main` reads the design argument if it ends in `.tuna`, or if it names an
-existing file and no example, and the stimulus file (`filesToRead`), and
-hands the contents to `exec` (`Files`). A file that does not parse or
+existing file and no example, and the stimulus file (`filesToRead`), then
+the image files the design file names (`file "rom.hex"`, relative to its
+directory), and hands the contents to `exec` (`Files`). A file that does not parse or
 elaborate is reported as `tuna: path:line:col: message`, with exit code 2.
 
 The names refer to a registry, `Examples.all` unless `exec` and `main`
@@ -108,6 +110,9 @@ structure Output where
   out : String := ""
   err : String := ""
   code : UInt32 := 0
+  /-- The files to write, by path, with their contents: what `tuna images`
+  makes, which `main` writes, creating their directory. -/
+  files : List (String × String) := []
   deriving Inhabited, DecidableEq, Repr
 
 /-- The width the program renders at. -/
@@ -130,6 +135,7 @@ def usage : String :=
   "           [--plain] [--stimulus F]         ... driven by the stimulus file F\n" ++
   "  tuna fire <example> <rule>... [--mode M]  rules one at a time in the kernel\n" ++
   "  tuna verilog <example> [--externs]        the design compiled to SystemVerilog\n" ++
+  "  tuna images <example> <dir>               the $readmemh files of its SystemVerilog\n" ++
   "  tuna parse <file>                         whether a design file parses and elaborates\n" ++
   "  tuna cpp <example>                        the design as a C++ simulator\n" ++
   "  tuna testbench <example>                  a Verilator harness for its SystemVerilog\n" ++
@@ -197,13 +203,13 @@ def splitOptions : List String → Except String (Options × List String)
 
 /-- The commands, as `usage` lists them. -/
 def commands : List String :=
-  ["list", "externs", "print", "flatten", "check", "run", "fire", "verilog", "parse", "cpp",
-   "testbench"]
+  ["list", "externs", "print", "flatten", "check", "run", "fire", "verilog", "images", "parse",
+   "cpp", "testbench"]
 
 /-- The commands that take an example or a design file: all but `list` and
 `externs`. -/
 def designCommands : List String :=
-  ["print", "flatten", "check", "run", "fire", "verilog", "parse", "cpp", "testbench"]
+  ["print", "flatten", "check", "run", "fire", "verilog", "images", "parse", "cpp", "testbench"]
 
 /-- Every option: as the command line writes it, whether `Options` has it,
 and the commands it applies to. `exec` refuses an option given to any
@@ -410,6 +416,27 @@ def verilog (e : Entry) (externs : Bool := false) : Output :=
   | .ok v => { out := v }
   | .error why => fail s!"{e.name} cannot be compiled: {why}"
 
+/-- `tuna images`: the `$readmemh` files that the SystemVerilog of `tuna
+verilog` reads (`Verilog.Emitted.images`), one per instance of a library
+extern with an image, `design_instance.hex` in the directory `dir`, which
+an instance's `INIT_FILE` names without the directory, so that a
+simulation or synthesis run in `dir` finds them: each the image in the
+`.hex` grammar (`MemFile.toHex`), every word of the memory, which the
+reader reads back. It prints a
+line per file; a design without such an instance has none. Or why the
+design cannot be compiled, as `tuna verilog` says it. -/
+def images (e : Entry) (dir : String) : Output :=
+  match e.design.emitVerilog Externs.all with
+  | .ok E =>
+    let files := E.images.map fun (file, a, d, img) =>
+      (s!"{dir}/{file}",
+        MemFile.toHex d img s!"{file}: the image of an instance of {E.module}, every word"
+          (words := some (2 ^ a)))
+    { out := joinLines (E.images.map fun (file, _, _, img) =>
+        s!"{dir}/{file}: {img.length} " ++ if img.length = 1 then "entry" else "entries"),
+      files }
+  | .error why => fail s!"{e.name} cannot be compiled: {why}"
+
 /-- `tuna cpp`: the design as one C++ translation unit that simulates it
 (`Design.toCpp`), with values of any width, if its top module is flat and
 its memories are of a size every backend supports. -/
@@ -445,6 +472,15 @@ abbrev Files := List (String × Except String String)
 /-- Whether an argument can only be a design file: it ends in `.tuna`. -/
 def isDesignFile (arg : String) : Bool := arg.endsWith ".tuna"
 
+/-- The path of the image file `path` that the design file `design` names
+(`file "rom.hex"`): relative to the design file's directory, unless it is
+absolute. -/
+def imagePath (design path : String) : String :=
+  if path.startsWith "/" then path
+  else match (System.FilePath.mk design).parent with
+    | some dir => (dir / path).toString
+    | none => path
+
 /-- Runs `k` on the design `arg` names, flattened if `flat`: the file of
 that path if `main` read one, and otherwise the entry of `entries` of that
 name (`withEntry`). A file's design is named as it says, and its externs
@@ -453,7 +489,13 @@ def withDesign (entries : List Entry) (files : Files) (flat : Bool) (arg : Strin
     (k : Entry → Output) : Output :=
   match files.lookup arg with
   | some (.ok text) =>
-    match Design.parse text with
+    let parsed := do
+      let sd ← Parse.design text
+      -- The image files it names, which `main` read relative to it.
+      let images := sd.imagePaths.filterMap fun p =>
+        (files.lookup (imagePath arg p)).map (p, ·)
+      Elab.elabDesign sd images
+    match parsed with
     | .ok d => k (.of (if flat then d.flatten else d))
     | .error e => fail s!"{arg}:{e.toString}"
   | some (.error msg) => cannotRead arg (some msg)
@@ -508,6 +550,7 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
       | none => misuse s!"the number of cycles is a natural number, not {n}"
     | "fire" :: name :: rules => withEntry name (fire mode · rules)
     | ["verilog", name] => withEntry name (verilog · opts.externs)
+    | ["images", name, dir] => withEntry name (images · dir)
     | ["parse", name] => withEntry name (parse name)
     | ["cpp", name] => withEntry name cpp
     | ["testbench", name] => withEntry name testbench
@@ -523,8 +566,14 @@ read it only if it exists. They are the stimulus file, whatever its name,
 and the design argument of a command that takes one: always if it ends in
 `.tuna` (`isDesignFile`), only if it exists if it names no entry of
 `entries`, and never if it names one. Arguments that do not split name no
-file, as `exec` refuses them. -/
-def filesToRead (args : List String) (entries : List Entry := all) : List (String × Bool) :=
+file, as `exec` refuses them. Given the files read so far (`files`), they
+are also the image files that the design file names (`file "rom.hex"`,
+`Surface.Design.imagePaths`), relative to its directory (`imagePath`), if
+it was read and parses: so `main` reads the arguments' files, then the
+images of the design among them, and `exec` elaborates the design with
+them (`withDesign`). -/
+def filesToRead (args : List String) (entries : List Entry := all) (files : Files := []) :
+    List (String × Bool) :=
   match splitOptions args with
   | .error _ => []
   | .ok (opts, positional) =>
@@ -535,7 +584,14 @@ def filesToRead (args : List String) (entries : List Entry := all) : List (Strin
         else if entries.any (·.name == arg) then []
         else [(arg, true)]
       | _ => []
-    opts.stimulus.toList.map (·, false) ++ design
+    let images := design.flatMap fun (arg, _) =>
+      match files.lookup arg with
+      | some (.ok text) =>
+        match Parse.design text with
+        | .ok sd => sd.imagePaths.map fun p => (imagePath arg p, false)
+        | .error _ => []
+      | _ => []
+    opts.stimulus.toList.map (·, false) ++ design ++ images
 
 /-- The contents of the file `path`, or why it could not be read. -/
 def readFile (path : String) : IO (Except String String) := do
@@ -546,10 +602,19 @@ def readFile (path : String) : IO (Except String String) := do
 test program of `Test/Cpp.lean` run it: reads the files its arguments name
 (`filesToRead`), prints what `exec` says to, and returns its exit code. -/
 def main (args : List String) (entries : List Entry := all) : IO UInt32 := do
-  let files ← (filesToRead args entries).filterMapM fun (path, ifExists) => do
-    if ifExists && !(← System.FilePath.pathExists path) then return none
-    return some (path, ← readFile path)
+  let readAll (paths : List (String × Bool)) (files : Files) : IO Files := do
+    let new ← (paths.filter fun (p, _) => (files.lookup p).isNone).filterMapM
+      fun (path, ifExists) => do
+        if ifExists && !(← System.FilePath.pathExists path) then return none
+        return some (path, ← readFile path)
+    return files ++ new
+  -- The arguments' files, then the image files of the design among them.
+  let files ← readAll (filesToRead args entries) []
+  let files ← readAll (filesToRead args entries files) files
   let r := exec args files entries
+  for (path, text) in r.files do
+    if let some dir := (System.FilePath.mk path).parent then IO.FS.createDirAll dir
+    IO.FS.writeFile path text
   IO.print r.out
   IO.eprint r.err
   return r.code

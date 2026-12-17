@@ -118,7 +118,7 @@ def child (path : List String) (name : String) (j : Fin S.length)
   | _, .mem _ =>
     (if called.2.any (·.1 == j) then [] else [.memoryNeverWritten path name]) ++
       (if called.1.any (·.1 == j) then [] else [.memoryNeverRead path name])
-  | _, .extern _ I =>
+  | _, .extern _ I _ =>
     if I.values.isEmpty && I.actions.isEmpty then [.externWithoutMethods path name] else []
   | _, .node _ _ => []
 
@@ -139,7 +139,7 @@ clocks in order), in that order. -/
 def lints (D : Design) : {I : Interface} → List String → Module I → List Lint
   | _, _, reg _ => []
   | _, _, mem _ => []
-  | _, _, extern _ _ => []
+  | _, _, extern _ _ _ => []
   | _, path, @node S body children =>
     let called := body.calls
     body.rules.flatMap (Lints.rule path) ++

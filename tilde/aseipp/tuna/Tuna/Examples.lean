@@ -544,9 +544,9 @@ def module : Module .empty :=
   .node' body
     (.cons "clock" (.reg clock) (.cons "input" (.reg input) (.cons "r" (.reg r)
       (.cons "empty" (.reg empty) (.cons "out" (.reg out)
-        (.cons "input_stream" (.extern "input_stream" byteFunction)
-          (.cons "f1" (.extern "f1" byteFunction)
-            (.cons "f2" (.extern "f2" byteFunction) .nil))))))))
+        (.cons "input_stream" (.extern "input_stream" byteFunction [])
+          (.cons "f1" (.extern "f1" byteFunction [])
+            (.cons "f2" (.extern "f2" byteFunction []) .nil))))))))
 
 /-- A design with no inputs or outputs; the input stream is an extern. -/
 def design : Design where
@@ -670,6 +670,91 @@ def design : Design where
   top := module
 
 end fifoPipe
+
+/-! ## `fifo2`: two FIFOs in series, with a rule of its own
+
+A two-element FIFO made of two `fifo1`s, `q1` and `q2`, and one rule,
+`move`, which carries the head of `q1` into `q2`. It offers `fifo1`'s
+interface: `enq` and `canEnq` are `q1`'s, `first`, `canDeq` and `deq`
+`q2`'s. An element passes through `q1` on its way to `q2`, so `canDeq`
+is false while it is in transit and `canEnq` is false while `q1` holds
+it, whatever `q2` holds: the capacity is 2, but the readiness is not a
+list's, which is why the FIFO's specification has to be relational
+(Test/Refinement.lean). -/
+
+namespace fifo2
+
+/-- `q1`, `q2` (both `fifo1`). -/
+def scope : Scope := [("q1", fifo1.iface), ("q2", fifo1.iface)]
+
+/-- `rule move = q2.enq(q1.first()); q1.deq()` -/
+def move : Rule scope where
+  name := "move"
+  clock := "clk"
+  body := .seq (.act 1 1 (.call 0 0 .skip)) (.act 0 0 .skip)
+
+/-- `first() = q2.first()` -/
+def first : Action scope [("arg", .unit)] (.bits 8) := .call 1 0 .skip
+
+/-- `canEnq() = q1.canEnq()` -/
+def canEnq : Action scope [("arg", .unit)] .bool := .call 0 1 .skip
+
+/-- `canDeq() = q2.canDeq()` -/
+def canDeq : Action scope [("arg", .unit)] .bool := .call 1 2 .skip
+
+/-- `deq() = q2.deq()` -/
+def deq : Action scope [("arg", .unit)] .unit := .act 1 0 .skip
+
+/-- `enq(arg) = q1.enq(arg)` -/
+def enq : Action scope [("arg", .bits 8)] .unit := .act 0 1 (.var .here)
+
+/-- `fifo1`'s methods over the two FIFOs, and `move`, then the FIFOs' own
+(empty) schedules. -/
+def body : Body scope where
+  iface := fifo1.iface
+  rules := [move]
+  values := (ValueBodies.cons first (.cons canEnq (.cons canDeq .nil)) :
+    ValueBodies scope fifo1.iface.values).get
+  actions := (ActionBodies.cons deq (.cons enq .nil) : ActionBodies scope fifo1.iface.actions).get
+  schedule := Body.singleClock "clk" [.ruleAt 0, .instAt 0, .instAt 1]
+
+/-- The body over any two FIFOs of its interface: `fifo1`s, or `fifo2`s
+for a four-element FIFO. -/
+def over (q1 q2 : Module fifo1.iface) : Module fifo1.iface :=
+  .node' body (.cons "q1" q1 (.cons "q2" q2 .nil))
+
+/-- Two `fifo1`s in series. -/
+def module : Module fifo1.iface := over fifo1.module fifo1.module
+
+end fifo2
+
+/-! ## `fifoPipe2`: `fifoPipe` over the two-element FIFO -/
+
+namespace fifoPipe2
+
+/-- `fifoPipe`'s rules over a `fifo2` scheduled between them: `consume`
+empties `q2`, `move` refills it from `q1` and `produce` refills `q1`, so
+once primed all three fire every cycle and an element takes two cycles
+to pass. -/
+def body : Body fifoPipe.scope :=
+  .noMethods [fifoPipe.produce, fifoPipe.consume]
+    (Body.singleClock "clk" [.ruleAt 1, .instAt 0, .ruleAt 0])
+
+/-- The rules over the two-element FIFO and `fifoPipe`'s registers. -/
+def module : Module .empty :=
+  .node' body
+    (.cons "q" fifo2.module
+      (.cons "counter" (.reg fifoPipe.counter) (.cons "sink" (.reg fifoPipe.sink) .nil)))
+
+/-- A design with no inputs or outputs. -/
+def design : Design where
+  name := "fifoPipe2"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := module
+
+end fifoPipe2
 
 /-! ## `fjfjViolation`: two action calls on one instance -/
 
@@ -1088,9 +1173,9 @@ instances name as the library does: `mem` is a `ddr`, `t` a `tick`,
 def module : Module iface :=
   .node' body
     (.cons "raddr" (.reg raddr) (.cons "waddr" (.reg waddr) (.cons "sum" (.reg sum)
-      (.cons "count" (.reg count) (.cons "mem" (.extern "ddr" (Externs.Ddr.iface clock))
-        (.cons "t" (.extern "tick" (Externs.Tick.iface clock))
-          (.cons "rng" (.extern "random" (Externs.Random.iface clock)) .nil)))))))
+      (.cons "count" (.reg count) (.cons "mem" (.extern "ddr" (Externs.Ddr.iface clock) [])
+        (.cons "t" (.extern "tick" (Externs.Tick.iface clock) [])
+          (.cons "rng" (.extern "random" (Externs.Random.iface clock) []) .nil)))))))
 
 /-- One clock, `sys`, and a synchronous reset, `rst`, which the registers
 and the externs sample. -/
@@ -1201,10 +1286,10 @@ clocks. -/
 def module : Module iface :=
   .node' body
     (.cons "addr" (.reg addr) (.cons "sum" (.reg sum) (.cons "seen" (.reg seen)
-      (.cons "mem" (.extern "ddr" (Externs.Ddr.iface "slow"))
-        (.cons "st" (.extern "tick" (Externs.Tick.iface "slow"))
-          (.cons "ft" (.extern "tick" (Externs.Tick.iface "fast"))
-            (.cons "rng" (.extern "random" (Externs.Random.iface "fast")) .nil)))))))
+      (.cons "mem" (.extern "ddr" (Externs.Ddr.iface "slow") [])
+        (.cons "st" (.extern "tick" (Externs.Tick.iface "slow") [])
+          (.cons "ft" (.extern "tick" (Externs.Tick.iface "fast") [])
+            (.cons "rng" (.extern "random" (Externs.Random.iface "fast") []) .nil)))))))
 
 /-- Two clocks, `fast` then `slow`, a synchronous reset on `slow` and an
 asynchronous one on `fast`. -/
@@ -1307,8 +1392,8 @@ def body : Body scope where
 /-- The rules over the two accumulators and two registers. -/
 def module : Module iface :=
   .node' body
-    (.cons "accA" (.extern "accum" (accIface "clkA"))
-      (.cons "accB" (.extern "accum" (accIface "clkB"))
+    (.cons "accA" (.extern "accum" (accIface "clkA") [])
+      (.cons "accB" (.extern "accum" (accIface "clkB") [])
         (.cons "seenA" (.reg seenA) (.cons "seenB" (.reg seenB) .nil))))
 
 /-- Two clocks, each with a synchronous and an asynchronous reset. -/
@@ -1358,13 +1443,14 @@ def Entry.withExterns (design : Design) (table : List (String × (Σ I : Interfa
 /-- Every example design, in the order of this file. `pipeline` and
 `resetDomains` have externs of their own, and `dma` and `clockDomains`
 use the library's; every example runs under the library's oracle, after
-its own externs. (`fifo1` is a module, not a design: `fifoPipe` and
-`fjfjViolation` use it.) -/
+its own externs. (`fifo1` and `fifo2` are modules, not designs: `fifoPipe`,
+`fifoPipe2` and `fjfjViolation` use them.) -/
 def all : List Entry :=
   [.of increment.design, .of swap.design, .of aborts.design, .of conditionalAbort.design,
    .of collatz.design, .of collatzEhr.design, .of fwd.design, .of blocked.design,
    .of parallel.design, .of oraat.design, .withExterns pipeline.design pipeline.table,
-   .of fifoPipe.design, .of fjfjViolation.design, .of twoClocks.design, .of io.design,
+   .of fifoPipe.design, .of fifoPipe2.design, .of fjfjViolation.design, .of twoClocks.design,
+   .of io.design,
    .of memSum.design, .of memFwd.design, .of memConflict.design, .of dma.design,
    .of clockDomains.design, .withExterns resetDomains.design resetDomains.table]
 

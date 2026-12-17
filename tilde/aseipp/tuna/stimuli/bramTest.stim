@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `bramTest` (Test/Cpp.lean) driven through its input and its reset, on the
+# library's `bram`. `poke` writes the RAM, the address (9 bits) above the
+# word (8 bits); in a cycle in which `fill` writes it too, the second write
+# of the cycle aborts. `rst` puts `phase` back to 0 and reaches neither the
+# RAM nor the ROM, whose words and output registers stay as they are: the
+# cycles after it write and read them again from where they were.
+tick clk
+tick clk
+tick clk poke=0x0177       # phase 2: fill writes too, so poke fails
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk                   # phase 8: a read and a write of 3, read-first
+tick clk
+tick clk
+tick clk poke=0x05aa       # phase 11: 0xaa at 5
+tick clk
+tick clk
+tick clk                   # phase 14: reads 5, which peek shows a cycle later
+tick clk
+tick clk rst               # phase 16: phase back to 0, the memories as they are
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk

@@ -83,7 +83,7 @@ theorem leaves_isAtom {I : Interface} (M : Module I) : ∀ x ∈ M.leaves, x.2.i
   induction M with
   | reg r => simp [leaves, isAtom]
   | mem m => simp [leaves, isAtom]
-  | extern e I => simp [leaves, isAtom]
+  | extern e I args => simp [leaves, isAtom]
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
@@ -95,7 +95,7 @@ theorem flatten_isFlat {I : Interface} (M : Module I) : M.flatten.IsFlat := by
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I args => rfl
   | node body children =>
     simp only [IsFlat, flatten, isFlat, List.all_eq_true, List.mem_finRange, true_implies]
     intro k
@@ -150,7 +150,7 @@ theorem ValAt.frame {V V' : (p : Fin T.length) → F (ch p)} {I : Interface} {M 
   induction M generalizing o with
   | reg r => intro p hp; rw [hf p (by omega) (by simp [Module.size]; omega)]; exact h p hp
   | mem m => intro p hp; rw [hf p (by omega) (by simp [Module.size]; omega)]; exact h p hp
-  | extern e I => intro p hp; rw [hf p (by omega) (by simp [Module.size]; omega)]; exact h p hp
+  | extern e I args => intro p hp; rw [hf p (by omega) (by simp [Module.size]; omega)]; exact h p hp
   | node body children ih =>
     intro j
     have hb := Module.childStart_add_le children j
@@ -174,7 +174,7 @@ theorem ValAt.unique (tok : ∀ (I : Interface) (a b : F (Module.token I)), a = 
   | mem m =>
     intro p h1 h2; simp [Module.size] at h2
     exact eq_of_heq ((h p (by omega)).trans (h' p (by omega)).symm)
-  | extern e I =>
+  | extern e I args =>
     intro p h1 h2; simp [Module.size] at h2
     exact eq_of_heq ((h p (by omega)).trans (h' p (by omega)).symm)
   | node body children ih =>
@@ -203,7 +203,7 @@ theorem valAt_of_leafVals (tok : (I : Interface) → F (Module.token I))
   induction M generalizing o with
   | reg r => intro p hp; exact h 0 p hp _ rfl
   | mem m => intro p hp; exact h 0 p hp _ rfl
-  | extern e I => intro p hp; exact h 0 p hp _ rfl
+  | extern e I args => intro p hp; exact h 0 p hp _ rfl
   | node body children ih =>
     intro j
     apply ih j
@@ -271,7 +271,7 @@ theorem readVal_eq
   induction M generalizing o with
   | reg r => exact eq_of_heq ((leafCast_heq _ _).trans (hv _ rfl))
   | mem m => exact eq_of_heq ((leafCast_heq _ _).trans (hv _ rfl))
-  | extern e I => exact eq_of_heq ((leafCast_heq _ _).trans (hv _ rfl))
+  | extern e I args => exact eq_of_heq ((leafCast_heq _ _).trans (hv _ rfl))
   | node body children ih =>
     simp only [readVal]
     rw [← hms s]
@@ -304,7 +304,7 @@ theorem logAt_flatLog {S : Scope} (body : Body S)
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I args => rfl
   | node body children =>
     funext j
     exact readVal_eq _ (fun _ => rfl) _ _ _ _ (stateAt_flatState O body children s j)
@@ -314,7 +314,7 @@ theorem logAt_flatLog {S : Scope} (body : Body S)
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e I => rfl
+  | extern e I args => rfl
   | node body children =>
     funext j
     exact readVal_eq _ (fun _ => rfl) _ _ _ _ (logAt_flatLog body children l j)

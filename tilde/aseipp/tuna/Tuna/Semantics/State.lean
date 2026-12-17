@@ -291,25 +291,29 @@ def Mem.denot (m : Mem) : Denot m.iface where
 
 /-! ## Oracles -/
 
-/-- The meaning of every extern, by its name and interface. An extern is
-an instance whose behaviour the design does not define: a combinational
+/-- The meaning of every extern, by its name, its interface and the
+arguments of the instance (`Module.extern`), so that the meaning of an
+instance of a RAM can depend on its initial contents. An extern is an
+instance whose behaviour the design does not define: a combinational
 function, a vendor RAM, a synchronizer, or a specification. The semantics
 take an oracle as a parameter. -/
 structure Oracle where
-  denot : (name : String) → (I : Interface) → Denot I
+  denot : (name : String) → (I : Interface) → (args : ExternArgs) → Denot I
 
 namespace Oracle
 
 /-- The oracle under which every extern is `Denot.stuck`: a call to any
 extern fails with `.abort`. Enough for designs without externs. -/
-def empty : Oracle := ⟨fun _ I => Denot.stuck I⟩
+def empty : Oracle := ⟨fun _ I _ => Denot.stuck I⟩
 
 /-- The oracle given by a table from extern names to denotations. A
 denotation applies to an extern of that name if its interface is the
-extern's; an extern the table does not cover is `Denot.stuck`. The first
-matching entry wins. -/
+extern's, whatever the instance's arguments, which the table's externs do
+not read (`tuna check` reports arguments given to one, `Externs.unbound`);
+an extern the table does not cover is `Denot.stuck`. The first matching
+entry wins. -/
 def ofList (table : List (String × (Σ I : Interface, Denot I))) : Oracle :=
-  ⟨fun name I => find name I table⟩
+  ⟨fun name I _ => find name I table⟩
 where
   /-- The first entry for `name` at interface `I`, cast to `Denot I`. -/
   find (name : String) (I : Interface) : List (String × (Σ I : Interface, Denot I)) → Denot I
@@ -321,8 +325,8 @@ between resets only through its action calls under the oracle
 (`Denot.CallDriven`): what one rule at a time with externs needs of the
 oracle (`Design.oraat_externs`). -/
 def CallDrivenOn (O : Oracle) (D : Design) : Prop :=
-  ∀ (p : List String) (name : String) (I : Interface), (p, name, I) ∈ D.externs →
-    (O.denot name I).CallDriven
+  ∀ (p : List String) (name : String) (I : Interface) (args : ExternArgs),
+    (p, name, I, args) ∈ D.externs → (O.denot name I args).CallDriven
 
 end Oracle
 
@@ -357,7 +361,7 @@ denotation of `M` has exactly this state type. -/
 def State (O : Oracle) : {I : Interface} → Module I → Type
   | _, reg r => r.ty.denote
   | _, mem m => m.Contents
-  | _, extern name I => (O.denot name I).State
+  | _, extern name I args => (O.denot name I args).State
   | _, @node S _ children => (j : Fin S.length) → (children j).State O
 
 /-- The state a module tree starts simulation in: every register and every
@@ -365,7 +369,7 @@ memory at its `init`, every extern at the oracle's initial state. -/
 def init (O : Oracle) : {I : Interface} → (M : Module I) → M.State O
   | _, reg r => r.init
   | _, mem m => m.init
-  | _, extern name I => (O.denot name I).init
+  | _, extern name I args => (O.denot name I args).init
   | _, node _ children => fun j => (children j).init O
 
 /-- The effect of the reset `rs`, declared on the clocks `cs`, on a module
@@ -379,7 +383,8 @@ def reset (O : Oracle) :
     {I : Interface} → (M : Module I) → List String → String → M.State O → M.State O
   | _, reg r, _, rs, s => r.denot.reset rs s
   | _, mem m, _, rs, s => m.denot.reset rs s
-  | _, extern name I, cs, rs, s => if cs.any I.hasClock then (O.denot name I).reset rs s else s
+  | _, extern name I args, cs, rs, s =>
+    if cs.any I.hasClock then (O.denot name I args).reset rs s else s
   | _, node _ children, cs, rs, s => fun j => (children j).reset O cs rs (s j)
 
 /-- Prints a state of a module tree as nested records named by instance,
@@ -388,7 +393,7 @@ first entries, `[0x00#8, 0x03#8]`. -/
 def format (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → Std.Format
   | _, reg r, s => r.denot.format s
   | _, mem m, s => m.denot.format s
-  | _, extern name I, s => (O.denot name I).format s
+  | _, extern name I args, s => (O.denot name I args).format s
   | _, @node S _ children, s =>
     formatRecord ((List.finRange S.length).map fun j => (S[j].1, (children j).format O (s j)))
 

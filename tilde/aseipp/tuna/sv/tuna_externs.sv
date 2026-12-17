@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The SystemVerilog modules of the library's externs (Tuna/Externs.lean), one
-// per extern and named as it, which `tuna verilog` instantiates for every
-// instance of a library extern and appends with `--externs`. Each is a direct
-// transcription of the extern's Lean specification, its `Denot`: the same
-// state, the same results, the commit in the same order.
+// per extern and named as it (`bram`'s `tuna_bram`), which `tuna verilog`
+// instantiates for every instance of a library extern and appends with
+// `--externs`. Each is a direct transcription of the extern's Lean
+// specification, its `Denot`: the same state, the same results, the commit in
+// the same order. A module of an extern generic in its widths has them as
+// parameters, which an instance sets (`#(.ADDR(9), .DATA(8))`), and a block
+// RAM's has the `$readmemh` file of its image (`INIT_FILE`, `tuna images`).
 //
 // The ports (`Tuna.Verilog.libraryPorts`): `clk`, the instance's clock; `rst`,
 // synchronous and active high, the OR of the design's synchronous resets on
@@ -29,8 +32,8 @@
 //   buck2 run depot-tilde//aseipp/tuna:verilog-externs--bin -- print > F
 //
 // The modules are simulated with Verilator, cycle by cycle against the
-// specifications, by the `rtl-dma-*` and `rtl-clockDomains-*` targets
-// (notes/design.md, "Externs").
+// specifications, by the `rtl-dma-*`, `rtl-clockDomains-*`, `rtl-bramTest-*`
+// and `rtl-bram-*` targets (notes/design.md, "Externs").
 
 // tick (Externs.Tick.denot): the number of ticks of clk since the start or
 // the last reset, modulo 2^32.
@@ -236,4 +239,48 @@ module ddr (
       wleft <= nwleft;
       wlen <= nwlen;
     end
+endmodule
+
+// tuna_bram (Externs.Bram.denot): a block RAM of 2^ADDR words of DATA bits on
+// clk, read-first: at an edge the output register takes the word at the
+// address read, then the write, if any, replaces the word at its address. No
+// reset reaches it: rst and arst are not read, as a block RAM has none. The
+// words start as INIT_FILE says, a $readmemh file of every word (tuna images
+// writes them so), or 0 without one; a ROM is an instance whose write_en is
+// 1'b0.
+module tuna_bram #(parameter int ADDR = 8, parameter int DATA = 32, parameter INIT_FILE = "") (
+  input  logic                 clk,
+  input  logic                 rst,
+  input  logic                 arst,
+  output logic [DATA-1:0]      read_resp_ret,
+  input  logic [ADDR-1:0]      read_req_rdy_arg,
+  output logic                 read_req_rdy,
+  input  logic                 read_req_en,
+  input  logic [ADDR-1:0]      read_req_arg,
+  input  logic [ADDR+DATA-1:0] write_rdy_arg,
+  output logic                 write_rdy,
+  input  logic                 write_en,
+  input  logic [ADDR+DATA-1:0] write_arg
+);
+  // The state: the words, and the output register, 0 at the start. The
+  // initial block writes the words too, so the edge's block is an always,
+  // not an always_ff, whose variables no other process may write. The file
+  // gives every word: Yosys does not see words that a $readmemh after the
+  // loop would write.
+  logic [DATA-1:0] mem [0:(1<<ADDR)-1];
+  logic [DATA-1:0] out = '0;
+  initial
+    if (INIT_FILE != "") $readmemh(INIT_FILE, mem);
+    else for (int a = 0; a < (1 << ADDR); a++) mem[a] = '0;
+
+  // read_resp: the output register. Neither action refuses.
+  assign read_resp_ret = out;
+  assign read_req_rdy = 1'b1;
+  assign write_rdy = 1'b1;
+
+  // The edge: the read takes the word before the write replaces it.
+  always @(posedge clk) begin
+    if (read_req_en) out <= mem[read_req_arg];
+    if (write_en) mem[write_arg[ADDR+DATA-1:DATA]] <= write_arg[DATA-1:0];
+  end
 endmodule

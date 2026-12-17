@@ -30,7 +30,7 @@ def regValues (O : Oracle) : {I : Interface} → (M : Module I) → M.State O �
   | _, .mem m, s =>
     (List.range (min (2 ^ m.addr) 16)).map fun i =>
       (s!"[{i}]", ((s : m.Contents) (BitVec.ofNat m.addr i)).toNat)
-  | _, .extern _ _, _ => []
+  | _, .extern _ _ _, _ => []
   | _, @Module.node S _ children, s =>
     (List.finRange S.length).flatMap fun j =>
       (regValues O (children j) (s j)).map fun (p, v) =>

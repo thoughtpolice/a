@@ -1,0 +1,41 @@
+-- SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The boot image of the Kôika prototype's CPU (examples/cpu.mif there): 29 words
+-- of 32 bits.
+WIDTH=32;
+DEPTH=29;
+ADDRESS_RADIX=HEX;
+DATA_RADIX=HEX;
+
+CONTENT BEGIN
+  0 : a20;
+  1 : 10004030;
+  2 : 1420;
+  3 : 10004130;
+  4 : 1e20;
+  5 : 10004230;
+  6 : 2820;
+  7 : 10004330;
+  8 : 3220;
+  9 : 10004430;
+  a : 3c20;
+  b : 10004530;
+  c : 4020;
+  d : 10001030;
+  e : 20;
+  f : 10001130;
+  10 : 91001330;
+  11 : 10ffff30;
+  12 : c1000000;
+  13 : b0000000;
+  14 : 20;
+  15 : 2000020;
+  16 : 20001080;
+  17 : 62000000;
+  18 : 32000620;
+  19 : 80001630;
+  1a : b0000000;
+  1b : 20fffe30;
+  1c : 92000000;
+END;

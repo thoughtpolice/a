@@ -183,7 +183,7 @@ the parent's scope by construction:
 inductive Module : Interface → Type
   | reg    (r : Reg)                                             : Module r.iface
   | mem    (m : Mem)                                             : Module m.iface
-  | extern (name : String) (I : Interface)                       : Module I
+  | extern (name : String) (I : Interface) (args : ExternArgs)  : Module I
   | node   (body : Body S) (children : (j : Fin S.length) → Module (S[j].2))
                                                                  : Module body.iface
 ```
@@ -193,9 +193,22 @@ external combinational function (one value method, no state), a vendor
 RAM with behaviour `mem` does not cover, a clock-domain crossing
 primitive, a simulation model such as a memory controller, or an
 axiomatic specification. It is bound by its name, not by a Lean
-identifier, so that a design file can name it (*Externs*). `Module.regs`, `Module.mems`,
-`Module.externs` and `Module.rules` list the tree's leaves and rules with
-their paths.
+identifier, so that a design file can name it (*Externs*). Its arguments
+say which instance of the extern it is:
+
+```
+inductive ExternArg | nat (n : Nat) | image (entries : List (Nat × Nat))
+abbrev ExternArgs := List (String × ExternArg)     -- by name, in order
+```
+
+none for most externs, and for a RAM or a ROM its initial contents, an
+image (the entries that do not hold 0, by address), so that the meaning an
+oracle gives an instance can depend on them (`Oracle.denot name I args`).
+An extern says which arguments it takes (`Extern.checkArgs`); one given
+arguments it does not take is unbound, as one of an unknown name or
+interface is, and `tuna check` says so (*Externs*). `Module.regs`,
+`Module.mems`, `Module.externs` (with each instance's arguments) and
+`Module.rules` list the tree's leaves and rules with their paths.
 
 A **design** is the global clock and reset declarations plus the top
 module. The top module's interface is the design's I/O: value methods
@@ -222,19 +235,29 @@ line and column errors are reported at. In brief, braces and brackets
 for the optional and repeated, `--` for remarks:
 
 ```
-design   ::= 'design' name { 'clock' name | 'reset' name ':' ('sync' | 'async') clock }
-             'module' name ':' iface decls
+design   ::= 'design' name { 'clock' name | 'reset' name ':' ('sync' | 'async') clock | const
+                           | bundle }
+             { named } 'module' name ':' iface decls
+named    ::= 'module' ident '(' [ ident { ',' ident } ] ')' ':' iface decls
+                                        -- a named module and its type parameters
+const    ::= 'const' ident '=' lit      -- a named constant, in scope after it
+bundle   ::= 'type' ident '=' '{' field { ';' field } '}'   -- a bundle type, in scope after it
+field    ::= ident ':' type             -- bits n, bool or a bundle
 iface    ::= '{' [ sig { ';' sig } ] '}'
 sig      ::= 'value' name ':' type '->' type clock | 'action' name ':' type clock
-type     ::= 'unit' | 'bool' | 'bits' nat
+type     ::= 'unit' | 'bool' | 'bits' nat | ident   -- ident: a bundle or a type parameter
 clock    ::= '@' name
-decls    ::= { decl }                   -- one per line, at one column
-decl     ::= 'reg' name ':' type clock '=' lit [ 'reset' name ]
+decls    ::= { const } { decl }         -- one per line, at one column
+decl     ::= 'reg' name ':' type clock '=' ( lit | ctorlit ) [ 'reset' name ]
            | 'mem' name ':' '[' type ']' type clock [ '=' contents ]
-           | 'extern' name [ '=' name ] ':' iface      -- instance name = oracle's name
+           | 'extern' name [ '=' name ] ':' iface [ '=' contents ] { 'with' ident '=' arg }
+                                        -- instance name = oracle's name; its arguments
            | 'inst' name '=' 'module' name ':' iface decls   -- the two names agree
-           | 'rule' name clock '=' block
-           | 'method' name '(' ident ')' '=' block
+           | 'inst' name '=' ident '(' [ type { ',' type } ] ')'  -- a named module
+           | 'rule' name clock [ guard ] '=' block
+           | 'method' name '(' ident ')' [ guard ] '=' block
+guard    ::= 'when' expr                -- if expr then block else abort
+arg      ::= num | contents             -- a number, or an image
            | 'schedule' name '=' '[' [ item { ';' item } ] ']'
 item     ::= name | 'inst' name | 'value' name | 'action' name
 block    ::= stmt { ';' stmt }          -- see the layout rules
@@ -244,26 +267,160 @@ stmt     ::= 'let' ident '=' expr 'in' block    -- the body is the rest of the b
 branch   ::= block                      -- starting a line of its own
            | expr                       -- on the line of `then` or `else`
            | stmt                       -- an `if`, after `else`: a chain
-expr     ::= operand [ binop operand ]  -- no precedence: nested operations in parentheses
-operand  ::= atom { '[' block ']' }     -- a[b] is sel
+expr     ::= operand { binop operand }  -- by precedence, below
+operand  ::= atom { '[' block ']' | '.' ident }   -- a[b] is sel; e.f a field
 atom     ::= lit | 'skip' | 'abort' | ident
            | name '.' ident [ '(' [ block [ ',' block ] ] ')' ]   -- a call
            | unop '(' block ')' | '(' block [ ':' type ] ')'
+           | 'match' expr 'with' { '|' pat '=>' branch } 'end'
+           | ident '{' fieldval { ',' fieldval } '}'      -- a bundle's constructor
+fieldval ::= ident [ '=' block ]        -- f alone is f = f
+ctorlit  ::= ident '{' ident '=' ( lit | ctorlit ) { ',' ident '=' ( lit | ctorlit ) } '}'
+pat      ::= lit | '_'                  -- the value's width, unless the literal has one
 unop     ::= 'not' | 'zext' '[' nat ']' | 'sext' '[' nat ']' | 'repeat' '[' nat ']'
            | 'slice' '[' nat ',' nat ']'
-binop    ::= '&' | '|' | '^' | '+' | '-' | '*' | '<<' | '>>' | '>>>' | '++'
-           | '==' | '<u' | '<=u' | '<s' | '<=s'
+binop    ::= '*' | '+' | '-' | '<<' | '>>' | '>>>' | '++'
+           | '==' | '!=' | '<u' | '<=u' | '>u' | '>=u' | '<s' | '<=s' | '>s' | '>=s'
+           | '&' | '^' | '|' | '&&' | '||'
 contents ::= lit                        -- every entry
            | '[' [ lit { ',' lit } ] ']'          -- from address 0, the rest 0
            | '[' 'default' lit ';' nat ':' lit { ',' nat ':' lit } ']'   -- by address
+           | 'file' string              -- an image file: .hex, .bin or .mif
 lit      ::= num [ '#' nat ] | 'tt'     -- 42, 0x2a, 0b101, 0x2a#8
+           | ident                      -- a constant
+nat      ::= num | ident                -- a number without a width, or a constant that is one
+string   ::= '"' { any character but '"' and a line break } '"'
 name     ::= ident { '.' ident }        -- q.valid, as flattening names things
 ```
 
 Comments run from `//` to the end of the line. `let in if then else
-abort skip tt not zext sext slice repeat` are reserved; the other
-keywords (`reg`, `rule`, `clock`, ...) only start declarations, and are
+abort skip tt not zext sext slice repeat match with end` are reserved; the other
+keywords (`reg`, `rule`, `clock`, `type`, ...) only start declarations, and are
 names everywhere else. Tabs are an error.
+
+**Operators.** Infix operators bind by precedence, all of them
+left-associative, from the tightest to the loosest:
+
+| Precedence | Operators |
+| --- | --- |
+| 10 | `*` |
+| 9 | `+` `-` |
+| 8 | `<<` `>>` `>>>` |
+| 7 | `++` |
+| 6 | `==` `!=` `<u` `<=u` `>u` `>=u` `<s` `<=s` `>s` `>=s` |
+| 5 | `&` |
+| 4 | `^` |
+| 3 | `\|` |
+| 2 | `&&` |
+| 1 | `\|\|` |
+
+Unary operators, calls, `a[b]`, literals, variables and parenthesized
+actions bind tighter than any, so `a ++ b ++ c` is `(a ++ b) ++ c` and
+`x == 0 & y <u 3` compares first. The parser and the printer share the
+table (`Surface.precedence`, one definition): the parser reads by
+precedence climbing, and the printer writes the fewest parentheses, an
+operand that is an infix operation getting them only if its operator binds
+looser than its parent's, or as tightly and it is the right operand. Some
+operators are sugar, read as the core operations they stand for, which is
+what `tuna print` writes: `a != b` is `not(a == b)`; `a >u b`, `a >=u b`,
+`a >s b` and `a >=s b` are `b <u a`, `b <=u a`, `b <s a` and `b <=s a`
+(so the right operand is evaluated first); `&&` and `||` are `&` and `|`
+on bool operands, a type error on wider ones, at a lower precedence.
+
+**Sugar.** Besides those operators, some forms are sugar: the parser or
+the elaborator reads them as the core forms they stand for, and `tuna
+print` writes the core form, so that a sugared file elaborates to the
+design its print does, and printing stays the one way of writing a
+design. A rule's or a method's guard, `rule r @clk when c = body`, is `if
+c then body else abort` (on one line if it fits, `else abort` on the last
+otherwise). A `match`,
+
+```
+match e with
+| 0x0#4 => a
+| 1 => b
+| _ => c
+end
+```
+
+is `let m = e in if m == 0x0#4 then a else if m == 1 then b else c`: the
+value is bound once (and not at all when it is a variable, which is
+matched as it is; the name is `m`, or `m_1`, … if the arms use `m`), a
+pattern is a literal, of the value's width if it has none, or `_`, the
+default, which only the last arm may be, and a pattern given twice (by its
+value) is an error. Without `_` the chain ends without `else`, as `if c
+then x` does, which only arms of type `unit` can; the elaborator says so
+of others (`Surface.Expr.unmatched`). A `match` is an expression, ended by
+`end`, wherever one may be.
+
+A named constant, `const NAME = lit`, is declared at the design's level
+(among its clocks and resets) or first in a module, before its other
+declarations, and is in scope from there on: in the design, in a module
+and the modules inside it, a module's constants hiding the design's and
+any variable (a `let`'s, a method's argument) hiding a constant of its
+name. A literal with a width (`const OUT_PORT = 0xffff#16`) is a value,
+usable wherever a literal is; one without (`const W = 16`) also wherever
+a number is, a width (`bits W`), a slice's or an operator's parameter
+(`slice[0,W]`, `zext[W]`), and as a literal it takes its width from where
+it is used. The parser substitutes them, which needs no types: a name in
+an expression is a variable if one of that name is in scope, and
+otherwise the constant if there is one. A constant declared twice at one
+level, a module's after its other declarations, and a value where a
+number is needed are errors.
+
+A *bundle* is a type with named fields, declared at the design's level
+among its clocks, resets and constants: `type decoded = { pc : bits 16;
+opg : bits 4; …; epoch : bool }`. It erases to `bits` of the sum of its
+fields' widths, the first field the most significant, so the IR never sees
+it: a field is `bits n`, `bool` or another bundle (erased in turn), not
+`unit`, and a bundle of 0 bits, a field declared twice and a type declared
+twice are errors. A bundle is a type wherever one is written: a method's
+argument or result, a register, an ascription `(e : decoded)`. Its
+constructor, `decoded { pc = e₁, opg = e₂, … }`, gives every field once,
+by name, in any order, and is `(e₁ : bits 16) ++ (e₂ : bits 4) ++ …` in the
+order of the declaration, ascribed `decoded` (a field written alone,
+`decoded { pc = p, opg, … }`, is the variable or constant of its name); a
+register's initial value is a literal of the bundle's width or a
+constructor of literals, the literal of their bits. The field access
+`e.opg` is `slice[lo,len](e)` at the field's position (`e.a.b` a slice of
+a slice), which needs the type of `e`: the elaborator keeps the type as
+written beside the IR's for a variable (from its `let`'s value or its
+method's signature), a method's result (a register's `rd0` and `rd1`,
+the register's type), a field, an ascription or a constructor, and through
+`let`, `;` and `if`. `x.f` and `q.m.f` are written as names, which the
+elaborator reads as a variable's fields when `x` is a variable of a bundle
+type (or of another and no instance is called `x`), and otherwise as the
+call of the longest dotted prefix that names an instance and then fields of
+its result. Everywhere else a bundle is its bits: compared, concatenated,
+written. A missing, unknown or repeated field of a constructor, an unknown
+field and a field of a value whose type is not known to be a bundle are
+errors at the field or the constructor; `tuna print` writes the core,
+slices and concatenations, as for the other sugar.
+
+A *named module* is defined once at the design's level, after its
+clocks, resets, constants and bundles and before the top module, with
+type parameters: `module fifo(t) : { value first : unit -> t @clk; action
+enq : t @clk; … }` and then its declarations, as an inline module's,
+where `t` is a type (a register's, a method's argument or result, an
+ascription's). `inst q = fifo(bits 17)` instantiates it, and `inst d =
+fifo(decoded)` again; a module without parameters is `module tick() :`
+and `inst c = tick()`, the parentheses always written, which is how the
+top module, `module top :`, the last, is told from the others. A
+parameter stands for a whole type, `bits n`, `bool`, `unit` or a bundle,
+and is not a width: `bits t` is an error, as widths are numbers and not
+expressions over parameters. The parser reads the named module again for
+each instance, in the scope of its definition (the design's constants and
+bundles, the named modules defined before it, which it may instantiate),
+its parameters standing for the types given, so each instance is a module
+of its own, named as the instance, exactly the inline `inst q = module q :
+{…}` it stands for, which is what `tuna print` writes; the IR shares
+nothing between instances. A named module is read once where it is
+defined too, to report what is wrong with its text whether or not it is
+instantiated. Errors: an unknown module (or one defined after the module
+that instantiates it), a wrong number of types, a module defined twice, a
+parameter declared twice, a parameter used as a width or as a
+constructor's bundle; an error of elaboration inside an instance is
+reported where the named module's text says it, without the instance.
 
 **Layout.** Whitespace is insignificant except where the printer uses
 indentation to say where something ends, and there the parser reads it
@@ -277,7 +434,11 @@ the same way:
   Between parentheses, brackets and a call's parentheses a `;` always
   continues the innermost block, since nothing outside can claim it.
 - A branch on the line of its `then` or `else` is one expression, or
-  after `else` an `if`, which makes an `else if` chain.
+  after `else` an `if`, which makes an `else if` chain; so is an arm of a
+  `match` on the line of its `=>`, where it may also be an `if`.
+- A `|` followed by a pattern and `=>` starts the next arm of a `match`,
+  and is not the operator: `| 2 => a | b | _ => c` has two arms, the
+  first `a | b`. An arm may therefore be on the line of the one before.
 - An `else` that starts a line belongs to the innermost open `if` whose
   line starts at or before the `else`'s column; one in the middle of a
   line, to the innermost `if`. So `if a then`, an indented `if b then x`,
@@ -295,9 +456,18 @@ next line. Only expressions wrap.
 **Types.** Elaboration is bidirectional: an action is checked against
 the type its position requires where there is one (a call's argument, a
 condition, a body, a branch, the other operand of an operator whose
-operands have one type) and otherwise synthesizes it. A literal needs a
-width only where none is required: `r.wr0(r.rd0 + 1)` is fine, `let x = 1
-in` is not; `0b101` has three bits, as in the Kôika paper. A call with two
+operands have one type) and otherwise synthesizes it. A literal without
+`#w`, decimal, hexadecimal or binary, takes the width its position
+requires: the other operand's of an operator whose operands have one type
+(a comparison among them), an argument's (`r.wr0(r.rd0 + 1)`, `q.enq(0)`),
+a register's initial value or a memory's entry, a condition's or an
+operand of `&&` or `||` (bool, `0` or `1`), a `match` pattern (the
+value's), the other branch's of an `if`. Where none is required a binary
+one has as many bits as digits, `0b101` three, as in the Kôika paper, and
+any other is an error at the literal, `literal 1 has no width here; write
+it with one, 1#w`, or at the operator when neither of its operands has a
+width (`1 == 2`); a `let`'s value is not typed by the uses of its
+variable, so `let x = 1 in` is an error too. A call with two
 arguments, `rf.wr0(a, d)`, passes `a ++ d`, one argument's width giving
 the other's (both constants: a memory's address and entry). `abort` has
 every type, so where none is required it is written `(abort : bits 8)`,
@@ -309,13 +479,49 @@ schedule); a clock or a reset declared twice is not, since the IR holds
 the design as written, and is a problem (*Well-formedness*) that `tuna
 check` reports, as for a design written in Lean.
 
+**Extern arguments.** An extern instance's arguments follow its
+interface: `= contents`, written as a memory's contents, is its argument
+`image` (`extern rom = bram : {…} = file "cpu.mif"`), and `with name =
+value` each other, a number or contents, in the order of the IR's list. An
+image is read for the widths of the memory the extern keeps, which the
+library's extern says (`Externs.imageWidths?`): a value wider than a word,
+an address past the last, or the errors of an image file, are errors of
+elaboration, and so is an image on an extern that keeps no memory, whose
+widths nothing gives. Whether the extern takes the arguments is `tuna
+check`'s to say, as for every other reason an extern is unbound. The IR
+keeps an image as its entries, and the printer writes it in the sparse form
+with values without a width, which the extern's words give: `= [default 0;
+0: 0xa20, 1: 0x10004030]`, or `= []`; an instance without arguments prints
+as before. The arguments print on the line of the interface if they fit
+and otherwise on lines of their own below it, indented, which the parser
+reads as the same declaration.
+
 **Memories.** A memory's initial contents, a function in the IR, are
 written after `=`: one value when every entry holds it (`= 0x00#8`);
 the entries in address order, `= [0x00#8, 0x03#8, 0x06#8, 0x09#8]`, an
 entry not listed holding 0; or sparsely, a value for every entry but
 those listed by address, `= [default 0xbe#8; 3: 0x10#8, 300: 0x22#8]`,
 each address a number without a width, below the number of entries and
-given once. Without `=` a memory holds zeros. The printer enumerates the
+given once; or as the image of a file, `= file "rom.hex"`, its path
+relative to the directory of the design file. Without `=` a memory holds
+zeros. The image files (`Tuna.MemFile`) are those Verilog's `$readmemh`
+reads (`.hex`: words of hexadecimal digits, `//` and `/* … */` comments,
+`_` in a word ignored, `@hhhh` moving to an address, every address not
+written 0), `$readmemb` (`.bin`, the same in binary digits) and Altera's
+MIF (`.mif`: `WIDTH = w;`, `DEPTH = d;`, `ADDRESS_RADIX = r;` and
+`DATA_RADIX = r;` in any order, the radixes `HEX`, `DEC`, `BIN`, `OCT`
+and `UNS` in any case, then `CONTENT BEGIN`, entries `a : v;` and `[lo..hi]
+: v;`, and `END;`, with `--` and `% … %` comments), by the file's
+extension. The reader takes the memory's widths: a word wider than an
+entry, an address past the last entry, a MIF whose `WIDTH` is not the
+entry's width or whose `DEPTH` is more than the entries, a word that is
+not one and a comment that does not end are errors that name the file and
+its line (`tuna: d.tuna:4:39: rom.hex:2: the word 1ff does not fit in 8
+bits`), as is a file that cannot be read. The IR keeps the contents and not
+the file, so `tuna print` writes a memory read from a file as it writes
+any other, by its entries in the list or the sparse form below; `MemFile.toHex`
+writes an image back as a `.hex` file that the reader reads as it was. The
+printer enumerates the
 contents (`Mem.image`) and writes one value if every entry holds it, and
 otherwise the shorter on one line of the list without the zeros at the
 end and the sparse form with the most common value (the smallest of
@@ -358,11 +564,22 @@ stays pure: `Driver.main` reads the files that `Driver.exec` will look up
 passes their contents to `exec` (`Driver.Files`), which reports a file
 that does not parse or elaborate as `tuna: path:line:col: message` with
 exit code 2. It reads the
-file after `--stimulus` the same way (*Simulator (C++)*, stimuli).
-`examples/` has `collatz.tuna`, `fifoPipe.tuna`, `memSum.tuna` and
-`dma.tuna`, the examples of `Tuna.Examples` written by hand, which the
+file after `--stimulus` the same way (*Simulator (C++)*, stimuli), and
+the image files of a design file in a second round: `filesToRead`, given
+the files read so far, adds the images that the design file names
+(`Surface.Design.imagePaths`), relative to its directory, and `exec`
+hands their contents to the elaborator by the path the design writes
+(`Elab.Images`); one that is missing or malformed is an error at the
+`file` of the declaration, exit code 2 (the `cli-file-errors` test).
+`examples/` has `collatz.tuna`, `fifoPipe.tuna`, `fifoPipe2.tuna`,
+`memSum.tuna` and `dma.tuna`, the examples of `Tuna.Examples` written by
+hand (`fifoPipe2` with both of its FIFOs named modules, the two-element
+one instantiating the one-element one at its own type parameter), and
+`fifoParam.tuna`, `fifoPipe` again with its FIFO a named module, which the
 `cli-files` test checks print and run as those do (`dma` with its
-stimulus too, and to the same simulator).
+stimulus too, and to the same simulator), and `bram.tuna` and `cpu.tuna`,
+designs that are files only, which it checks parse, check, flatten and
+print to a text that parses and prints the same.
 
 ## Agreement
 
@@ -393,7 +610,9 @@ What ties each pair of artifacts, and what enforces it:
 | cycle semantics ↔ circuits | the compiler's theorems (`compile_step`, `compile_outputs`, `compile_fired`, theorem 3) |
 | cycle semantics ↔ C++ simulator | the `sim-*-trace` and `sim-*-stim` targets: the plain trace of `tuna run --plain` against the program's, line for line (rules fired and failed with why, outputs, every register, every memory's first 256 entries and the FNV-1a digest of all of them, every extern's state), on every example flattened, the designs of `Test/Cpp.lean` and the stimuli; `sim-stim-errors` for the stimulus reader's errors |
 | circuits ↔ SystemVerilog (the emitter is unverified, as Kôika's is), and so cycle semantics ↔ RTL | the `rtl-*-trace` and `rtl-*-stim` targets: the trace of `tuna run --plain --rtl` against Verilator's simulation of `tuna verilog --externs`, driven by the generated testbench, byte for byte (rules fired and failed, outputs, every register, every memory's first 256 entries and the digest of all of them), on every design the `sim-*` targets compare and every stimulus; the `synth-*` targets, Yosys synthesizing it for no device and checking the netlist, on all of them but four (*SystemVerilog*); Verilator's `-Wall`, every warning an error but four said spurious in `BUILD`; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
-| library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*` and `sim-clockDomains-*` comparisons; modules: transcription, the `rtl-dma-*` and `rtl-clockDomains-*` comparisons, cycle by cycle through the registers and outputs that read them, and the `verilog-externs` test of their ports and every instance's connections |
+| library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*`, `sim-clockDomains-*`, `sim-bramTest-*` and `sim-bram-trace` comparisons; modules: transcription, the `rtl-dma-*`, `rtl-clockDomains-*`, `rtl-bramTest-*` and `rtl-bram-trace` comparisons, cycle by cycle through the registers and outputs that read them, and the `verilog-externs` test of their ports and every instance's connections; `bram`'s three (`Bram.denot`, `tuna::ext::bram`, `tuna_bram`) compared on `bramTest`, its stimulus (a write that conflicts, a reset that reaches neither memory), `examples/bram.tuna` and the CPU of `examples/cpu.tuna` for 150 cycles, on all three sides |
+| a block RAM is a block RAM | `synth-bramTest-ice40` and `synth-cpu-ice40`: Yosys's `synth_ice40` maps `bram` to `SB_RAM40_4K` cells, with few flip-flops |
+| image files: one reader | `MemFile.read`, the one definition the elaborator reads `.hex`, `.bin` and `.mif` with, for memories and externs alike, and `MemFile.toHex`, which writes what the SystemVerilog's `$readmemh` reads, read back by the reader in `Test/MemFile.lean`; the C++ and the specification take the image from the IR, which keeps the contents and not the file |
 | sizes and widths: what one backend takes, the others take or refuse alike | the table below, from one place in the library for memories (`Mem.maxAddr`, `Mem.unsupported?`); every backend takes values of every width, the C++ simulator's of more than 128 bits compared by `wideOps` and `wideState` |
 
 Supported sizes. Every backend takes values of any width, in state, in
@@ -492,7 +711,8 @@ structure Denot (I : Interface) where
   `[v0, v1, ...]`. In the kernel the ports are the same and α allows one
   write of a memory per rule, whatever the addresses.
 - `extern`: supplied by an `Oracle`, a structure with
-  `denot : String → (I : Interface) → Denot I`. `Oracle.empty` makes every
+  `denot : String → (I : Interface) → ExternArgs → Denot I`, the meaning
+  of an instance by the extern's name, its interface and its arguments. `Oracle.empty` makes every
   extern call fail with `abort`; `Oracle.ofList` takes a table, and
   `Denot.ofFunction` is a stateless combinational function.
   `Externs.oracle` is the library's (*Externs*).
@@ -890,9 +1110,9 @@ Design.toFlat? : (D : Design) → Option (FlatModule D.iface)
 
 `FlatModule` is indexed like `Module.node`, so `toModule` needs no cast
 and its state is one leaf state per position by definition. Its `State`,
-`Log` and `tick` are those of `toModule`. Every example but `fifoPipe`
-and `fjfjViolation` is flat, and **every design compiles after
-flattening**: `Module.flatten`'s children are registers, memories,
+`Log` and `tick` are those of `toModule`. Every example but `fifoPipe`,
+`fifoPipe2` and `fjfjViolation` is flat, and **every design compiles
+after flattening**: `Module.flatten`'s children are registers, memories,
 externs and tokens, and a token is a childless node (`Leaf.childless`, a
 node over the empty scope without rules, so its schedule does nothing
 below the top). A childless node has no state and its log records
@@ -1180,8 +1400,16 @@ as the C++ ones are. `rtl-<name>-trace` compares its trace with `<program>
 run --plain --rtl` for the row's cycles, byte for byte (`cmp`), and
 `rtl-<name>-stim` does so on every stimulus of `SIM_STIMULI`, as it is,
 cut to 3 cycles and padded to 12, as the `sim-*` targets do. Every
-example and every design of `Test/Cpp.lean` is simulated, none left out:
-29 traces and 9 stimuli. `-Wall` makes Verilator's warnings errors; four
+example and every design of `Test/Cpp.lean` is simulated, none left out,
+and the design files of `SIM_FILES` (`examples/bram.tuna` and
+`examples/cpu.tuna`): a row names its design by a name of its program's
+registry or by a file (`$(location :example-files)/examples/bram.tuna`, the
+filegroup having the images the file names), with the cycles it is compared
+for, 32 traces and 10 stimuli. Before each run the test
+writes the design's images (`<program> images <design> <dir>`) into a
+directory and runs the testbench there, where its library instances'
+`$readmemh` finds them when the model starts; Verilator reads them at run
+time, so the `rtl-*` programs, built once, need none. `-Wall` makes Verilator's warnings errors; four
 are left out, each spurious for the emitted text and said why in `BUILD`
 (`PROCASSINIT`, a register's initializer, the only way to give a variable
 an `always_ff` writes its power-on value; `PINCONNECTEMPTY`, a library
@@ -1216,7 +1444,22 @@ synthesizes to flip-flops for no device, as its reads are combinational,
 and `wideState`'s 512 entries of 256 bits (`2 ^ 17` flip-flops) took
 about 30 s, most of the suite's run, so it is left out until memories
 map to a device's RAM (*Cost*, *Next steps*); the others take a few
-seconds at most.
+seconds at most. A synthesis runs where the design's images are written,
+as the testbench does, since Yosys reads a `$readmemh` file when it
+elaborates.
+
+**Block RAMs.** The library's `bram` (*Externs*) is a module in the form
+synthesis tools map to a device's block RAM, and `synth-bramTest-ice40`
+checks that they do: Yosys's `synth_ice40` of `bramTest` (a RAM of `2 ^
+9` words of 8 bits and a ROM of `2 ^ 8` words of 32 bits booted from its
+image, `INIT_FILE`) has `SB_RAM40_4K` cells, 2 of them, and 64
+flip-flops, those of the design's registers and of the logic that keeps a
+read and a write of one address in one cycle read-first, where the RAM
+alone would be 4096 as flip-flops: `2 SB_RAM40_4K, 55 SB_DFF, 9
+SB_DFFSR` of 197 cells, in half a second. A memory (`mem`) is still an
+array that synthesizes to flip-flops, its reads combinational; a design
+that wants a block RAM uses `bram`, whose read is registered as a block
+RAM's is.
 
 ### Cost
 
@@ -1485,9 +1728,13 @@ entries of 256 bits with sparse initial contents written beyond the 256
 entries the trace lists, an input of 200 bits read through port 1 in its
 cycle, an output that takes 200 bits and returns 512, and an extern whose
 methods take 300 and 192 bits and return 256, its oracle in C++
-(`wideState`); and for 80 cycles `dma`
-and `clockDomains`, whose externs are the library's, on one clock and on two,
-the providers against the specifications (*Externs*). The `sim-*-stim`
+(`wideState`), and the library's block RAM and ROM (`bramTest`); for 80
+cycles `dma` and `clockDomains`, whose externs are the library's, on one
+clock and on two, the providers against the specifications (*Externs*);
+and the design files of `SIM_FILES`: for 40 cycles `examples/bram.tuna`, a
+ROM booted from `fixtures/cpu.mif` copied into a RAM, and for 150
+`examples/cpu.tuna`, the CPU that runs that image to its `HLT` (*A larger
+example: the CPU*). The `sim-*-stim`
 targets run the stimuli of `stimuli/` on both sides, as they are, cut to
 3 cycles and padded to 12, and compare the traces: `io` (its input, and
 `get` forwarding the value put), `twoClocks` (interleaved clocks, a
@@ -1504,7 +1751,9 @@ of the fast one as an event and at a tick, each resetting the externs of
 its own clock and not those of the other) and `resetDomains` (an
 accumulator on each of two clocks, every reset of both kinds asserted at
 a tick and as an event while the other domain's accumulator holds
-something, which it keeps). `sim-stim-errors` checks that both report
+something, which it keeps) and `bramTest` (a write from the input that
+conflicts with the design's own, one that does not, and a reset that puts
+the design's registers back and reaches neither memory). `sim-stim-errors` checks that both report
 every error alike, `cli-stimulus` runs `tuna run --stimulus`, and
 `Test/Stimulus.lean` checks the reader, `fit` and the driver. The
 simulator is not verified, as the SystemVerilog emitter is not.
@@ -1532,8 +1781,21 @@ environment supplies a meaning for that name. As in the Kôika prototype
 
 **The library** (`Tuna/Externs.lean`) is a list of blessed externs
 (`Externs.all`), each a name, a one-line summary, an interface and a
-`Denot` per clock, and the provider's class. A library extern is generic
-in its clock: `Extern.iface c` has every method on the clock `c`, and
+`Denot` per parameters and clock, and the provider's class. An entry may
+be generic in its widths: its `fit : Interface → Option Params` says
+whether a declared interface has its shape and with which parameters
+(`Params := List (String × Nat)`, by name), and its `iface : Params →
+String → Interface` and `denot : (p : Params) → (c : String) → ExternArgs
+→ Denot (iface p c)` are those of an instance with those parameters, on
+that clock, with that instance's arguments. A design declares a library
+extern with concrete widths, as it chooses the clock: `extern dmem = bram :
+{ value read_resp : unit -> bits 8 @clk; action read_req : bits 9 @clk;
+action write : bits 17 @clk }` is `bram` with `A = 9` and `D = 8`
+(`Extern.clockOf?` finds the clock, then `fit` the parameters, and the
+interface must be `iface` of them on that clock exactly). `tick`, `random`
+and `ddr` are the case of no parameters: their `fit` accepts every
+interface with `[]`, and the interface must be the one of fixed widths. A
+library extern is generic in its clock: `Extern.iface c` has every method on the clock `c`, and
 `Extern.denot c` counts the ticks of `c` and ignores those of every other
 clock (its `tick c'` changes nothing unless `c'` is `c`). A design picks
 the clock by the interface it declares, which must have all its methods
@@ -1558,7 +1820,9 @@ externs have state that `tick` changes, so they are not
 `Denot.CallDriven` and one rule at a time does not explain their cycles.
 `tuna externs` prints each with the declaration a design file makes to
 use it, on the placeholder clock `@c` (`Externs.placeholder`), and says
-that the clock is the design's to choose:
+that the clock is the design's to choose; for one generic in its widths,
+its shape (`Extern.shape`) and the declaration of one instance
+(`Extern.sample`, `bram` with `A = 8` and `D = 32`):
 
 - `tick : { value count : unit -> bits 32 @c }`: the number of ticks of
   `c` since the start or the last reset, modulo `2 ^ 32`.
@@ -1591,6 +1855,40 @@ that the clock is the design's to choose:
   (`Ddr.ready_ordered`: a later method accepted on a state is accepted
   after an earlier one), so the commit applies every call a rule made.
   `format` prints the queues and the first 8 words written, on one line.
+- `bram : { value read_resp : unit -> bits D @c; action read_req : bits A
+  @c; action write : bits (A + D) @c }`, generic in its widths, `A` from 1
+  to 20 bits and `D` from 1 to 64: a synchronous block RAM of `2 ^ A` words
+  of `D` bits, as an FPGA's is, with one read port whose output is a
+  register and one write port; without `write` it is a ROM, the same
+  entry (`fit` accepts both shapes, `Bram.writable`). Its state is the
+  words that are not 0, by address in order, and the output register:
+
+  | method | takes effect | what |
+  | --- | --- | --- |
+  | `read_resp` | reads the state the cycle started in | the output register, 0 at the start |
+  | `read_req a` | at the commit | the output register becomes the word at `a` |
+  | `write (a ++ w)` | at the commit, after `read_req` | the word at `a` becomes `w` |
+  | a tick | | nothing |
+  | a reset | | nothing: neither the words nor the output register |
+
+  So a read is seen from the cycle after it and holds until the next read;
+  a read and a write of one address in one cycle read the word the write
+  replaces (read-first), since method order is the order of effect; a
+  word never written reads its image's word or 0; neither action refuses,
+  so it is `Denot.CallDriven` (`Bram.callDriven`) and one rule at a time
+  explains its cycles. **No reset**: a block RAM has none, so no reset
+  reaches its words or its output register, in the specification, the
+  provider and the module alike; the design's registers carry the state a
+  reset must clear. The words start as the image of the instance's
+  argument `image` (`= file "cpu.mif"` or contents on its declaration,
+  *Concrete syntax*), every word it does not give 0; an image with an entry
+  past the last word or a word of more than `D` bits is an error of
+  elaboration, and in a design written in Lean makes the instance unbound
+  (`Bram.checkArgs`), as does any other argument. `format` prints the
+  output register and the digest of every word, `(out 0x13#8, mem #fnv64
+  0x…)`, the digest a memory of the same words has (`Externs.fnvWord`,
+  `Cpp.memDigest`), so that the trace shows every word without listing
+  them each cycle.
 
 The pipeline's byte functions stay the example's own (`pipeline.table`):
 they are particular to that design, and the library is for externs that
@@ -1613,7 +1911,13 @@ clock (`methods on more than one clock, clk, sys, where random's are on
 one`), then, on the clock of its first method, the methods missing or
 extra, their order, and per method its argument or result (`value data
 must return bits 32, not bits 16`); for an example's own, the same and
-per method its clock. `tuna cpp` binds an instance whose name is the
+per method its clock. An instance with arguments its extern does not take
+(`Extern.checkArgs`; an example's own take none) is unbound too, with
+why: `t = tick: takes no arguments, and is given depth`. The oracle and
+the backends bind an instance by its name and interface, whatever its
+arguments, and give the arguments to the specification and to the
+provider, so that this check is the one place that holds an instance to
+the arguments its extern takes. `tuna cpp` binds an instance whose name is the
 library's and whose interface is the library's on its clock
 (`Cpp.program` with `Externs.all`, `Externs.findIn`) to its provider: the
 generated `externs` holds a `::tuna::ext::ddr mem_impl`, and its methods
@@ -1627,7 +1931,15 @@ calls `on_tick()` only if `c` is the instance's clock, so two instances
 of one provider on two clocks each tick with their own. The program
 includes `tuna_externs.hpp`, which the `tuna-externs` library of `BUILD`
 exports to the `sim-*` binaries. The other instances keep the stubs, and
-a program can still override any method with `TUNA_NO_MAIN`.
+a program can still override any method with `TUNA_NO_MAIN`. The provider
+of an extern generic in its widths is a class template of its parameters
+(`Extern.cppParams`): an instance of `bram` is a `::tuna::ext::bram<9, 8>
+ram_impl`, its words a `std::vector` and its output register a
+`uint64_t`, and one with an image is constructed with it, as the
+generated code embeds a memory's contents: `bram<8, 32>
+rom_impl{{0x0ull, 0xa20ull}, …}`. Its `show()` prints what `format`
+prints, the digest of every word by the same FNV-1a, word by word, as the
+generated `entries` digests a memory.
 
 **SystemVerilog.** Every library extern has a module named as it
 (`Extern.verilog`), a direct transcription of its `Denot`: the same state
@@ -1660,6 +1972,31 @@ count of 4, writes the memory and appends the write's count, then counts
 every read down to 0 and every write down and out of its queue, each call
 refused when its queue is full or no response is ready, as `Ddr.State`
 does; its reset clears the queues and the `2 ^ 16` words.
+
+`bram`'s module, `tuna_bram` (`Extern.module`), is written in the form
+synthesis tools map to a block RAM rather than as a transcription of
+lists, since its state is an array already: `module tuna_bram #(parameter
+int ADDR = 8, parameter int DATA = 32, parameter INIT_FILE = "")`, the
+ports of `libraryPorts` of the RAM's interface with those widths, `logic
+[DATA-1:0] mem [0:(1<<ADDR)-1]`, an `initial` block that reads `INIT_FILE`
+with `$readmemh` if it names one and otherwise sets every word to 0, and at
+`posedge clk` `if (read_req_en) out <= mem[read_req_arg]; if (write_en)
+mem[write_arg[ADDR+DATA-1:DATA]] <= write_arg[DATA-1:0];` in an `always`
+(the `initial` block writes `mem` too, as for the memories of a design),
+the read before the write, so read-first; `read_resp_ret` is `out`, the
+readiness ports `1'b1`, and `rst` and `arst` are not read, as no reset
+reaches a block RAM. The emitter sets an instance's widths, `tuna_bram
+#(.ADDR(9), .DATA(8)) ram (…)` (`Extern.verilogParams`), and the ROM's
+ports are the RAM's (`Extern.moduleParams`), its write idle. An instance
+with an image has `.INIT_FILE("<module>_<instance>.hex")`
+(`Verilog.imageFile`), a file without a directory, which `tuna images
+<design> <dir>` writes into `dir` (`Emitted.images`, `MemFile.toHex`)
+with every word of the memory, since Yosys does not see the words that a
+`$readmemh` of a sparse file would leave to a loop before it; a simulation
+or synthesis runs in that directory. Since every action of `bram` accepts
+every call (`Extern.alwaysReady`), the readiness a design asks of an
+instance is `1'b1` and not a port, so a design may call `read_req` with
+several addresses, which the one `read_req_rdy_arg` port could not take.
 
 The emitter binds an instance to the module when `tuna cpp` would bind it
 to the provider (`Externs.findIn`): `clk` is the design's port of the
@@ -1706,7 +2043,9 @@ line for an extern, whose module keeps its state in a form of its own,
 so a module is compared through what its methods return to the design,
 every cycle: `ddr`'s responses, which `sum` accumulates, its readiness,
 which decides which rules fire, `tick`'s count and `random`'s values,
-which the rules and the registers read. Printing the modules' state as
+which the rules and the registers read; `bram`'s output register, which
+`bramTest` and `bram` read into registers and outputs every cycle
+(`rtl-bramTest-*`, `rtl-bram-trace`). Printing the modules' state as
 `format` does would take a second printer of each specification, in
 each module, kept in step by hand; what the trace leaves out is the Lean
 side's to say instead, in one definition (*Agreement*). The
@@ -1730,27 +2069,33 @@ no `-Wall`: it warns that the option is unknown). `-Weverything` adds,
 besides the designs' own unused inputs, only warnings about the
 convention itself: the `m_rdy_arg` inputs that a readiness independent
 of its argument does not read, and outputs left open on purpose. Yosys
-synthesizes `tick` and `random` (the `synth-*` targets, with the designs
-that use them); `ddr` it does not (*SystemVerilog*, Synthesis).
+synthesizes `tick`, `random` and `bram` (the `synth-*` targets, with the
+designs that use them), the last to a device's block RAM
+(`synth-bramTest-ice40`); `ddr` it does not (*SystemVerilog*, Synthesis).
 
 **Adding an extern** to the library: its specification in
-`Tuna/Externs.lean` (an interface and a `Denot` for every clock `c`, the
-interface's methods on `c`, the `Denot`'s `tick c'` acting only when `c'`
-is `c`, value methods that never fail, a `format` that prints the whole
-state on one line), its module (`verilog`, with the ports of
-`Verilog.libraryPorts`, reset to the initial state by `rst` and `arst` as
-the others are, then `sv/tuna_externs.sv` printed again) and its
+`Tuna/Externs.lean` (an interface and a `Denot` for every clock `c`, and
+for one generic in its widths every parameters `p` that its `fit` finds,
+the interface's methods on `c`, the `Denot`'s `tick c'` acting only when
+`c'` is `c`, value methods that never fail, a `format` that prints the
+whole state on one line), the arguments it takes (`checkArgs`, and
+`imageWidths` if an image initializes it), its module (`verilog`, with the
+ports of `Verilog.libraryPorts`, reset to the initial state by `rst` and
+`arst` as the others are, a generic one with its widths as parameters
+that `verilogParams` sets, then `sv/tuna_externs.sv` printed again) and its
 entry in `Externs.all`; its provider in `cpp/tuna_externs.hpp`, a class
-named as the entry's `cpp`, with the member functions `Cpp.providerNames`
-lists, taking and returning the arguments and results in the types of
-their widths as `struct externs` does (`uint64_t` for every method of the
-library's, which have at most 64 bits), and a `show()` that prints what
-`format` prints; `#guard`s on the
+named as the entry (a template of `cppParams` for a generic one), with the
+member functions `Cpp.providerNames` lists, taking and returning the
+arguments and results in the types of their widths as `struct externs`
+does (`uint64_t` for every method of the library's of fixed widths, which
+have at most 64 bits), and a `show()` that prints what `format` prints;
+`#guard`s on the
 specification (`Test/Externs.lean`); and an example that uses it,
 registered in `SIMS` and `SIM_STIMULI` of `BUILD`, whose `sim-*` targets
 compare `tuna run --plain --flatten` with the simulator and `rtl-*`
 targets `tuna run --plain --rtl --flatten` with the module simulated, as
-`dma` and `clockDomains` do for the library's three.
+`dma` and `clockDomains` do for the library's first three and `bramTest`
+and `bram` for `bram`.
 
 **Tests.** `Test/Externs.lean` checks each method of each specification
 (the counter, the xorshift32 sequence and seeding, the controller's
@@ -1784,7 +2129,151 @@ tick of `slow`, `rstFast` twice as an event and once at a tick of `fast`)
 compare the providers with the specifications, and `cli-extern-errors`
 runs `tuna check` on a file with an unknown extern, one whose interface
 differs, one whose methods are on two clocks, and a `tick` on a clock not
-called `clk`, which is bound.
+called `clk`, which is bound. For `bram` (`bramSpec`), a write then a read,
+the read seen a cycle later, a read and a write of one address in one
+cycle (read-first), a word never written, the output register holding
+without a read, a ROM booted from an image, a reset and a tick that change
+nothing, the format and its digest (that of a memory of the same words),
+the shapes `fit` takes and refuses, the parameters of an instance on any
+clock, what `tuna check` says of a write of the wrong width, of an
+interface of no shape of `bram`'s and of arguments it does not take, the
+elaborator's errors for an image that does not fit, and a value call
+after an earlier rule's `read_req` aborting; `Test/Cpp.lean`'s
+`bramTest`, its cycles, the C++ that binds the provider template and the
+SystemVerilog instances with their widths and image file; and
+`Test/VerilogExterns.lean` the module's ports at its parameters'
+defaults and the instances of a RAM and a ROM.
+
+## A larger example: the CPU
+
+`examples/cpu.tuna` is the pipelined CPU of the Kôika prototype
+(`examples/cpu.lean` there, `mkCpu`, and `docs/cpu-pipeline.md`), written
+in the concrete syntax as directly as it goes: the same registers, the
+same five rules with the same bodies and ports, the same schedule, the
+prototype's `match`es as `match`es. It is a design file
+only, with no example of `Tuna.Examples` behind it, and boots
+`fixtures/cpu.mif`, the prototype's image, a copy of its file.
+
+**The ISA.** An 8-bit accumulator machine, 6502-flavoured and regular:
+`a`, `x`, `y`, a stack pointer `sp` into page `$01`, the flags Z, C, N
+and V, a 16-bit `pc`. An instruction is one word of a 32-bit ROM,
+`opcode(8) ++ operand(16) ++ mode(4) ++ 0(4)`; the opcode's high nibble is
+a group (loads, stores, ALU, compares, shifts, memory inc/dec, index
+inc/dec, transfers, branches, jumps, stack, flags, NOP/HLT) and its low
+nibble the member, 48 operations; the mode is one of 9 (implied,
+accumulator, immediate, absolute, absolute,X, absolute,Y, indirect,
+(zp,X), (zp),Y). Data is 512 bytes indexed by an address's low 9 bits;
+`$FFFF` is an output port and `$FFFE` an input port that reads a fixed
+`0x2a`. The demo (29 words) stores 10, 20, …, 60 at `$40`, points `$10`
+at them, calls a subroutine that sums them through `(zp),Y` in a loop of
+`ADC`, `INY`, `CPY #6`, `BNE`, adds the input port and returns, then
+stores the sum to `$FFFF` and halts: 49 instructions, 7 of them
+redirecting `pc`.
+
+**The pipeline.** Both memories are the library's `bram` (*Externs*):
+`imem`, 256 words of 32 bits without `write`, booted from the image, and
+`dmem`, 512 bytes. `fetch_req` (IF1) asks `imem` for the word at
+`pc[7:0]` and advances `pc` on port 1; `fetch_resp` (IF2) takes the word a
+cycle later; `decode` slices it and computes where a load writes back;
+`agen` drops an instruction of the other epoch, and otherwise computes the
+effective address and the first memory access and hands the instruction
+to the memory stage, when it is free; `mem_and_execute` runs the access
+plan, one access a cycle, then executes and retires. Between the first
+four are three one-element FIFOs (`if1_if2`, 17 bits, `if2_de`, 49,
+`de_ag`, 48), of the bundles `fetched` (a pc and its epoch), `decodedRaw`
+(the word fetched too, itself a bundle, `word`, of the instruction's
+fields) and `decoded` (the fields, and where a load writes back), which the
+stages build with constructors and read by field; they are the three
+instances of one named module, `fifo(t)` at the three bundles, each written
+out by `tuna print` as `fifoPipe`'s FIFO is, `first` and `deq` on port 0 and `enq` on port 1, as the
+prototype's `mkFIFO`. The schedule is `[mem_and_execute; agen; decode;
+fetch_resp; fetch_req]`, back to front, so each stage frees its FIFO
+before the stage behind fills it, and it satisfies `bram`'s port
+discipline as written: `fetch_resp` reads `imem.read_resp` before
+`fetch_req` calls `read_req`, and `mem_and_execute`, first, reads
+`dmem.read_resp` in one branch and calls `read_req` or `write` in others.
+A taken branch, `JMP`, `JSR` or `RTS` writes `pc` and flips `epoch` on
+port 0, which `fetch_req` and `agen` read on port 1 in the same cycle.
+
+The memory stage's state is `mem_pending`, the next access, and
+`mem_pendingResp`, set when a read was issued and its byte is due in the
+next cycle: 0 none (execute), 1 the operand (or the input port, at once),
+3 then 2 the low and high bytes of an indirect address (`+ y` for
+`(zp),Y`, then 1 if the operation reads its operand), 5 then 4 `RTS`'s
+two bytes off the stack, 6 `PLA`'s byte, 7 then 8 `JSR`'s two writes of
+`pc + 1`; the file's comment and the prototype's docstring have the table.
+A read takes two cycles (issue, consume), a write one.
+
+**Its run.** `tuna check` says it is well formed with one lint, that
+`in_port` is never written, which is what it is: the input port's fixed
+pin, as in the prototype. `tuna run --plain examples/cpu.tuna 150`: `HLT`
+retires in cycle 117 (`halted` is 1 after its commit and every rule
+aborts from cycle 118 on), and the final state is the prototype test's
+(`Tests/Cli/Suites/Cpu.lean` there, which runs 150 cycles and says it
+retires in about 118): `a = 0xfc` and `out_port = 0xfc` (210 + `0x2a`),
+`x = 0`, `y = 6`, `sp = 0xff`, `halted = 1`. The `cli-cpu` test checks
+those lines and the cycle.
+
+**Compared and synthesized.** A row of `SIM_FILES` with 150 cycles gives
+it the targets of every simulated design: `sim-cpu-trace` (the C++
+simulator against `tuna --flatten run --plain`), `rtl-cpu-trace`
+(Verilator's model against `--rtl`) and `synth-cpu`, and every one agrees
+byte for byte over the 150 cycles, through the halt. No stimulus: the CPU
+has no inputs. Each target takes under 2 s, the RTL model's build about
+2.5 s. `synth-cpu-ice40` checks that the memories are block RAMs on an
+iCE40: `3 SB_RAM40_4K` (two for the ROM's 8192 bits, one for the RAM),
+`146 SB_CARRY, 23 SB_DFF, 47 SB_DFFE, 164 SB_DFFESR, 8 SB_DFFESS, 744
+SB_LUT4`, 1137 cells and 242 flip-flops (of the registers' 266 bits) in
+about 1.4 s. The design has two value methods, `halted`, as the
+prototype's `halted_out`, and `out_port`, the output port, so that
+synthesis keeps the datapath that computes it and not only what decides
+the halt.
+
+**Deviations from the prototype**, each for the language: a `match` whose
+default is `skip` has none; the extra value method `out_port`. The prototype's `when`
+guards, `!=`, `>=`, `&&` and `||` are written as they are there (`>=u` for
+`>=`), grouped as the prototype's terms are (a disjunction of four as two
+of two); the FIFO's `first` and `deq` have guards too. The opcode groups,
+the addressing modes and the two ports are named constants (`LOAD`,
+`IMM`, `OUT_PORT`, …), a literal has no width wherever its position
+gives one (`pc.wr1(pcv + 1)`, `reg a : bits 8 @clk = 0`), and the
+payloads are bundles where the prototype slices bits by hand.
+
+**Not ported:** the prototype's assembler and MIF writer (the image is
+its committed output), its ISA `#guard`s, and its coverage and hazard
+programs.
+
+**What remains verbose.** The file prints to the design it printed to
+before the sugar, byte for byte, so it keeps the core's shape where the
+sugar would change it, and some of what is long is the language's:
+
+- Each stage binds the fields it uses to variables, `let opg = di.opg in`,
+  as the prototype does; using `di.opg` where it is needed would be
+  shorter, and a design of fewer `let`s, the same in behaviour but not in
+  print.
+- The flags of a result, `fz.wr0(r == 0); fn.wr0(slice[7,1](r))`, are
+  written out a dozen times, and the arms of the index and transfer
+  operations repeat each other: that needs functions of the concrete
+  syntax (an action with parameters, inlined where it is called), which
+  are sugar but a larger front end than this.
+- A bit is `slice[7,1](r)`; `r[7]` is `sel`, a dynamic index whose result
+  is bool, another operation. A static bit select would be sugar for the
+  slice.
+- `0x00#8 ++ xv` widens as the prototype does; `zext[16](xv)` is shorter,
+  and another operation of the core.
+- A named module's parameters are types only. A width parameter, `module
+  regfile(n)` with `bits n` and `slice[0,n]`, would be widths as
+  expressions over parameters, which the parser could substitute as it
+  substitutes constants; no design here needs it yet.
+- A functional update, `e with { f = v }`, the constructor of `e`'s other
+  fields and `v`, is not there: it needs the type of `e`, so the
+  elaborator's, and its other fields read `e` once each, which wants `e`
+  bound once (a `let` the core would show).
+- A `let`'s value takes no width from its uses (`let x = 1 in` is an
+  error): that is inference beyond the bidirectional checking the
+  elaborator does.
+
+None of these needs a change to the IR.
 
 ## Theorems
 
@@ -2001,10 +2490,37 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    can write down (`anyByte_not_denot`, `anyQueue_not_denot`): an input
    stream that may give any byte, so that the pipeline under every oracle
    refines its body over that stream, and a queue of any capacity whose
-   `canEnq` may refuse at will, which `fifo1` refines through the list
-   queue, so that `fifoPipe` refines its body over that queue; it also
-   runs `produce` twice in the relational `fifoPipe` from a queue of
+   `canEnq` and `canDeq` may refuse at will, which `fifo1` refines through
+   the list queue, so that `fifoPipe` refines its body over that queue; it
+   also runs `produce` twice in the relational `fifoPipe` from a queue of
    capacity 2.
+
+   A module with a rule of its own, in the spirit of Fjfj: `fifo2`, two
+   `fifo1`s and a rule `move` that carries the head of the first into the
+   second, refines the arbitrary queue, in either mode and under any
+   oracle (`fifo2_refinesSpec`). The proof is the method end to end. By
+   hand, two arbitrary queues in series are an arbitrary queue
+   (`fifo2_body_refines`): the body's relational denotation over two
+   `anyQueue`s refines `anyQueue`, the specification's list being the
+   second queue's followed by the first's and its capacity the sum of
+   theirs, which `move` preserves with no step of the specification, the
+   only case of a simulation so far in which an implementation's rule
+   does something. What a successful outcome of the relational semantics
+   says happened, one lemma per form (`Body.evalRel_callValue_ok`,
+   `Body.evalRel_callAction_ok`, `Body.evalRel_seq_ok`,
+   `Body.runRuleRel_ok`, `Body.runValueRel_ok`, `Body.runActionRel_ok`),
+   is what such a proof destructures, a method or a rule in a few lines. By the congruence, `fifo2` over any two modules that
+   refine the arbitrary queue refines its body over two arbitrary queues
+   (`fifo2_over_refinesSpec`), and by transitivity `fifo2` over `fifo1`s
+   refines the arbitrary queue, as does `fifo2` over `fifo2`s, a
+   four-element FIFO (`fifo4_refinesSpec`). The specification has to be
+   relational: with an element in transit in `q1`, `fifo2` answers
+   `canEnq` and `canDeq` false while a list queue of capacity 2 answers
+   both true, so `fifo2` refines no list queue of any capacity
+   (`fifo2_not_refines_queueSpec`). `fifoPipe2`, `fifoPipe` over `fifo2`
+   with `move` scheduled between its rules so that all three fire every
+   cycle, refines its body over the arbitrary queue as `fifoPipe` does
+   (`fifoPipe2_refinesSpec`).
 
 ## Why no wires
 
@@ -2027,8 +2543,8 @@ if the pattern matters. We keep the core honest about ORAAT first.
   about), `Check/` (`WellFormed`, `Lint`), `Flat/` (`Basic`, flat modules
   and their leaves, and `Flatten`), `Circuit/` (`Basic`, the circuits, and
   `Compile`), `Backend/` (`Verilog`, `Cpp`, `Testbench`) and `Concrete/`
-  (`Surface`, `Parse`, `Elab`, `Pretty`); `Externs`, `Stimulus`,
-  `Theorems`, and the `Examples` and `Driver` of libraries of their own,
+  (`Surface`, `Parse`, `MemFile`, the image files, `Elab`, `Pretty`);
+  `Externs`, `Stimulus`, `Theorems`, and the `Examples` and `Driver` of libraries of their own,
   at the top. A file's path is its module (`Tuna/Semantics/Cycle.lean` is
   `Tuna.Semantics.Cycle`); the Lean namespaces (`Tuna.Module`,
   `Tuna.Circuit`, …) are those of the definitions, not of the files.
@@ -2057,11 +2573,14 @@ if the pattern matters. We keep the core honest about ORAAT first.
 - `Examples.all` lists every example design with its oracle, the
   library's after the example's own externs. The `tuna` program (`list`,
   `externs`, `print`, `flatten`, `check`, `run`, `fire`, `verilog`,
-  `cpp`, `testbench`, `parse`, on an example or a design file, and the
+  `images <example> <dir>`, which writes the `$readmemh` files of the
+  images that the SystemVerilog's library instances read, `cpp`,
+  `testbench`, `parse`, on an example or a design file, and the
   options `--mode`, for `run` and `fire`, `--flatten`, for every command
   that takes an example, `--plain`, `--rtl` and `--stimulus <file>`, for
   `run`, and `--externs`, for `verilog`) is
-  `Driver.exec`, a pure function from arguments to output and exit code,
+  `Driver.exec`, a pure function from arguments to output, files to write
+  (`Output.files`, which `main` writes) and exit code,
   tested with `#guard`s; `Driver.main`, which `Main` runs, reads the design
   and stimulus files it names. Both take the registry the names refer to,
   `Examples.all` by default: the test program of `Test/Cpp.lean`
@@ -2131,16 +2650,41 @@ stimuli and prints the plain trace the RTL can show, compared byte for
 byte with `tuna run --plain --rtl` on every design the C++ simulator is
 compared on, the library's modules with the specifications cycle by
 cycle as the providers are, each rule's fire a named wire, and every
-design but four synthesized by Yosys (*SystemVerilog*).
+design but four synthesized by Yosys (*SystemVerilog*); memory image files
+(`.hex`, `.bin`, `.mif`) read by the front end for memories and externs
+(`= file "cpu.mif"`); extern instances with arguments in the IR (a number
+or an image), which the oracle, both semantics, the proofs, flattening,
+the compiler and every backend keep; library externs generic in their
+widths (`Extern.fit`), and `bram`, a synchronous block RAM or ROM booted
+from an image, with its specification, a C++ provider and a SystemVerilog
+module that Yosys maps to an iCE40's block RAMs, compared cycle by cycle
+on all three sides (*Externs*); the Kôika prototype's pipelined CPU as a
+design file, booted from its image, halting with the prototype's final
+state, compared on all three sides and synthesized to block RAMs (*A
+larger example: the CPU*); the concrete syntax's sugar, operators by a
+precedence the parser and the printer share, `!=`, `>u`, `>=u`, `>s`,
+`>=s`, `&&` and `||`, `when` guards, `match`, named constants,
+literals typed by their position, bundle types with named fields and
+named modules with type parameters, read as the core forms that `tuna
+print` writes, the CPU rewritten with it to the same design (*Concrete
+syntax*); a two-element FIFO of two `fifo1`s and a rule, `fifoPipe` over
+it compared on all three sides, and its refinement of the arbitrary
+queue, a module with a rule of its own refining a specification that no
+list queue states (*Theorems*, item 4).
 
 In rough order: a `ddr` module that synthesizes (a RAM without reset
 behind one valid bit per word, which the reset clears), so that `dma` and
-`clockDomains` synthesize too, and memories mapped to a device's RAM
-rather than flip-flops, so that `wideState` synthesizes in seconds and
-gets its target back; placement and routing of the synthesized
+`clockDomains` synthesize too, and memories (`mem`, whose reads are
+combinational) mapped to a device's RAM rather than flip-flops, so that
+`wideState` synthesizes in seconds and gets its target back (a design that
+wants a block RAM now has `bram`); placement and routing of the synthesized
 designs with nextpnr, for their area and frequency on a device (*Cost*);
 libraries of externs outside Tuna (a design file naming a Lean module of
-specifications, a header of providers and a file of modules), and
-externs parametric in their widths; sharing within a stage (a `let`
+specifications, a header of providers and a file of modules); a `bram`
+with two read ports or a write-first mode, if a design needs one; sharing
+within a stage (a `let`
 wire) if evaluation within a rule ever matters; a clocked wire primitive
-if needed.
+if needed; for the concrete syntax, what the CPU's port still writes at
+length (*A larger example: the CPU*, what remains verbose): functions of
+actions, a static bit select, width parameters of named modules, a
+functional update of bundles.

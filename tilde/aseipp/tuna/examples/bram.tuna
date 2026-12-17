@@ -1,0 +1,40 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// A ROM booted from a file and a RAM, both the library's block RAM `bram`
+// (`tuna externs`): `imem` holds the 29 words of the Kôika prototype's CPU's
+// boot image, fixtures/cpu.mif, read relative to this file, and `dmem` is a
+// RAM of as many words, which the rules fill with a copy of the ROM and read
+// back. A `bram`'s read is registered: `read_req` at a cycle's commit makes
+// its output register the word read, which `read_resp` returns from the next
+// cycle on. So `fetch` asks for the word at `pc` and `copy` writes, a cycle
+// later, the word it got to `dmem` at `pc - 1`; `check` reads `dmem` two
+// cycles behind and sums what it reads, and `insn` shows the ROM's output
+// register. The reset puts `pc` and `sum` back to 0, and neither memory,
+// which have no reset: after it `dmem` still holds the copy.
+
+design bram
+clock clk
+reset rst : sync @clk
+module top : { value pc : unit -> bits 5 @clk; value insn : unit -> bits 32 @clk }
+  reg pc : bits 5 @clk = 0 reset rst
+  reg sum : bits 32 @clk = 0 reset rst
+  extern imem = bram : { value read_resp : unit -> bits 32 @clk; action read_req : bits 5 @clk }
+      = file "../fixtures/cpu.mif"
+  extern dmem = bram : {
+      value read_resp : unit -> bits 32 @clk;
+      action read_req : bits 5 @clk;
+      action write : bits 37 @clk }
+  rule check @clk =
+    sum.wr0(sum.rd0 + dmem.read_resp);
+    dmem.read_req(pc.rd0 - 2)
+  rule copy @clk =
+    dmem.write(pc.rd0 - 1, imem.read_resp)
+  rule fetch @clk =
+    imem.read_req(pc.rd0);
+    pc.wr0(pc.rd0 + 1)
+  method pc(arg) =
+    pc.rd0
+  method insn(arg) =
+    imem.read_resp
+  schedule clk = [value pc; value insn; check; copy; fetch]

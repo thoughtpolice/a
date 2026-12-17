@@ -93,7 +93,7 @@ theorem leaves_isPlainLeaf {I : Interface} (M : Module I) (h : M.externs = []) :
   induction M with
   | reg r => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
   | mem m => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
-  | extern e J => simp [externs] at h
+  | extern e J args => simp [externs] at h
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
@@ -107,7 +107,7 @@ theorem flatten_flat {I : Interface} (M : Module I) (h : M.externs = []) :
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => simp [externs] at h
+  | extern e J args => simp [externs] at h
   | node body children =>
     simp only [flatten, flat, List.all_eq_true, List.mem_finRange, true_implies]
     exact fun k => flatChildren_of_leaves children (fun x => x.2.isPlainLeaf = true)
@@ -120,7 +120,7 @@ theorem leaves_isFlatLeaf {I : Interface} (M : Module I) :
   induction M with
   | reg r => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
   | mem m => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
-  | extern e J => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
+  | extern e J args => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
@@ -133,7 +133,7 @@ theorem flatten_flatExt {I : Interface} (M : Module I) : M.flatten.flatExt = tru
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => rfl
+  | extern e J args => rfl
   | node body children =>
     simp only [flatten, flatExt, List.all_eq_true, List.mem_finRange, true_implies]
     exact fun k => flatChildren_of_leaves children (fun x => x.2.isFlatLeaf = true)
@@ -142,35 +142,35 @@ theorem flatten_flatExt {I : Interface} (M : Module I) : M.flatten.flatExt = tru
 /-- The leaves of a tree whose externs are call-driven are leaves the proof
 of `Design.oraat_of` takes. -/
 theorem leaves_leafOK {O : Oracle} {I : Interface} (M : Module I)
-    (h : ∀ p e J, (p, e, J) ∈ M.externs → (O.denot e J).CallDriven) :
+    (h : ∀ p e J args, (p, e, J, args) ∈ M.externs → (O.denot e J args).CallDriven) :
     ∀ x ∈ M.leaves, x.2.LeafOK O := by
   induction M with
   | reg r => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; trivial
   | mem m => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; trivial
-  | extern e J =>
+  | extern e J args =>
     intro x hx
     simp only [leaves, List.mem_singleton] at hx
     subst hx
-    exact h [] e J (List.mem_singleton_self _)
+    exact h [] e J args (List.mem_singleton_self _)
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
     rintro x (⟨j, hx⟩ | rfl)
-    · exact ih j (fun p e J hm => h _ e J (mem_externs_child j hm)) x hx
+    · exact ih j (fun p e J args hm => h _ e J args (mem_externs_child j hm)) x hx
     · rfl
 
 /-- The flattening of a tree whose externs are call-driven is a flat
 module the proof of `Design.oraat_of` takes. -/
 theorem flatten_flatOK {O : Oracle} {I : Interface} (M : Module I)
-    (h : ∀ p e J, (p, e, J) ∈ M.externs → (O.denot e J).CallDriven) : M.flatten.FlatOK O := by
+    (h : ∀ p e J args, (p, e, J, args) ∈ M.externs → (O.denot e J args).CallDriven) : M.flatten.FlatOK O := by
   cases M with
   | reg r => trivial
   | mem m => trivial
-  | extern e => exact h [] e I (List.mem_singleton_self _)
+  | extern e _ args => exact h [] e I args (List.mem_singleton_self _)
   | node body children =>
     show ∀ k, (flatChildren children k).LeafOK O
     exact fun k => flatChildren_of_leaves children (fun x => x.2.LeafOK O)
-      (fun j => leaves_leafOK (children j) fun p e J hm => h _ e J (mem_externs_child j hm)) k
+      (fun j => leaves_leafOK (children j) fun p e J args hm => h _ e J args (mem_externs_child j hm)) k
 
 /-- A module without sub-instances and without rules is a leaf a flat
 module may have. -/
@@ -216,7 +216,7 @@ theorem leaves_resetsDeclared (rdecls : List ResetDecl) {I : Interface} (M : Mod
   induction M with
   | reg r => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; exact h
   | mem m => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; trivial
-  | extern e J => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; trivial
+  | extern e J args => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; trivial
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
@@ -230,7 +230,7 @@ theorem flatten_resetsDeclared (rdecls : List ResetDecl) {I : Interface} (M : Mo
   cases M with
   | reg r => exact h
   | mem m => trivial
-  | extern e J => trivial
+  | extern e J args => trivial
   | node body children =>
     exact fun k => flatChildren_of_leaves children (fun x => x.2.ResetsDeclared rdecls)
       (fun j => leaves_resetsDeclared rdecls (children j) (h j)) k
@@ -384,7 +384,7 @@ theorem Module.callTr_clockOK (T : Scope) (c : String) :
   induction M with
   | reg r => intro _ o; exact CallTr.leafAt_clockOK T r.iface o
   | mem m => intro _ o; exact CallTr.leafAt_clockOK T m.iface o
-  | extern e J => intro _ o; exact CallTr.leafAt_clockOK T J o
+  | extern e J args => intro _ o; exact CallTr.leafAt_clockOK T J o
   | @node S body children ih =>
     intro hwf o
     obtain ⟨⟨-, -, -, hact⟩, hkids⟩ := hwf
@@ -423,7 +423,7 @@ theorem subSchedule_rules (T : Scope) (I₀ : Interface) (n : Nat) (c : String) 
   induction M generalizing ro with
   | reg r => simp [subSchedule]
   | mem m => simp [subSchedule]
-  | extern e J => simp [subSchedule]
+  | extern e J args => simp [subSchedule]
   | @node S body children ih =>
     intro x hx
     simp only [subSchedule, List.mem_flatMap] at hx
@@ -474,7 +474,7 @@ theorem subSchedule_actsOn {T : Scope} (rules : List (Rule T)) (I₀ : Interface
   induction M with
   | reg r => intro _ p o ro _ k hk; simp [subSchedule] at hk
   | mem m => intro _ p o ro _ k hk; simp [subSchedule] at hk
-  | extern e J => intro _ p o ro _ k hk; simp [subSchedule] at hk
+  | extern e J args => intro _ p o ro _ k hk; simp [subSchedule] at hk
   | @node S body children ih =>
     intro hwf p o ro hrules k hk
     simp only [subSchedule, List.mem_flatMap] at hk
@@ -489,7 +489,7 @@ theorem flatten_actsOnClock {c : String} {I : Interface} (M : Module I) (hM : M.
   cases M with
   | reg r => trivial
   | mem m => trivial
-  | extern e J => trivial
+  | extern e J args => trivial
   | @node S body children =>
     have hrules : RulesAt (flatBody body children).rules (.node body children) [] 0 0 := by
       intro k _; rw [Nat.zero_add]; rfl
@@ -549,7 +549,7 @@ theorem flatRules_names (T : Scope) {I : Interface} (M : Module I) (p : List Str
   induction M generalizing p o with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => rfl
+  | extern e J args => rfl
   | @node S body children ih =>
     simp only [flatRules, rules, List.map_append, List.map_map, List.map_flatMap]
     congr 1
@@ -564,7 +564,7 @@ theorem leaves_rules {I : Interface} (M : Module I) : ∀ x ∈ M.leaves, x.2.ru
   induction M with
   | reg r => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
   | mem m => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
-  | extern e J => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
+  | extern e J args => intro x hx; simp only [leaves, List.mem_singleton] at hx; subst hx; rfl
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
@@ -596,7 +596,7 @@ theorem Design.flatten_rules (D : Design) : D.flatten.rules.map (·.2.1) = D.rul
   cases top with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => rfl
+  | extern e J args => rfl
   | @node S body children =>
     have hk : ∀ k, (flatChildren children k).rules = [] := fun k =>
       Module.flatChildren_of_leaves children (fun x => x.2.rules = [])
@@ -673,7 +673,7 @@ theorem Module.flatten_tickSteps {I : Interface} (M : Module I) (O : Oracle) (c 
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => rfl
+  | extern e J args => rfl
   | @node S body children =>
     have hR : ∀ j, Module.StateAt O (flatChildren children)
         ((Module.node body children).flatState O R) (children j)
@@ -751,7 +751,7 @@ theorem Design.flatten_tickSteps (D : Design) (O : Oracle) (c : String) (env : T
 the design's kernel, through the same steps, to a state whose flattening
 it ends in. The design's externs, if any, have no rules. -/
 theorem Design.Replays.of_flatten {O : Oracle} {D : Design}
-    (hO : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = [])
+    (hO : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = [])
     {steps : List (TickStep D.flatten.iface)} {s₁ s₁' : D.flatten.State O}
     (h : D.flatten.Replays .fjfj O steps s₁ s₁') :
     ∀ s, s₁ = D.flatState O s → ∃ s', D.Replays .fjfj O steps s s' ∧ s₁' = D.flatState O s' := by
@@ -821,7 +821,7 @@ with their paths), a declared clock, and every asserted reset a reset of
 run back to the design (see the module's documentation). `Mode.fjfj` is
 the mode in which flattening is correct. -/
 theorem Design.oraat_tree_externs (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
-    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hrules : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (hwf : D.WF)
     (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
     (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
     (R : D.State O) :
@@ -843,7 +843,8 @@ theorem Design.oraat_tree (O : Oracle) (D : Design) (hno : D.externs = []) (hwf 
     (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
     (R : D.State O) :
     D.Replays .fjfj O (D.tickSteps .fjfj O c env R resets) R (D.tick .fjfj O c env R resets).1 :=
-  D.oraat_tree_externs O (fun p e J hm => by simp [hno] at hm) (fun p e J hm => by simp [hno] at hm)
+  D.oraat_tree_externs O (fun p e J args hm => by simp [hno] at hm)
+    (fun p e J args hm => by simp [hno] at hm)
     hwf hnames hc hres env R
 
 /-- The kernel events of a tick of a design without externs run from the
@@ -860,7 +861,7 @@ theorem Design.oraat_tree_run (O : Oracle) (D : Design) (hno : D.externs = []) (
 and have no rules run from the state the tick started in to the state it
 commits (`oraat_tree_externs`). -/
 theorem Design.oraat_tree_externs_run (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
-    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hrules : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (hwf : D.WF)
     (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
     (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
     (R : D.State O) :
@@ -954,7 +955,7 @@ have no rules, under `oraat_tree_externs`'s hypotheses: every output the
 environment reads successfully returns the same in the kernel, in the state
 that the tick's kernel events before the read reach. -/
 theorem Design.oraat_tree_externs_value (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
-    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hrules : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (hwf : D.WF)
     (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
     (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
     (R : D.State O) {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}

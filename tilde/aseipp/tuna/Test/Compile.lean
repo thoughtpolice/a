@@ -133,12 +133,13 @@ def silent (D : Design) (n : Nat := 4) : List (Design.CycleEvent D) := List.repl
 
 /-! ## Which designs compile
 
-A design compiles when its top module is flat: every example but the two
+A design compiles when its top module is flat: every example but the three
 whose top module has a module child. -/
 
 #guard all.all fun e =>
-  e.design.compile.isSome == !["fifoPipe", "fjfjViolation"].contains e.name
-#guard fifoPipe.design.toFlat?.isNone && fjfjViolation.design.toFlat?.isNone
+  e.design.compile.isSome == !["fifoPipe", "fifoPipe2", "fjfjViolation"].contains e.name
+#guard fifoPipe.design.toFlat?.isNone && fifoPipe2.design.toFlat?.isNone &&
+  fjfjViolation.design.toFlat?.isNone
 
 /-! ## The examples, four ticks from their initial state -/
 
@@ -159,7 +160,8 @@ whose top module has a module child. -/
 
 -- Every registered flat example under its own oracle, a dozen ticks.
 #guard all.all fun e =>
-  ["fifoPipe", "fjfjViolation"].contains e.name || agrees e.oracle e.design (silent _ 12)
+  ["fifoPipe", "fifoPipe2", "fjfjViolation"].contains e.name ||
+    agrees e.oracle e.design (silent _ 12)
 
 /-! ## The states of `Test/Cycle.lean` -/
 
@@ -174,7 +176,7 @@ where
   setLeaf : {J : Interface} → (l : Leaf J) → l.State O → l.State O
     | _, .reg r, _ => (BitVec.ofNat r.ty.width v : r.ty.denote)
     | _, .mem _, s => s
-    | _, .extern _ _, s => s
+    | _, .extern _ _ _, s => s
     | _, .childless _ _, s => s
   /-- The flat module's state with leaf `j` set. -/
   set : {I : Interface} → (F : FlatModule I) → F.State O → F.State O
@@ -300,7 +302,7 @@ def design : Design where
   clocks := ["clk"]
   resets := []
   iface := .empty
-  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+  top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end accum
 
@@ -375,7 +377,7 @@ def design (rules : List (Rule scope)) : Design where
   iface := .empty
   top :=
     .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
-    (.cons "x" (.extern "byte" iface) (.cons "seen" (.reg seen) .nil))
+    (.cons "x" (.extern "byte" iface []) (.cons "seen" (.reg seen) .nil))
 
 /-- Schedules over the byte: a value call after an action call of an
 earlier rule, before one, after one of the same rule; action calls in
@@ -441,7 +443,7 @@ def design : Design where
   clocks := ["clk", "clk2"]
   resets := [⟨"rst", "clk", .sync⟩, ⟨"rst2", "clk2", .sync⟩]
   iface := .empty
-  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+  top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end resetAcc
 

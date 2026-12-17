@@ -79,8 +79,9 @@ method as a wire (`Circuit.leafValue`), which has a value whatever happens,
 so its correctness needs this; an action method may fail, since a circuit
 asks whether it would (`Circuit.leafReady`). -/
 def Oracle.Total (O : Oracle) : Prop :=
-  ∀ (name : String) (I : Interface) (m : Fin I.values.length) (s : (O.denot name I).State)
-    (a : I.values[m].arg.denote), ∃ v, (O.denot name I).value m s a = .ok v
+  ∀ (name : String) (I : Interface) (args : ExternArgs) (m : Fin I.values.length)
+    (s : (O.denot name I args).State)
+    (a : I.values[m].arg.denote), ∃ v, (O.denot name I args).value m s a = .ok v
 
 /-- The externs of the design `D` are total under the oracle `O`: the value
 methods of every extern of the design (`Design.externs`) succeed on every
@@ -89,16 +90,17 @@ follows from `Oracle.Total` (`Oracle.Total.totalOn`), and every oracle is
 total on a design without externs (`Oracle.totalOn_of_externs_nil`), such
 as `Oracle.empty`, under which every extern fails. -/
 def Oracle.TotalOn (O : Oracle) (D : Design) : Prop :=
-  ∀ (p : List String) (name : String) (I : Interface), (p, name, I) ∈ D.externs →
-    ∀ (m : Fin I.values.length) (s : (O.denot name I).State) (a : I.values[m].arg.denote),
-      ∃ v, (O.denot name I).value m s a = .ok v
+  ∀ (p : List String) (name : String) (I : Interface) (args : ExternArgs),
+    (p, name, I, args) ∈ D.externs →
+    ∀ (m : Fin I.values.length) (s : (O.denot name I args).State) (a : I.values[m].arg.denote),
+      ∃ v, (O.denot name I args).value m s a = .ok v
 
 /-- The leaf's value methods never fail under the oracle `O`: always, but
 for an extern, whose oracle's value methods must succeed on every state
 and argument. -/
 def Leaf.ValueTotal (O : Oracle) : {J : Interface} → Leaf J → Prop
-  | _, .extern e J => ∀ (m : Fin J.values.length) (s : (O.denot e J).State)
-      (a : J.values[m].arg.denote), ∃ v, (O.denot e J).value m s a = .ok v
+  | _, .extern e J args => ∀ (m : Fin J.values.length) (s : (O.denot e J args).State)
+      (a : J.values[m].arg.denote), ∃ v, (O.denot e J args).value m s a = .ok v
   | _, .reg _ => True
   | _, .mem _ => True
   | _, .childless _ _ => True
@@ -204,7 +206,7 @@ none. -/
 def Rises : {J : Interface} → (l : Leaf J) → l.Log → l.Log → Prop
   | _, reg r, a, b => RegLog.Rises (τ := r.ty) a b
   | _, mem m, a, b => MemLog.Rises (m := m) a b
-  | _, extern _ J, a, b => ExternLog.Rises (I := J) a b
+  | _, extern _ J _, a, b => ExternLog.Rises (I := J) a b
   | _, childless _ _, _, _ => True
 
 /-- The current rule's log `ℓ` of the leaf may follow the earlier rules'
@@ -212,7 +214,7 @@ def Rises : {J : Interface} → (l : Leaf J) → l.Log → l.Log → Prop
 def Wf : {J : Interface} → (l : Leaf J) → l.Log → l.Log → Prop
   | _, reg r, L, ℓ => RegLog.Wf (τ := r.ty) L ℓ
   | _, mem m, L, ℓ => MemLog.Wf (m := m) L ℓ
-  | _, extern _ J, L, ℓ => ExternLog.Wf (I := J) L ℓ
+  | _, extern _ J _, L, ℓ => ExternLog.Wf (I := J) L ℓ
   | _, childless _ _, _, _ => True
 
 /-- The log of the cycle semantics that the hardware log `ℓ` of the leaf
@@ -228,7 +230,7 @@ def evalLog (O : Oracle) {S : Scope} {I : Interface} (leaves : (j : Fin S.length
     {J : Interface} → (l : Leaf J) → LeafLog S I J → l.Log
   | _, reg _, ℓ => ℓ.regLog O leaves R env resets vals
   | _, mem _, ℓ => ℓ.memLog O leaves R env resets vals
-  | _, extern _ _, ℓ =>
+  | _, extern _ _ _, ℓ =>
     ExternLog.mk (ℓ.rdVal O leaves R env resets vals) (ℓ.wrVal O leaves R env resets vals)
   | _, childless _ _, _ => fun j => j.elim0
 
@@ -704,12 +706,12 @@ end MemFields
 
 section ExternFields
 
-variable {e : String} {J : Interface} (ℓ : LeafLog S I J)
+variable {e : String} {J : Interface} {args : ExternArgs} (ℓ : LeafLog S I J)
 
 /-- An extern's evaluated log, after a value call or an action call
 (`ExternLog.markRead`, `ExternLog.markWrite`). -/
 theorem extern_markRead (m : Fin J.values.length) :
-    ev[extern e J] (ℓ.markRead m) = ExternLog.markRead (ev[extern e J] ℓ) m := by
+    ev[extern e J args] (ℓ.markRead m) = ExternLog.markRead (ev[extern e J args] ℓ) m := by
   refine ExternLog.ext (funext fun k => ?_) rfl
   show (ℓ.markRead m).rdVal O leaves R env resets vals k =
     updateAt (ℓ.rdVal O leaves R env resets vals) m true k
@@ -719,7 +721,7 @@ theorem extern_markRead (m : Fin J.values.length) :
   · simp [updateAt_ne _ _ h, h]
 
 theorem extern_markWrite (m : Fin J.actions.length) (v : Circuit S I J.actions[m].arg) :
-    ev[extern e J] (ℓ.markWrite m v) = ExternLog.markWrite (ev[extern e J] ℓ) m ⟪v⟫ :=
+    ev[extern e J args] (ℓ.markWrite m v) = ExternLog.markWrite (ev[extern e J args] ℓ) m ⟪v⟫ :=
   ExternLog.ext rfl (LeafLog.wrVal_markWrite ℓ m v)
 
 end ExternFields
@@ -735,7 +737,7 @@ theorem evalLog_empty {J : Interface} (l : Leaf J) :
     show (LeafLog.empty : LeafLog S I m.iface).memLog O leaves R env resets vals = MemLog.empty
     apply MemLog.ext' <;> simp [mem_wr0_eq_none, mem_wr1_eq_none, LeafLog.empty, MemLog.empty,
       ← Bool.not_eq_true, mem_rd0, mem_rd1]
-  | extern e J =>
+  | extern e J args =>
     exact ExternLog.ext (funext fun m => LeafLog.rdVal_empty m)
       (funext fun k => LeafLog.wrVal_empty k)
   | childless body h => funext j; exact j.elim0
@@ -761,7 +763,7 @@ theorem evalLog_merge {J : Interface} (l : Leaf J) (A B : LeafLog S I J) :
       exact option_map_or _ _ _
     · simp only [LeafLog.memLog, MemLog.append, LeafLog.wrVal_merge]
       exact option_map_or _ _ _
-  | extern e J =>
+  | extern e J args =>
     exact ExternLog.ext (funext fun m => LeafLog.rdVal_merge A B m)
       (funext fun k => LeafLog.wrVal_merge A B k)
   | childless body h => funext j; exact j.elim0
@@ -777,7 +779,7 @@ theorem evalLog_mux {J : Interface} (l : Leaf J) (c : Circuit S I .bool) (A B : 
     | mem m =>
       show (A.mux c B).memLog O leaves R env resets vals = A.memLog O leaves R env resets vals
       simp [LeafLog.memLog, hc]
-    | extern e J =>
+    | extern e J args =>
       exact ExternLog.ext (funext fun m => (LeafLog.rdVal_mux c A B m).trans (ite_eq_left hc))
         (funext fun k => (LeafLog.wrVal_mux c A B k).trans (ite_eq_left hc))
     | childless body h => funext j; exact j.elim0
@@ -789,7 +791,7 @@ theorem evalLog_mux {J : Interface} (l : Leaf J) (c : Circuit S I .bool) (A B : 
     | mem m =>
       show (A.mux c B).memLog O leaves R env resets vals = B.memLog O leaves R env resets vals
       simp [LeafLog.memLog, hc]
-    | extern e J =>
+    | extern e J args =>
       exact ExternLog.ext (funext fun m => (LeafLog.rdVal_mux c A B m).trans (ite_eq_right hc))
         (funext fun k => (LeafLog.wrVal_mux c A B k).trans (ite_eq_right hc))
     | childless body h => funext j; exact j.elim0
@@ -806,7 +808,7 @@ theorem rises_trans {J : Interface} (l : Leaf J) {a b c : l.Log} (hab : l.Rises 
   | mem m =>
     simp only [Rises, MemLog.Rises] at hab hbc ⊢
     exact ⟨hbc.1 ∘ hab.1, hbc.2.1 ∘ hab.2.1, hbc.2.2.1 ∘ hab.2.2.1, hbc.2.2.2 ∘ hab.2.2.2⟩
-  | extern e J =>
+  | extern e J args =>
     simp only [Rises, ExternLog.Rises] at hab hbc ⊢
     exact ⟨fun m => hbc.1 m ∘ hab.1 m, fun k => hbc.2 k ∘ hab.2 k⟩
   | childless body h => trivial
@@ -828,7 +830,7 @@ theorem wf_of_rises {J : Interface} (l : Leaf J) {L ℓ ℓ' : l.Log} (h : l.Ris
     rcases h0 with h0 | h0
     · exact .inl (h.2.1 h0)
     · exact .inr (h.2.2.2 h0)
-  | extern e J =>
+  | extern e J args =>
     simp only [Rises, ExternLog.Rises, Wf, ExternLog.Wf] at h hw ⊢
     exact ⟨fun m hm => hw.1 m (h.1 m hm), fun m hm => hw.2 m (h.2 m hm)⟩
   | childless body h => trivial
@@ -856,7 +858,7 @@ theorem eval_wf {J : Interface} (l : Leaf J) (L ℓ : LeafLog S I J) :
       mem_rd0, mem_rd1, mem_wr0_isSome, mem_wr1_isSome, mem_wr0_eq_none, mem_wr1_eq_none,
       Bool.eq_false_iff, ne_eq]
     grind
-  | extern e J =>
+  | extern e J args =>
     show _ ↔ ExternLog.Wf (I := J)
       ⟨L.rdVal O leaves R env resets vals, L.wrVal O leaves R env resets vals⟩
       ⟨ℓ.rdVal O leaves R env resets vals, ℓ.wrVal O leaves R env resets vals⟩
@@ -1444,18 +1446,18 @@ theorem callValue_correct (name : String) {J : Interface} (l : Leaf J) (hO : l.V
       · obtain ⟨rfl, rfl, hw⟩ := hs
         exact ⟨mem_forward Lc Rl a raw hraw, mem_markRead1 ℓc hm, rfl, hw⟩
     · exact absurd hm (by simp [Mem.iface_values_length])
-  | extern e _ =>
+  | extern e _ args =>
     simp only [callValue, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl, rfl⟩ := h
-    obtain ⟨v, hv⟩ := (hO : Leaf.ValueTotal O (extern e J)) m Rl ⟪a⟫
-    have e1 : (Module.invoker .fjfj O name (extern e J).toModule).value m ⟪a⟫ Rl
-        (ev[extern e J] Lc) (ev[extern e J] ℓc) =
-          if ExternLog.anyAction (ev[extern e J] Lc) then
+    obtain ⟨v, hv⟩ := (hO : Leaf.ValueTotal O (extern e J args)) m Rl ⟪a⟫
+    have e1 : (Module.invoker .fjfj O name (extern e J args).toModule).value m ⟪a⟫ Rl
+        (ev[extern e J args] Lc) (ev[extern e J args] ℓc) =
+          if ExternLog.anyAction (ev[extern e J args] Lc) then
             .error (.externValueAfterAction name J.values[m].name)
-          else .ok (ExternLog.markRead (ev[extern e J] ℓc) m, v) := by
+          else .ok (ExternLog.markRead (ev[extern e J args] ℓc) m, v) := by
       simp only [toModule, Module.invoker, Module.externInvoker, hv]
     rw [e1]
-    by_cases hL : ExternLog.anyAction (ev[extern e J] Lc) = true
+    by_cases hL : ExternLog.anyAction (ev[extern e J args] Lc) = true
     · rw [ite_eq_left hL]
       dsimp only
       right
@@ -1578,38 +1580,38 @@ theorem callAction_correct (name : String) {J : Interface} (l : Leaf J)
       · obtain ⟨rfl, hc, hw⟩ := hs
         exact ⟨mem_markWrite1 ℓc hm a, (mem_ports_p1 ℓc).mpr hc, hw⟩
     · exact absurd hm (by simp [Mem.iface_actions_length])
-  | extern e _ =>
+  | extern e _ args =>
     simp only [callAction, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     have hok : ⟪Circuit.andS (Circuit.allS (actionsFrom J m) fun k => Circuit.notS (ℓc.wr k))
-        ready⟫ = 1#1 ↔ (∀ k, m ≤ k → (ev[extern e J] ℓc).wr k = none) ∧
-          (extern e J).ready O Rl m ⟪a⟫ = true := by
+        ready⟫ = 1#1 ↔ (∀ k, m ≤ k → (ev[extern e J args] ℓc).wr k = none) ∧
+          (extern e J args).ready O Rl m ⟪a⟫ = true := by
       rw [Circuit.eval_andS_eq_one, Circuit.eval_allS_eq_one, hready]
       refine and_congr_left' (forall_congr' fun k => ?_)
       simp only [actionsFrom, List.mem_filter, List.mem_finRange, true_and, decide_eq_true_eq,
         Circuit.eval_notS_eq_one]
       exact imp_congr_right fun _ => (LeafLog.wrVal_eq_none ℓc k).symm
     have hfrom : ExternLog.actionFrom
-        (ExternLog.append (ev[extern e J] Lc) (ev[extern e J] ℓc)) m = none ↔
-          (∀ k, m ≤ k → (ev[extern e J] ℓc).wr k = none) ∧
-            ∀ k, m ≤ k → (ev[extern e J] Lc).wr k = none := by
+        (ExternLog.append (ev[extern e J args] Lc) (ev[extern e J args] ℓc)) m = none ↔
+          (∀ k, m ≤ k → (ev[extern e J args] ℓc).wr k = none) ∧
+            ∀ k, m ≤ k → (ev[extern e J args] Lc).wr k = none := by
       rw [ExternLog.actionFrom_eq_none]
       simp only [ExternLog.append, Option.or_eq_none_iff]
       exact ⟨fun h => ⟨fun k hk => (h k hk).1, fun k hk => (h k hk).2⟩,
         fun h k hk => ⟨h.1 k hk, h.2 k hk⟩⟩
     rcases hres : ExternLog.actionFrom
-        (ExternLog.append (ev[extern e J] Lc) (ev[extern e J] ℓc)) m with _ | k'
+        (ExternLog.append (ev[extern e J args] Lc) (ev[extern e J args] ℓc)) m with _ | k'
     · obtain ⟨h1, h2⟩ := hfrom.mp hres
-      rcases hact : (O.denot e J).action m Rl ⟪a⟫ with f | s'
-      · have e1 : (Module.invoker .fjfj O name (extern e J).toModule).action m ⟪a⟫ Rl
-            (ev[extern e J] Lc) (ev[extern e J] ℓc) =
+      rcases hact : (O.denot e J args).action m Rl ⟪a⟫ with f | s'
+      · have e1 : (Module.invoker .fjfj O name (extern e J args).toModule).action m ⟪a⟫ Rl
+            (ev[extern e J args] Lc) (ev[extern e J args] ℓc) =
               .error (.inMethod name J.actions[m].name f) := by
           simp only [toModule, Module.invoker, Module.externInvoker, hres, hact]
         rw [e1]
         exact .inl fun h' => by have := (hok.mp h').2; simp [Leaf.ready, hact] at this
-      · have e1 : (Module.invoker .fjfj O name (extern e J).toModule).action m ⟪a⟫ Rl
-            (ev[extern e J] Lc) (ev[extern e J] ℓc) =
-              .ok (ExternLog.markWrite (ev[extern e J] ℓc) m ⟪a⟫) := by
+      · have e1 : (Module.invoker .fjfj O name (extern e J args).toModule).action m ⟪a⟫ Rl
+            (ev[extern e J args] Lc) (ev[extern e J args] ℓc) =
+              .ok (ExternLog.markWrite (ev[extern e J args] ℓc) m ⟪a⟫) := by
           simp only [toModule, Module.invoker, Module.externInvoker, hres, hact]
         rw [e1]
         refine ⟨extern_markWrite ℓc m a, hok.mpr ⟨h1, by simp [Leaf.ready, hact]⟩, ?_⟩
@@ -1617,14 +1619,14 @@ theorem callAction_correct (name : String) {J : Interface} (l : Leaf J)
     · -- The cycle so far called `m` or a later method: in this rule, and
       -- the call's own condition fails, or in an earlier one, and `wf`
       -- fails.
-      obtain ⟨f, e1⟩ : ∃ f, (Module.invoker .fjfj O name (extern e J).toModule).action m ⟪a⟫ Rl
-          (ev[extern e J] Lc) (ev[extern e J] ℓc) = .error f := by
+      obtain ⟨f, e1⟩ : ∃ f, (Module.invoker .fjfj O name (extern e J args).toModule).action m ⟪a⟫ Rl
+          (ev[extern e J args] Lc) (ev[extern e J args] ℓc) = .error f := by
         simp only [toModule, Module.invoker, Module.externInvoker, hres]
         split <;> exact ⟨_, rfl⟩
       rw [e1]
-      by_cases h1 : ∀ k, m ≤ k → (ev[extern e J] ℓc).wr k = none
+      by_cases h1 : ∀ k, m ≤ k → (ev[extern e J args] ℓc).wr k = none
       · right
-        have h2 : ¬∀ k, m ≤ k → (ev[extern e J] Lc).wr k = none := fun h2 => by
+        have h2 : ¬∀ k, m ≤ k → (ev[extern e J args] Lc).wr k = none := fun h2 => by
           rw [hfrom.mpr ⟨h1, h2⟩] at hres; cases hres
         simp only [Classical.not_forall, ← Option.isSome_iff_ne_none] at h2
         obtain ⟨k, hk, hLk⟩ := h2
@@ -1675,7 +1677,7 @@ theorem callValue_rises {J : Interface} (l : Leaf J) (Lc ℓc : LeafLog S I J)
         ((ℓc.markRead ⟨1, hm⟩).memLog O leaves R env resets vals)
       rw [mem_markRead1]; simp [MemLog.Rises]
     · exact absurd hm (by simp [Mem.iface_values_length])
-  | extern e _ =>
+  | extern e _ args =>
     simp only [callValue, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl, rfl⟩ := h
     rw [extern_markRead]
@@ -1718,7 +1720,7 @@ theorem callAction_rises {J : Interface} (l : Leaf J) (ℓc : LeafLog S I J)
         ((ℓc.markWrite ⟨1, hm⟩ a).memLog O leaves R env resets vals)
       rw [mem_markWrite1]; simp [MemLog.Rises]
     · exact absurd hm (by simp [Mem.iface_actions_length])
-  | extern e _ =>
+  | extern e _ args =>
     simp only [callAction, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     rw [extern_markWrite]
@@ -2459,7 +2461,7 @@ theorem Leaf.runSchedule_toModule (mode : Mode) (O : Oracle) (c : String) {J : I
   cases l with
   | reg r => exact ⟨rfl, rfl⟩
   | mem m => exact ⟨rfl, rfl⟩
-  | extern e J => exact ⟨rfl, rfl⟩
+  | extern e J args => exact ⟨rfl, rfl⟩
   | childless body hb =>
     simp only [Leaf.toModule, Module.runSchedule]
     refine List.foldlRecOn (motive := fun acc => acc.1 = Ll ∧ acc.2.2 = Fired.empty) _ _
@@ -2573,8 +2575,8 @@ theorem Leaf.step_correct (c : String) (rdecls : List ResetDecl) {J : Interface}
       rfl
     · simp only [hc, ↓reduceIte]
       rfl
-  | extern e J =>
-    exact Leaf.extern_resets (O.denot e J) c rdecls _
+  | extern e J args =>
+    exact Leaf.extern_resets (O.denot e J args) c rdecls _
   | childless body hb => funext j; exact j.elim0
 
 end Commit
@@ -2694,42 +2696,43 @@ end Flat
 /-! ## The theorem (Kôika's Theorem 2) -/
 
 theorem Oracle.Total.totalOn {O : Oracle} (h : O.Total) (D : Design) : O.TotalOn D :=
-  fun _ name I _ => h name I
+  fun _ name I args _ => h name I args
 
 theorem Oracle.totalOn_of_externs_nil {O : Oracle} {D : Design} (h : D.externs = []) :
     O.TotalOn D := by
-  intro p name I hm
+  intro p name I args hm
   simp [h] at hm
 
 theorem Leaf.valueTotal_of {O : Oracle} {J : Interface} (l : Leaf J)
-    (h : ∀ (p : List String) (name : String) (J' : Interface), (p, name, J') ∈ l.toModule.externs →
-      ∀ (m : Fin J'.values.length) (s : (O.denot name J').State) (a : J'.values[m].arg.denote),
-        ∃ v, (O.denot name J').value m s a = .ok v) :
+    (h : ∀ (p : List String) (name : String) (J' : Interface) (args : ExternArgs),
+      (p, name, J', args) ∈ l.toModule.externs →
+      ∀ (m : Fin J'.values.length) (s : (O.denot name J' args).State)
+        (a : J'.values[m].arg.denote), ∃ v, (O.denot name J' args).value m s a = .ok v) :
     l.ValueTotal O := by
   cases l with
-  | extern e J => exact h [] e J (by simp [Leaf.toModule, Module.externs])
+  | extern e J args => exact h [] e J args (by simp [Leaf.toModule, Module.externs])
   | reg r => trivial
   | mem m => trivial
   | childless b hb => trivial
 
 theorem FlatModule.externs_mem {I : Interface} (F : FlatModule I) (j : Fin F.S.length)
-    {p : List String} {name : String} {J : Interface}
-    (h : (p, name, J) ∈ (F.leaves j).toModule.externs) :
-    (F.S[j].1 :: p, name, J) ∈ F.toModule.externs := by
+    {p : List String} {name : String} {J : Interface} {args : ExternArgs}
+    (h : (p, name, J, args) ∈ (F.leaves j).toModule.externs) :
+    (F.S[j].1 :: p, name, J, args) ∈ F.toModule.externs := by
   cases F with
   | @mk S body leaves =>
     simp only [FlatModule.toModule, Module.externs, List.mem_flatMap, List.mem_finRange,
       true_and, List.mem_map]
-    exact ⟨j, (p, name, J), h, rfl⟩
+    exact ⟨j, (p, name, J, args), h, rfl⟩
 
 /-- A compiled design's leaves are total under an oracle total on the
 design. -/
 theorem Compiled.valueTotal {D : Design} (C : Compiled D) {O : Oracle} (hO : O.TotalOn D)
     (j : Fin C.flat.S.length) : (C.flat.leaves j).ValueTotal O :=
-  Leaf.valueTotal_of _ fun p name J' hmem => by
+  Leaf.valueTotal_of _ fun p name J' args hmem => by
     have := FlatModule.externs_mem C.flat j hmem
     rw [C.flat_eq] at this
-    exact hO _ name J' this
+    exact hO _ name J' args this
 
 /-- A compiled design's circuits are its flat module's (`FlatModule.compile`),
 with the design's reset declarations. -/

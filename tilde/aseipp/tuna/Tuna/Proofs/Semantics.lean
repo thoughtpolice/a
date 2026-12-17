@@ -70,8 +70,8 @@ theorem denot_State (M : Module I) : (M.denot mode O).State = M.State O := rfl
 
 @[simp] theorem denot_mem (m : Mem) : (mem m).denot mode O = m.denot := rfl
 
-@[simp] theorem denot_extern (name : String) (I : Interface) :
-    (extern name I).denot mode O = O.denot name I := rfl
+@[simp] theorem denot_extern (name : String) (I : Interface) (args : ExternArgs) :
+    (extern name I args).denot mode O = O.denot name I args := rfl
 
 @[simp] theorem denot_node {S : Scope} (body : Body S)
     (children : (j : Fin S.length) → Module S[j].2) :
@@ -83,7 +83,7 @@ theorem denot_init (M : Module I) : (M.denot mode O).init = M.init O := by
   induction M with
   | reg r => rfl
   | mem m => rfl
-  | extern name I => rfl
+  | extern name I args => rfl
   | node body children ih => exact funext ih
 
 /-- The kernel's denotation presents a reset to every leaf: its `reset` is
@@ -93,15 +93,15 @@ design does not reset through it but with `Design.reset`, which presents
 a reset only to the externs with a method on one of the clocks the design
 declares it on. -/
 theorem denot_reset (M : Module I) (cs : List String)
-    (h : ∀ x ∈ M.externs, cs.any x.2.2.hasClock = true) :
+    (h : ∀ x ∈ M.externs, cs.any x.2.2.1.hasClock = true) :
     (M.denot mode O).reset = M.reset O cs := by
   induction M with
   | reg r => rfl
   | mem m => rfl
-  | extern name J =>
-    have hc : cs.any J.hasClock = true := h ([], name, J) (List.mem_singleton_self _)
+  | extern name J args =>
+    have hc : cs.any J.hasClock = true := h ([], name, J, args) (List.mem_singleton_self _)
     funext rs s
-    have e : (extern name J).reset O cs rs s = (O.denot name J).reset rs s := by
+    have e : (extern name J args).reset O cs rs s = (O.denot name J args).reset rs s := by
       simp only [Module.reset, hc, ↓reduceIte]
       rfl
     exact e.symm
@@ -118,7 +118,7 @@ theorem denot_format (M : Module I) : (M.denot mode O).format = M.format O := by
   induction M with
   | reg r => rfl
   | mem m => rfl
-  | extern name I => rfl
+  | extern name I args => rfl
   | node body children ih =>
     funext s
     show formatRecord _ = formatRecord _
@@ -198,21 +198,21 @@ theorem Log.append_empty : {I : Interface} → (M : Module I) → (l : M.Log) �
     l.append (Log.empty M) = l
   | _, reg _, l => RegLog.append_empty l
   | _, mem _, l => MemLog.append_empty l
-  | _, extern _ _, l => ExternLog.append_empty l
+  | _, extern _ _ _, l => ExternLog.append_empty l
   | _, node _ children, l => funext fun j => Log.append_empty (children j) (l j)
 
 theorem Log.empty_append : {I : Interface} → (M : Module I) → (l : M.Log) →
     (Log.empty M).append l = l
   | _, reg _, l => RegLog.empty_append l
   | _, mem _, l => MemLog.empty_append l
-  | _, extern _ _, l => ExternLog.empty_append l
+  | _, extern _ _ _, l => ExternLog.empty_append l
   | _, node _ children, l => funext fun j => Log.empty_append (children j) (l j)
 
 theorem Log.append_assoc : {I : Interface} → (M : Module I) → (a b c : M.Log) →
     (a.append b).append c = a.append (b.append c)
   | _, reg _, a, b, c => RegLog.append_assoc a b c
   | _, mem _, a, b, c => MemLog.append_assoc a b c
-  | _, extern _ _, a, b, c => ExternLog.append_assoc a b c
+  | _, extern _ _ _, a, b, c => ExternLog.append_assoc a b c
   | _, node _ children, a, b, c => funext fun j => Log.append_assoc (children j) (a j) (b j) (c j)
 
 end Module

@@ -16,6 +16,6 @@ module top : {}
     if slice[0,1](v) == 0 then r.wr0(v >> 1#8)
   rule multiply @clk =
     let v = r.rd0 in
-    if slice[0,1](v) == 1 then r.wr0((3 * v) + 1)
+    if slice[0,1](v) == 1 then r.wr0(3 * v + 1)
   // With port 0 only, the two rules never fire in the same cycle.
   schedule clk = [divide; multiply]

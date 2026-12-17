@@ -26,7 +26,8 @@ open Tuna Tuna.Examples Tuna.Driver
 
 #guard exec ["list"] ==
   { out := "increment\nswap\naborts\nconditionalAbort\ncollatz\ncollatzEhr\nfwd\nblocked\n" ++
-      "parallel\noraat\npipeline\nfifoPipe\nfjfjViolation\ntwoClocks\nio\nmemSum\nmemFwd\n" ++
+      "parallel\noraat\npipeline\nfifoPipe\nfifoPipe2\nfjfjViolation\ntwoClocks\nio\nmemSum\n" ++
+      "memFwd\n" ++
       "memConflict\ndma\nclockDomains\nresetDomains\n" }
 -- Every design of the registry is found by its name, and is the design of
 -- that name.
@@ -168,8 +169,8 @@ given to any other is an error, rather than ignored. -/
 #guard (exec ["verilog", "collatz", "--rtl"]).err.startsWith
   "tuna: --rtl is an option of run only\nusage:"
 #guard (exec ["list", "--flatten"]).err.startsWith
-  ("tuna: --flatten is an option of print, flatten, check, run, fire, verilog, parse, cpp and " ++
-    "testbench only\n")
+  ("tuna: --flatten is an option of print, flatten, check, run, fire, verilog, images, parse, " ++
+    "cpp and testbench only\n")
 -- Nor does the usage take one.
 #guard (exec ["--plain"]).err.startsWith "tuna: --plain is an option of run only\n"
 -- The option is refused before the command's arguments are looked at, and

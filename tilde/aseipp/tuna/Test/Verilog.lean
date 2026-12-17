@@ -257,7 +257,7 @@ def design : Design where
   clocks := ["clk"]
   resets := []
   iface := .empty
-  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+  top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end accum
 
@@ -390,7 +390,7 @@ def design : Design where
   clocks := ["clk", "clk2"]
   resets := [⟨"rst", "clk", .sync⟩, ⟨"rst2", "clk2", .async⟩]
   iface := .empty
-  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+  top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end resetAcc
 
@@ -656,8 +656,9 @@ def dmaAlone (l : String) : Bool :=
 def designs : List Design :=
   (all.map (·.design)) ++ [accum.design, fifoTop.design, resetAcc.design]
 
--- Every design compiles but the two whose top module has a sub-module.
-#guard designs.all fun D => D.toVerilog.toOption.isSome == !["fifoPipe", "fjfjViolation"].contains D.name
+-- Every design compiles but the three whose top module has a sub-module.
+#guard designs.all fun D =>
+  D.toVerilog.toOption.isSome == !["fifoPipe", "fifoPipe2", "fjfjViolation"].contains D.name
 
 /-- The identifiers of a line of SystemVerilog. -/
 def idents (line : String) : List String :=

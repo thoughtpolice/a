@@ -1,0 +1,11 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// rom.hex, from the Kôika prototype (Tests/fixtures/mem): 8 words of 8 bits,
+// Verilog $readmemh format.
+// Read by Test/MemFile.lean: line comments, block
+// comments and underscore separators.
+DE AD BE EF
+/* a block comment
+   spanning lines */
+01 0_2 03 04

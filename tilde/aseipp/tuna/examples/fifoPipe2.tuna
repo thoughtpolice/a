@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// The example `fifoPipe2` of Tuna/Examples.lean: `fifoPipe` over a
+// two-element FIFO, two one-element FIFOs in series and a rule, `move`,
+// that carries the head of the first into the second. Both FIFOs are named
+// modules defined once for any type of element, the second instantiating
+// the first at its own: `tuna print` prints the file and the example alike.
+
+design fifoPipe2
+clock clk
+module fifo(t) : {
+    value first : unit -> t @clk;
+    value canEnq : unit -> bool @clk;
+    value canDeq : unit -> bool @clk;
+    action deq : unit @clk;
+    action enq : t @clk }
+  reg valid : bool @clk = 0
+  reg data : t @clk = 0
+  method first(arg) when valid.rd0 =
+    data.rd0
+  method canEnq(arg) =
+    not(valid.rd1)
+  method canDeq(arg) =
+    valid.rd0
+  method deq(arg) when valid.rd0 =
+    valid.wr0(0)
+  method enq(x) =
+    if valid.rd1 then abort
+    else
+      data.wr0(x);
+      valid.wr1(1)
+// `enq` and `canEnq` are `q1`'s, `first`, `canDeq` and `deq` `q2`'s: an
+// element passes through `q1` on its way to `q2`.
+module fifo2(t) : {
+    value first : unit -> t @clk;
+    value canEnq : unit -> bool @clk;
+    value canDeq : unit -> bool @clk;
+    action deq : unit @clk;
+    action enq : t @clk }
+  inst q1 = fifo(t)
+  inst q2 = fifo(t)
+  rule move @clk =
+    q2.enq(q1.first);
+    q1.deq()
+  method first(arg) =
+    q2.first
+  method canEnq(arg) =
+    q1.canEnq
+  method canDeq(arg) =
+    q2.canDeq
+  method deq(arg) =
+    q2.deq()
+  method enq(x) =
+    q1.enq(x)
+  schedule clk = [move; inst q1; inst q2]
+module top : {}
+  inst q = fifo2(bits 8)
+  reg counter : bits 8 @clk = 0
+  reg sink : bits 8 @clk = 0
+  rule produce @clk =
+    q.enq(counter.rd0);
+    counter.wr0(counter.rd0 + 1)
+  // `move` runs between the two, so once primed all three fire every cycle.
+  rule consume @clk =
+    sink.wr0(q.first);
+    q.deq()
+  schedule clk = [consume; inst q; produce]

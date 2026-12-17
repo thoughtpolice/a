@@ -96,7 +96,7 @@ with children. -/
 def isPlainLeaf : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
-  | _, extern _ _ => false
+  | _, extern _ _ _ => false
   | _, @node S body _ => S.isEmpty && body.rules.isEmpty
 
 /-- Whether the module is flat for the theorem: a node whose children are
@@ -107,14 +107,14 @@ def flat : {I : Interface} → Module I → Bool
   | _, @node S _ children => (List.finRange S.length).all fun j => (children j).isPlainLeaf
   | _, reg _ => true
   | _, mem _ => true
-  | _, extern _ _ => false
+  | _, extern _ _ _ => false
 
 /-- Whether the module is a leaf the theorem with externs covers: a plain
 leaf (`isPlainLeaf`) or an extern. -/
 def isFlatLeaf : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
-  | _, extern _ _ => true
+  | _, extern _ _ _ => true
   | _, node body children => (node body children).isPlainLeaf
 
 /-- Whether the module is flat for the theorem with externs: a node whose
@@ -129,7 +129,7 @@ def flatExt : {I : Interface} → Module I → Bool
   | _, @node S _ children => (List.finRange S.length).all fun j => (children j).isFlatLeaf
   | _, reg _ => true
   | _, mem _ => true
-  | _, extern _ _ => true
+  | _, extern _ _ _ => true
 
 /-- What the proof needs of a leaf (`isFlatLeaf`) under the oracle `O`: an
 extern's meaning changes its state only through its calls
@@ -137,7 +137,7 @@ extern's meaning changes its state only through its calls
 def LeafOK (O : Oracle) : {I : Interface} → Module I → Prop
   | _, reg _ => True
   | _, mem _ => True
-  | _, extern e I => (O.denot e I).CallDriven
+  | _, extern e I args => (O.denot e I args).CallDriven
   | _, node body children => (node body children).isPlainLeaf = true
 
 /-- What the proof needs of a flat module (`flatExt`) under the oracle `O`:
@@ -147,7 +147,7 @@ def FlatOK (O : Oracle) : {I : Interface} → Module I → Prop
   | _, node _ children => ∀ j, LeafOK O (children j)
   | _, reg _ => True
   | _, mem _ => True
-  | _, extern e I => (O.denot e I).CallDriven
+  | _, extern e I args => (O.denot e I args).CallDriven
 
 /-- Every register of the tree has its reset, if it has one, declared in
 `rdecls` on the register's own clock: what well-formedness says about
@@ -156,7 +156,7 @@ a tick, which reset the registers on the tick's clock only, the kernel's. -/
 def ResetsDeclared (rdecls : List ResetDecl) : {I : Interface} → Module I → Prop
   | _, reg r => ∀ rs, r.reset = some rs → ∃ d ∈ rdecls, d.name = rs ∧ d.clock = r.clock
   | _, mem _ => True
-  | _, extern _ _ => True
+  | _, extern _ _ _ => True
   | _, node _ children => ∀ j, ResetsDeclared rdecls (children j)
 
 /-- The state the kernel reaches from `R` by running, one at a time, the
@@ -167,14 +167,14 @@ here. -/
 def applyLog (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → M.Log → M.State O
   | _, reg _, R, L => RegLog.latest L R
   | _, mem _, R, L => MemLog.apply L R
-  | _, extern e I, R, L => ExternLog.apply (O.denot e I) L R
+  | _, extern e I args, R, L => ExternLog.apply (O.denot e I args) L R
   | _, node _ children, R, L => fun j => applyLog O (children j) (R j) (L j)
 
 /-- The log records no write. -/
 def NoWrites : {I : Interface} → (M : Module I) → M.Log → Prop
   | _, reg r, L => (L : RegLog r.ty).wr0 = none ∧ (L : RegLog r.ty).wr1 = none
   | _, mem m, L => (L : MemLog m).wr0 = none ∧ (L : MemLog m).wr1 = none
-  | _, extern _ I, L => ∀ m, (L : ExternLog I).wr m = none
+  | _, extern _ I _, L => ∀ m, (L : ExternLog I).wr m = none
   | _, node _ children, L => ∀ j, NoWrites (children j) (L j)
 
 end Module
@@ -340,7 +340,7 @@ def ActsOnClock (c : String) : {I : Interface} → Module I → Prop
       ∀ m, .action m ∈ body.schedule c → Body.ActsOn c (body.actions m)
   | _, reg _ => True
   | _, mem _ => True
-  | _, extern _ _ => True
+  | _, extern _ _ _ => True
 
 /-- What well-formedness says about clocks at every node of a tree, for the
 declared clock `c` (`Module.treeWF_of_problems`): the rules and the inputs
@@ -355,7 +355,7 @@ def TreeWF (c : String) : {I : Interface} → Module I → Prop
     ∀ j, TreeWF c (children j)
   | _, reg _ => True
   | _, mem _ => True
-  | _, extern _ _ => True
+  | _, extern _ _ _ => True
 
 /-- One item of a top node's schedule in a tick of `c`, with the
 environment `env`, from the state `R`, as `Module.runSchedule` runs it
@@ -385,7 +385,7 @@ def tickSteps (mode : Mode) (O : Oracle) (c : String) :
       (Log.empty (node body children), TickOut.empty _, Fired.empty)
   | _, reg _, _, _ => []
   | _, mem _, _, _ => []
-  | _, extern _ _, _, _ => []
+  | _, extern _ _ _, _, _ => []
 
 end Module
 
@@ -669,7 +669,7 @@ variable {O : Oracle}
 theorem noWrites_empty : {I : Interface} → (M : Module I) → M.NoWrites (Log.empty M)
   | _, reg _ => ⟨rfl, rfl⟩
   | _, mem _ => ⟨rfl, rfl⟩
-  | _, extern _ _ => fun _ => rfl
+  | _, extern _ _ _ => fun _ => rfl
   | _, node _ children => fun j => noWrites_empty (children j)
 
 /-- A plain leaf that is a node has no children. -/
@@ -683,23 +683,23 @@ theorem isPlainLeaf_leafOK {I : Interface} (M : Module I) (h : M.isPlainLeaf) : 
   cases M with
   | reg r => trivial
   | mem m => trivial
-  | extern e J => simp [isPlainLeaf] at h
+  | extern e J args => simp [isPlainLeaf] at h
   | node body children => exact h
 
 theorem leafOK_isFlatLeaf {I : Interface} (M : Module I) (h : M.LeafOK O) : M.isFlatLeaf := by
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => rfl
+  | extern e J args => rfl
   | node body children => exact h
 
 /-- A leaf whose externs are call-driven is a leaf the proof takes. -/
 theorem leafOK_of_isFlatLeaf {I : Interface} (M : Module I) (h : M.isFlatLeaf)
-    (hO : ∀ p e J, (p, e, J) ∈ M.externs → (O.denot e J).CallDriven) : M.LeafOK O := by
+    (hO : ∀ p e J args, (p, e, J, args) ∈ M.externs → (O.denot e J args).CallDriven) : M.LeafOK O := by
   cases M with
   | reg r => trivial
   | mem m => trivial
-  | extern e => exact hO [] e I (List.mem_singleton_self _)
+  | extern e _ args => exact hO [] e I args (List.mem_singleton_self _)
   | node body children => exact h
 
 /-- A flat module without externs is a flat module the proof takes, under
@@ -708,7 +708,7 @@ theorem flat_flatOK {I : Interface} (M : Module I) (h : M.flat) : M.FlatOK O := 
   cases M with
   | reg r => trivial
   | mem m => trivial
-  | extern e J => simp [flat] at h
+  | extern e J args => simp [flat] at h
   | node body children =>
     simp only [flat, List.all_eq_true, List.mem_finRange, true_implies] at h
     exact fun j => isPlainLeaf_leafOK (children j) (h j)
@@ -716,23 +716,23 @@ theorem flat_flatOK {I : Interface} (M : Module I) (h : M.flat) : M.FlatOK O := 
 /-- A flat module whose externs are call-driven is a flat module the proof
 takes. -/
 theorem flatOK_of_flatExt {I : Interface} (M : Module I) (h : M.flatExt)
-    (hO : ∀ p e J, (p, e, J) ∈ M.externs → (O.denot e J).CallDriven) : M.FlatOK O := by
+    (hO : ∀ p e J args, (p, e, J, args) ∈ M.externs → (O.denot e J args).CallDriven) : M.FlatOK O := by
   cases M with
   | reg r => trivial
   | mem m => trivial
-  | extern e => exact hO [] e I (List.mem_singleton_self _)
+  | extern e _ args => exact hO [] e I args (List.mem_singleton_self _)
   | @node S body children =>
     simp only [flatExt, List.all_eq_true, List.mem_finRange, true_implies] at h
-    refine fun j => leafOK_of_isFlatLeaf (children j) (h j) fun p e J hm =>
-      hO (S[j].1 :: p) e J ?_
+    refine fun j => leafOK_of_isFlatLeaf (children j) (h j) fun p e J args hm =>
+      hO (S[j].1 :: p) e J args ?_
     simp only [externs, List.mem_flatMap, List.mem_finRange, true_and, List.mem_map]
-    exact ⟨j, (p, e, J), hm, rfl⟩
+    exact ⟨j, (p, e, J, args), hm, rfl⟩
 
 theorem flatOK_flatExt {I : Interface} (M : Module I) (h : M.FlatOK O) : M.flatExt := by
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => rfl
+  | extern e J args => rfl
   | node body children =>
     simp only [flatExt, List.all_eq_true, List.mem_finRange, true_implies]
     exact fun j => leafOK_isFlatLeaf (children j) (h j)
@@ -745,7 +745,7 @@ theorem applyLog_empty {I : Interface} (M : Module I) (hM : M.LeafOK O) (R : M.S
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => exact ExternLog.apply_of_none _ _ _ fun _ => rfl
+  | extern e J args => exact ExternLog.apply_of_none _ _ _ fun _ => rfl
   | node body children =>
     obtain rfl := scope_nil (body := body) (children := children) hM
     funext j; exact j.elim0
@@ -784,7 +784,7 @@ theorem applyLog_append_noWrites {I : Interface} (M : Module I) (hM : M.LeafOK O
     obtain ⟨h0, h1⟩ := hℓ
     show MemLog.apply (MemLog.append L ℓ) R = MemLog.apply L R
     simp [MemLog.append, MemLog.apply, h0, h1]
-  | extern e J =>
+  | extern e J args =>
     show ExternLog.apply _ (ExternLog.append L ℓ) R = ExternLog.apply _ L R
     refine ExternLog.apply_congr _ (fun k => ?_) R
     have h0 : (ℓ : ExternLog I).wr k = none := hℓ k
@@ -810,9 +810,9 @@ theorem value_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
       M.applyLog O R (L.append ℓ') = M.applyLog O R (L.append ℓ) ∧
       (M.NoWrites ℓ → M.NoWrites ℓ') := by
   cases M
-  case extern e =>
+  case extern e args =>
     change ExternLog I at L ℓ ℓ'
-    change (O.denot e I).State at R
+    change (O.denot e I args).State at R
     -- The call succeeds only if the earlier rules made no action call on
     -- the extern (Read0), so the kernel reads the state the cycle started in.
     simp only [invoker, externInvoker] at h
@@ -826,7 +826,7 @@ theorem value_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
         have hnone : ∀ k, (L : ExternLog I).wr k = none :=
           (ExternLog.anyAction_eq_false L).mp (by simpa using hany)
         refine ⟨?_, ExternLog.apply_congr _ (fun _ => rfl) R, fun h k => h k⟩
-        show (O.denot e I).value m (ExternLog.apply (O.denot e I) L R) v = _
+        show (O.denot e I args).value m (ExternLog.apply (O.denot e I args) L R) v = _
         rw [ExternLog.apply_of_none _ _ _ hnone]
         exact hr
   case node S body children =>
@@ -916,9 +916,9 @@ theorem action_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
     (L ℓ ℓ' : M.Log) (hℓ : M.NoWrites ℓ) (h : (M.invoker mode O name).action m v R L ℓ = .ok ℓ') :
     (M.denot mode O).action m (M.applyLog O R L) v = .ok (M.applyLog O R (L.append ℓ')) := by
   cases M
-  case extern e =>
+  case extern e args =>
     change ExternLog I at L ℓ ℓ'
-    change (O.denot e I).State at R
+    change (O.denot e I args).State at R
     -- The call succeeds only if the cycle so far called no method from `m`
     -- on (Write0), and if the extern accepts it on the state the cycle
     -- started in; then the kernel accepts it on the state the earlier calls
@@ -936,7 +936,7 @@ theorem action_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
           intro k hk
           have := (ExternLog.actionFrom_eq_none _ m).mp hfrom k hk
           simpa [ExternLog.append, hℓ' k] using this
-        exact ExternLog.action_apply_markWrite (O.denot e I) hM L ℓ m v R hℓ' hL ⟨t, ht⟩
+        exact ExternLog.action_apply_markWrite (O.denot e I args) hM L ℓ m v R hℓ' hL ⟨t, ht⟩
   case node S body children =>
     obtain rfl := scope_nil (body := body) (children := children) hM
     have hca : body.cycleAction mode (fun j => invoker mode O ([] : Scope)[j].1 (children j)) m v
@@ -1013,7 +1013,7 @@ theorem runSchedule_leaf (mode : Mode) (c : String) {I : Interface} (M : Module 
   cases M with
   | reg r => rfl
   | mem m => rfl
-  | extern e J => rfl
+  | extern e J args => rfl
   | @node S body children =>
     have hr : body.rules = [] := by
       simp only [isFlatLeaf, isPlainLeaf, Bool.and_eq_true, List.isEmpty_iff] at hM
@@ -2027,19 +2027,19 @@ theorem commit_leaf (D : Design) {c : String} {resets : String → Bool}
       (D.assertedResets resets).foldl (fun s rs => M.reset O (D.resetClocks rs) rs s)
         (M.applyLog O R L) := by
   cases M
-  case extern e =>
-    have hd : (O.denot e I).CallDriven := hM
-    show (externResets I D.resets c resets).foldl (fun s rs => (O.denot e I).reset rs s)
-        ((O.denot e I).tick c (ExternLog.apply (O.denot e I) L R)) =
+  case extern e args =>
+    have hd : (O.denot e I args).CallDriven := hM
+    show (externResets I D.resets c resets).foldl (fun s rs => (O.denot e I args).reset rs s)
+        ((O.denot e I args).tick c (ExternLog.apply (O.denot e I args) L R)) =
       (D.assertedResets resets).foldl
-        (fun s rs => if (D.resetClocks rs).any I.hasClock then (O.denot e I).reset rs s else s)
-        (ExternLog.apply (O.denot e I) L R)
+        (fun s rs => if (D.resetClocks rs).any I.hasClock then (O.denot e I args).reset rs s else s)
+        (ExternLog.apply (O.denot e I args) L R)
     have hk : (D.assertedResets resets).foldl
-        (fun s rs => if (D.resetClocks rs).any I.hasClock then (O.denot e I).reset rs s else s)
-        (ExternLog.apply (O.denot e I) L R) =
+        (fun s rs => if (D.resetClocks rs).any I.hasClock then (O.denot e I args).reset rs s else s)
+        (ExternLog.apply (O.denot e I args) L R) =
       (D.assertedResets resets).foldl
-        (fun s rs => if I.hasClock c then (O.denot e I).reset rs s else s)
-        (ExternLog.apply (O.denot e I) L R) :=
+        (fun s rs => if I.hasClock c then (O.denot e I args).reset rs s else s)
+        (ExternLog.apply (O.denot e I args) L R) :=
       foldl_congr_mem _ _ fun rs hrs s => by rw [resetClocks_any D hres hrs I]
     rw [hd.tick c, hk]
     unfold externResets
@@ -2173,7 +2173,7 @@ theorem treeWF_of_problems (D : Design) {c : String} (hc : c ∈ D.clocks) :
     ∀ {I : Interface} (M : Module I) (path : List String), M.problems D path = [] → M.TreeWF c
   | _, reg _, _, _ => trivial
   | _, mem _, _, _ => trivial
-  | _, extern _ _, _, _ => trivial
+  | _, extern _ _ _, _, _ => trivial
   | _, @node S body children, path, h => by
     simp only [problems, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h
     obtain ⟨⟨⟨⟨⟨⟨-, -⟩, hruleP⟩, -⟩, hactP⟩, hschedP⟩, hkids⟩ := h
@@ -2210,7 +2210,7 @@ theorem resetsDeclared_of_problems (D : Design) :
       M.leafProblems D path name = [] → M.problems D path' = [] → M.ResetsDeclared D.resets
   | _, reg r, path, _, name, hp, _ => resetsDeclared_reg D path name r hp
   | _, mem _, _, _, _, _, _ => trivial
-  | _, extern _ _, _, _, _, _, _ => trivial
+  | _, extern _ _ _, _, _, _, _, _ => trivial
   | _, @node S body children, _, _, _, _, h => by
     simp only [problems, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h
     obtain ⟨⟨⟨⟨⟨⟨-, hleafP⟩, -⟩, -⟩, -⟩, -⟩, hkids⟩ := h
@@ -2223,7 +2223,7 @@ theorem actsOnClock_of_treeWF {c : String} {I : Interface} (M : Module I) (h : M
   cases M with
   | reg r => trivial
   | mem m => trivial
-  | extern e J => trivial
+  | extern e J args => trivial
   | node body children =>
     obtain ⟨⟨hr, ha, hra, haa⟩, -⟩ := h
     refine ⟨fun i hi => ?_, fun m hm => ?_⟩
@@ -2328,14 +2328,14 @@ theorem oraat_of (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.FlatOK O
       ((Module.mem m).commit O c rdecls resets R (Module.Log.empty (Module.mem m)))
     refine Eq.mpr (congrArg (Replays mode O _ _ R) h) ?_
     exact Replays.resets _ _
-  | extern e =>
-    have hd : (O.denot e I).CallDriven := hflat
-    have h := Module.commit_leaf (O := O) (c := c) ⟨dname, clocks, rdecls, _, .extern e I⟩ hres
-      (.extern e I) hd hrst R _ (.inl (Module.noWrites_empty _))
+  | extern e _ args =>
+    have hd : (O.denot e I args).CallDriven := hflat
+    have h := Module.commit_leaf (O := O) (c := c) ⟨dname, clocks, rdecls, _, .extern e I args⟩ hres
+      (.extern e I args) hd hrst R _ (.inl (Module.noWrites_empty _))
     show Replays mode O _ ([] ++ _) R
-      ((Module.extern e I).commit O c rdecls resets R (Module.Log.empty (Module.extern e I)))
+      ((Module.extern e I args).commit O c rdecls resets R (Module.Log.empty (Module.extern e I args)))
     refine Eq.mpr (congrArg (Replays mode O _ _ R) h) ?_
-    rw [Module.applyLog_empty (Module.extern e I) hd R]
+    rw [Module.applyLog_empty (Module.extern e I args) hd R]
     exact Replays.resets _ _
   | @node S body children =>
     have hleaf : ∀ j, (children j).LeafOK O := hflat
@@ -2476,7 +2476,7 @@ theorem runSchedule_outOK (mode : Mode) (O : Oracle) {I : Interface} (M : Module
       fun m h => by simp [runSchedule, TickOut.empty] at h⟩
   | mem m => exact ⟨rfl, fun m v h => by simp [runSchedule, TickOut.empty] at h,
       fun m h => by simp [runSchedule, TickOut.empty] at h⟩
-  | extern e J => exact ⟨rfl, fun m v h => by simp [runSchedule, TickOut.empty] at h,
+  | extern e J args => exact ⟨rfl, fun m v h => by simp [runSchedule, TickOut.empty] at h,
       fun m h => by simp [runSchedule, TickOut.empty] at h⟩
   | node body children =>
     have hleaf : ∀ j, (children j).isFlatLeaf := by simpa [flatExt] using hflat

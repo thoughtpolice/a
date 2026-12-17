@@ -205,7 +205,7 @@ to use. -/
 def denotOn (mode : Mode) (O : Oracle) : {I : Interface} → (M : Module I) → Denot.On I (M.State O)
   | _, reg r => r.denot.toOn
   | _, mem m => m.denot.toOn
-  | _, extern name I => (O.denot name I).toOn
+  | _, extern name I args => (O.denot name I args).toOn
   | _, node body children => (body.denot mode fun j => ((children j).denotOn mode O).toDenot).toOn
 
 /-- The meaning of a module tree in the kernel, given the meaning of its

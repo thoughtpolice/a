@@ -38,7 +38,7 @@ module top : {}
     if slice[0,1](v) == 0x0#1 then r.wr0(v >> 0x01#8)
   rule multiply @clk =
     let v = r.rd1 in
-    if slice[0,1](v) == 0x1#1 then r.wr1((0x03#8 * v) + 0x01#8)
+    if slice[0,1](v) == 0x1#1 then r.wr1(0x03#8 * v + 0x01#8)
   schedule clk = [divide; multiply]"#
 
 -- A module with methods under rules that call them: the instances in the
@@ -175,7 +175,7 @@ module top : {}
 #guard twoClocks.module.clocks == ["clkA", "clkB"]
 #guard toString ((Module.reg twoClocks.a).pretty "a") ==
   "reg a : bits 8 @clkA = 0x00#8 reset rstA"
-#guard toString ((Module.extern "ram" byteFunction).pretty "mem") ==
+#guard toString ((Module.extern "ram" byteFunction []).pretty "mem") ==
   "extern mem = ram : { value apply : bits 8 -> bits 8 @clk }"
 #guard toString ((Module.mem (.mk' 10 32 0 (clock := "fast"))).pretty "big") ==
   "mem big : [bits 10] bits 32 @fast = 0x00000000#32"
@@ -195,8 +195,9 @@ def show80 {Γ : Ctx} {τ : Ty} (a : Action scope Γ τ) : String := a.pretty.pr
 
 -- `let` breaks after `in`; an `if` whose branches are expressions is on one
 -- line if it fits, and otherwise `else` starts the next; an operation
--- inside another is in parentheses; `sel` is indexing and unary operators
--- are functions with their parameters in brackets.
+-- inside another of a higher precedence is in parentheses; `sel` is
+-- indexing and unary operators are functions with their parameters in
+-- brackets.
 #guard show80
     (.let_ "x" (.rd .p0 0)
       (.ite (.binop .ult (.var .here) (.const 0x10))
@@ -206,14 +207,15 @@ def show80 {Γ : Ctx} {τ : Ty} (a : Action scope Γ τ) : String := a.pretty.pr
 if x <u 0x10#8 then r.wr0((x + 0x01#8) * f.apply(x))
 else r.wr1(zext[8](x[0x7#3]))"#
 
--- Every unary operator, and infix operators nested both ways. The line is
--- too long, so it breaks after the outermost operator.
+-- Every unary operator, and infix operators nested both ways: `^` inside
+-- `++` binds looser and has parentheses, `>>>` binds tighter and has none.
+-- The line is too long, so it breaks after the outermost operator.
 #guard show80
     (.binop .concat
       (.binop .xor (.unop .not (.rd .p0 0)) (.unop (.sext 8) (.unop (.slice 4 4) (.rd .p0 0))))
       (.binop .ashr (.unop (.repeat 2) (.unop (.slice 0 4) (.rd .p0 0))) (.const 1#2))
       : Action scope [] (.bits 16)) == r#"(not(r.rd0) ^ sext[8](slice[4,4](r.rd0))) ++
-  (repeat[2](slice[0,4](r.rd0)) >>> 0x1#2)"#
+  repeat[2](slice[0,4](r.rd0)) >>> 0x1#2"#
 
 -- A binder that would hide a variable of the same name gets a suffix, so
 -- the inner `x` and the outer one stay apart.

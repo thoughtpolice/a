@@ -87,9 +87,10 @@ def silent (D : Design) (n : Nat) : List (String × TickEnv D.iface × (String �
 example (D : Design) : D.flatten.top.IsFlat := D.top.flatten_isFlat
 #guard all.all fun e => e.design.flatten.wf
 
--- Only `fifoPipe` and `fjfjViolation` have a sub-module; flattening every
--- other example changes nothing, not even how it prints.
-#guard (all.filter fun e => !e.design.top.isFlat).map (·.name) == ["fifoPipe", "fjfjViolation"]
+-- Only `fifoPipe`, `fifoPipe2` and `fjfjViolation` have a sub-module;
+-- flattening every other example changes nothing, not even how it prints.
+#guard (all.filter fun e => !e.design.top.isFlat).map (·.name) ==
+  ["fifoPipe", "fifoPipe2", "fjfjViolation"]
 #guard (all.filter (·.design.top.isFlat)).all fun e =>
   e.design.flatten.toString == e.design.toString
 
@@ -104,6 +105,12 @@ and `consume`'s `q.first` is read-only. -/
 
 #guard scopeNames fifoPipe.design.flatten.top == ["q.valid", "q.data", "q.tok", "counter", "sink"]
 #guard fifoPipe.design.flatten.ruleNames == ["produce", "consume"]
+-- `fifoPipe2`, two levels deep: each FIFO's registers and token, then the
+-- FIFO of FIFOs' token, and `move` as `q.move`.
+#guard scopeNames fifoPipe2.design.flatten.top ==
+  ["q.q1.valid", "q.q1.data", "q.q1.tok", "q.q2.valid", "q.q2.data", "q.q2.tok", "q.tok",
+   "counter", "sink"]
+#guard fifoPipe2.design.flatten.ruleNames == ["produce", "consume", "q.move"]
 
 #guard fifoPipe.design.flatten.toString == r#"design fifoPipe
 clock clk
@@ -137,6 +144,7 @@ module top : {}
 -- Theorem 1 (`Design.flatten_tick`), four cycles: the FIFO is filled, then
 -- both rules fire in every cycle.
 #guard agreeRun O₀ fifoPipe.design (silent _ 4)
+#guard agreeRun O₀ fifoPipe2.design (silent _ 4)
 #guard (fifoPipe.design.flatten.cycles .fjfj O₀ 4 (fifoPipe.design.flatten.init O₀)).2.map
     (·.fired.fired) ==
   [["produce"], ["consume", "produce"], ["consume", "produce"], ["consume", "produce"]]

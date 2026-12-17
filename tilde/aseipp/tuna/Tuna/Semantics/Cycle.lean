@@ -328,21 +328,21 @@ on the oracle. -/
 def Log : {I : Interface} → Module I → Type
   | _, reg r => RegLog r.ty
   | _, mem m => MemLog m
-  | _, extern _ I => ExternLog I
+  | _, extern _ I _ => ExternLog I
   | _, @node S _ children => (j : Fin S.length) → (children j).Log
 
 /-- The log with nothing in it. -/
 def Log.empty : {I : Interface} → (M : Module I) → M.Log
   | _, reg _ => RegLog.empty
   | _, mem _ => MemLog.empty
-  | _, extern _ _ => ExternLog.empty
+  | _, extern _ _ _ => ExternLog.empty
   | _, node _ children => fun j => Log.empty (children j)
 
 /-- The log of `older` followed by `newer`, pointwise. -/
 def Log.append : {I : Interface} → {M : Module I} → M.Log → M.Log → M.Log
   | _, reg _, older, newer => RegLog.append older newer
   | _, mem _, older, newer => MemLog.append older newer
-  | _, extern _ _, older, newer => ExternLog.append older newer
+  | _, extern _ _ _, older, newer => ExternLog.append older newer
   | _, node _ children, older, newer => fun j => Log.append (M := children j) (older j) (newer j)
 
 /-- What the log records, as (path from the module, what happened there),
@@ -351,7 +351,7 @@ scope order. -/
 def Log.entries : {I : Interface} → {M : Module I} → M.Log → List (List String × Std.Format)
   | _, reg _, l => if RegLog.isEmpty l then [] else [([], RegLog.format l)]
   | _, mem _, l => if MemLog.isEmpty l then [] else [([], MemLog.format l)]
-  | _, extern _ _, l =>
+  | _, extern _ _ _, l =>
     match ExternLog.calls l with
     | [] => []
     | calls => [([], Std.Format.joinSep calls ", ")]
@@ -564,11 +564,12 @@ Kôika's rules for ports:
   cycle.
 
 Failures of the oracle's methods are wrapped in `Failure.inMethod`. -/
-def externInvoker (O : Oracle) (name e : String) (I : Interface) : Invoker O (extern e I) where
+def externInvoker (O : Oracle) (name e : String) (I : Interface) (args : ExternArgs) :
+    Invoker O (extern e I args) where
   value m v R L ℓ :=
     if ExternLog.anyAction L then .error (.externValueAfterAction name I.values[m].name)
     else
-      match (O.denot e I).value m R v with
+      match (O.denot e I args).value m R v with
       | .error f => .error (.inMethod name I.values[m].name f)
       | .ok r => .ok (ExternLog.markRead ℓ m, r)
   action m v R L ℓ :=
@@ -577,7 +578,7 @@ def externInvoker (O : Oracle) (name e : String) (I : Interface) : Invoker O (ex
       if k = m then .error (.externActionTwice name I.actions[m].name)
       else .error (.externActionOrder name I.actions[m].name I.actions[k].name)
     | none =>
-      match (O.denot e I).action m R v with
+      match (O.denot e I args).action m R v with
       | .error f => .error (.inMethod name I.actions[m].name f)
       | .ok _ => .ok (ExternLog.markWrite ℓ m v)
 
@@ -588,7 +589,7 @@ invokers, their failures wrapped in `Failure.inMethod`. -/
 def invoker (mode : Mode) (O : Oracle) : {I : Interface} → String → (M : Module I) → Invoker O M
   | _, name, reg r => regInvoker O name r
   | _, name, mem m => memInvoker O name m
-  | _, name, extern e I => externInvoker O name e I
+  | _, name, extern e I args => externInvoker O name e I args
   | _, name, @node S body children =>
     { value := fun m v R L ℓ =>
         match body.cycleValue mode (fun j => invoker mode O S[j].1 (children j)) m v R L ℓ with
@@ -721,7 +722,7 @@ def runSchedule (mode : Mode) (O : Oracle) (c : String) :
       M.Log × TickOut I × Fired
   | _, reg _, _, _, _, L => (L, TickOut.empty _, Fired.empty)
   | _, mem _, _, _, _, L => (L, TickOut.empty _, Fired.empty)
-  | _, extern _ _, _, _, _, L => (L, TickOut.empty _, Fired.empty)
+  | _, extern _ _ _, _, _, _, L => (L, TickOut.empty _, Fired.empty)
   | _, @node S body children, env, path, R, L =>
     (body.schedule c).foldl
       (fun acc item =>
@@ -796,7 +797,7 @@ def commit (O : Oracle) (c : String) (rdecls : List ResetDecl) (resets : String 
     {I : Interface} → (M : Module I) → M.State O → M.Log → M.State O
   | _, reg r, R, L => commitReg r c resets L R
   | _, mem m, R, L => commitMem m c L R
-  | _, extern e I, R, L => commitExtern (O.denot e I) c rdecls resets L R
+  | _, extern e I args, R, L => commitExtern (O.denot e I args) c rdecls resets L R
   | _, node _ children, R, L => fun j => commit O c rdecls resets (children j) (R j) (L j)
 
 end Module

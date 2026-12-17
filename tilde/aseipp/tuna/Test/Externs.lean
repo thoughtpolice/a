@@ -262,15 +262,146 @@ def wr : String := rule "wr" "mem.write(0x0005#16, 0x0000002a#32)"
    "tick 5 clk: fired take; failed rd (in mem.read: abort)",
    "tick 6 clk: fired take rd"]
 
+/-! ## `bram`: a block RAM, or a ROM -/
+
+namespace bramSpec
+
+/-- A RAM of 16 words of 8 bits on `clk`, with the image `img`. -/
+abbrev ram (img : List (Nat × Nat) := []) : Denot (Bram.iface (Bram.params 4 8) "clk") :=
+  Bram.denot (Bram.params 4 8) "clk" (if img.isEmpty then [] else [("image", .image img)])
+
+/-- `read_resp`. -/
+def respM : Fin (Bram.iface (Bram.params 4 8) "clk").values.length := ⟨0, by simp [Bram.iface]⟩
+
+/-- What `read_resp` reads: the output register. -/
+def out {img : List (Nat × Nat)} (s : (ram img).State) : Nat :=
+  match (ram img).value respM s 0 with
+  | .ok v => v.toNat
+  | .error _ => 999
+
+/-- A state as what it is, a RAM's. -/
+def st {img : List (Nat × Nat)} (s : (ram img).State) : Bram.State (Bram.dataOf (Bram.params 4 8)) :=
+  s
+
+/-- The commit of a cycle whose calls are `read_req a`, if `a` is given, and
+`write (w ++ v)`, if `wv` is: in method order (`ExternLog.apply`), then the
+tick, as `Module.commitExtern` does without a reset. -/
+def commit {img : List (Nat × Nat)} (a : Option Nat) (wv : Option (Nat × Nat))
+    (s : (ram img).State) : (ram img).State :=
+  let L : ExternLog (Bram.iface (Bram.params 4 8) "clk") :=
+    ⟨fun _ => false, fun m =>
+      if m.val = 0 then a.map (BitVec.ofNat _ ·)
+      else wv.map fun (w, v) => BitVec.ofNat _ (w * 256 + v)⟩
+  (ram img).tick "clk" (ExternLog.apply (ram img) L s)
+
+/-- The cycles `cs` from the initial state, each `commit`'s calls. -/
+def run (img : List (Nat × Nat)) (cs : List (Option Nat × Option (Nat × Nat))) : (ram img).State :=
+  cs.foldl (fun s (a, wv) => commit a wv s) (ram img).init
+
+-- A write, then a read of it, which the output register shows from the
+-- cycle after the read: a read is registered.
+#guard out (run [] [(none, some (3, 0x42))]) == 0
+#guard out (run [] [(none, some (3, 0x42)), (some 3, none)]) == 0x42
+-- Read-first: a read and a write of one address in one cycle read the word
+-- the write replaces, and the next read sees the new one.
+#guard out (run [] [(none, some (3, 0x42)), (some 3, some (3, 0x55))]) == 0x42
+#guard out (run [] [(none, some (3, 0x42)), (some 3, some (3, 0x55)), (some 3, none)]) == 0x55
+-- An address never written reads 0, and the register holds without a read.
+#guard out (run [] [(none, some (3, 0x42)), (some 3, none), (some 9, none)]) == 0
+#guard out (run [] [(none, some (3, 0x42)), (some 3, none), (none, none), (none, none)]) == 0x42
+-- A ROM: the image, every other word 0; the ROM has no write.
+#guard out (run [(1, 0xa2), (15, 0x7f)] [(some 15, none)]) == 0x7f
+#guard out (run [(1, 0xa2), (15, 0x7f)] [(some 1, none), (some 2, none)]) == 0
+#guard (Bram.iface (Bram.params 5 32 false) "clk").actions.map (·.name) == ["read_req"]
+-- No reset: a reset changes neither the words nor the output register, and
+-- neither does a tick.
+#guard
+  let s := run [(1, 0xa2)] [(some 1, none), (none, some (2, 0x33))]
+  st ((ram [(1, 0xa2)]).reset "rst" s) == st s && st ((ram [(1, 0xa2)]).tick "clk" s) == st s &&
+    out s == 0xa2
+-- The state prints as the output register and the digest of every word,
+-- the digest of a memory of the same words (`Cpp.memDigest`).
+#guard ((ram [(1, 0xa2)]).format (run [(1, 0xa2)] [(some 1, none)])).pretty ==
+  s!"(out 0xa2#8, mem #fnv64 {Cpp.showDigest (Cpp.memDigest (addr := 4) (data := 8)
+    fun a => if a = 1 then 0xa2 else 0)})"
+#guard (st (run [] [(none, some (3, 0x42))])).digest 4 ==
+  Cpp.memDigest (addr := 4) (data := 8) fun a => if a = 3 then 0x42 else 0
+-- A write of 0 forgets the word, so that a state is its words.
+#guard st (run [] [(none, some (3, 0x42)), (none, some (3, 0))]) == st (ram []).init
+
+-- The shapes `fit` accepts: an address of 1 to 20 bits, a word of 1 to 64,
+-- the write optional; and the parameters it finds.
+#guard Bram.fit (Bram.iface (Bram.params 9 8) "c") == some (Bram.params 9 8)
+#guard Bram.fit (Bram.iface (Bram.params 20 64 false) "c") == some (Bram.params 20 64 false)
+#guard (Bram.fit (Bram.iface (Bram.params 21 8) "c")).isNone
+#guard (Bram.fit (Bram.iface (Bram.params 0 8) "c")).isNone
+#guard (Bram.fit (Bram.iface (Bram.params 4 65) "c")).isNone
+#guard (Bram.fit ⟨[⟨"read_resp", .unit, .bits 8, "c"⟩], [⟨"read", .bits 4, "c"⟩]⟩).isNone
+-- Bound on any one clock, with the widths the design declares; a write
+-- whose argument is not the address above the word is not `bram`'s.
+#guard (Externs.find? "bram" (Bram.iface (Bram.params 9 8) "sys")).map (fun (_, p, c) => (p, c)) ==
+  some (Bram.params 9 8, "sys")
+#guard (Externs.find? "bram"
+  ⟨(Bram.iface (Bram.params 9 8) "c").values, [⟨"read_req", .bits 9, "c"⟩, ⟨"write", .bits 16, "c"⟩]⟩).isNone
+#guard unboundOne [] ["m"] "bram"
+    ⟨(Bram.iface (Bram.params 9 8) "c").values, [⟨"read_req", .bits 9, "c"⟩, ⟨"write", .bits 16, "c"⟩]⟩ ==
+  some "m = bram: not the interface of bram: action write must take bits 17, not bits 16"
+#guard unboundOne [] ["m"] "bram" ⟨[], [⟨"read_req", .bits 9, "c"⟩]⟩ ==
+  some "m = bram: not the interface of bram: not one of bram's interfaces, which tuna externs describes"
+-- Its arguments: an image whose entries fit, and nothing else.
+#guard unboundOne [] ["m"] "bram" (Bram.iface (Bram.params 4 8) "c") [("image", .image [(15, 255)])] ==
+  none
+#guard unboundOne [] ["m"] "bram" (Bram.iface (Bram.params 4 8) "c") [("image", .image [(16, 1)])] ==
+  some "m = bram: its image has an entry at 16, past its 16 words"
+#guard unboundOne [] ["m"] "bram" (Bram.iface (Bram.params 4 8) "c") [("image", .image [(2, 256)])] ==
+  some "m = bram: its image has the word 0x100 at 2, wider than its 8 bits"
+#guard unboundOne [] ["m"] "bram" (Bram.iface (Bram.params 4 8) "c") [("depth", .nat 3)] ==
+  some "m = bram: takes an image only, and is given depth"
+#guard Externs.imageWidths? "bram" (Bram.iface (Bram.params 4 8) "c") == some (4, 8)
+#guard Externs.imageWidths? "ddr" (Ddr.iface "c") == none
+-- The elaborator reads an image for those widths.
+/-- The error of elaborating a text, or `ok`. -/
+def errorOf (src : String) : String :=
+  match Design.parse src with
+  | .ok _ => "ok"
+  | .error e => e.toString
+
+#guard errorOf ("design d\nclock clk\nmodule top : {}\n  extern m = bram : " ++
+    "{ value read_resp : unit -> bits 8 @clk; action read_req : bits 4 @clk } = [1, 0x1ff]\n") ==
+  "4:100: 511 does not fit in 8 bits"
+#guard errorOf ("design d\nclock clk\nmodule top : {}\n  extern m = bram : " ++
+    "{ value read_resp : unit -> bits 8 @clk; action read_req : bits 4 @clk } = [default 0; 16: 1]\n") ==
+  "4:108: m's memory has 16 entries, and 16 is not the address of one"
+#guard errorOf ("design d\nclock clk\nmodule top : {}\n  extern m = bram : " ++
+    "{ value read_resp : unit -> bits 8 @clk; action read_req : bits 4 @clk } = [3, 4]\n") == "ok"
+
+-- In the cycle semantics a value call after an action call of an earlier
+-- rule aborts, as for every extern: `read_resp` comes before `read_req`.
+/-- A rule that reads after one that asks. -/
+def orderText : String :=
+  "design order\nclock clk\nmodule top : {}\n  reg r : bits 8 @clk = 0\n" ++
+  "  extern m = bram : { value read_resp : unit -> bits 8 @clk; action read_req : bits 4 @clk }\n" ++
+  "  rule ask @clk =\n    m.read_req(1)\n  rule late @clk =\n    r.wr0(m.read_resp)\n" ++
+  "  schedule clk = [ask; late]\n"
+
+#guard match Design.parse orderText with
+  | .ok d => ((Cpp.runPlain .fjfj oracle d 1).splitOn "\n").contains
+      "tick 1 clk: fired ask; failed late (m.read_resp after an action call earlier in the cycle)"
+  | .error _ => false
+
+end bramSpec
+
 /-! ## Binding by name -/
 
 -- The library, by name and interface on one clock, any one.
-#guard Externs.all.map (·.name) == ["tick", "random", "ddr"]
-#guard (Externs.find? "ddr" (Ddr.iface "clk")).map (fun (e, c) => (e.name, c)) == some ("ddr", "clk")
-#guard (Externs.find? "ddr" (Ddr.iface "sys")).map (fun (e, c) => (e.name, c)) == some ("ddr", "sys")
+#guard Externs.all.map (·.name) == ["tick", "random", "ddr", "bram"]
+#guard (Externs.find? "ddr" (Ddr.iface "clk")).map (fun (e, p, c) => (e.name, p, c)) ==
+  some ("ddr", [], "clk")
+#guard (Externs.find? "ddr" (Ddr.iface "sys")).map (fun (e, p, c) => (e.name, p, c)) ==
+  some ("ddr", [], "sys")
 #guard (Externs.find? "ddr" (Tick.iface "clk")).isNone && (Externs.find? "dram" (Ddr.iface "clk")).isNone
 -- Every method of a library extern's interface on `c` is on `c`.
-#guard Externs.all.all fun e => ["clk", "sys", "a"].all fun c => clocks (e.iface c) == [c]
+#guard Externs.all.all fun e => ["clk", "sys", "a"].all fun c => clocks (e.iface e.sample c) == [c]
 -- An interface on two clocks is no library extern's.
 #guard (Externs.find? "random"
   ⟨(Random.iface "a").values, (Random.iface "b").actions⟩).isNone
@@ -280,7 +411,7 @@ def wr : String := rule "wr" "mem.write(0x0005#16, 0x0000002a#32)"
 -- `slow` counts the ticks of `slow`.
 /-- What `count` of the oracle's `tick` on `c` reads after the ticks `cs`. -/
 def oracleCount (c : String) (cs : List String) : Nat :=
-  let d := oracle.denot "tick" (Tick.iface c)
+  let d := oracle.denot "tick" (Tick.iface c) []
   match d.value (countM c) (cs.foldl (fun s c' => d.tick c' s) d.init) 0 with
   | .ok v => v.toNat
   | .error _ => 99
@@ -288,7 +419,8 @@ def oracleCount (c : String) (cs : List String) : Nat :=
 #guard oracleCount "fast" ["fast", "slow", "fast", "fast", "slow"] == 3
 
 -- `tuna externs` prints each with the declaration a design makes to use it,
--- on the placeholder clock, and says that the clock is the design's.
+-- on the placeholder clock, and says that the clock is the design's; a
+-- generic one with its shape, and the declaration of one instance.
 #guard exec ["externs"] == { out := listing width }
 #guard ((exec ["externs"]).out.splitOn "\n").take 8 ==
   ["// The library's externs, each with the declaration a design makes to use it.",
@@ -297,11 +429,19 @@ def oracleCount (c : String) (cs : List String) : Nat :=
    "// counts the ticks of sys.", "",
    "// tick: the number of ticks of its clock so far, modulo 2^32; a reset clears it",
    "extern tick : { value count : unit -> bits 32 @c }", ""]
+#guard ((exec ["externs"]).out.splitOn "\n").drop 19 ==
+  ["// bram: a block RAM of 2^A words of D bits, read registered, read-first; no reset",
+   "// generic in its widths: A, the address's, from 1 to 20 bits, and D, the word's,",
+   "// from 1 to 64; write takes the address above the word; without it, a ROM; an",
+   "// image after the interface (= file \"rom.hex\", or the contents of a memory) gives",
+   "// the words at the start, every other 0; this declaration is A = 8, D = 32",
+   "extern bram : {", "    value read_resp : unit -> bits 32 @c;",
+   "    action read_req : bits 8 @c;", "    action write : bits 40 @c }", ""]
 -- And the declarations elaborate to the library's interfaces on that clock.
 #guard Externs.all.all fun e =>
-  let decl := (Module.externLine e.name e.name (e.iface placeholder)).pretty width
+  let decl := (Module.externLine e.name e.name (e.iface e.sample placeholder)).pretty width
   match Design.parse s!"design x\nclock {placeholder}\nmodule top : \{}\n  {decl}\n" with
-  | .ok D => D.externs == [([e.name], e.name, e.iface placeholder)]
+  | .ok D => D.externs == [([e.name], e.name, e.iface e.sample placeholder, [])]
   | .error _ => false
 
 -- `tuna check` holds the externs of a design to the library's, and an
@@ -314,9 +454,9 @@ def oracleCount (c : String) (cs : List String) : Nat :=
 #guard exec ["check", "p.tuna"] [("p.tuna", .ok pipeline.design.toString)] ==
   { out := "pipeline: well formed, 3 unbound externs, 1 lint\n" ++
       "  unbound extern: input_stream: no extern named input_stream; the library has tick, " ++
-      "random, ddr (tuna externs)\n" ++
-      "  unbound extern: f1: no extern named f1; the library has tick, random, ddr (tuna externs)\n" ++
-      "  unbound extern: f2: no extern named f2; the library has tick, random, ddr (tuna externs)\n" ++
+      "random, ddr, bram (tuna externs)\n" ++
+      "  unbound extern: f1: no extern named f1; the library has tick, random, ddr, bram (tuna externs)\n" ++
+      "  unbound extern: f2: no extern named f2; the library has tick, random, ddr, bram (tuna externs)\n" ++
       "  lint: (top): register out is never read\n",
     code := 1 }
 
@@ -353,6 +493,12 @@ def ddrWith (f : List ValueSig → List ValueSig) (g : List ActionSig → List A
 -- On any one clock, it is the library's.
 #guard unboundOne [] ["tick"] "tick" (Tick.iface "clk") == none
 #guard unboundOne [] ["t"] "tick" (Tick.iface "sys") == none
+-- Arguments an extern does not take make it unbound: the library's take
+-- none, and neither do an example's own.
+#guard unboundOne [] ["t"] "tick" (Tick.iface "clk") [("depth", .nat 4)] ==
+  some "t = tick: takes no arguments, and is given depth"
+#guard unboundOne [("f", Tick.iface "x")] ["f"] "f" (Tick.iface "x") [("image", .image [])] ==
+  some "f: takes no arguments, and is given image"
 -- An example's own extern of a library name comes first.
 #guard unboundOne [("tick", Tick.iface "x")] ["t"] "tick" (Tick.iface "y") == none
 #guard unboundOne [("ddr", Tick.iface "x")] ["m"] "ddr" (Tick.iface "x") == none

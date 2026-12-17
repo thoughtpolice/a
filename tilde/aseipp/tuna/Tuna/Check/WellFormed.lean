@@ -350,7 +350,7 @@ def leafProblems (D : Design) (path : List String) (name : String) :
     {I : Interface} → Module I → List Problem
   | _, reg r => Problems.reg D path name r
   | _, mem m => Problems.mem D path name m
-  | _, extern _ _ => []
+  | _, extern _ _ _ => []
   | _, node _ _ => []
 
 /-- The problems of the module tree at `path` in the design `D`, in
@@ -363,7 +363,7 @@ interface's clocks; a register's and a memory's are its parent's
 def problems (D : Design) : {I : Interface} → List String → Module I → List Problem
   | _, _, reg _ => []
   | _, _, mem _ => []
-  | _, path, extern _ I => Problems.iface D.clocks path I
+  | _, path, extern _ I _ => Problems.iface D.clocks path I
   | _, path, @node S body children =>
     Problems.iface D.clocks path body.iface ++
       (List.finRange S.length).flatMap (fun j => (children j).leafProblems D path S[j].1) ++

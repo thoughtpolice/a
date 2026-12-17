@@ -121,6 +121,11 @@ var fileTypes = []fileType{
 	// Tuna designs (tilde/aseipp/tuna), whose comments are "//".
 	{".tuna", []commentStyle{slashStyle}},
 	{".stim", []commentStyle{hashStyle}},
+	// Memory images (tilde/aseipp/tuna/fixtures): Verilog's $readmemh and
+	// $readmemb files, whose comments are "//", and Altera's MIF, "--".
+	{".hex", []commentStyle{slashStyle}},
+	{".bin", []commentStyle{slashStyle}},
+	{".mif", []commentStyle{luaStyle}},
 	{".barf", []commentStyle{hashStyle}},
 	{".test", litStyles},
 	{".check", litStyles},
