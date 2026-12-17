@@ -11,12 +11,14 @@ public import Tuna.Proofs.Spec
 public import Tuna.Proofs.Compile
 public import Tuna.Proofs.Certify
 public import Tuna.Proofs.NetlistWF
+public import Tuna.Proofs.NetlistExpr
 public import Tuna.Proofs.Equiv
 public import Tuna.Proofs.KernelEquiv
 public import Tuna.Proofs.Schedule
 public import Tuna.Proofs.Reads
 public import Tuna.Proofs.Guard
 public import Tuna.Proofs.Reorder
+public import Tuna.Proofs.NetlistNames
 
 /-!
 # The theorems
@@ -62,7 +64,16 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   computes what the circuits do, `netlist_build_step`,
   `netlist_build_outputs`, `netlist_build_fired`
   (`Tuna.Proofs.NetlistBuild`), with nodes added by the peephole rules,
-  `mkNode_sound` (`Tuna.Proofs.NetlistRules`);
+  `mkNode_sound` (`Tuna.Proofs.NetlistRules`); and the expressions the
+  printer writes mean the netlist's nodes, `expr_ofNode`, `expr_define`,
+  `printed_wires`, so that the printed module is the cycle semantics,
+  `printed_step`, `printed_outputs`, `printed_fired`, and its wire
+  equations have the netlist's values as their only solution,
+  `printed_solution_unique`, so that it is under any reading of its
+  names, `printed_step_any`, `printed_outputs_any`, `printed_fired_any`
+  (`Tuna.Proofs.NetlistExpr`); and the names the printer invents are
+  distinct and no reserved words, `names_fresh`
+  (`Tuna.Proofs.NetlistNames`);
 - **Optimizations** (*Optimizations* in the notes): `rewrite_equiv`,
   `opt_tick_node`, `opt_tick`, `opt_fired`, `opt_compile`, `opt_denot`,
   `oraat_opt`, `itemsCommute_of_disjoint`, `itemsCommute_of_exclusive`,
@@ -693,8 +704,8 @@ circuits, with nodes added by `mkNode`) steps, in a tick of `c`, each
 leaf as its root node says (`Built.step`: a register to the value of its
 next-state node, a memory and an extern by their port nodes), and the
 state it gives is the one a tick of the cycle semantics in `Mode.fjfj`
-commits. What is not proved is the printer: the names it gives the nodes
-and the text it prints of them. -/
+commits. The expressions the printer writes of the nodes mean them
+(`printed_step`); what is not proved is the text it makes of them. -/
 theorem netlist_step {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
     {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
     (resets : String → Bool) (R : D.State O) :
@@ -772,6 +783,169 @@ extends it and the position of a node whose value, on every state,
 environment and resets, is the value the node would have had added as it
 is (`MkSound`). -/
 theorem mkNode_sound : Verilog.MkSound Verilog.mkNode := Verilog.mkNode_sound
+
+/-! ## The printed expressions mean the netlist -/
+
+/-- **An unfolded node means its node** (`Verilog.Expr.width_ofNode`,
+`Verilog.Expr.eval_ofNode`): the expression the printer writes for node
+`i` of a netlist (`Expr.ofNode`: the tree of the gates it reads, down to
+the nodes with a name of their own, whichever those are, and the atoms)
+has the node's width, and in a well-formed netlist, given more fuel than
+`i` (the printer gives `i + 1`) and with every name read as its node's
+value, evaluates (`Expr.eval`) to the node's value. -/
+theorem expr_ofNode {S : Scope} {I : Interface} (O : Oracle)
+    (leaves : (j : Fin S.length) → Leaf S[j].2) (R : (j : Fin S.length) → (leaves j).State O)
+    (env : TickEnv I) (resets : String → Bool) {b : Verilog.Builder} (named : Nat → Bool)
+    (hwf : b.Wf) {fuel i : Nat} (hi : i < b.nodes.size) (hfuel : i < fuel) :
+    (Verilog.Expr.ofNode b named fuel i).width = b.width i ∧
+      (Verilog.Expr.ofNode b named fuel i).eval O leaves R env resets
+          (fun k => (Verilog.Netlist.values O leaves R env resets b.nodes)[k]?.getD 0) =
+        (Verilog.Netlist.values O leaves R env resets b.nodes)[i]?.getD 0 :=
+  ⟨Verilog.Expr.width_ofNode b named fuel i, Verilog.Expr.eval_ofNode hwf hi hfuel⟩
+
+/-- **A wire's definition means its node** (`Verilog.Expr.width_define`,
+`Verilog.Expr.eval_define`): the expression the printer assigns to the
+wire of node `i` (`Expr.define`: its own gate or memory read on the
+unfoldings of its operands) has the node's width and, under
+`expr_ofNode`'s hypotheses, evaluates to the node's value, so that the
+netlist's values solve the module's wire equations. -/
+theorem expr_define {S : Scope} {I : Interface} (O : Oracle)
+    (leaves : (j : Fin S.length) → Leaf S[j].2) (R : (j : Fin S.length) → (leaves j).State O)
+    (env : TickEnv I) (resets : String → Bool) {b : Verilog.Builder} (named : Nat → Bool)
+    (hwf : b.Wf) {fuel i : Nat} (hi : i < b.nodes.size) (hfuel : i < fuel) :
+    (Verilog.Expr.define b named fuel i).width = b.width i ∧
+      (Verilog.Expr.define b named fuel i).eval O leaves R env resets
+          (fun k => (Verilog.Netlist.values O leaves R env resets b.nodes)[k]?.getD 0) =
+        (Verilog.Netlist.values O leaves R env resets b.nodes)[i]?.getD 0 :=
+  ⟨Verilog.Expr.width_define b named fuel i, Verilog.Expr.eval_define hwf hi hfuel⟩
+
+/-- **The plan's expressions mean the netlist** (`Verilog.Plan.eval_unfold`,
+`Verilog.Plan.wires_sound`, `Verilog.Plan.calls_sound`, with
+`Verilog.build_wf`): in the expressions the printer writes for the netlist
+of a compiled design (`Verilog.plan`), on every state, environment and
+resets, every root (`Built.unfold`: a register's next value, a memory's
+or an extern's port, an output, a `fire`) evaluates to its node's value,
+every wire's definition to its node's value, and every extern call's
+argument to the value of the call node's operand. -/
+theorem printed_wires {D : Design} (C : Compiled D) (O : Oracle)
+    (R : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O) (env : TickEnv D.iface)
+    (resets : String → Bool) :
+    let B := Verilog.build D C
+    (∀ i, Verilog.Plan.eval B C O R env resets (B.unfold i) = B.val C O R env resets i) ∧
+      (∀ p ∈ (Verilog.plan B).wires,
+        Verilog.Plan.eval B C O R env resets p.2 = B.val C O R env resets p.1) ∧
+      ∀ p ∈ (Verilog.plan B).calls, ∃ a ∈ (B.builder.get p.1).args,
+        Verilog.Plan.eval B C O R env resets p.2 = B.val C O R env resets a :=
+  ⟨Verilog.Plan.eval_unfold (Verilog.build_wf D C) C O R env resets,
+    Verilog.Plan.wires_sound (Verilog.build_wf D C),
+    Verilog.Plan.calls_sound (Verilog.build_wf D C)⟩
+
+/-- **The printed module is the cycle semantics** (`Design.printed_step_wf`):
+under `netlist_step`'s hypotheses, the tick of `c` that the printed
+module computes from the plan's expressions (`Plan.step`: each leaf as
+its root expressions say, with every name read as its node's value,
+which `printed_wires` shows the module's wires and calls agree with, and
+`printed_solution_unique` the only reading that solves its equations)
+gives the state a tick of the cycle semantics commits. What is not proved
+is the text: `Expr.print`, the names, and the scaffolding of registers,
+memories and instances. -/
+theorem printed_step {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
+    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    (Verilog.plan (Verilog.build D C)).step (Verilog.build D C) C O c env resets R =
+      (D.tick .fjfj O c env R resets).1 :=
+  Design.printed_step_wf hwf hC hO hc env resets R
+
+/-- **The printed module's outputs** (`Design.printed_outputs_wf`): under
+`netlist_step`'s hypotheses, what the environment sees of the printed
+module's tick (`Plan.outputs`, from the `ret` and `ok` expressions) is
+what it sees of the cycle semantics'. -/
+theorem printed_outputs {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
+    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    (Verilog.plan (Verilog.build D C)).outputs (Verilog.build D C) C O c env resets R =
+      (D.tick .fjfj O c env R resets).2.out.observe :=
+  Design.printed_outputs_wf hwf hC hO hc env resets R
+
+/-- **The printed module's fire expressions** (`Design.printed_fired_wf`):
+under `netlist_step`'s hypotheses, the rules whose `fire` expression is
+`1` in the printed module are the rules the tick fires, and the others
+those that fail, each in schedule order. -/
+theorem printed_fired {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
+    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    (((Verilog.plan (Verilog.build D C)).fired (Verilog.build D C) C O c env resets R).filter
+        (·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.fired ∧
+      (((Verilog.plan (Verilog.build D C)).fired (Verilog.build D C) C O c env resets R).filter
+        (!·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
+  Design.printed_fired_wf hwf hC hO hc env resets R
+
+/-- **The printed module's wire equations have one solution**
+(`Verilog.Plan.solution_val`, `Verilog.Plan.solution_unique`, with
+`Verilog.build_wf`): in the printed module of the netlist of a compiled
+design, on every state, environment and resets, the netlist's values solve
+the equations (`Plan.Solution`: every wire is its definition's value,
+`wire n_i = e_i;`, and every extern call, a name an instance drives,
+reads as the netlist says), and every solution reads every name, a wire
+or an extern call, as its node's value. The equations are acyclic and in
+order: each wire's expression reads only earlier names
+(`Verilog.Expr.refs_define_lt`), so by strong induction on the node each
+wire's expression evaluates in any solution as on the netlist's values
+(`Verilog.Expr.eval_congr`). -/
+theorem printed_solution_unique {D : Design} (C : Compiled D) (O : Oracle)
+    (R : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O) (env : TickEnv D.iface)
+    (resets : String → Bool) :
+    let B := Verilog.build D C
+    (Verilog.plan B).Solution B C O R env resets (B.val C O R env resets) ∧
+      ∀ wire, (Verilog.plan B).Solution B C O R env resets wire →
+        ∀ i, (Verilog.plan B).named i = true → wire i = B.val C O R env resets i :=
+  ⟨Verilog.Plan.solution_val (Verilog.build_wf D C) C O R env resets,
+    fun _ hsol i hi => Verilog.Plan.solution_unique (Verilog.build_wf D C) hsol i (.inl hi)⟩
+
+/-- **The printed module is the cycle semantics under any reading of its
+names** (`Design.printed_step_any`): under `netlist_step`'s hypotheses,
+for any solution `wire` of the printed module's equations
+(`printed_solution_unique`) on the state of the leaves, the tick of `c`
+that the module computes with its names read by `wire`
+(`Plan.stepWith`) gives the state a tick of the cycle semantics
+commits. -/
+theorem printed_step_any {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
+    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
+    (hsol : (Verilog.plan (Verilog.build D C)).Solution (Verilog.build D C) C O
+      (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets wire) :
+    (Verilog.plan (Verilog.build D C)).stepWith (Verilog.build D C) C O c env resets R wire =
+      (D.tick .fjfj O c env R resets).1 :=
+  Design.printed_step_any hwf hC hO hc env resets R hsol
+
+/-- **The printed module's outputs under any reading of its names**
+(`Design.printed_outputs_any`): under `printed_step_any`'s hypotheses,
+what the environment sees of the printed module's tick (`Plan.outputsWith`)
+is what it sees of the cycle semantics'. -/
+theorem printed_outputs_any {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
+    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
+    (hsol : (Verilog.plan (Verilog.build D C)).Solution (Verilog.build D C) C O
+      (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets wire) :
+    (Verilog.plan (Verilog.build D C)).outputsWith (Verilog.build D C) C O c env resets R wire =
+      (D.tick .fjfj O c env R resets).2.out.observe :=
+  Design.printed_outputs_any hwf hC hO hc env resets R hsol
+
+/-- **The printed module's fire expressions under any reading of its
+names** (`Design.printed_fired_any`): under `printed_step_any`'s
+hypotheses, the rules whose `fire` expression is `1` (`Plan.firedWith`)
+are the rules the tick fires, and the others those that fail, each in
+schedule order. -/
+theorem printed_fired_any {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
+    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
+    (hsol : (Verilog.plan (Verilog.build D C)).Solution (Verilog.build D C) C O
+      (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets wire) :
+    (((Verilog.plan (Verilog.build D C)).firedWith (Verilog.build D C) C O c env resets R
+        wire).filter (·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.fired ∧
+      (((Verilog.plan (Verilog.build D C)).firedWith (Verilog.build D C) C O c env resets R
+        wire).filter (!·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
+  Design.printed_fired_any hwf hC hO hc env resets R hsol
 
 /-! ## Optimizations -/
 
@@ -988,5 +1162,45 @@ theorem reorder_fired {S : Scope} {I : Interface} (O : Oracle)
     (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (c : String)
     (order : List Nat) (p : Body.Parts S I) : Body.PermFired O cs p (Opt.reorder c order p) :=
   Opt.reorder_permFired_of_leafChildren O cs hcs c order p
+
+end Tuna.Theorems
+
+namespace Tuna.Theorems
+
+/-! ## The printer's names -/
+
+/-- **The names the printer invents are distinct and no reserved words**
+(`Verilog.names_fresh`, `Tuna.Proofs.NetlistNames`): the identifiers
+`emitBuilt` declares in its module are made by `Verilog.fresh` in two
+blocks, `Verilog.portNames` (the clock and reset ports, the value and
+action methods' ports and the leaves, whose names are those of the
+registers, memories and instances; from no name taken) and
+`Verilog.wireNames` (the wires of the registers', memories' and externs'
+inputs, of the rules' `fire`s, of the extern calls' results, the other
+wires, and the variable of the loops that fill memories; from the names the
+first block took); and whatever the bases, every name the two make
+(`portNames.all`, `wireNames.all`) is distinct from the others and from
+SystemVerilog's reserved words (`Verilog.keywords`). So the module declares
+no identifier twice and no reserved word as one.
+
+Not covered: the identifiers the printer writes that are not of the
+module's scope, and so cannot clash with these: the module's own name and
+the modules it instantiates (the definitions' name space), the ports and
+parameters of an instance (`ExtPort.name`, the library modules'
+`libraryPorts` and parameters: the instantiated module's names, whose
+clashes the emitter reports as errors), and the files of `$readmemh`
+(strings); nor the fallbacks `emitBuilt` would print for a position out of
+range (`leaf<j>`, `n<i>`, `ext<i>`), not proved to be unreached; nor that
+`emitBuilt` prints these names and no others, which is its definition, not
+a theorem. -/
+theorem names_fresh {α β : Type} (clocks resets : List String) (I : Interface)
+    (leaves : List (Option String)) (inputs fires : List (α × String))
+    (calls : List (β × String)) (others : List (Nat × String)) :
+    let ports := (Verilog.portNames clocks resets I leaves).run {}
+    let wires := ((Verilog.wireNames inputs fires calls others).run ports.2).1
+    (Verilog.portNames.all ports.1 ++ Verilog.wireNames.all wires).Nodup ∧
+      ∀ n ∈ Verilog.portNames.all ports.1 ++ Verilog.wireNames.all wires,
+        n ∉ Verilog.keywords :=
+  Verilog.names_fresh clocks resets I leaves inputs fires calls others
 
 end Tuna.Theorems

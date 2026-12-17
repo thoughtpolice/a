@@ -600,8 +600,9 @@ SystemVerilog emitter prints (theorems 1, 3 and 6). The
 `sim-*` comparisons tie the C++ simulator to the cycle semantics, trace
 for trace, on every example and on stimuli (*Simulator (C++)*). The
 SystemVerilog is printed from a netlist proved to compute what the
-circuits do (theorem 6) by an unverified printer, which names the nodes
-and writes them as text, and the library's modules are transcribed by
+circuits do, through expression trees proved to mean its nodes and
+names proved distinct (theorem 6), by a printer whose text and
+scaffolding are unverified, and the library's modules are transcribed by
 hand from the specifications; the `rtl-*` comparisons tie both to the cycle semantics,
 trace for trace, on the same designs and stimuli as the `sim-*` ones,
 by simulating the SystemVerilog with Verilator (*SystemVerilog*), and the
@@ -633,7 +634,7 @@ What ties each pair of artifacts, and what enforces it:
 | cycle semantics ↔ circuits | the compiler's theorems (`compile_step`, `compile_outputs`, `compile_fired`, theorem 3) |
 | cycle semantics ↔ C++ simulator | the `sim-*-trace` and `sim-*-stim` targets: the plain trace of `tuna run --plain` against the program's, line for line (rules fired and failed with why, outputs, every register, every memory's first 256 entries and the FNV-1a digest of all of them, every extern's state), on every example flattened, the designs of `Test/Cpp.lean` and the stimuli; `sim-stim-errors` for the stimulus reader's errors |
 | circuits ↔ the emitter's netlist | the netlist's theorems (`netlist_build_step`, `netlist_build_outputs`, `netlist_build_fired`, and with the compiler's `netlist_step`, `netlist_outputs`, `netlist_fired`, theorem 6), for well-formed designs; `Test/Netlist.lean` evaluates both on every example |
-| netlist ↔ SystemVerilog (the printer, its names and text, is unverified, as Kôika's emitter is), and so cycle semantics ↔ RTL | the `rtl-*-trace` and `rtl-*-stim` targets: the trace of `tuna run --plain --rtl` against Verilator's simulation of `tuna verilog --externs`, driven by the generated testbench, byte for byte (rules fired and failed, outputs, every register, every memory's first 256 entries and the digest of all of them), on every design the `sim-*` targets compare and every stimulus; the `synth-*` targets, Yosys synthesizing it for no device and checking the netlist, on all of them but four (*SystemVerilog*); Verilator's `-Wall`, every warning an error but four said spurious in `BUILD`; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
+| netlist ↔ SystemVerilog (the printer's trees mean the netlist and its names are fresh, theorem 6; its text and scaffolding are unverified, as Kôika's emitter is), and so cycle semantics ↔ RTL | the `rtl-*-trace` and `rtl-*-stim` targets: the trace of `tuna run --plain --rtl` against Verilator's simulation of `tuna verilog --externs`, driven by the generated testbench, byte for byte (rules fired and failed, outputs, every register, every memory's first 256 entries and the digest of all of them), on every design the `sim-*` targets compare and every stimulus; the `synth-*` targets, Yosys synthesizing it for no device and checking the netlist, on all of them but four (*SystemVerilog*); Verilator's `-Wall`, every warning an error but four said spurious in `BUILD`; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
 | library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*`, `sim-clockDomains-*`, `sim-bramTest-*` and `sim-bram-trace` comparisons; modules: transcription, the `rtl-dma-*`, `rtl-clockDomains-*`, `rtl-bramTest-*` and `rtl-bram-trace` comparisons, cycle by cycle through the registers and outputs that read them, and the `verilog-externs` test of their ports and every instance's connections; `bram`'s three (`Bram.denot`, `tuna::ext::bram`, `tuna_bram`) compared on `bramTest`, its stimulus (a write that conflicts, a reset that reaches neither memory), `examples/bram.tuna` and the CPU of `examples/cpu.tuna` for 150 cycles, on all three sides |
 | a block RAM is a block RAM | `synth-bramTest-ice40` and `synth-cpu-ice40`: Yosys's `synth_ice40` maps `bram` to `SB_RAM40_4K` cells, with few flip-flops |
 | the optimized circuits and Kôika's place and route | `timing-fsm` and `timing-decode`: each design's `tuna verilog` and `tuna verilog --no-opt` through `synth_ice40` and `nextpnr-ice40` for an HX8K, one seed, printing the maximum frequency and logic cells of each and asserting nothing of them (*Cost*) |
@@ -1453,9 +1454,15 @@ value, the outputs, each rule's `fire`), and has a semantics,
 `build_fired`), the peepholes in `Tuna.Proofs.NetlistRules`
 (`mkNode_sound`), and the conditions of the conversion of a well-formed
 design in `Tuna.Proofs.NetlistWF` (`Design.netlist_step_wf`, theorem 6).
-The second, `Verilog.emitBuilt`, is
-syntactic: it names the ports, leaves and wires and prints the text from
-the roots and the design, never reading a circuit. The circuits are
+The second, `Verilog.emitBuilt`, prints
+the text from the roots and the design, never reading a circuit: it
+chooses the wires and builds the trees (`Verilog.plan`, a `Verilog.Plan`:
+each wire's definition, `Expr.define`, and each root, `Expr.ofNode`, an
+`Expr` of `Tuna/Backend/Expr.lean` that unfolds its node down to the
+wires, the results of extern calls and the atoms), proved to mean their
+nodes in `Tuna.Proofs.NetlistExpr`; then it names the ports, leaves and
+wires, formats the trees (`Expr.print`) and scaffolds the registers,
+memories, instances and ports around them. The circuits are
 converted stage by stage as the roots (next states, outputs) reach them:
 a `prev*` wire is the node of the previous stage's wire, so each named
 log wire is one node. Peepholes: constant folding by the IR's own
@@ -1470,7 +1477,8 @@ bit, which slang otherwise warns of). A part-select of all of a value's
 bits is the value, so that a 1-bit wire, a scalar, is never indexed:
 `{{63{n[0]}}, n}`, the sign extension of 1 bit, was an error of slang's
 and of Verilator's, which the shift's folding first printed. Nodes
-used once are printed inline, others as wires, and each rule's `fire` is
+used once are printed inline, others (and roots, operands of a
+part-select, arithmetic shifts) as wires, and each rule's `fire` is
 a wire of its own, `<rule>_fired` (`1'b1` for a rule that always fires),
 which nothing in the module reads: it says which rules a cycle fires, to
 a reader and to the testbench. The goldens of `Test/Verilog.lean` and
@@ -1479,8 +1487,19 @@ other externs' clocks and resets, and absorption. Names are sanitized: a charact
 than a letter, a digit or `_` becomes `_`, a leading digit gets a `_`
 before it, and a reserved word, any of the 248 of IEEE 1800-2017's
 Annex B (`Verilog.keywords`, Verilog's and SystemVerilog's), a `_` after
-it (`input` becomes `input_`, `new` `new_`). The printer is not
-verified, as Kôika's is not.
+it (`input` becomes `input_`, `new` `new_`). What is not verified, as
+Kôika's printer is not, is the formatting, `Expr.print` (an expression's
+text, and SystemVerilog's reading of it: its operators, widths and
+parentheses), and the scaffolding; the trees it formats are proved, and
+their wire equations, acyclic and in order, to have the netlist's values
+as their only solution (`Design.printed_step_wf` and its kin,
+`Plan.solution_unique`, *Theorems* item 6), and so are
+the names: every identifier the module declares is made by
+`Verilog.fresh` (sanitized, then `_1`, `_2`, … after it while taken), in
+`Verilog.portNames` (ports and leaves) and then `Verilog.wireNames`
+(wires and the loops' variable), and all are distinct from each other
+and from the reserved words (`Verilog.names_fresh`,
+`Tuna.Proofs.NetlistNames`).
 
 **The testbench** (`Tuna/Backend/Testbench.lean`, `tuna testbench <design>`, and
 `cpp--bin testbench` for the designs of `Test/Cpp.lean`) is a C++
@@ -2802,7 +2821,7 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    `Tuna/Proofs/NetlistRules.lean` and `Tuna/Proofs/NetlistWF.lean`: the
    netlist that the SystemVerilog emitter prints (`Verilog.build`,
    *SystemVerilog*) computes what the circuits do, so that what is left
-   unverified is the printer, its names and its text. A node's value
+   unverified is the printer's text and scaffolding. A node's value
    (`Node.value`, `Netlist.values`) is computed from the widths and values
    of the nodes before it: a gate folds its operands as the IR's operators
    do at the node's width (`fold`), a leaf read is `Circuit.eval`'s read
@@ -2857,6 +2876,51 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    `(D.tick …).2.fired.fired`, the others the names of `fired.failed`, in
    schedule order. `Test/Netlist.lean` evaluates the netlist against the
    circuits on every example, as they are and flattened.
+   The printer writes each wire and each root as an expression tree
+   (`Verilog.Expr`, `Tuna/Backend/Expr.lean`), proved in
+   `Tuna/Proofs/NetlistExpr.lean` to mean the netlist: an expression's
+   value (`Expr.eval`) reads a gate, a memory read, a register, an input
+   and a reset as `Node.value` reads the node, and a name (`ref`) as its
+   node's value; the unfolding of a node (`Expr.ofNode`) and the
+   definition of a wire (`Expr.define`) have the node's width, for any
+   fuel (`Expr.width_ofNode`, `Expr.width_define`), and in a well-formed
+   netlist, given more fuel than the node's position, evaluate to the
+   node's value whichever nodes have names (`Expr.eval_ofNode`,
+   `Expr.eval_define`; `expr_ofNode`, `expr_define` in the index), by
+   induction on the fuel, a node's operands coming before it. So the
+   netlist's values solve the module's wire equations, and they are its
+   only solution (`Plan.Solution`, `Plan.solution_unique`;
+   `printed_solution_unique` in the index): a reading of the names in
+   which every wire is its definition's value and every extern call, which
+   an instance drives, is the netlist's reads every name as its node's
+   value, since the equations are acyclic and in order. An expression's
+   value depends only on the names it reads (`Expr.refs`,
+   `Expr.eval_congr`), a wire's definition reads only nodes before it
+   (`Expr.refs_define_lt`), and with the plan's fuel every unfolding
+   reads only wires and extern calls (`Expr.refs_ofNode_named`), so by
+   strong induction on the node a solution reads each wire as the
+   netlist does. In the plan of the
+   module (`Verilog.plan`) every tree has fuel for the whole netlist
+   (`Expr.eval_ofNode_all`), and the netlist of `build` is well formed
+   (`build_wf`), so every root evaluates to its node's value
+   (`Plan.eval_unfold`), every wire's definition to its node's
+   (`Plan.wires_sound`) and every extern call's argument to its operand's
+   (`Plan.calls_sound`). Read from the plan's expressions as `Built.step`,
+   `Built.outputs` and `Built.fired` read the nodes (`Plan.step`,
+   `Plan.outputs`, `Plan.fired`), the printed module's tick is the
+   netlist's (`Plan.step_eq`, `Plan.outputs_eq`, `Plan.fired_eq`), and
+   so, for a well-formed design, the cycle semantics'
+   (`Design.printed_step_wf`, `Design.printed_outputs_wf`,
+   `Design.printed_fired_wf`; `printed_wires`, `printed_step`,
+   `printed_outputs`, `printed_fired` in the index), whichever solution
+   of its equations the module's names are read by (`Plan.stepWith`,
+   `Design.printed_step_any` and its kin; `printed_step_any`,
+   `printed_outputs_any`, `printed_fired_any`). The names the printer
+   invents are pairwise distinct and no reserved words (`names_fresh`,
+   `Tuna/Proofs/NetlistNames.lean`: `fresh` never returns a taken name,
+   by counting, and `sanitize` never a keyword). What is left unverified
+   is the text: `Expr.print`, SystemVerilog's reading of it, and the
+   scaffolding of registers, memories and instances.
 
 ## Optimizations
 

@@ -16,6 +16,7 @@ depot.lean.library(
     srcs = [
         "Tuna.lean",
         "Tuna/Backend/Cpp.lean",
+        "Tuna/Backend/Expr.lean",
         "Tuna/Backend/Netlist.lean",
         "Tuna/Backend/Testbench.lean",
         "Tuna/Backend/Verilog.lean",
@@ -51,6 +52,8 @@ depot.lean.library(
         "Tuna/Proofs/KernelEquiv.lean",
         "Tuna/Proofs/Netlist.lean",
         "Tuna/Proofs/NetlistBuild.lean",
+        "Tuna/Proofs/NetlistExpr.lean",
+        "Tuna/Proofs/NetlistNames.lean",
         "Tuna/Proofs/NetlistRules.lean",
         "Tuna/Proofs/NetlistWF.lean",
         "Tuna/Proofs/Oraat.lean",

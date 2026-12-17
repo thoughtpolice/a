@@ -322,6 +322,48 @@ info: 'Tuna.Theorems.netlist_build_fired' depends on axioms: [propext, Classical
 #guard_msgs in
 #print axioms Theorems.mkNode_sound
 
+/-! ## The printed expressions mean the netlist -/
+
+/-- info: 'Tuna.Theorems.expr_ofNode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.expr_ofNode
+
+/-- info: 'Tuna.Theorems.expr_define' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.expr_define
+
+/-- info: 'Tuna.Theorems.printed_wires' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.printed_wires
+
+/-- info: 'Tuna.Theorems.printed_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.printed_step
+
+/-- info: 'Tuna.Theorems.printed_outputs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.printed_outputs
+
+/-- info: 'Tuna.Theorems.printed_fired' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.printed_fired
+
+/-- info: 'Tuna.Theorems.printed_solution_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.printed_solution_unique
+
+/-- info: 'Tuna.Theorems.printed_step_any' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.printed_step_any
+
+/-- info: 'Tuna.Theorems.printed_outputs_any' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.printed_outputs_any
+
+/-- info: 'Tuna.Theorems.printed_fired_any' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.printed_fired_any
+
 /-! ## Optimizations -/
 
 /-- info: 'Tuna.Theorems.rewrite_equiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -387,3 +429,9 @@ info: 'Tuna.Theorems.netlist_build_fired' depends on axioms: [propext, Classical
 /-- info: 'Tuna.Theorems.reorder_fired' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Theorems.reorder_fired
+
+/-! ## The printer's names -/
+
+/-- info: 'Tuna.Theorems.names_fresh' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.names_fresh

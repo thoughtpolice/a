@@ -22,6 +22,7 @@ public import Tuna.Opt.Local
 public import Tuna.Circuit.Basic
 public import Tuna.Circuit.Compile
 public import Tuna.Backend.Netlist
+public import Tuna.Backend.Expr
 public import Tuna.Backend.Verilog
 public import Tuna.Backend.Cpp
 public import Tuna.Backend.Testbench
@@ -51,6 +52,8 @@ public import Tuna.Proofs.Netlist
 public import Tuna.Proofs.NetlistRules
 public import Tuna.Proofs.NetlistBuild
 public import Tuna.Proofs.NetlistWF
+public import Tuna.Proofs.NetlistExpr
+public import Tuna.Proofs.NetlistNames
 public import Tuna.Proofs.Certify
 public import Tuna.Proofs.Equiv
 public import Tuna.Proofs.KernelEquiv
