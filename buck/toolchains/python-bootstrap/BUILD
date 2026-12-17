@@ -18,17 +18,30 @@ PYTHON_VERSION = "3.13.1+{PYTHON_VERSION_TAG}".format(PYTHON_VERSION_TAG = PYTHO
 # Windows's, from python.org (see windows_python_download).
 WINDOWS_PYTHON_VERSION = "3.15.2"
 
+# On Windows, -E: the embeddable package runs without its ._pth file (see
+# windows_python_download), so it would otherwise read PYTHONPATH and friends
+# from the environment, and from the registry the module search path of any
+# installed Python of the same minor version, ahead of its own directory. A
+# runner with Python 3.15.3 installed gave this 3.15.2 interpreter its
+# _socket.pyd that way, which refuses to load ("incompatible internal ABI").
+# A bootstrap binary needs only its script's own directory, which -E keeps.
 standalone_python_bootstrap_toolchain(
     name = "python_bootstrap",
     interpreter = shims.select({
         "config//cpu:arm64": shims.select({
-            "config//os:linux": "$(location :cpython-{PYTHON_VERSION}-aarch64-unknown-linux-gnu-runtime)/bin/python3".format(PYTHON_VERSION = PYTHON_VERSION),
-            "config//os:macos": "$(location :cpython-{PYTHON_VERSION}-aarch64-apple-darwin.tar.gz[python/bin/python])".format(PYTHON_VERSION = PYTHON_VERSION),
-            "config//os:windows": "$(location :python-{WINDOWS_PYTHON_VERSION}-embed-arm64[python.exe])".format(WINDOWS_PYTHON_VERSION = WINDOWS_PYTHON_VERSION),
+            "config//os:linux": ["$(location :cpython-{PYTHON_VERSION}-aarch64-unknown-linux-gnu-runtime)/bin/python3".format(PYTHON_VERSION = PYTHON_VERSION)],
+            "config//os:macos": ["$(location :cpython-{PYTHON_VERSION}-aarch64-apple-darwin.tar.gz[python/bin/python])".format(PYTHON_VERSION = PYTHON_VERSION)],
+            "config//os:windows": [
+                "$(location :python-{WINDOWS_PYTHON_VERSION}-embed-arm64[python.exe])".format(WINDOWS_PYTHON_VERSION = WINDOWS_PYTHON_VERSION),
+                "-E",
+            ],
         }),
         "config//cpu:x86_64": shims.select({
-            "config//os:linux": "$(location :cpython-{PYTHON_VERSION}-x86_64-unknown-linux-gnu-runtime)/bin/python3".format(PYTHON_VERSION = PYTHON_VERSION),
-            "config//os:windows": "$(location :python-{WINDOWS_PYTHON_VERSION}-embed-amd64[python.exe])".format(WINDOWS_PYTHON_VERSION = WINDOWS_PYTHON_VERSION),
+            "config//os:linux": ["$(location :cpython-{PYTHON_VERSION}-x86_64-unknown-linux-gnu-runtime)/bin/python3".format(PYTHON_VERSION = PYTHON_VERSION)],
+            "config//os:windows": [
+                "$(location :python-{WINDOWS_PYTHON_VERSION}-embed-amd64[python.exe])".format(WINDOWS_PYTHON_VERSION = WINDOWS_PYTHON_VERSION),
+                "-E",
+            ],
         }),
     }),
 )

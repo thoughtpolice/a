@@ -83,26 +83,17 @@ def _windows_python_download(ctx):
     # Windows' own bsdtar reads zip files, and its cmd's mkdir makes the
     # directory and its parents. The embeddable package's ._pth file is left
     # out: while it is there, Python runs isolated, without the script's own
-    # directory on sys.path, where a bootstrap binary's modules are, and
-    # ignoring PYTHONPATH. Without it, the interpreter finds its standard
-    # library in the zip beside it, and its extension modules beside that.
-    #
-    # Without it, though, getpath also reads the registry: with no Lib
-    # directory beside the interpreter, it takes its standard library as not
-    # found and puts the paths an installed Python of the same minor version
-    # registers under HKLM\Software\Python\PythonCore\3.x\PythonPath (its
-    # Lib and DLLs) ahead of the interpreter's own directory. A runner with
-    # Python 3.15.3 installed then gave this 3.15.2 interpreter its
-    # _socket.pyd, which refuses to load ("incompatible internal ABI"). An
-    # empty Lib directory counts as found, and getpath then leaves out the
-    # key's own value, which is where an install's paths are.
+    # directory on sys.path, where a bootstrap binary's modules are. Without
+    # it, the interpreter finds its standard library in the zip beside it, and
+    # its extension modules beside that, but it also reads the environment
+    # and the registry, so the toolchain runs it with -E (see BUILD).
     out_dir = ctx.actions.declare_output("dir", ctx.label.name, dir = True)
     ctx.actions.run(
         cmd_args(
             "cmd.exe",
             "/c",
             "mkdir",
-            cmd_args(out_dir.as_output(), format = "{}\\Lib"),
+            out_dir.as_output(),
             "&&",
             "%SystemRoot%\\System32\\tar.exe",
             "-x",
@@ -180,7 +171,7 @@ standalone_python_runtime = rule(
 )
 
 def _standalone_python_bootstrap(ctx):
-    args = cmd_args([ctx.attrs.interpreter])
+    args = cmd_args(ctx.attrs.interpreter)
     return [
         DefaultInfo(),
         RunInfo(args = args),
@@ -190,7 +181,7 @@ def _standalone_python_bootstrap(ctx):
 standalone_python_bootstrap_toolchain = rule(
     impl = _standalone_python_bootstrap,
     attrs = {
-        "interpreter": attrs.arg(),
+        "interpreter": attrs.list(attrs.arg()),
     },
     is_toolchain_rule = True,
 )
