@@ -46,16 +46,20 @@ def _standalone_python_download(ctx):
         category = "system_tar",
     )
 
+    # The interpreter cannot start without the rest of the install (macOS's
+    # loads its libpython from ../lib), and an action that names only the
+    # binary gets only the binary, so the subtarget carries the whole
+    # install along as an other output for $(location) to include.
     bin = out_dir.project(ctx.attrs.exe)
     return [
         DefaultInfo(
             default_output = out_dir,
             sub_targets = {
                 "tar": [DefaultInfo(default_output = output)],
-                ctx.attrs.exe: [DefaultInfo(default_output = bin)],
+                ctx.attrs.exe: [DefaultInfo(default_output = bin, other_outputs = [out_dir])],
             },
         ),
-        RunInfo(args = cmd_args([bin])),
+        RunInfo(args = cmd_args(bin, hidden = out_dir)),
     ]
 
 standalone_python_download = rule(
@@ -102,12 +106,16 @@ def _windows_python_download(ctx):
         category = "unzip_python",
     )
 
+    # As for standalone_python_download: python.exe needs its DLLs, zipped
+    # standard library and extension modules beside it, so the subtarget
+    # brings the whole directory along. Without them, it finds whatever
+    # python315.dll and _socket.pyd the host has, which need not match.
     python = out_dir.project("python.exe")
     return [
         DefaultInfo(
             default_output = out_dir,
             sub_targets = {
-                "python.exe": [DefaultInfo(default_output = python)],
+                "python.exe": [DefaultInfo(default_output = python, other_outputs = [out_dir])],
             },
         ),
         RunInfo(args = cmd_args(python, hidden = out_dir)),
