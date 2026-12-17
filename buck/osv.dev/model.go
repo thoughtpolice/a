@@ -450,6 +450,205 @@ var wolfiExceptions = []exception{
 		ID:     "CGA-rqrp-c3wh-w9j3",
 		Reason: "libstdc++-dev CVE-2026-102010: use-after-free in binary heap erase_if; no fixed Wolfi version, and only the devcontainer toolchain uses it on the repository's own code, accepted until a fixed Wolfi version clears OSV",
 	},
+	// glibc advisories filed December 2026 against every Wolfi glibc 2.44
+	// build; upstream fixes are on the 2.44 branch, but Chainguard has them at
+	// "detection" with no fixed package as of 2026-12-17. They apply to
+	// glibc-2.44, glibc-2.44-locale-posix, ld-linux-2.44, libcrypt1-2.44,
+	// posix-libc-utils-bin-2.44 and glibc-2.44-dev,
+	// in minimos and the devcontainer alike. Remove these when a fixed Wolfi
+	// glibc-2.44 clears OSV, bumping the -2.44 pins to it.
+	{
+		ID:     "CGA-3mq6-g5f6-whmq",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-4g5q-gj44-jm36",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-4qj5-j8j3-9c2g",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-6295-8mp3-2ph5",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-64p7-gmc2-jx23",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-7c8p-rv38-69hv",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-7w7q-xf6q-mjj8",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-86f9-qg4m-4rrj",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-8c6w-8cj9-qfq4",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-gjwx-wvrq-v72q",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-h49h-6w36-8c5v",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-xqx3-vcv6-64j6",
+		Reason: "glibc CVE-2026-136270: OUTPUT_CHARSET passed to AT_SECURE programs, a local privilege escalation through setuid binaries; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-55g5-jww6-m2rh",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-6m32-3xmq-q2fw",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-7pq9-j7m8-x7mp",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-8w8c-h2fm-635f",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-g897-4g3h-rh7g",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-gr8q-wr4v-5672",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-h638-88cj-g268",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-mx57-2j7q-2rhp",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-qr4r-229h-87g5",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-rhxr-pv93-f87r",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-wp63-7vp7-jj59",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-xhm5-5mwj-gpg9",
+		Reason: "glibc CVE-2026-145112: double free in regcomp/regexec after an allocation failure; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-fr9g-54qc-v6cm",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-grh7-hggf-fg23",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-j2fc-7pmf-m8vx",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-j64w-28qq-8v39",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-m62m-76qq-qxqh",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-p464-p4c3-v3r6",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-q5f8-h633-w9r7",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-qfwc-mfmm-3x26",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-qhpf-j4c6-m43f",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-w692-fvpv-j2jv",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-wvhq-xg69-2j9q",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-xmhc-x696-2775",
+		Reason: "glibc CVE-2026-146837: catopen directory traversal through LANG; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-3ghq-8vq7-fwv6",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-3h9x-hx5c-jhg5",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-6m5h-m6w6-j24w",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-6mfj-vqw4-fx6h",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-7rj9-2mvj-cr44",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-8hhh-23wj-5gmr",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-cx65-52gj-m8jc",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-g2q6-2ph5-gw39",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-hjh2-8qv2-rmhw",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-j53x-9jvq-8454",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-pr6j-mc73-xr98",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
+	{
+		ID:     "CGA-qx2m-2r5m-w892",
+		Reason: "glibc CVE-2026-146838: wcrtomb/wcsrtombs overflow with the CP1255 charset, used only by yi_US; no fixed Wolfi glibc 2.44 build yet, accepted until a fixed Wolfi version clears OSV",
+	},
 	// binutils advisories with no fixed version. Wolfi's 2.47-r2 is its newest
 	// build. The devcontainer runs binutils only on objects its own build
 	// produced, never on untrusted files. Remove these when Chainguard marks
