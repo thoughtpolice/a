@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.Syntax
+public import Tuna.IR.Syntax
 
 /-!
 # Denotations and states
@@ -14,12 +14,12 @@ or a method call fails, the meaning of an instance as a state machine
 oracle that gives externs their meaning, and the state types of a module
 tree and a design.
 
-The kernel (`Tuna.Kernel`) builds a `Denot` for every module from these;
-the cycle semantics (`Tuna.Cycle`) reuses `Module.State`, `Module.init`,
-`Module.reset` and `Design.State`, so both semantics talk about the same
-states, and reset them alike: a reset reaches the registers that name it
-and the externs with a method on one of the clocks it is declared on
-(`Design.resetClocks`). See "Semantics 1: the kernel" in `notes/design.md`.
+The kernel (`Tuna.Semantics.Kernel`) builds a `Denot` for every module
+from these; the cycle semantics (`Tuna.Semantics.Cycle`) reuses
+`Module.State`, `Module.init`, `Module.reset` and `Design.State`, so both
+semantics talk about the same states, and reset them alike: a reset
+reaches the registers that name it and the externs with a method on one of
+the clocks it is declared on (`Design.resetClocks`). See "Semantics 1: the kernel" in `notes/design.md`.
 -/
 
 @[expose] public section
@@ -172,10 +172,6 @@ def On.toDenot {σ : Type} (d : Denot.On I σ) : Denot I where
   tick := d.tick
   format := d.format
 
-@[simp] theorem toOn_toDenot (d : Denot I) : d.toOn.toDenot = d := rfl
-
-@[simp] theorem On.toDenot_State {σ : Type} (d : Denot.On I σ) : d.toDenot.State = σ := rfl
-
 /-- The denotation of an instance none of whose methods ever succeeds: no
 state worth the name (`Unit`), no rules, and every method call fails with
 `.abort`. It is what an extern means when nothing says otherwise. -/
@@ -271,19 +267,6 @@ above the data (`Mem.splitWrite`). -/
 def Mem.write {m : Mem} (s : m.Contents) (v : BitVec (m.addr + m.data)) : m.Contents :=
   Mem.update s (m.splitWrite v).1 (m.splitWrite v).2
 
-@[simp] theorem Mem.update_same {m : Mem} (s : m.Contents) (a : BitVec m.addr)
-    (d : BitVec m.data) : Mem.update s a d a = d := by
-  simp [Mem.update]
-
-theorem Mem.update_ne {m : Mem} (s : m.Contents) {a a' : BitVec m.addr} (d : BitVec m.data)
-    (h : a' ≠ a) : Mem.update s a d a' = s a' := by
-  simp [Mem.update, h]
-
-/-- Writing `a ++ d` writes `d` at `a`. -/
-@[simp] theorem Mem.write_append {m : Mem} (s : m.Contents) (a : BitVec m.addr)
-    (d : BitVec m.data) : Mem.write s (a ++ d) = Mem.update s a d := by
-  simp [Mem.write]
-
 /-- A memory's meaning: its state is its contents. `rd0` and `rd1` return
 the entry at their address; `wr0` and `wr1` replace the entry at the
 address of their argument (`Mem.write`). As for a register, the ports
@@ -364,14 +347,6 @@ the kernel records an action call. -/
 def updateAt {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k) (j : Fin n) (v : β j) :
     (k : Fin n) → β k :=
   fun k => if h : k = j then h ▸ v else f k
-
-@[simp] theorem updateAt_same {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k)
-    (j : Fin n) (v : β j) : updateAt f j v j = v := by
-  simp [updateAt]
-
-theorem updateAt_ne {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k) {j k : Fin n}
-    (v : β j) (h : k ≠ j) : updateAt f j v k = f k := by
-  simp [updateAt, h]
 
 namespace Module
 

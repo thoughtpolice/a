@@ -3,9 +3,9 @@
 
 module
 
-public import Tuna.Syntax
+public import Tuna.IR.Syntax
 -- Lets `#guard` run the library's code while this module elaborates.
-meta import Tuna.Syntax
+meta import Tuna.IR.Syntax
 
 /-!
 # Actions and modules

@@ -3,7 +3,8 @@
 
 module
 
-public import Tuna.Flatten
+public import Tuna.Proofs.Flat
+public import Tuna.Proofs.Semantics
 
 /-!
 # Flattening preserves the cycle semantics

@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.WellFormed
+public import Tuna.Check.WellFormed
 
 /-!
 # Lints

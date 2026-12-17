@@ -6,10 +6,10 @@ module
 public import Std.Data.HashMap
 public import Std.Data.HashSet
 public import Tuna.Externs
-public import Tuna.Flat
-public import Tuna.Pretty
+public import Tuna.Flat.Basic
+public import Tuna.Concrete.Pretty
 public import Tuna.Stimulus
-public import Tuna.WellFormed
+public import Tuna.Check.WellFormed
 
 /-!
 # A C++ simulator in the style of Cuttlesim

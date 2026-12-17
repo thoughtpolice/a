@@ -3,10 +3,10 @@
 
 module
 
-public import Tuna.Pretty
+public import Tuna.Concrete.Pretty
 public import Tuna.Examples
 -- Lets `#guard` print the examples while this module elaborates.
-meta import Tuna.Pretty
+meta import Tuna.Concrete.Pretty
 meta import Tuna.Examples
 
 /-!

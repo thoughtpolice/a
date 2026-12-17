@@ -3,11 +3,11 @@
 
 module
 
-public import Tuna.Verilog
+public import Tuna.Backend.Verilog
 public import Tuna.Driver
 public import Tuna.Examples
 -- Lets `#guard` run the emitter while this module elaborates.
-meta import Tuna.Verilog
+meta import Tuna.Backend.Verilog
 meta import Tuna.Driver
 meta import Tuna.Examples
 

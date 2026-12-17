@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.Cycle
+public import Tuna.Semantics.Force
 
 /-!
 # Flat modules
@@ -11,7 +11,7 @@ public import Tuna.Cycle
 A *flat* module is a node whose children are all leaves: registers,
 memories, externs, and nodes without children or rules, such as the
 tokens that `Module.flatten` leaves in place of former sub-instances. It
-is what the circuit compiler (`Tuna.Compile`, Kôika §6) takes: one body
+is what the circuit compiler (`Tuna.Circuit.Compile`, Kôika §6) takes: one body
 of rules and methods over a scope of primitive instances, so that every
 method call in the body is a call of a leaf, and the cycle's log is one
 leaf log per instance. A design whose top module is flat compiles as it
@@ -136,6 +136,7 @@ def toLeaf? : {I : Interface} → Module I → Option (Leaf I)
   | _, @node [] body _ => if h : body.rules = [] then some (.childless body h) else none
   | _, node _ _ => none
 
+-- Kept here: `Module.toFlat?_toModule` needs it.
 /-- `toLeaf?` finds the leaf that is the module. -/
 theorem toLeaf?_toModule : {I : Interface} → {M : Module I} → {l : Leaf I} →
     M.toLeaf? = some l → l.toModule = M
@@ -158,6 +159,7 @@ def allSome? {n : Nat} {β : Fin n → Type} (f : (j : Fin n) → Option (β j))
     Option ((j : Fin n) → β j) :=
   if h : ∀ j, (f j).isSome then some fun j => (f j).get (h j) else none
 
+-- Kept here: `Module.toFlat?_toModule` needs it.
 theorem allSome?_eq_some {n : Nat} {β : Fin n → Type} {f : (j : Fin n) → Option (β j)}
     {g : (j : Fin n) → β j} (h : allSome? f = some g) (j : Fin n) : f j = some (g j) := by
   unfold allSome? at h
@@ -200,11 +202,6 @@ abbrev State (O : Oracle) (F : FlatModule I) : Type := F.toModule.State O
 /-- The log of a cycle of the flat module: one leaf log per leaf. -/
 abbrev Log (F : FlatModule I) : Type := F.toModule.Log
 
-/-- The state of a flat module is one state per leaf, by definition. -/
-theorem state_eq (O : Oracle) {S : Scope} (body : Body S)
-    (leaves : (j : Fin S.length) → Leaf S[j].2) :
-    (mk body leaves).State O = ((j : Fin S.length) → (leaves j).State O) := rfl
-
 /-- One tick of clock `c` of the flat module from the state `R`, with the
 environment `env` and the resets `resets` of the reset declarations
 `rdecls` asserted: its schedule from the empty log, then the commit, as
@@ -227,6 +224,24 @@ def Module.toFlat? : {I : Interface} → Module I → Option (FlatModule I)
   | _, mem _ => none
   | _, extern _ _ => none
 
+/-- The flat module of a design's top, if it is flat. -/
+def Design.toFlat? (D : Design) : Option (FlatModule D.iface) := D.top.toFlat?
+
+/-- Why the backends refuse a design whose top module is not flat
+(`Design.toFlat?`). -/
+def Design.notFlatMessage : String :=
+  "its top module has a sub-module, and only flat modules compile (`--flatten` flattens it)"
+
+end Tuna
+
+/-! ## Lemmas the definitions need
+
+The code of later modules uses these, so they stay in this one.
+-/
+
+namespace Tuna
+
+-- Needed by `Design.compile` (Tuna.Circuit.Compile).
 /-- `toFlat?` finds the flat module that is the module. -/
 theorem Module.toFlat?_toModule : {I : Interface} → {M : Module I} → {F : FlatModule I} →
     M.toFlat? = some F → F.toModule = M
@@ -240,13 +255,5 @@ theorem Module.toFlat?_toModule : {I : Interface} → {M : Module I} → {F : Fl
   | _, reg _, _, h => by cases h
   | _, mem _, _, h => by cases h
   | _, extern _ _, _, h => by cases h
-
-/-- The flat module of a design's top, if it is flat. -/
-def Design.toFlat? (D : Design) : Option (FlatModule D.iface) := D.top.toFlat?
-
-/-- Why the backends refuse a design whose top module is not flat
-(`Design.toFlat?`). -/
-def Design.notFlatMessage : String :=
-  "its top module has a sub-module, and only flat modules compile (`--flatten` flattens it)"
 
 end Tuna

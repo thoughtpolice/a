@@ -3,9 +3,10 @@
 
 module
 
-public import Tuna.Kernel
-public import Tuna.Cycle
-public import Tuna.WellFormed
+public import Tuna.Semantics.Kernel
+public import Tuna.Proofs.Semantics
+public import Tuna.Semantics.Cycle
+public import Tuna.Check.WellFormed
 
 /-!
 # One rule at a time

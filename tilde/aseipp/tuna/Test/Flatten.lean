@@ -3,16 +3,16 @@
 
 module
 
-public import Tuna.Flatten
+public import Tuna.Flat.Flatten
 public import Tuna.Proofs.Flatten
-public import Tuna.Pretty
-public import Tuna.WellFormed
+public import Tuna.Concrete.Pretty
+public import Tuna.Check.WellFormed
 public import Tuna.Examples
 public import Test.Common
 -- Lets `#guard` flatten and run the examples while this module elaborates.
-meta import Tuna.Flatten
-meta import Tuna.Pretty
-meta import Tuna.WellFormed
+meta import Tuna.Flat.Flatten
+meta import Tuna.Concrete.Pretty
+meta import Tuna.Check.WellFormed
 meta import Tuna.Examples
 meta import Test.Common
 

@@ -3,15 +3,15 @@
 
 module
 
-public import Tuna.Compile
-public import Tuna.Flatten
+public import Tuna.Circuit.Compile
+public import Tuna.Flat.Flatten
 public import Tuna.Proofs.Compile
 public import Tuna.Examples
 public import Test.Common
 -- Lets `#guard` run the compiler and both semantics while this module
 -- elaborates.
-meta import Tuna.Compile
-meta import Tuna.Flatten
+meta import Tuna.Circuit.Compile
+meta import Tuna.Flat.Flatten
 meta import Tuna.Examples
 meta import Test.Common
 

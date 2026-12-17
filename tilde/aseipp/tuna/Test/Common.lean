@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.Kernel
+public import Tuna.Semantics.Kernel
 
 /-!
 # What the tests share

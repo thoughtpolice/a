@@ -3,14 +3,14 @@
 
 module
 
-public import Tuna.Surface
+public import Tuna.Concrete.Surface
 
 /-!
 # A parser for the concrete syntax
 
 From the text of a design to its surface syntax (`Tuna.Surface`): a lexer,
 then a recursive-descent parser over the tokens. The concrete syntax is
-what `Tuna.Pretty` prints, and the section "Concrete syntax" of
+what `Tuna.Concrete.Pretty` prints, and the section "Concrete syntax" of
 `notes/design.md` has its grammar.
 
 The syntax is layout-sensitive in three places only, all where the printer

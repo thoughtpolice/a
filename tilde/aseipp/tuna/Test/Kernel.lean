@@ -3,11 +3,12 @@
 
 module
 
-public import Tuna.Kernel
+public import Tuna.Semantics.Kernel
+public import Tuna.Proofs.Semantics
 public import Tuna.Examples
 public import Test.Common
 -- Lets `#guard` run the kernel on the examples while this module elaborates.
-meta import Tuna.Kernel
+meta import Tuna.Semantics.Kernel
 meta import Tuna.Examples
 meta import Test.Common
 

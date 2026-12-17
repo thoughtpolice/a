@@ -3,9 +3,9 @@
 
 module
 
-public import Tuna.Verilog
+public import Tuna.Backend.Verilog
 -- Lets `#guard` run the emitter while this module elaborates.
-meta import Tuna.Verilog
+meta import Tuna.Backend.Verilog
 
 /-!
 # A chain of conflicting rules
@@ -16,7 +16,7 @@ only if no earlier rule wrote `r`, and each wire of the log after it reads
 the same wire before it three times. As trees, the log's circuits would
 triple with every rule (the last rule's `fire` would have 1.2 × 10⁷ gates
 at 14 rules); the compiler names the log after each rule instead (one
-stage per rule, `Tuna.Compile`), so that the circuits, the emitter and
+stage per rule, `Tuna.Circuit.Compile`), so that the circuits, the emitter and
 the evaluation of the circuits (`Compiled.step`) take time linear in the
 length of the chain. The `#guard`s print chains, check what they read as,
 and run them by their circuits, at a length where a walk of the trees

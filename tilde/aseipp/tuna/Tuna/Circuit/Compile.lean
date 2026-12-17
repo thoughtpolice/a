@@ -3,13 +3,13 @@
 
 module
 
-public import Tuna.Circuit
+public import Tuna.Circuit.Basic
 
 /-!
 # Compiling flat modules to circuits
 
-Kôika's §6 for a flat module (`Tuna.Flat`), with the cycle semantics of
-`Tuna.Cycle` in `Mode.fjfj` as the specification: for each clock, one
+Kôika's §6 for a flat module (`Tuna.Flat.Basic`), with the cycle semantics of
+`Tuna.Semantics.Cycle` in `Mode.fjfj` as the specification: for each clock, one
 stage per item of the schedule (the cycle's log after the item, a rule's
 `fire` wire, a method's outputs) and then one circuit per register giving
 its value at the end of the tick, two write ports per memory and the
@@ -678,6 +678,7 @@ def compile : {I : Interface} → (F : FlatModule I) → List ResetDecl → Stri
     ClockCircuits F.S I F.leaves
   | _, mk body leaves, rdecls, c => compileClock body leaves rdecls c
 
+-- Kept here: `FlatModule.step` needs it.
 /-- The state of a flat module is one state per leaf. -/
 theorem state_eq_leaves (O : Oracle) {I : Interface} (F : FlatModule I) :
     F.State O = ((j : Fin F.S.length) → (F.leaves j).State O) := by
@@ -710,15 +711,6 @@ def step (O : Oracle) (c : String) {I : Interface} (F : FlatModule I)
   let R' := cast (F.state_eq_leaves O) R
   cast (F.state_eq_leaves O).symm
     (stepFrom O c F.leaves cc.next R' env resets (cc.run O R' env resets).vals)
-
-/-- `step` of a flat module given by its body and leaves. -/
-theorem step_mk (O : Oracle) (c : String) {S : Scope} (body : Body S)
-    (leaves : (j : Fin S.length) → Leaf S[j].2)
-    (cc : ClockCircuits (mk body leaves).S body.iface (mk body leaves).leaves)
-    (env : TickEnv body.iface) (resets : String → Bool)
-    (R : (j : Fin S.length) → (leaves j).State O) :
-    (mk body leaves).step O c cc env resets R =
-      stepFrom O c leaves cc.next R env resets (cc.run O R env resets).vals := rfl
 
 /-- What the environment sees of a tick (`TickObs`), by evaluating the
 stages `cc` on the state `R`: a value method read in the schedule returns
@@ -755,6 +747,7 @@ namespace Compiled
 
 variable {D : Design}
 
+-- Kept here: `Compiled.step`, `Compiled.outputs`, `Compiled.fired` need it.
 /-- The design's state is the flat module's. -/
 theorem state_eq (C : Compiled D) (O : Oracle) : D.State O = C.flat.State O :=
   congrArg (Module.State O) C.flat_eq.symm

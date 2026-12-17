@@ -3,10 +3,10 @@
 
 module
 
-public import Tuna.Prims
+public import Tuna.IR.Prims
 public import Std.Tactic.BVDecide
 -- Lets `#guard` run the library's code while this module elaborates.
-meta import Tuna.Prims
+meta import Tuna.IR.Prims
 -- `bv_decide` checks its certificate with code it runs at elaboration time.
 public meta import Std.Tactic.BVDecide.Reflect
 

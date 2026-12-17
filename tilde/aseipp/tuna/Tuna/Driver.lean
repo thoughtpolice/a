@@ -3,15 +3,15 @@
 
 module
 
-public import Tuna.Kernel
-public import Tuna.Flatten
-public import Tuna.Lint
-public import Tuna.Pretty
-public import Tuna.Verilog
-public import Tuna.Cpp
-public import Tuna.Testbench
+public import Tuna.Semantics.Kernel
+public import Tuna.Flat.Flatten
+public import Tuna.Check.Lint
+public import Tuna.Concrete.Pretty
+public import Tuna.Backend.Verilog
+public import Tuna.Backend.Cpp
+public import Tuna.Backend.Testbench
 public import Tuna.Examples
-public import Tuna.Elab
+public import Tuna.Concrete.Elab
 
 /-!
 # The command-line driver

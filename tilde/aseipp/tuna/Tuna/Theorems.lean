@@ -29,7 +29,7 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   designs, `tickSteps_fired_tree`, `tickSteps_value_tree`,
   `tickSteps_action_tree` for every design;
 - **Flatten**: `flatten_tick`, `flatten_denot`, `flatten_isFlat`
-  (`Tuna.Proofs.Flatten`, `Tuna.Flatten`);
+  (`Tuna.Proofs.Flatten`, `Tuna.Flat.Flatten`);
 - **Refinement** (Fjfj §6): `refines_refl`, `refines_trans`,
   `body_refines`, `replace_refines`, `refines_behaviors`
   (`Tuna.Proofs.Refinement`);

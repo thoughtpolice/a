@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.State
+public import Tuna.Semantics.State
 
 /-!
 # The kernel: one rule at a time
@@ -214,67 +214,6 @@ def denot (mode : Mode) (O : Oracle) {I : Interface} (M : Module I) : Denot I :=
   (M.denotOn mode O).toDenot
 
 variable {mode : Mode} {O : Oracle} {I : Interface}
-
-theorem denot_State (M : Module I) : (M.denot mode O).State = M.State O := rfl
-
-@[simp] theorem denot_reg (r : Reg) : (reg r).denot mode O = r.denot := rfl
-
-@[simp] theorem denot_mem (m : Mem) : (mem m).denot mode O = m.denot := rfl
-
-@[simp] theorem denot_extern (name : String) (I : Interface) :
-    (extern name I).denot mode O = O.denot name I := rfl
-
-@[simp] theorem denot_node {S : Scope} (body : Body S)
-    (children : (j : Fin S.length) → Module S[j].2) :
-    (node body children).denot mode O = body.denot mode fun j => (children j).denot mode O :=
-  rfl
-
-/-- The kernel starts where `Module.init` says. -/
-theorem denot_init (M : Module I) : (M.denot mode O).init = M.init O := by
-  induction M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern name I => rfl
-  | node body children ih => exact funext ih
-
-/-- The kernel's denotation presents a reset to every leaf: its `reset` is
-`Module.reset` for the clocks `cs` when every extern of the tree has a
-method on one of `cs`, and for every `cs` when the tree has no extern. A
-design does not reset through it but with `Design.reset`, which presents
-a reset only to the externs with a method on one of the clocks the design
-declares it on. -/
-theorem denot_reset (M : Module I) (cs : List String)
-    (h : ∀ x ∈ M.externs, cs.any x.2.2.hasClock = true) :
-    (M.denot mode O).reset = M.reset O cs := by
-  induction M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern name J =>
-    have hc : cs.any J.hasClock = true := h ([], name, J) (List.mem_singleton_self _)
-    funext rs s
-    have e : (extern name J).reset O cs rs s = (O.denot name J).reset rs s := by
-      simp only [Module.reset, hc, ↓reduceIte]
-      rfl
-    exact e.symm
-  | @node S body children ih =>
-    funext rs s
-    refine funext fun j => congrFun (congrFun (ih j fun x hx => ?_) rs) (s j)
-    have hm : (S[j].1 :: x.1, x.2) ∈ (node body children).externs := by
-      simp only [Module.externs, List.mem_flatMap, List.mem_map]
-      exact ⟨j, List.mem_finRange j, x, hx, rfl⟩
-    exact h (S[j].1 :: x.1, x.2) hm
-
-/-- The kernel prints states as `Module.format` does. -/
-theorem denot_format (M : Module I) : (M.denot mode O).format = M.format O := by
-  induction M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern name I => rfl
-  | node body children ih =>
-    funext s
-    show formatRecord _ = formatRecord _
-    congr 1
-    exact List.map_congr_left fun j _ => congrArg (Prod.mk _) (congrFun (ih j) (s j))
 
 end Module
 

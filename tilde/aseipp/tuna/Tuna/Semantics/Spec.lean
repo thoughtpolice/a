@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.Proofs.Refinement
+public import Tuna.Semantics.Refinement
 
 /-!
 # Relational specifications

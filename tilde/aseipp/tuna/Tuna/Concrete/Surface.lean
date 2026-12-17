@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.Types
+public import Tuna.IR.Types
 
 /-!
 # The surface syntax

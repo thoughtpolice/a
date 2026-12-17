@@ -3,11 +3,11 @@
 
 module
 
-public import Tuna.Cpp
+public import Tuna.Backend.Cpp
 public import Tuna.Driver
 public import Tuna.Examples
 -- Lets `#guard` run the emitter while this module elaborates.
-meta import Tuna.Cpp
+meta import Tuna.Backend.Cpp
 meta import Tuna.Driver
 meta import Tuna.Examples
 

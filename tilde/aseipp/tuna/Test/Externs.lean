@@ -5,6 +5,7 @@ module
 
 public import Tuna.Driver
 public import Tuna.Examples
+public import Tuna.Proofs.Externs
 -- Lets `#guard` run the specifications and the program while this module
 -- elaborates.
 meta import Tuna.Driver

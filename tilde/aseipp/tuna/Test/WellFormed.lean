@@ -3,12 +3,13 @@
 
 module
 
-public import Tuna.WellFormed
-public import Tuna.Lint
+public import Tuna.Check.WellFormed
+public import Tuna.Proofs.WellFormed
+public import Tuna.Check.Lint
 public import Tuna.Examples
 -- Lets `#guard` run the checks on the designs while this module elaborates.
-meta import Tuna.WellFormed
-meta import Tuna.Lint
+meta import Tuna.Check.WellFormed
+meta import Tuna.Check.Lint
 meta import Tuna.Examples
 
 /-!

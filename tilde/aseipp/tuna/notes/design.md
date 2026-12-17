@@ -214,9 +214,10 @@ structure Design where
 
 ## Concrete syntax
 
-The concrete syntax is what `Tuna.Pretty` prints, and `Tuna.Parse` and
-`Tuna.Elab` read it back: `Design.parse` takes a text to a `Design`,
-through an untyped surface syntax (`Tuna.Surface`) whose nodes carry the
+The concrete syntax is what `Tuna.Concrete.Pretty` prints, and
+`Tuna.Concrete.Parse` and `Tuna.Concrete.Elab` read it back: `Design.parse`
+takes a text to a `Design`, through an untyped surface syntax
+(`Tuna.Concrete.Surface`) whose nodes carry the
 line and column errors are reported at. In brief, braces and brackets
 for the optional and repeated, `--` for remarks:
 
@@ -545,7 +546,7 @@ dynamically would make `flatten` unsound (see below). `Mode.strict`
 makes a repeated `(j, m)` abort, exactly as Fjfj's paper semantics. Both
 semantics take the mode, and it changes nothing else.
 
-**Relational children** (`Tuna/Spec.lean`). A relational specification
+**Relational children** (`Tuna/Semantics/Spec.lean`). A relational specification
 `Spec I` is an axiomatic, possibly nondeterministic instance: a state
 type, a set of initial states, and relations for its internal steps, its
 value methods' results, its action methods' successor states and its
@@ -767,8 +768,10 @@ commit while `Module.runScheduleForced` forces the log after every
 schedule item. The `@[csimp]` theorems `tick_eq_forced` and
 `runSchedule_eq_forced` make those what runs, so a run of ticks is linear
 in its length and what runs is still the semantics the proofs are about.
-`Design.runCycles` and `Design.cycles` come after those theorems in the
-file so that their compiled code takes the forced tick. `Stimulus.run`
+`Design.runCycles` and `Design.cycles` come after those theorems in their
+module (`Tuna.Semantics.Force`, which the code modules after the
+semantics import rather than `Tuna.Semantics.Cycle`) so that their compiled code
+takes the forced tick. `Stimulus.run`
 forces the state after every event as well, with memories up to the
 `mems` its caller gives: `Cpp.runEvents` gives `Mem.maxAddr`, so the
 plain trace lists and digests each memory from one table.
@@ -818,7 +821,7 @@ externs without methods.
 
 ## Flattening
 
-`Module.flatten : Module I → Module I` (`Tuna/Flatten.lean`) does once,
+`Module.flatten : Module I → Module I` (`Tuna/Flat/Flatten.lean`) does once,
 syntactically, what both semantics do when a node calls a sub-module's
 method: run the method's body in the sub-module's place. A register, a
 memory or an extern is already flat. A node becomes one node with the same
@@ -867,8 +870,9 @@ flatten <example>` prints a flattened example.
 ## Circuits and compilation
 
 The RTL backend is Kôika's §6 for a *flat* module, with the cycle
-semantics in `Mode.fjfj` as its specification: `Tuna.Flat`,
-`Tuna.Circuit`, `Tuna.Compile`, and the printer `Tuna.Verilog`.
+semantics in `Mode.fjfj` as its specification: `Tuna.Flat.Basic`,
+`Tuna.Circuit.Basic`, `Tuna.Circuit.Compile`, and the printer
+`Tuna.Backend.Verilog`.
 
 ### Flat modules
 
@@ -1124,7 +1128,7 @@ Annex B (`Verilog.keywords`, Verilog's and SystemVerilog's), a `_` after
 it (`input` becomes `input_`, `new` `new_`). The emitter is not
 verified, as Kôika's is not.
 
-**The testbench** (`Tuna/Testbench.lean`, `tuna testbench <design>`, and
+**The testbench** (`Tuna/Backend/Testbench.lean`, `tuna testbench <design>`, and
 `cpp--bin testbench` for the designs of `Test/Cpp.lean`) is a C++
 harness for Verilator's model of what `tuna verilog --flatten --externs`
 prints (`verilator --cc --prefix Vtuna --public-flat-rw`), so that the
@@ -1270,7 +1274,7 @@ for a device and reporting their area and frequency.
 
 ## Simulator (C++)
 
-`Design.toCpp` (`Tuna/Cpp.lean`, and `tuna cpp <example>`) prints a flat
+`Design.toCpp` (`Tuna/Backend/Cpp.lean`, and `tuna cpp <example>`) prints a flat
 design as one C++17 translation unit that simulates its cycle semantics in
 `Mode.fjfj`, in the style of Cuttlesim (§3): a function per rule that
 returns as soon as the rule aborts, a scheduler that calls them in order,
@@ -2016,7 +2020,19 @@ if the pattern matters. We keep the core honest about ORAAT first.
 
 ## Conventions
 
-- One file per concept under `Tuna/`; `Tuna.lean` imports all of them.
+- One file per concept under `Tuna/`, grouped by stage, in import
+  order: `IR/` (`Types`, `Prims`, `Syntax`), `Semantics/` (`State`,
+  `Kernel`, `Cycle`, `Force`, the forced tick the compiled code runs, and
+  `Refinement` and `Spec`, the definitions the refinement theorems are
+  about), `Check/` (`WellFormed`, `Lint`), `Flat/` (`Basic`, flat modules
+  and their leaves, and `Flatten`), `Circuit/` (`Basic`, the circuits, and
+  `Compile`), `Backend/` (`Verilog`, `Cpp`, `Testbench`) and `Concrete/`
+  (`Surface`, `Parse`, `Elab`, `Pretty`); `Externs`, `Stimulus`,
+  `Theorems`, and the `Examples` and `Driver` of libraries of their own,
+  at the top. A file's path is its module (`Tuna/Semantics/Cycle.lean` is
+  `Tuna.Semantics.Cycle`); the Lean namespaces (`Tuna.Module`,
+  `Tuna.Circuit`, …) are those of the definitions, not of the files.
+  `Tuna.lean` imports the whole library.
 - Lean's module system, as the toolchain's demo: `module`, `public`,
   and `@[expose]` on every definition whose unfolding matters to types
   or proofs (most of them).
@@ -2026,10 +2042,10 @@ if the pattern matters. We keep the core honest about ORAAT first.
   positional.
 - Tests are `depot.lean.test` targets with `#guard`s and theorems, and
   the paper's examples are reproduced as they are written there.
-- `Tuna.Pretty` is the concrete syntax, close to the Kôika paper's, and
-  what goldens and the driver print (`Design.toString`, 80 columns);
-  `Tuna.Parse` reads it back (*Concrete syntax*). A binder that would
-  shadow a name in scope prints as `x_1`. A module's instances print in
+- `Tuna.Concrete.Pretty` is the concrete syntax, close to the Kôika
+  paper's, and what goldens and the driver print (`Design.toString`, 80
+  columns); `Tuna.Concrete.Parse` reads it back (*Concrete syntax*). A
+  binder that would shadow a name in scope prints as `x_1`. A module's instances print in
   scope order. A memory is declared `mem rf : [bits 2] bits 8 @clk =
   [...]`, with its initial contents: one value if every entry holds it,
   else the entries without the zeros at the end or the most common value
@@ -2061,9 +2077,19 @@ if the pattern matters. We keep the core honest about ORAAT first.
   body is not indented, so without them `b` would read as part of it.
   Flattening makes such sequences (an inlined action call followed by
   more code).
-- Proofs live in `Tuna/Proofs/`, beside the definitions they are about;
-  `Tuna/Theorems.lean` restates every theorem, and states the ones still
-  to prove.
+- Proofs live in `Tuna/Proofs/`, so that the code modules hold the
+  compiler itself: the theorems (`Oraat`, `OraatTree`, `Flatten` with
+  `FlattenCycle` and `FlattenKernel`, `Compile`, `Refinement`, `Spec`) and
+  the lemmas about the definitions of each code module, which no
+  definition needs (`IR`, `Semantics`, `WellFormed`, `Flat`, `Circuit`,
+  `Externs`; those of `Tuna.Circuit.Compile` are in `Compile`). A code
+  module never imports a proof module. It keeps a theorem only when code
+  needs it: a cast, a bound or a termination proof of one of its
+  definitions, a `Decidable` instance, a `@[csimp]` theorem and what its
+  proof uses (all of `Tuna.Semantics.Force`), each marked with the
+  definition that needs it, and those that later modules' code needs in
+  a last section, *Lemmas the definitions need*. `Tuna/Theorems.lean`
+  restates every theorem, and states the ones still to prove.
 
 ## Next steps
 

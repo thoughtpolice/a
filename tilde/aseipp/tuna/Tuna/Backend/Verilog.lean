@@ -5,7 +5,7 @@ module
 
 public import Std.Data.HashMap
 public import Std.Data.HashSet
-public import Tuna.Compile
+public import Tuna.Circuit.Compile
 public import Tuna.Externs
 
 /-!

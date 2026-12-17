@@ -3,9 +3,10 @@
 
 module
 
-public import Tuna.Types
+public import Tuna.IR.Types
+public import Tuna.Proofs.IR
 -- Lets `#guard` run the library's code while this module elaborates.
-meta import Tuna.Types
+meta import Tuna.IR.Types
 
 /-!
 # Types, interfaces and registers

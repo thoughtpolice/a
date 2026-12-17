@@ -3,7 +3,8 @@
 
 module
 
-public import Tuna.Compile
+public import Tuna.Circuit.Compile
+public import Tuna.Proofs.Circuit
 
 /-!
 # The compiler is correct
@@ -2577,6 +2578,19 @@ theorem Leaf.step_correct (c : String) (rdecls : List ResetDecl) {J : Interface}
   | childless body hb => funext j; exact j.elim0
 
 end Commit
+
+namespace FlatModule
+
+/-- `step` of a flat module given by its body and leaves. -/
+theorem step_mk (O : Oracle) (c : String) {S : Scope} (body : Body S)
+    (leaves : (j : Fin S.length) → Leaf S[j].2)
+    (cc : ClockCircuits (mk body leaves).S body.iface (mk body leaves).leaves)
+    (env : TickEnv body.iface) (resets : String → Bool)
+    (R : (j : Fin S.length) → (leaves j).State O) :
+    (mk body leaves).step O c cc env resets R =
+      stepFrom O c leaves cc.next R env resets (cc.run O R env resets).vals := rfl
+
+end FlatModule
 
 section Flat
 

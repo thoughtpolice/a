@@ -3,8 +3,8 @@
 
 module
 
-public import Tuna.Cpp
-public import Tuna.Verilog
+public import Tuna.Backend.Cpp
+public import Tuna.Backend.Verilog
 
 /-!
 # A testbench for the SystemVerilog

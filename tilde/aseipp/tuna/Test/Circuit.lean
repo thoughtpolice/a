@@ -3,9 +3,10 @@
 
 module
 
-public import Tuna.Circuit
+public import Tuna.Circuit.Basic
+public import Tuna.Proofs.Circuit
 -- Lets `#guard` evaluate circuits while this module elaborates.
-meta import Tuna.Circuit
+meta import Tuna.Circuit.Basic
 
 /-!
 # Circuits

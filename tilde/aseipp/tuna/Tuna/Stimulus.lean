@@ -3,8 +3,8 @@
 
 module
 
-public import Tuna.Cycle
-public import Tuna.Parse
+public import Tuna.Semantics.Force
+public import Tuna.Concrete.Parse
 
 /-!
 # Stimuli

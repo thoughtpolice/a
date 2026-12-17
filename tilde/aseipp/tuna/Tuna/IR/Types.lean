@@ -82,12 +82,6 @@ def ofFin : Fin 2 → Port
   | ⟨0, _⟩ => p0
   | ⟨_ + 1, _⟩ => p1
 
-@[simp] theorem ofFin_toFin (p : Port) : ofFin p.toFin = p := by
-  cases p <;> rfl
-
-@[simp] theorem toFin_ofFin : ∀ i : Fin 2, (ofFin i).toFin = i := by
-  decide
-
 end Port
 
 /-- The signature of a value method. A value method returns something
@@ -206,21 +200,6 @@ def rd (r : Reg) (p : Port) : Fin r.iface.values.length := p.toFin
 /-- The action method writing `r` through port `p`. -/
 def wr (r : Reg) (p : Port) : Fin r.iface.actions.length := p.toFin
 
-/-! The types of a register's methods, stated with `Nat` indices because
-`simp` rewrites `xs[i]` for a `Fin` index `i` to `xs[i.val]` first. -/
-
-@[simp] theorem rd_arg (r : Reg) (p : Port) :
-    r.iface.values[(r.rd p).val].arg = .unit := by
-  cases p <;> rfl
-
-@[simp] theorem rd_ret (r : Reg) (p : Port) :
-    r.iface.values[(r.rd p).val].ret = r.ty := by
-  cases p <;> rfl
-
-@[simp] theorem wr_arg (r : Reg) (p : Port) :
-    r.iface.actions[(r.wr p).val].arg = r.ty := by
-  cases p <;> rfl
-
 end Reg
 
 /-- A memory, the other module the language provides itself: `2 ^ addr`
@@ -295,33 +274,6 @@ def wr (m : Mem) (p : Port) : Fin m.iface.actions.length := p.toFin
 and the low `data` bits. -/
 def splitWrite (m : Mem) (v : BitVec (m.addr + m.data)) : BitVec m.addr × BitVec m.data :=
   (v.extractLsb' m.data m.addr, v.setWidth m.data)
-
-/-- `splitWrite` takes apart what `++` puts together. -/
-@[simp] theorem splitWrite_append (m : Mem) (a : BitVec m.addr) (d : BitVec m.data) :
-    m.splitWrite (a ++ d) = (a, d) := by
-  simp [splitWrite, BitVec.extractLsb'_append_eq_left, BitVec.setWidth_append_eq_right]
-
-/-- And `++` puts together what `splitWrite` takes apart: every argument of
-a write is an address and data. -/
-theorem append_splitWrite (m : Mem) (v : BitVec (m.addr + m.data)) :
-    (m.splitWrite v).1 ++ (m.splitWrite v).2 = v := by
-  simp only [splitWrite]
-  rw [BitVec.setWidth_eq_extractLsb' (by omega)]
-  exact BitVec.extractLsb'_append_extractLsb'
-
-/-! The types of a memory's methods, as for a register. -/
-
-@[simp] theorem rd_arg (m : Mem) (p : Port) :
-    m.iface.values[(m.rd p).val].arg = .bits m.addr := by
-  cases p <;> rfl
-
-@[simp] theorem rd_ret (m : Mem) (p : Port) :
-    m.iface.values[(m.rd p).val].ret = .bits m.data := by
-  cases p <;> rfl
-
-@[simp] theorem wr_arg (m : Mem) (p : Port) :
-    m.iface.actions[(m.wr p).val].arg = .bits (m.addr + m.data) := by
-  cases p <;> rfl
 
 /-! ### What the backends support
 

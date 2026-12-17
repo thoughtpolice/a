@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.Prims
+public import Tuna.IR.Prims
 
 /-!
 # Actions, modules and designs
@@ -93,12 +93,14 @@ def valueRet (S : Scope) (i m : Nat) : Ty :=
     | none => .unit
   | none => .unit
 
+-- Kept here: `Action.call` needs it.
 /-- Where the method exists, `valueArg` is its argument type. -/
 theorem valueArg_eq {S : Scope} {i m : Nat} (h : i < S.length)
     (hm : m < (S[i]'h).2.values.length) :
     S.valueArg i m = ((S[i]'h).2.values[m]'hm).arg := by
   simp [valueArg, h, hm]
 
+-- Kept here: `Action.act` needs it.
 /-- Where the method exists, `actionArg` is its argument type. -/
 theorem actionArg_eq {S : Scope} {i m : Nat} (h : i < S.length)
     (hm : m < (S[i]'h).2.actions.length) :

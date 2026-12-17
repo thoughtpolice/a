@@ -3,13 +3,13 @@
 
 module
 
-public import Tuna.Parse
-public import Tuna.Syntax
+public import Tuna.Concrete.Parse
+public import Tuna.IR.Syntax
 
 /-!
 # Elaboration
 
-From the surface syntax (`Tuna.Surface`) to the typed IR (`Tuna.Syntax`):
+From the surface syntax (`Tuna.Surface`) to the typed IR (`Tuna.IR.Syntax`):
 names become positions, types are checked, and a design that elaborates
 is well typed by construction, like every other `Design`. `Design.parse`
 parses and elaborates a text in one go.
@@ -25,7 +25,7 @@ parses and elaborates a text in one go.
   condition, a body, a branch, an operand whose sibling has a type) and
   otherwise synthesizes its type. A literal without a width, and
   `abort`, only check; `(e : bits n)` gives a type where none is known.
-  Operators fix the result types as `Tuna.Prims` does, and every mismatch
+  Operators fix the result types as `Tuna.IR.Prims` does, and every mismatch
   is reported with both types.
 - **Calls.** `q.m` and `q.m()` pass unit's value; `q.m(a, d)` passes
   `a ++ d`, the two widths summing to the argument's, which is how a
@@ -63,8 +63,9 @@ def fail {α : Type} (pos : Pos) (msg : String) : M α := .error ⟨pos, msg⟩
 position: everything but `abort`, a literal without a width, operations
 whose operands have none, and statements that end in one. It decides
 which operand of an operator, and which branch of an `if`, is elaborated
-first, to give the other its type. `Action.synth` in `Tuna.Pretty` is its
-counterpart, which decides where the printer writes a type. -/
+first, to give the other its type. `Action.synth` in
+`Tuna.Concrete.Pretty` is its counterpart, which decides where the printer
+writes a type. -/
 def synth : Surface.Expr → Bool
   | .lit l => l.width.isSome
   | .abort _ => false

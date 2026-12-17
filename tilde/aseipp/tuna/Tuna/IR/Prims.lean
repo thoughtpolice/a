@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.Types
+public import Tuna.IR.Types
 
 /-!
 # Primitive operators
@@ -119,15 +119,6 @@ def eval {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → σ₁.denote → σ₂
   | .slt, x, y => BitVec.ofBool (x.slt y)
   | .sle, x, y => BitVec.ofBool (x.sle y)
   | .sel, x, y => BitVec.ofBool (x.getLsbD y.toNat)
-
-/-- `eval` shifts left as `BitVec` does. -/
-theorem eval_shl {n m : Nat} (x : BitVec n) (y : BitVec m) :
-    eval .shl x y = x <<< y.toNat := by
-  simp only [eval]
-  split
-  · rfl
-  · rw [BitVec.shiftLeft_eq_zero (by omega)]
-    rfl
 
 /-- The operator's mnemonic. -/
 def name {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → String
