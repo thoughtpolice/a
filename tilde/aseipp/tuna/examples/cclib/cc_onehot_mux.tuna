@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_onehot_mux at WIDTH = 8, NUM_INPUTS = 4: each input masked by its
+// select bit and the four or-ed, so an all-zero select gives 0 and two bits
+// set or the inputs together, as the SV's and-or form.
+
+design cc_onehot_mux
+type muxin = { sel : bits 4; d0 : bits 8; d1 : bits 8; d2 : bits 8; d3 : bits 8 }
+module top @(clk) : { value dout : muxin -> bits 8 @clk }
+  method dout(x) =
+    (x.d0 & repeat[8](slice[0,1](x.sel))) | (x.d1 & repeat[8](slice[1,1](x.sel)))
+      | (x.d2 & repeat[8](slice[2,1](x.sel))) | (x.d3 & repeat[8](slice[3,1](x.sel)))
+  schedule clk = [value dout]

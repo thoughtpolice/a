@@ -77,12 +77,12 @@ the tests compare its traces with the semantics'.
   commits: every register on `c` takes its initial value if its reset
   is asserted, else its port-1 write, else its port-0 write; every
   memory on `c` applies its port-0 then its port-1 write; every extern
-  applies its action calls in method order, then its `tick`, then, if
-  one of its methods is on `c`, the asserted resets of `c`
-  (`Module.externResets`). `report` collects the rules that fired and
-  failed and what the environment got. `async_reset` is
+  applies its action calls in method order, then its `tick`, then each
+  of its reset ports that is an asserted reset of `c`, one at a time, in
+  port order (`Module.commitExtern`). `report` collects the rules that
+  fired and failed and what the environment got. `async_reset` is
   `Design.asyncReset`: the registers with the reset, and the externs
-  with a method on a clock it is declared on (`Module.reset`).
+  with the reset among their reset ports (`Module.reset`).
 - **Externs.** `struct externs` has, for every extern instance `e`, a
   virtual method per value method (`bool e_m(arg, ret&)`), two per
   action method (`bool e_m_ready(arg)`, whether a call would succeed in
@@ -209,7 +209,9 @@ def oneLine (f : Format) : String := f.pretty 1000000
 memory and extern, in scope order, `  q.valid = 0x0#1`, named by its path
 from the top joined by dots. A childless node, such as a flattening's
 token, has no state and no line, so a design and its flattening print
-alike. With `rtl`, the lines that a simulation of the SystemVerilog can
+alike, and neither has a reset level, which the SystemVerilog keeps in
+no storage of its own (its reset's port) and which shows in the registers
+and outputs that read it. With `rtl`, the lines that a simulation of the SystemVerilog can
 show (`Tuna.Testbench`): an extern's state is the business of its module,
 which keeps it in a form of its own, and has no line; it shows in the
 registers and outputs that read the extern. -/
@@ -219,6 +221,7 @@ def stateLines (O : Oracle) (rtl : Bool) :
   | _, .mem _, p, s => [s!"  {".".intercalate p} = {showMem s}"]
   | _, .extern e I args, p, s =>
     if rtl then [] else [s!"  {".".intercalate p} = {oneLine ((O.denot e I args).format s)}"]
+  | _, .rst _ _, _, _ => []
   | _, @Module.node S _ children, p, s =>
     (List.finRange S.length).flatMap fun j =>
       stateLines O rtl (children j) (p ++ [S[j].1]) (s j)
@@ -254,7 +257,7 @@ def tickLine {I : Interface} (rtl : Bool) (k : Nat) (c : String) (args : String)
 
 /-- The events `evs` of `D` under `O` in the cycle semantics as the plain
 trace prints them (`tuna run --plain`, with a stimulus or without):
-`initial` and the initial state, then for each event its line and the
+`initial` and the state a simulation starts in (`Design.start`), then for each event its line and the
 state after it. A tick's line is `tickLine`, numbered among the ticks of
 its clock (`Stimulus.run`); an asynchronous reset's is `async rstB`. The
 run tabulates every memory the trace digests after each event
@@ -270,7 +273,7 @@ def runEvents (mode : Mode) (O : Oracle) (D : Design) (evs : List (Design.CycleE
         | .tick k c args r _ => tickLine rtl k c args r.fired r.out
         | .async rs _ => s!"async {rs}"
       (acc.push line) ++ (stateLines O rtl D.top [] step.state).toArray)
-    (#["initial"] ++ (stateLines O rtl D.top [] (D.init O)).toArray)
+    (#["initial"] ++ (stateLines O rtl D.top [] (D.start O)).toArray)
   joinLines lines.toList
 
 /-- `n` cycles of `D` under `O` as the plain trace prints them (`tuna run
@@ -928,8 +931,8 @@ checks that no earlier rule wrote it and reads the state, its `rd1`
 checks that none wrote it through port 1, marks the read and reads what
 an earlier rule wrote through port 0, or the state; a memory's likewise,
 forwarding by address; an extern's checks that no earlier rule called an
-action method and calls the method; a childless node's is its body. A
-leaf that nothing writes is only read. -/
+action method and calls the method; a reset level's reads its flag; a
+childless node's is its body. A leaf that nothing writes is only read. -/
 def leafValue (info : Info) : {J : Interface} → Leaf J → (m : Fin J.values.length) → E → GenM E
   | _, .reg _, m, _ => do
     let id := info.id
@@ -960,6 +963,8 @@ def leafValue (info : Info) : {J : Interface} → Leaf J → (m : Fin J.values.l
     failIf s!"!ext.{info.values.getD m.val ""}({a.value}, {t})"
       (.inMethod info.name sig.name .abort)
     return { code := t }
+  | _, .rst _ _, ⟨0, _⟩, _ => return { code := s!"uint64_t(state.{info.id})" }
+  | _, .rst _ _, ⟨_ + 1, h⟩, _ => absurd h (by simp [Interface.resetLevel])
   | _, .childless body _, m, a =>
     inlineMethod info.name body.iface.values[m].name a (body.values m)
 
@@ -1009,6 +1014,7 @@ def leafAction (info : Info) : {J : Interface} → Leaf J → (m : Fin J.actions
     emit s!"acc.{id}.en{m.val} = true;"
     if 0 < sig.arg.width then emit s!"acc.{id}.arg{m.val} = {v.value};"
     setDirty
+  | _, .rst _ _, m, _ => absurd m.isLt (by simp [Interface.resetLevel])
   | _, .childless body _, m, v => do
     let _ ← inlineMethod info.name body.iface.actions[m].name v (body.actions m)
 
@@ -1954,7 +1960,8 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
   let n := S.length
   let I := body.iface
   let js := List.finRange n
-  let kinds : Array Leaf.Kind := js.toArray.map fun j => (leaves j).kind
+  -- Each leaf in the design's names, its ports renamed through its binding.
+  let kinds : Array Leaf.Kind := js.toArray.map fun j => (leaves j).kind.through (body.binds j)
   let kind (j : Fin n) : Leaf.Kind := kinds.getD j.val .childless
   -- What every rule and method calls, for the leaves that have a log.
   let called : Array Bool :=
@@ -2002,10 +2009,22 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
   let clocks := D.clocks.eraseDups
   let resetDecls := D.resets.eraseDups
   let resetNames := Cpp.resetNames D
+  -- The derived resets of the flat top, after the ports among the resets'
+  -- ids, so that a stimulus's positions are the ports' still.
+  let derived := body.derived
+  let derivedNames := (derived.map (·.name)).eraseDups
   let (clockIds, _) := Names.initial.freshAll clocks
-  let (resetIds, _) := Names.initial.freshAll resetNames
+  let (allResetIds, _) := Names.initial.freshAll (resetNames ++ derivedNames)
+  let resetIds := allResetIds.take resetNames.length
+  let derivedIds := allResetIds.drop resetNames.length
+  let derivedId? (x : String) : Option String := (derivedNames.zip derivedIds).lookup x
+  let derivedDecl? (x : String) : Option (DerivedReset S) := derived.find? (·.name == x)
   let clockId (c : String) : String := ((clocks.zip clockIds).lookup c).getD ""
   let resetId? (rs : String) : Option String := (resetNames.zip resetIds).lookup rs
+  -- Whether `x` is a derived reset of `c`, which a tick of `c` samples, or an
+  -- asynchronous one, which a settle applies.
+  let derivedOn (c x : String) : Bool := (derivedDecl? x).any (·.clock == c)
+  let derivedAsync (x : String) : Bool := (derivedDecl? x).any (·.kind == .async)
   let (inputNames, _) := Names.initial.freshAll
     ((I.values.map (·.name ++ "_arg")) ++
       I.actions.flatMap fun s => [s.name ++ "_en", s.name ++ "_arg"])
@@ -2016,6 +2035,21 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
   let (valueFns, members) := members.freshAll (I.values.map ("value_" ++ ·.name))
   let (actionFns, members) := members.freshAll (I.actions.map ("action_" ++ ·.name))
   let (cycleFns, members) := members.freshAll (clocks.map ("cycle_" ++ ·))
+  let (derivedFns, members) := members.freshAll (derived.map ("derived_" ++ ·.name))
+  let (assertedFns, members) := members.freshAll (derived.map ("asserted_" ++ ·.name))
+  let (settleFn, members) := members.fresh "settle"
+  -- Whether the design settles at all: one without derived resets makes no
+  -- passes (`Design.settlePasses`), so it has no settle function and no
+  -- calls of one.
+  let settles := D.settlePasses != 0
+  let settleCall : List String := if settles then [s!"    {settleFn}();"] else []
+  -- The local of a tick or a settle that holds whether the derived reset `x`
+  -- is asserted, its condition evaluated on the state the step started in.
+  let (derivedLocals, members) := members.freshAll (derivedIds.map ("is_" ++ ·))
+  let derivedLocal (x : String) : String :=
+    ((derivedNames.zip derivedLocals).lookup x).getD ""
+  -- The counter of a settle's passes.
+  let (passLocal, members) := members.fresh "pass"
   -- What the trace prints of each memory, kept until a commit writes it.
   let memIds := infos.toList.filterMap fun i => match i.kind with | .mem _ => some i.id | _ => none
   let (shownIds, _) := members.freshAll (memIds.map (· ++ "_shown"))
@@ -2084,6 +2118,34 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
     let sig := I.actions[m]
     functions := functions ++
       methodFn (actionFns.getD m.val "") sig.name (body.actions m) 2 none fun _ => pure ()
+  -- Derived resets: each condition a function like a value method's,
+  -- without an argument, which fails after an action call, and whether the
+  -- reset is asserted, its wire at the polarity's asserted level, a failure
+  -- not asserted. They are called with an empty log, as the semantics reads
+  -- a condition (`DerivedReset.asserted`).
+  for (k, d) in (List.range derived.length).zip derived do
+    let counts := maxCalls d.cond
+    let calls := leafCalls leaves info fun j => 1 ≤ counts.getD j.val 0
+    let gen : GenM Unit := do
+      let r ← compile calls id d.cond []
+      for j in js do
+        let g ← get
+        if g.dead then pure ()
+        else if g.sure.contains j.val then failNow (.valueMethodWrites (info j).name d.name)
+        else if g.called.contains j.val then
+          let flag ← alphaFlag j.val (info j).id
+          failIf flag (.valueMethodWrites (info j).name d.name)
+          modify fun g => { g with alphasRead := flag :: g.alphasRead }
+      emit s!"ret = {r.value};"
+    let (_, g) := gen.run { depth := 2 }
+    let fn := derivedFns.getD k ""
+    let level := if d.polarity.assertedLevel then "1" else "0"
+    functions := functions ++ [""] ++ comment "  " d.pretty ++
+      wrapFunction s!"bool {fn}(uint64_t&{if g.dead then "" else " ret"})"
+        (footprint d.cond.actionCalls d.cond.valueCalls) g (finish g) ++
+      [s!"  bool {assertedFns.getD k ""}() \{",
+       "    uint64_t wire = 0;",
+       s!"    return {fn}(wire) && wire == {level};", "  }"]
   -- Clocks, resets, inputs and the report, which holds what the outputs
   -- returned in a `u128` (`value_out`), or if one is wider, in a `wide` of
   -- the widest.
@@ -2092,7 +2154,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
   let enums :=
     ["", "// The design's clocks and resets.",
      s!"enum class clock_id \{{enumerators clockIds}};",
-     s!"enum class reset_id \{{enumerators resetIds}};",
+     s!"enum class reset_id \{{enumerators allResetIds}};",
      "", "// The resets asserted in a tick.", "struct resets {"] ++
     (resetIds.zip resetNames).map (fun (id, rs) =>
       let kinds := resetDecls.filter (·.name == rs) |>.map fun d =>
@@ -2151,7 +2213,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
           if clocks.contains clk then
             ("clock_id c", s!" if (c == clock_id::{clockId clk}) {member}.on_tick(); ")
           else ("clock_id", "")
-        [s!"  // {i.name}: " ++ oneLine (Module.externLine i.name e J)] ++ provider ++
+        [s!"  // {i.name}: " ++ oneLine (Module.externLine i.name e J (binding := false))] ++ provider ++
           ((List.finRange J.values.length).map fun m =>
             let (arg, r) := (cty J.values[m].arg.width, cty J.values[m].ret.width)
             method "bool" (i.values.getD m.val "")
@@ -2176,6 +2238,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
     | .mem m =>
       [s!"  std::array<{sty m.data}, {2 ^ m.addr}> {i.id};  // " ++
         oneLine (Mem.prettyHead i.name m)]
+    | .rst rs _ => [s!"  bool {i.id} = false;  // the level of reset {rs}"]
     | _ => []
   -- A memory's initial contents (`Mem.Image.layout`): one value, every
   -- entry, or the most common value and the entries that differ. Each in a
@@ -2203,7 +2266,8 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
            s!"      for (const auto& e : init) this->{i.id}[e.a] = e.v;", "    }"]
     | _ => []
   let state :=
-    ["", "// The state: a field per register and an array per memory.", "struct state_t {"] ++
+    ["", "// The state: a field per register, an array per memory and a flag per reset",
+     "// level.", "struct state_t {"] ++
       fields ++ (if inits.isEmpty then [] else ["  state_t() {"] ++ inits ++ ["  }"]) ++ ["};"]
   -- Logs.
   let logFields := infos.toList.flatMap fun i =>
@@ -2219,21 +2283,44 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
           if 0 < J.actions[m].arg.width then some s!" {cty J.actions[m].arg.width} arg{m.val};"
           else none
         [s!"  struct \{ bool {", ".intercalate ens};{String.join args} } {i.id};"]
-      | .childless => []
+      | .rst _ _ | .childless => []
   let logs :=
     ["", "// A cycle's log, Kôika's: per register and memory, whether it was read",
      "// through port 1 and what was written through each port; per extern, the",
      "// action calls. Only for what some rule or method writes.", "struct log_t {"] ++
       logFields ++ ["};"]
   -- Ticks. The resets a tick of `c` presents to an extern with interface
-  -- `J`: those of `c` that reach it (`Module.externResets`).
+  -- `J`: its reset ports that are resets of `c`, in port order, each alone
+  -- (`Module.commitExtern`, `Denot.resetPorts`).
   let externResets (J : Interface) (c : String) : List String :=
-    (((J.reachingResets resetDecls).filter (·.clock == c)).map (·.name)).eraseDups
+    (J.resets.filter fun r => resetDecls.any fun d => d.name == r.name && d.clock == c).map
+      (·.name)
   let usesResets (c : String) : Bool :=
     infos.toList.any fun i => match i.kind with
       | .reg r => r.clock == c && (r.reset.bind resetId?).isSome
       | .extern _ J _ => !(externResets J c).isEmpty
+      | .rst rs _ => D.resets.any fun d => d.clock == c && d.name == rs
       | _ => false
+  -- The levels a tick of `c` sets (`Design.sampledLevels`, before its
+  -- schedule, and `Design.raisedLevels`, after its commit), at every reset
+  -- level of each reset declared on `c`, in declaration order.
+  let levelsOf (c : String) (stmt : ResetPort → String → String → Option String) :
+      List String :=
+    D.resets.flatMap fun d =>
+      if d.clock != c then []
+      else match resetId? d.name with
+        | none => []
+        | some rid => infos.toList.filterMap fun i => match i.kind with
+          | .rst rs _ => if rs == d.name then stmt d rid i.id else none
+          | _ => none
+  let sampled (c : String) : List String := levelsOf c fun d rid id =>
+    match d.kind with
+    | .sync => some s!"    state.{id} = rs.{rid};"
+    | .async => some s!"    if (!rs.{rid}) state.{id} = false;"
+  let raised (c : String) : List String := levelsOf c fun d rid id =>
+    match d.kind with
+    | .sync => none
+    | .async => some s!"    if (rs.{rid}) state.{id} = true;"
   let cycles := clocks.flatMap fun c =>
     let items := body.schedule c
     let usesInputs := items.any fun | .value _ | .action _ => true | _ => false
@@ -2264,8 +2351,17 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
       | .reg r =>
         if r.clock != c then []
         else
-          let reset := (r.reset.bind resetId?).map fun rs =>
-            s!"if (rs.{rs}) state.{i.id} = {litCode r.ty.width r.init.toNat};"
+          -- Its reset: a port asserted by the tick, or a derived reset of `c`
+          -- as its condition said on the state the tick started in.
+          let reset := match r.reset with
+            | some x =>
+              match resetId? x with
+              | some rs => some s!"if (rs.{rs}) state.{i.id} = {litCode r.ty.width r.init.toNat};"
+              | none =>
+                if derivedOn c x then
+                  some s!"if ({derivedLocal x}) state.{i.id} = {litCode r.ty.width r.init.toNat};"
+                else none
+            | none => none
           let writes :=
             if i.written then
               [s!"if (log.{i.id}.wr1) state.{i.id} = log.{i.id}.data1;",
@@ -2288,23 +2384,45 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
             s!"    if (log.{i.id}.en{m.val}) ext.{i.apply.getD m.val ""}({arg});"
          else []) ++
         [s!"    ext.{i.tick}(clock_id::{clockId c});"] ++
-        (externResets J c).filterMap fun rs =>
-          (resetId? rs).map fun rs => s!"    if (rs.{rs}) ext.{i.reset}(reset_id::{rs});"
-      | .childless => []
+        (J.resets.filterMap fun r =>
+          if resetDecls.any fun d => d.name == r.name && d.clock == c then
+            (resetId? r.name).map fun rs => s!"    if (rs.{rs}) ext.{i.reset}(reset_id::{rs});"
+          else if derivedOn c r.name then
+            (derivedId? r.name).map fun rs =>
+              s!"    if ({derivedLocal r.name}) ext.{i.reset}(reset_id::{rs});"
+          else none)
+      | .rst _ _ | .childless => []
+    let pre := sampled c
+    let post := raised c
+    -- The derived resets of `c` that the commit reads, evaluated on the
+    -- state the schedule reads, from an empty log, before it runs.
+    let onC := derivedNames.filter fun x =>
+      derivedOn c x && commit.any (mentions · (derivedLocal x))
+    let sample := if onC.isEmpty then []
+      else ["    // The derived resets of the clock, on the state the cycle starts in.",
+        "    log = log_t{};", "    acc = log_t{};"] ++
+        onC.map (fun x =>
+          let k := (derived.findIdx? (·.name == x)).getD 0
+          s!"    const bool {derivedLocal x} = {assertedFns.getD k ""}();")
     [""] ++ schedule ++
       [s!"  void {cycleFn c}(const inputs&{if usesInputs then " in" else ""}, " ++
         s!"const resets&{if usesResets c then " rs" else ""}, " ++
-        s!"report*{if usesReport then " rep" else ""}) \{",
-       "    log = log_t{};", "    acc = log_t{};"] ++ run ++
-      (if commit.isEmpty then [] else ["    // The commit."] ++ commit) ++ ["  }"]
+        s!"report*{if usesReport then " rep" else ""}) \{"] ++
+      (if pre.isEmpty then [] else ["    // The levels of the resets of the clock."] ++ pre) ++
+      settleCall ++ sample ++
+      ["    log = log_t{};", "    acc = log_t{};"] ++ run ++
+      (if commit.isEmpty then [] else ["    // The commit."] ++ commit) ++
+      (if post.isEmpty then []
+       else ["    // The asynchronous resets asserted, from the edge on."] ++ post) ++
+      settleCall ++ ["  }"]
   -- Asynchronous resets.
   let asyncs := resetNames.filter D.isAsync
   let asyncReset :=
     if asyncs.isEmpty then []
     else
-      ["", "  // An asynchronous reset between ticks: every register with that reset",
-       "  // takes its initial value, and every extern with a method on the reset's",
-       "  // clock is reset.",
+      ["", "  // An asynchronous reset between ticks: its levels are raised, every",
+       "  // register with that reset takes its initial value, and every extern with",
+       "  // that reset among its reset ports is reset.",
        "  void async_reset(reset_id r) {"] ++
       asyncs.flatMap (fun rs =>
         let id := (resetId? rs).getD ""
@@ -2315,9 +2433,51 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
                 [s!"      state.{i.id} = {litCode reg.ty.width reg.init.toNat};"]
               else []
             | .extern _ J _ =>
-              if (D.resetClocks rs).any J.hasClock then [s!"      ext.{i.reset}(r);"] else []
+              if J.resets.any (·.name == rs) then [s!"      ext.{i.reset}(r);"] else []
+            | .rst r _ => if r == rs then [s!"      state.{i.id} = true;"] else []
             | _ => []) ++ ["    }"])
-      ++ ["  }"]
+      ++ settleCall ++ ["  }"]
+  -- A pass of a settle (`Design.settle`): every derived reset's condition
+  -- evaluated on the state the pass starts in, from an empty log, then the
+  -- asynchronous ones asserted applied, to the registers and the externs
+  -- they reset, and every level of a port bound to a derived reset set. The
+  -- settle makes `Design.settlePasses` of them (`Design.settleAll`).
+  let applied : List String := infos.toList.flatMap fun i => match i.kind with
+        | .reg reg =>
+          match reg.reset with
+          | some x =>
+            if derivedAsync x then
+              [s!"    if ({derivedLocal x}) state.{i.id} = {litCode reg.ty.width reg.init.toNat};"]
+            else []
+          | none => []
+        | .extern _ J _ =>
+          J.resets.filterMap fun r =>
+            if derivedAsync r.name then
+              (derivedId? r.name).map fun rs =>
+                s!"    if ({derivedLocal r.name}) ext.{i.reset}(reset_id::{rs});"
+            else none
+        | .rst r _ =>
+          if (derivedDecl? r).isSome then [s!"    state.{i.id} = {derivedLocal r};"] else []
+        | _ => []
+  -- The derived resets the settle reads, each evaluated once, the first of a
+  -- name.
+  let evaluated := derivedNames.filter fun x => applied.any (mentions · (derivedLocal x))
+  let settle :=
+    if !settles then []
+    else
+      let pass : List String :=
+        ["    log = log_t{};", "    acc = log_t{};"] ++
+        evaluated.map (fun x =>
+          let k := (derived.findIdx? (·.name == x)).getD 0
+          s!"    const bool {derivedLocal x} = {assertedFns.getD k ""}();") ++
+        ["    log = log_t{};", "    acc = log_t{};"] ++ applied
+      ["", "  // A settle (`Design.settleAll`), one pass more than the design has",
+       "  // asynchronous derived resets, so that a cascade of them settles: each",
+       "  // pass the derived resets' conditions on the state as it is, then the",
+       "  // asynchronous ones asserted, and the levels bound to derived resets.",
+       s!"  void {settleFn}() \{",
+       s!"    for (int {passLocal} = 0; {passLocal} < {D.settlePasses}; {passLocal}++) \{"] ++
+      pass.map ("  " ++ ·) ++ ["    }", "  }"]
   -- Printing.
   let printState :=
     ["", "  // The state as the trace prints it: a line per register, memory and extern.",
@@ -2329,7 +2489,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
       | .reg r => some (line s!"hex(state.{i.id}, {r.ty.width})")
       | .mem m => some (line s!"{shownOf i.id}.of(state.{i.id}, {m.data})")
       | .extern _ _ _ => some (line s!"ext.{i.showFn}()")
-      | .childless => none) ++ ["  }"] ++
+      | .rst _ _ | .childless => none) ++ ["  }"] ++
     (if memIds.isEmpty then []
      else ["", "  // What it prints of each memory, kept until a commit writes the memory."] ++
        shownIds.map (s!"  shown_entries {·};"))
@@ -2370,7 +2530,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "  log_t acc;  // that, and what the current rule did so far (L ++ ℓ)",
      "  externs& ext;", "  const char* why = nullptr;  // why the last rule or method failed",
      "  bool fail(const char* w) {", "    why = w;", "    return false;", "  }"] ++
-      functions.toList ++ cycles ++ asyncReset ++ event ++ printState ++ ["};"]
+      functions.toList ++ cycles ++ asyncReset ++ settle ++ event ++ printState ++ ["};"]
   let printTick :=
     ["", "// A tick's line of the trace.",
      "inline void print_tick(unsigned long k, const char* clk, const std::string& args,",
@@ -2402,7 +2562,9 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "inline int run(int argc, char** argv, externs& ext) {",
      "  const design_desc d = describe();", "  run_events events;",
      "  if (int status = read_args(argc, argv, d, events)) return status;",
-     "  std::unique_ptr<model> m(new model(ext));", "  std::printf(\"initial\\n\");",
+     "  std::unique_ptr<model> m(new model(ext));"] ++
+    (if settles then [s!"  m->{settleFn}();  // the state a run starts in"] else []) ++
+    ["  std::printf(\"initial\\n\");",
      "  m->print_state();", "  std::vector<unsigned long> ticks(d.clocks.size(), 0);",
      "  report rep;", "  for (const stim_event& e : events) {", "    rep.clear();",
      "    m->event(e, &rep);",

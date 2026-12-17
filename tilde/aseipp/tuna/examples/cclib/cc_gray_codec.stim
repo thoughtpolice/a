@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# each line decodes what the line before encoded, and encodes a new value
+tick clk encode=0x00 decode=0x00
+tick clk encode=0x01 decode=0x00
+tick clk encode=0x02 decode=0x01
+tick clk encode=0x03 decode=0x03
+tick clk encode=0xff decode=0x02
+tick clk encode=0xa5 decode=0x80
+tick clk encode=0x7f decode=0xf7
+tick clk encode=0x00 decode=0x40

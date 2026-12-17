@@ -168,6 +168,7 @@ equal states, when every rule of `p'` never succeeds or is matched by a
 rule of `p` with an equivalent body, and their method bodies are
 equivalent. Names play no part: a simulation matches steps, not names. -/
 theorem simulation_of_parts (subs : (j : Fin S.length) → Denot S[j].2) (p p' : Parts S I)
+    (hb : p'.binds = p.binds) (hd : p'.derived = p.derived)
     (hrules : ∀ r' ∈ p'.rules, (∀ s t, runRule .fjfj subs r' s ≠ .ok t) ∨
       ∃ r ∈ p.rules, Action.EvalEquiv r'.body r.body)
     (hvalues : ∀ m, Action.EvalEquiv (p'.values m) (p.values m))
@@ -237,29 +238,38 @@ theorem simulation_of_parts (subs : (j : Fin S.length) → Denot S[j].2) (p p' :
     simp only at h₂
     subst h₂
     rw [hk]
-  reset := by rintro s _ rs rfl; rfl
+  reset := by
+    rintro s _ rs rfl
+    simp only [ofParts, Body.denot, Body.resetPred, Body.isDerived, hb, hd]
+    rfl
+  level := by
+    rintro s _ rs b rfl
+    simp only [ofParts, Body.denot, Body.resetPred, Body.isDerived, hb, hd]
+    rfl
 
 /-- `simulation_of_parts` as a refinement. -/
 theorem refines_of_parts (subs : (j : Fin S.length) → Denot S[j].2) (p p' : Parts S I)
+    (hb : p'.binds = p.binds) (hd : p'.derived = p.derived)
     (hrules : ∀ r' ∈ p'.rules, (∀ s t, runRule .fjfj subs r' s ≠ .ok t) ∨
       ∃ r ∈ p.rules, Action.EvalEquiv r'.body r.body)
     (hvalues : ∀ m, Action.EvalEquiv (p'.values m) (p.values m))
     (hactions : ∀ m, Action.EvalEquiv (p'.actions m) (p.actions m)) :
     ((ofParts I p').denot .fjfj subs).Refines ((ofParts I p).denot .fjfj subs) :=
-  ⟨Eq, simulation_of_parts subs p p' hrules hvalues hactions⟩
+  ⟨Eq, simulation_of_parts subs p p' hb hd hrules hvalues hactions⟩
 
 /-- Parts whose rules, position by position, and methods have equivalent
 bodies mean the same to the kernel. -/
 theorem kernelEquiv_of_parts (subs : (j : Fin S.length) → Denot S[j].2) (p p' : Parts S I)
+    (hb : p'.binds = p.binds) (hd : p'.derived = p.derived)
     (hlen : p'.rules.length = p.rules.length)
     (hrules : ∀ (i : Nat) (h : i < p.rules.length) (h' : i < p'.rules.length),
       Action.EvalEquiv p.rules[i].body p'.rules[i].body)
     (hvalues : ∀ m, Action.EvalEquiv (p.values m) (p'.values m))
     (hactions : ∀ m, Action.EvalEquiv (p.actions m) (p'.actions m)) :
     KernelEquiv subs p p' := by
-  refine ⟨refines_of_parts subs p p' (fun r' hr' => .inr ?_) (fun m => (hvalues m).symm)
+  refine ⟨refines_of_parts subs p p' hb hd (fun r' hr' => .inr ?_) (fun m => (hvalues m).symm)
       (fun m => (hactions m).symm),
-    refines_of_parts subs p' p (fun r hr => .inr ?_) hvalues hactions⟩
+    refines_of_parts subs p' p hb.symm hd.symm (fun r hr => .inr ?_) hvalues hactions⟩
   · obtain ⟨i, h', rfl⟩ := List.mem_iff_getElem.mp hr'
     exact ⟨p.rules[i], List.getElem_mem _, (hrules i (hlen ▸ h') h').symm⟩
   · obtain ⟨i, h, rfl⟩ := List.mem_iff_getElem.mp hr
@@ -271,7 +281,7 @@ theorem mapActions_kernelEquiv (subs : (j : Fin S.length) → Denot S[j].2)
     (f : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Action S Γ τ)
     (hf : ∀ {Γ τ} (a : Action S Γ τ), Action.EvalEquiv a (f a)) (p : Parts S I) :
     KernelEquiv subs p (p.mapActions f) :=
-  kernelEquiv_of_parts subs p _ (by simp [Parts.mapActions, Parts.withRules])
+  kernelEquiv_of_parts subs p _ rfl rfl (by simp [Parts.mapActions, Parts.withRules])
     (fun i h h' => by simp only [Parts.mapActions, Parts.withRules, List.getElem_map]; exact hf _)
     (fun _ => hf _) (fun _ => hf _)
 
@@ -359,9 +369,9 @@ theorem dropDeadRules_kernelEquiv (subs : (j : Fin S.length) → Denot S[j].2)
     simp only [dropDeadRules, Body.Parts.filterRules, Body.Parts.withRules, List.mem_filterMap,
       List.mem_finRange, true_and]
     grind
-  refine ⟨Body.refines_of_parts subs p _ (fun r' hr' => .inr ?_)
+  refine ⟨Body.refines_of_parts subs p _ rfl rfl (fun r' hr' => .inr ?_)
       (fun _ => Action.EvalEquiv.refl _) (fun _ => Action.EvalEquiv.refl _),
-    Body.refines_of_parts subs _ p (fun r hr => ?_)
+    Body.refines_of_parts subs _ p rfl rfl (fun r hr => ?_)
       (fun _ => Action.EvalEquiv.refl _) (fun _ => Action.EvalEquiv.refl _)⟩
   · -- A kept rule is a rule of `p`.
     obtain ⟨i, -, rfl⟩ := (hmem r').mp hr'
@@ -408,14 +418,14 @@ theorem Design.denot_applyTop (o : BodyOpt)
 
 /-- `replays_schedule` by recursion on the run. -/
 private theorem Design.replays_schedule_aux {S : Scope} {I : Interface} (name : String)
-    (clocks : List String) (resets : List ResetDecl) (p : Body.Parts S I)
+    (p : Body.Parts S I)
     (sch : String → List (SchedItem S I p.rules.length))
     (cs : (j : Fin S.length) → Module S[j].2) (mode : Mode) (O : Oracle) :
     ∀ {steps : List (TickStep I)}
-      {s s' : (Design.mk name clocks resets I (.node (Body.ofParts I p) cs)).State O},
-      Replays mode O (Design.mk name clocks resets I
+      {s s' : (Design.mk name I (.node (Body.ofParts I p) cs)).State O},
+      Replays mode O (Design.mk name I
         (.node (Body.ofParts I { p with schedule := sch }) cs)) steps s s' →
-      Replays mode O (Design.mk name clocks resets I (.node (Body.ofParts I p) cs)) steps s s'
+      Replays mode O (Design.mk name I (.node (Body.ofParts I p) cs)) steps s s'
   | _, _, _, .nil _ => .nil _
   | _, _, _, .fire hf h =>
     -- The rules of the body with the other schedule are the body's.
@@ -432,29 +442,31 @@ private theorem Design.replays_schedule_aux {S : Scope} {I : Interface} (name : 
           · rename_i hl'
             cases hl.symm.trans hl'
         · cases hf)
-      (Design.replays_schedule_aux name clocks resets p sch cs mode O h)
+      (Design.replays_schedule_aux name p sch cs mode O h)
   | _, _, _, .action ha h =>
-    .action ha (Design.replays_schedule_aux name clocks resets p sch cs mode O h)
+    .action ha (Design.replays_schedule_aux name p sch cs mode O h)
   | _, _, _, .value hv h =>
     -- The value method of the body with the other schedule is the body's.
     .value ((congrFun (congrFun (congrFun (Body.runValue_schedule mode _ p sch) _) _) _).symm.trans
-      hv) (Design.replays_schedule_aux name clocks resets p sch cs mode O h)
-  | _, _, _, .reset h => .reset (Design.replays_schedule_aux name clocks resets p sch cs mode O h)
+      hv) (Design.replays_schedule_aux name p sch cs mode O h)
+  | _, _, _, .reset h => .reset (Design.replays_schedule_aux name p sch cs mode O h)
+  | _, _, _, .level h => .level (Design.replays_schedule_aux name p sch cs mode O h)
+  | _, _, _, .settle h => .settle (Design.replays_schedule_aux name p sch cs mode O h)
 
 /-- A kernel run of a design whose top body is `p` with another schedule
 is a run of the design whose top body is `p`: their states are the same,
-and so are their rules, methods and resets. -/
+and so are their rules, methods, resets and levels. -/
 theorem Design.replays_schedule {S : Scope} {I : Interface} (name : String)
-    (clocks : List String) (resets : List ResetDecl) (p : Body.Parts S I)
+    (p : Body.Parts S I)
     (cs : (j : Fin S.length) → Module S[j].2) {q : Body.Parts S I}
     (hq : ∃ sch, q = { p with schedule := sch }) {mode : Mode} {O : Oracle}
     {steps : List (TickStep I)}
-    {s s' : (Design.mk name clocks resets I (.node (Body.ofParts I p) cs)).State O}
-    (h : Replays mode O (Design.mk name clocks resets I (.node (Body.ofParts I q) cs)) steps s
+    {s s' : (Design.mk name I (.node (Body.ofParts I p) cs)).State O}
+    (h : Replays mode O (Design.mk name I (.node (Body.ofParts I q) cs)) steps s
       s') :
-    Replays mode O (Design.mk name clocks resets I (.node (Body.ofParts I p) cs)) steps s s' := by
+    Replays mode O (Design.mk name I (.node (Body.ofParts I p) cs)) steps s s' := by
   obtain ⟨sch, rfl⟩ := hq
-  exact replays_schedule_aux name clocks resets p sch cs mode O h
+  exact replays_schedule_aux name p sch cs mode O h
 
 /-- **ORAAT for an optimization of the schedule only** (`Design.oraat_tree`):
 every tick of a node-shaped design whose top body's schedule an
@@ -464,31 +476,30 @@ by the original's kernel, from the state the tick starts in to the state
 it commits. -/
 theorem Design.oraat_tree_applyTop (o : BodyOpt)
     (ho : o.ScheduleOnly)
-    (O : Oracle) {S : Scope} {I : Interface} (name : String) (clocks : List String)
-    (resets : List ResetDecl) (p : Body.Parts S I) (cs : (j : Fin S.length) → Module S[j].2)
-    (hno : Design.externs ⟨name, clocks, resets, I, .node (Body.ofParts I p) cs⟩ = [])
-    (hwf : (Design.applyTop o ⟨name, clocks, resets, I, .node (Body.ofParts I p) cs⟩).WF)
-    (hnames : (Design.ruleNames ⟨name, clocks, resets, I, .node (Body.ofParts I p) cs⟩).Nodup)
-    {c : String} (hc : c ∈ clocks) {rs : String → Bool}
-    (hres : ∀ d ∈ resets, rs d.name = true → d.clock = c) (env : TickEnv I)
+    (O : Oracle) {S : Scope} {I : Interface} (name : String)
+    (p : Body.Parts S I) (cs : (j : Fin S.length) → Module S[j].2)
+    (hno : Design.externs ⟨name, I, .node (Body.ofParts I p) cs⟩ = [])
+    (hwf : (Design.applyTop o ⟨name, I, .node (Body.ofParts I p) cs⟩).WF)
+    (hnames : (Design.ruleNames ⟨name, I, .node (Body.ofParts I p) cs⟩).Nodup)
+    {c : String} (hc : c ∈ I.clocks) {rs : String → Bool} (env : TickEnv I)
     (R : (j : Fin S.length) → (cs j).State O) :
-    Replays .fjfj O ⟨name, clocks, resets, I, .node (Body.ofParts I p) cs⟩
-      ((Design.applyTop o ⟨name, clocks, resets, I, .node (Body.ofParts I p) cs⟩).tickSteps
+    Replays .fjfj O ⟨name, I, .node (Body.ofParts I p) cs⟩
+      ((Design.applyTop o ⟨name, I, .node (Body.ofParts I p) cs⟩).tickSteps
         .fjfj O c env R rs)
-      R ((Design.applyTop o ⟨name, clocks, resets, I, .node (Body.ofParts I p) cs⟩).tick
+      R ((Design.applyTop o ⟨name, I, .node (Body.ofParts I p) cs⟩).tick
         .fjfj O c env R rs).1 := by
   obtain ⟨sch, h⟩ := ho (Body.ofParts I p).parts
-  have hnames' : (Design.applyTop o ⟨name, clocks, resets, I,
+  have hnames' : (Design.applyTop o ⟨name, I,
       .node (Body.ofParts I p) cs⟩).ruleNames.Nodup := by
     simp only [Design.ruleNames, Design.rules, Design.applyTop, Module.applyTop, Body.apply,
       Module.rules] at hnames ⊢
     rw [h]
     exact hnames
-  exact replays_schedule name clocks resets (Body.ofParts I p).parts cs
+  exact replays_schedule name (Body.ofParts I p).parts cs
     (q := o (Body.ofParts I p).parts) ⟨sch, h⟩
     (Design.oraat_tree O
-      (Design.applyTop o ⟨name, clocks, resets, I, .node (Body.ofParts I p) cs⟩) hno hwf hnames' hc
-      hres env R)
+      (Design.applyTop o ⟨name, I, .node (Body.ofParts I p) cs⟩) hno hwf hnames' hc
+      env R)
 
 end Tuna
 

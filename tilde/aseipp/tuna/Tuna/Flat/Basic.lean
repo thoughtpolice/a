@@ -9,7 +9,7 @@ public import Tuna.Semantics.Force
 # Flat modules
 
 A *flat* module is a node whose children are all leaves: registers,
-memories, externs, and nodes without children or rules, such as the
+memories, externs, reset levels, and nodes without children or rules, such as the
 tokens that `Module.flatten` leaves in place of former sub-instances. It
 is what the circuit compiler (`Tuna.Circuit.Compile`, Kôika §6) takes: one body
 of rules and methods over a scope of primitive instances, so that every
@@ -25,7 +25,7 @@ are thin wrappers over the `Module` versions.
 
 A leaf's methods as seen at the beginning of a cycle (`Leaf.value`,
 `Leaf.ready`) are what a circuit reads of the state: a register's value, a
-memory's entry, an extern's oracle. A childless node has no state, and
+memory's entry, an extern's oracle, a reset's level. A childless node has no state, and
 the compiler compiles the bodies of its methods in place of a call.
 -/
 
@@ -36,8 +36,9 @@ namespace Tuna
 /-! ## Leaves -/
 
 /-- A leaf of a module tree, a module without sub-instances: a register, a
-memory, an extern called `name` with interface `I`, or a node without
-children and without rules (`childless`). Indexed by the interface, as
+memory, an extern called `name` with interface `I`, the level of a reset,
+or a node without children and without rules (`childless`). Indexed by
+the interface, as
 `Module` is, so that a scope's interfaces type the leaves of a flat
 module.
 
@@ -52,6 +53,7 @@ inductive Leaf : Interface → Type
   | reg (r : Reg) : Leaf r.iface
   | mem (m : Mem) : Leaf m.iface
   | extern (name : String) (I : Interface) (args : ExternArgs) : Leaf I
+  | rst (name clock : String) : Leaf (Interface.resetLevel clock)
   | childless (body : Body []) (h : body.rules = []) : Leaf body.iface
 
 namespace Leaf
@@ -62,6 +64,7 @@ inductive Kind where
   | reg (r : Reg)
   | mem (m : Mem)
   | extern (name : String) (I : Interface) (args : ExternArgs)
+  | rst (name clock : String)
   | childless
 
 instance : Inhabited Kind := ⟨.childless⟩
@@ -71,13 +74,28 @@ def kind : {I : Interface} → Leaf I → Kind
   | _, reg r => .reg r
   | _, mem m => .mem m
   | _, extern name I args => .extern name I args
+  | _, rst name clock => .rst name clock
   | _, childless _ _ => .childless
+
+/-- What a leaf is as the module its ports are connected to by `σ` sees
+it (`Body.binds`): a register, a memory and an extern with their ports
+renamed through `σ` (`Reg.through`, `Mem.through`, `Interface.through`),
+and a reset level of the reset and on the clock `σ` connects its own to.
+The backends name a flat module's leaves by it, the ports of the module
+they are leaves of. -/
+def Kind.through (σ : Binding) : Kind → Kind
+  | .reg r => .reg (r.through σ)
+  | .mem m => .mem (m.through σ)
+  | .extern name I args => .extern name (I.through σ) args
+  | .rst name clock => .rst (σ.reset name) (σ.clock clock)
+  | .childless => .childless
 
 /-- The leaf as a module. -/
 def toModule : {I : Interface} → Leaf I → Module I
   | _, reg r => .reg r
   | _, mem m => .mem m
   | _, extern name I args => .extern name I args
+  | _, rst name clock => .rst name clock
   | _, childless body _ => .node body fun j => j.elim0
 
 /-- The state of the leaf under the oracle `O`: its module's, so a value,
@@ -92,8 +110,9 @@ the argument `a`, what a circuit reads of a leaf (`Circuit.leafValue`): a
 register's value through either port, a memory's entry at `a` through
 either port, and an extern's value method as the oracle says, or `0` if
 the oracle's method fails (the compiler's correctness assumes that it does
-not). A childless node's is `0`: the compiler never reads it, since it
-compiles a call of such a node's method as the method's body. -/
+not), and a reset's level. A childless node's is `0`: the compiler never
+reads it, since it compiles a call of such a node's method as the method's
+body. -/
 def value (O : Oracle) : {I : Interface} → (l : Leaf I) → l.State O →
     (m : Fin I.values.length) → I.values[m].arg.denote → I.values[m].ret.denote
   | _, reg _, R, ⟨0, _⟩, _ => R
@@ -106,6 +125,8 @@ def value (O : Oracle) : {I : Interface} → (l : Leaf I) → l.State O →
     match (O.denot e I args).value m R a with
     | .ok v => v
     | .error _ => 0
+  | _, rst _ _, R, ⟨0, _⟩, _ => BitVec.ofBool R
+  | _, rst _ _, _, ⟨_ + 1, h⟩, _ => absurd h (by simp [Interface.resetLevel])
   | _, childless _ _, _, _, _ => 0
 
 /-- Whether action method `m` of the leaf accepts the argument `a` in the
@@ -121,18 +142,20 @@ def ready (O : Oracle) : {I : Interface} → (l : Leaf I) → l.State O →
     match (O.denot e I args).action m R a with
     | .ok _ => true
     | .error _ => false
+  | _, rst _ _, _, m, _ => absurd m.isLt (by simp [Interface.resetLevel])
   | _, childless _ _, _, _, _ => true
 
 end Leaf
 
 namespace Module
 
-/-- The leaf a module is, if it is one: a register, a memory, an extern,
-or a node without children and without rules. -/
+/-- The leaf a module is, if it is one: a register, a memory, an extern, a
+reset level, or a node without children and without rules. -/
 def toLeaf? : {I : Interface} → Module I → Option (Leaf I)
   | _, reg r => some (.reg r)
   | _, mem m => some (.mem m)
   | _, extern name I args => some (.extern name I args)
+  | _, rst name clock => some (.rst name clock)
   | _, @node [] body _ => if h : body.rules = [] then some (.childless body h) else none
   | _, node _ _ => none
 
@@ -143,6 +166,7 @@ theorem toLeaf?_toModule : {I : Interface} → {M : Module I} → {l : Leaf I} �
   | _, reg _, _, h => by cases h; rfl
   | _, mem _, _, h => by cases h; rfl
   | _, extern _ _ _, _, h => by cases h; rfl
+  | _, rst _ _, _, h => by cases h; rfl
   | _, @node [] body children, _, h => by
     simp only [toLeaf?] at h
     split at h
@@ -151,8 +175,8 @@ theorem toLeaf?_toModule : {I : Interface} → {M : Module I} → {l : Leaf I} �
     · cases h
   | _, @node (_ :: _) _ _, _, h => by cases h
 
-/-- Children that are all leaves: registers, memories, externs and
-childless nodes without rules, what the top of a flattened design has
+/-- Children that are all leaves: registers, memories, externs, reset
+levels and childless nodes without rules, what the top of a flattened design has
 (`Module.flatChildren_leafChildren`). What a call of such a child does
 within a cycle is known exactly: a read marks itself and leaves the
 writes as they were, and what it returns depends on the state and on the
@@ -213,16 +237,16 @@ abbrev State (O : Oracle) (F : FlatModule I) : Type := F.toModule.State O
 abbrev Log (F : FlatModule I) : Type := F.toModule.Log
 
 /-- One tick of clock `c` of the flat module from the state `R`, with the
-environment `env` and the resets `resets` of the reset declarations
-`rdecls` asserted: its schedule from the empty log, then the commit, as
-`Design.tick` does for a design's top module with the design's
-declarations. Returns the state after the tick, the cycle's log, the
-environment's results and the rules that fired and failed. -/
-def tick (mode : Mode) (O : Oracle) (F : FlatModule I) (c : String) (rdecls : List ResetDecl)
+environment `env` and the resets `resets` sampled: its schedule from the
+empty log, then the commit, as `Design.tick` does for a design's top
+module with the resets it samples (`Design.sampledPred`). Returns the
+state after the tick, the cycle's log, the environment's results and the
+rules that fired and failed. -/
+def tick (mode : Mode) (O : Oracle) (F : FlatModule I) (c : String)
     (env : TickEnv I) (R : F.State O) (resets : String → Bool := fun _ => false) :
     F.State O × F.Log × TickOut I × Fired :=
   match F.toModule.runSchedule mode O c (some env) [] R (Module.Log.empty F.toModule) with
-  | (L, out, fired) => (F.toModule.commit O c rdecls resets R L, L, out, fired)
+  | (L, out, fired) => (F.toModule.commit O (· == c) resets R L, L, out, fired)
 
 end FlatModule
 
@@ -233,6 +257,7 @@ def Module.toFlat? : {I : Interface} → Module I → Option (FlatModule I)
   | _, reg _ => none
   | _, mem _ => none
   | _, extern _ _ _ => none
+  | _, rst _ _ => none
 
 /-- The flat module of a design's top, if it is flat. -/
 def Design.toFlat? (D : Design) : Option (FlatModule D.iface) := D.top.toFlat?
@@ -265,5 +290,6 @@ theorem Module.toFlat?_toModule : {I : Interface} → {M : Module I} → {F : Fl
   | _, reg _, _, h => by cases h
   | _, mem _, _, h => by cases h
   | _, extern _ _ _, _, h => by cases h
+  | _, rst _ _, _, h => by cases h
 
 end Tuna

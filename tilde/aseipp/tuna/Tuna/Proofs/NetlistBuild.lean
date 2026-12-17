@@ -49,12 +49,18 @@ well as the value (`Adder` rather than `MkSound`).
   the first clock that calls it (`foundValue`, `foundAction`), each rule's
   `fire` (`ClockRootsSpec`); `buildM_correct` composes them, with the
   loops' invariants (`mapM_spec`, `filterMapM_spec`).
-- **What the netlist computes.** `Built.stepLeaf`, `Built.step`,
-  `Built.outputs` and `Built.fired` mirror `Leaf.step`, `Compiled.step`,
+- **What the netlist computes.** `Built.stepLeaf`, `Built.stepCore`,
+  `Built.outputsCore` and `Built.firedCore` (and `Built.step` and its
+  kin, which set the levels of the tick's resets and settle around them,
+  as the circuits' tick does; the printed module's own settles, from the
+  netlist's derived wires, are `Built.settle` and its kin) mirror
+  `Leaf.step`, `Compiled.stepCore`,
   `outputs` and `fired` with the netlist's values (`Built.val`), a register
   peeled of its reset taking `init` where the reset is asserted. For a
-  declared clock `c`, they are the circuits' (`build_step`,
-  `build_outputs`, `build_fired`), with two conditions the emitter relies
+  declared clock `c`, they are the circuits' for every netlist that
+  extends `buildM`'s (`Built.Extending`, `build_extending`;
+  `Built.step_of_extending`, `Built.outputs_of_extending`,
+  `Built.fired_of_extending`), with two conditions the emitter relies
   on and well-formed designs meet: the externs' action calls of `c`'s tick
   are on `c` (`Compiled.ExternsIdle`; the netlist drives an action port from
   its method's clock only), and no other declared clock calls the methods of
@@ -145,41 +151,44 @@ def ClockConv.Reads {S : Scope} {I : Interface} (leaves : (j : Fin S.length) →
 /-! ## What the netlist of a design computes -/
 
 /-- What leaf `l` takes at the end of a tick of clock `c` in the netlist,
-given its root and the netlist's value of each node (`val`), in a design
-whose reset declarations are `rdecls`: a register on `c` its next node,
-or `init` where the reset its next value starts with is asserted; a
-memory on `c` its write ports, port 0 then port 1, each where its enable
-is `1`; an extern its action calls on `c` whose enables are `1`, in
-method order, then the tick of `c`, then the resets declared on `c` that
-are asserted, if one of its methods is on `c`; any other leaf, or a leaf
-on another clock, as it was. As `Leaf.step` does with the circuits. -/
-def Built.stepLeaf (val : Nat → Nat) (O : Oracle) (c : String) (rdecls : List ResetDecl)
-    (resets : String → Bool) : {J : Interface} → (l : Leaf J) → LeafRoot → l.State O → l.State O
+given its root and the netlist's value of each node (`val`), with the
+resets `resets` asserted where a register reads them and `ext` where an
+extern does: a register on `c` its next node, or `init` where the reset
+its next value starts with is asserted (`resets`); a memory on `c` its
+write ports, port 0 then port 1, each where its enable is `1`; an extern
+its action calls on `c` whose enables are `1`, in method order, then the
+tick of `c`, then its reset ports asserted by `ext`
+(`Module.commitExtern`); any other leaf, or a leaf on another clock, as it
+was. As `Leaf.step` does with the circuits, which read `resets` (their
+`inputReset`) and present `ext` to the externs; the netlist's tick gives
+both the resets the commit presents (`Built.stepCore`), and the printed
+module reads a register's derived reset from its wire
+(`Built.readReset`, `Plan.stepCore`). -/
+def Built.stepLeaf (val : Nat → Nat) (O : Oracle) (c : String) (σ : Binding)
+    (resets ext : String → Bool) :
+    {J : Interface} → (l : Leaf J) → LeafRoot → l.State O → l.State O
   | _, .reg r, .reg rr, st =>
-    if r.clock = c then
+    if σ.clock r.clock = c then
       match rr.reset with
       | some rs => if resets rs then r.init else BitVec.ofNat _ (val rr.next)
       | none => BitVec.ofNat _ (val rr.next)
     else st
   | _, .mem m, .mem mr, st =>
-    if m.clock = c then
+    if σ.clock m.clock = c then
       let port : Nat × Nat × Nat → Option (BitVec m.addr × BitVec m.data) := fun p =>
         if val p.1 % 2 = 1 then some (BitVec.ofNat _ (val p.2.1), BitVec.ofNat _ (val p.2.2))
         else none
       MemLog.apply ⟨false, false, mr.ports[0]?.bind port, mr.ports[1]?.bind port⟩ st
     else st
   | _, .extern e J args, .extern er, st =>
-    (if J.hasClock c then rdecls.filter fun d => d.clock == c else []).foldl
-      (fun s d => if resets d.name then (O.denot e J args).reset d.name s else s)
-      ((O.denot e J args).tick c
-        (ExternLog.apply (O.denot e J args)
-          ⟨fun _ => false, fun k =>
-            match er.actions[k.val]? with
-            | some p =>
-              if J.actions[k].clock = c ∧ val p.1 % 2 = 1 then some (BitVec.ofNat _ (val p.2))
-              else none
-            | none => none⟩
-          st))
+    Module.commitExtern (O.denot e J args) (fun x => σ.clock x == c) (fun x => ext (σ.reset x))
+      ⟨fun _ => false, fun k =>
+        match er.actions[k.val]? with
+        | some p =>
+          if σ.clock J.actions[k].clock = c ∧ val p.1 % 2 = 1 then some (BitVec.ofNat _ (val p.2))
+          else none
+        | none => none⟩
+      st
   | _, _, _, st => st
 
 /-- The netlist's value of each node, on the state `R` of the compiled
@@ -189,26 +198,28 @@ def Built.val (B : Built) {D : Design} (C : Compiled D) (O : Oracle)
     (resets : String → Bool) (i : Nat) : Nat :=
   (Netlist.values O C.flat.leaves R env resets B.nodes)[i]?.getD 0
 
-/-- The state after a tick of clock `c` from `R` that the netlist `B` of
-the compiled design `C` computes: every leaf as its root says
-(`Built.stepLeaf`), in the netlist's values on `R`. -/
-def Built.step (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : D.State O :=
+/-- The state that the netlist `B` of the compiled design `C` computes
+for a tick of clock `c` from the state `R` it reads: every leaf as its
+root says (`Built.stepLeaf`), in the netlist's values on `R` with the
+resets `resets`, which they and the registers read, and the externs'
+reset ports asserted by `ext`. -/
+def Built.stepCore (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets ext : String → Bool) (R : D.State O) : D.State O :=
   let R' := cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)
   cast (C.state_eq O).symm (cast (C.flat.state_eq_leaves O).symm fun j =>
-    Built.stepLeaf (B.val C O R' env resets) O c D.resets resets (C.flat.leaves j)
+    Built.stepLeaf (B.val C O R' env resets) O c (C.flat.body.binds j) resets ext (C.flat.leaves j)
       (B.leaves.getD j.val .childless) (R' j))
 
 /-- The roots of clock `c`'s schedule in the netlist, if the design
 declares `c`. -/
 def Built.clockRoots (B : Built) (c : String) : Option ClockRoots := B.clocks.find? (·.clock == c)
 
-/-- What the environment sees of a tick of clock `c` from `R` in the
-netlist `B` of `C`: a value method that `c`'s schedule reads returns the
-value of its `ret` node if its `ok` node is `1`, and an action method
-that the environment calls and `c`'s schedule calls succeeds if its `ok`
-node is `1`. -/
-def Built.outputs (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+/-- What the environment sees of a tick of clock `c` in the netlist `B`
+of `C` from the state `R` it reads: a value method that `c`'s schedule
+reads returns the value of its `ret` node if its `ok` node is `1`, and an
+action method that the environment calls and `c`'s schedule calls
+succeeds if its `ok` node is `1`. -/
+def Built.outputsCore (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : TickObs D.iface :=
   let val := B.val C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets
   { values := fun m =>
@@ -222,11 +233,112 @@ def Built.outputs (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : St
       else none }
 
 /-- The rules of clock `c`'s schedule with whether each fires in a tick
-from `R` in the netlist `B` of `C`: whether its `fire` node is `1`. -/
-def Built.fired (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+in the netlist `B` of `C` from the state `R` it reads: whether its `fire`
+node is `1`. -/
+def Built.firedCore (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : List (String × Bool) :=
   let val := B.val C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets
   ((B.clockRoots c).map fun r => r.fires.map fun p => (p.1, decide (val p.2 % 2 = 1))).getD []
+
+/-- The state after a tick of clock `c` from `R` in the netlist `B` of
+`C`: the levels of the tick's resets set (`Design.sampledLevels`) and the
+design settled (`Compiled.start`, `Design.settleAll`), the netlist
+evaluated with the resets the tick samples (`Built.stepCore`,
+`Compiled.resetsAt`), then the levels the tick raises
+(`Design.raisedLevels`) and the design settled, as `Compiled.step` does,
+with the semantics' settles and the commit's input for every reset, a
+derived one too. The netlist reads a level as a leaf's state; the printed
+module reads it as the port of its reset, which the environment holds at
+the level, reads a derived reset as its wire and settles from the wires
+(`Plan.step`, `Built.settleAll`), which is this tick for the netlist the
+emitter prints (`Plan.step_eq`). -/
+def Built.step (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : D.State O :=
+  let R₁ := C.start O c resets R
+  D.settleAll O (D.setLevels O (D.raisedLevels c resets)
+    (B.stepCore C O c env (C.resetsAt O c resets R₁) (C.resetsAt O c resets R₁) R₁))
+
+/-- What the environment sees of a tick of clock `c` from `R` in the
+netlist `B` of `C`: `Built.outputsCore` on the state with the tick's
+levels. -/
+def Built.outputs (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : TickObs D.iface :=
+  let R₁ := C.start O c resets R
+  B.outputsCore C O c env (C.resetsAt O c resets R₁) R₁
+
+/-- The rules of clock `c`'s schedule with whether each fires in a tick
+from `R` in the netlist `B` of `C`: `Built.firedCore` on the state with
+the tick's levels. -/
+def Built.fired (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : List (String × Bool) :=
+  let R₁ := C.start O c resets R
+  B.firedCore C O c env (C.resetsAt O c resets R₁) R₁
+
+/-- How the printed module reads the reset `rs` where the circuits read
+it as an input (`Circuit.inputReset`, a register's reset), given the
+values `wire` of the netlist's nodes: a derived reset of the flat module,
+a name of `B.derived`, is asserted when its wire, the node of its signal,
+is at the reset's asserted level, as the printed text reads the wire of
+that name (`Expr.print` of `inputReset`, `env.reset`, and `if (por)` for a
+register on it); any other reset, a port, as `ports` says, which the
+environment holds at its level. -/
+def Built.readReset (B : Built) {D : Design} (C : Compiled D) (wire : Nat → Nat)
+    (ports : String → Bool) (rs : String) : Bool :=
+  match B.derived.lookup rs with
+  | some i =>
+    decide (wire i % 2 = 1) ==
+      ((C.flat.body.derived.find? (·.name == rs)).map (·.polarity.assertedLevel)).getD true
+  | none => ports rs
+
+/-- The derived resets of the flat module that the netlist's wires assert
+on the state `R` of the leaves, the asynchronous ones and all of them, by
+name, in the flat module's order, each the reset whose signal is the
+derived root at its position (`Built.derived`): what a settle of the flat
+module applies (`Module.settleAsserted`), read from the wires. A signal
+reads neither the environment nor the resets, so none are given. -/
+def Built.settleAsserted (B : Built) {D : Design} (C : Compiled D) (O : Oracle)
+    (R : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O) : List String × List String :=
+  let ds := ((C.flat.body.derived.zip B.derived).filter fun p =>
+      decide (B.val C O R (.silent _) (fun _ => false) p.2.2 % 2 = 1) ==
+        p.1.polarity.assertedLevel).map (·.1)
+  ((ds.filter fun d => d.kind == .async).map (·.name), ds.map (·.name))
+
+/-- A pass of the netlist's settle from the state `s`: the netlist's
+derived wires evaluated on `s` (`Built.settleAsserted`), the asynchronous
+derived resets they assert applied to the registers and externs they
+reset, and the levels bound to every derived reset set to whether its
+wire asserts it, as `Design.settle` does with the conditions
+(`Module.settleWith`): the printed module's wires, which drive the
+registers' and externs' asynchronous resets at all times, whatever the
+clock. -/
+def Built.settle (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (s : D.State O) :
+    D.State O :=
+  let s' := cast (C.state_eq O) s
+  cast (C.state_eq O).symm (C.flat.toModule.settleWith O (fun _ => false) (fun _ => none)
+    (B.settleAsserted C O (cast (C.flat.state_eq_leaves O) s')) s' s')
+
+/-- The netlist's settle: `Built.settle` again and again, as many passes
+as the design settles in (`Design.settlePasses`). -/
+def Built.settleAll (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (s : D.State O) :
+    D.State O :=
+  Nat.iterate (B.settle C O) D.settlePasses s
+
+/-- The state the printed module's circuits of a tick of clock `c` from
+`R` read, with the resets `resets` asserted: the levels of the resets of
+`c` set (`Design.sampledLevels`), then the netlist settled
+(`Built.settleAll`), as `Compiled.start` does with the semantics' settle. -/
+def Built.start (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (resets : String → Bool) (R : D.State O) : D.State O :=
+  B.settleAll C O (D.setLevels O (D.sampledLevels c resets) R)
+
+/-- An asynchronous reset `rs` between ticks, in the printed module: its
+level raised, the registers and externs it resets reset, then the netlist
+settled, the derived wires it asserts resetting what they reset in turn,
+as `Design.asyncReset` does with the semantics' settle; a synchronous one
+does nothing. -/
+def Built.asyncReset (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (rs : String)
+    (s : D.State O) : D.State O :=
+  if D.isAsync rs then B.settleAll C O (D.reset O (· == rs) (D.level O rs true s)) else s
 
 /-- The clocks of a compiled design with their conversions, from the
 first context `base` on (`clockConvs`, by recursion). -/
@@ -260,27 +372,32 @@ clock, or the next state is `Mux(rs, init, e)` with `rs` the root's reset
 and the next node computing `e`; a memory's ports are its two write
 ports' enable, address and data on its clock; an extern's action calls
 are, per method, its port's enable and argument on the method's
-clock. -/
-def RootSpec {S : Scope} {I : Interface} (N : String → (τ : Ty) → Circuit S I τ → Nat → Prop) :
+clock; a reset level and a childless node take nothing. -/
+def RootSpec {S : Scope} {I : Interface} (N : String → (τ : Ty) → Circuit S I τ → Nat → Prop)
+    (σ : Binding) :
     {J : Interface} → (l : Leaf J) → (String → Option (l.Next S I)) → LeafRoot → Prop
   | _, .reg r, nx, .reg rr =>
-    match nx r.clock with
+    match nx (σ.clock r.clock) with
     | none => True
     | some x =>
       (∃ rs e, rr.reset = some rs ∧ x = .mux (.inputReset rs) (.const r.init) e ∧
-        N r.clock r.ty e rr.next) ∨
-      (rr.reset = none ∧ N r.clock r.ty x rr.next)
+        N (σ.clock r.clock) r.ty e rr.next) ∨
+      (rr.reset = none ∧ N (σ.clock r.clock) r.ty x rr.next)
   | _, .mem m, nx, .mem mr =>
-    match nx m.clock with
+    match nx (σ.clock m.clock) with
     | none => True
     | some (p0, p1) =>
       ∃ e₀ a₀ d₀ e₁ a₁ d₁, mr.ports = [(e₀, a₀, d₀), (e₁, a₁, d₁)] ∧
-        N m.clock _ p0.en e₀ ∧ N m.clock _ p0.addr a₀ ∧ N m.clock _ p0.data d₀ ∧
-        N m.clock _ p1.en e₁ ∧ N m.clock _ p1.addr a₁ ∧ N m.clock _ p1.data d₁
+        N (σ.clock m.clock) _ p0.en e₀ ∧ N (σ.clock m.clock) _ p0.addr a₀ ∧
+        N (σ.clock m.clock) _ p0.data d₀ ∧ N (σ.clock m.clock) _ p1.en e₁ ∧
+        N (σ.clock m.clock) _ p1.addr a₁ ∧ N (σ.clock m.clock) _ p1.data d₁
   | _, .extern _ J _, nx, .extern er =>
-    ∀ (k : Fin J.actions.length) (next : ExternNext S I J), nx J.actions[k].clock = some next →
+    ∀ (k : Fin J.actions.length) (next : ExternNext S I J),
+      nx (σ.clock J.actions[k].clock) = some next →
       ∃ en arg, er.actions[k.val]? = some (en, arg) ∧
-        N J.actions[k].clock _ (next.ports k).en en ∧ N J.actions[k].clock _ (next.ports k).arg arg
+        N (σ.clock J.actions[k].clock) _ (next.ports k).en en ∧
+        N (σ.clock J.actions[k].clock) _ (next.ports k).arg arg
+  | _, .rst _ _, _, .childless => True
   | _, .childless _ _, _, .childless => True
   | _, _, _, _ => False
 
@@ -357,9 +474,10 @@ SystemVerilog instance's port is driven by that clock's circuits), where
 the circuits of a tick present every action port. A well-formed design
 calls an action method only from its clock's schedule, so that the
 other clocks' enables are constant `0`. -/
-def Leaf.IdleOff {S : Scope} {I : Interface} (c : String) (ev : {τ : Ty} → Circuit S I τ → τ.denote) :
+def Leaf.IdleOff {S : Scope} {I : Interface} (c : String) (σ : Binding)
+    (ev : {τ : Ty} → Circuit S I τ → τ.denote) :
     {J : Interface} → (l : Leaf J) → l.Next S I → Prop
-  | _, .extern _ J _, next => ∀ k : Fin J.actions.length, J.actions[k].clock ≠ c →
+  | _, .extern _ J _, next => ∀ k : Fin J.actions.length, σ.clock J.actions[k].clock ≠ c →
       ev (next.ports k).en ≠ 1#1
   | _, _, _ => True
 
@@ -368,7 +486,8 @@ def Leaf.IdleOff {S : Scope} {I : Interface} (c : String) (ev : {τ : Ty} → Ci
 def _root_.Tuna.Compiled.ExternsIdle {D : Design} (C : Compiled D) (c : String) : Prop :=
   ∀ (O : Oracle) (R : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O) (env : TickEnv D.iface)
     (resets : String → Bool) (j : Fin C.flat.S.length),
-    Leaf.IdleOff c (fun x => x.eval O C.flat.leaves R env resets ((C.clock c).run O R env resets).vals)
+    Leaf.IdleOff c (C.flat.body.binds j)
+      (fun x => x.eval O C.flat.leaves R env resets ((C.clock c).run O R env resets).vals)
       (C.flat.leaves j) ((C.clock c).next j)
 
 /-- No method that clock `c`'s schedule calls is called by the schedule of
@@ -473,6 +592,16 @@ theorem Leaf.value_of_reg {J : Interface} (l : Leaf J) {r : Reg} (h : l.kind = .
   · rfl
   · simp only [Reg.iface, List.length_cons, List.length_nil] at hm; omega
 
+/-- A reset level's value method reads its level, as `.reg` does. -/
+theorem Leaf.value_of_rst {J : Interface} (l : Leaf J) {rs clock : String}
+    (h : l.kind = .rst rs clock) (st : l.State O) (m : Fin J.values.length)
+    (x : J.values[m].arg.denote) :
+    (l.value O st m x).toNat = Leaf.regVal O l st := by
+  cases l <;> simp only [Leaf.kind, reduceCtorEq] at h
+  obtain ⟨_ | k, hm⟩ := m
+  · rfl
+  · exact absurd hm (by simp [Interface.resetLevel])
+
 /-- A memory's value method reads its entry, as `.memRead` does. -/
 theorem Leaf.value_of_mem {J : Interface} (l : Leaf J) {mm : Mem} (h : l.kind = .mem mm)
     (st : l.State O) (m : Fin J.values.length) (x : J.values[m].arg.denote) :
@@ -518,6 +647,7 @@ theorem Leaf.ready_of_not_extern {J : Interface} (l : Leaf J)
   · rfl
   · rfl
   · exact absurd rfl (h _ _ _)
+  · exact absurd m.isLt (by simp [Interface.resetLevel])
   · rfl
 
 end Leaves
@@ -665,6 +795,15 @@ theorem Node.value_reg (j : Fin S.length) (m : Fin S[j].2.values.length)
   rw [← Leaf.value_of_reg O (leaves ⟨j, hj⟩) hk (R ⟨j, hj⟩) m x]
   try exact Nat.mod_eq_of_lt (BitVec.isLt _)
 
+theorem Node.value_rst (j : Fin S.length) (m : Fin S[j].2.values.length)
+    (x : S[j].2.values[m].arg.denote) {rs clock : String} (hk : (leaves j).kind = .rst rs clock) :
+    (Node.reg j S[j].2.values[m].ret.width).value O leaves R env resets p =
+      ((leaves j).value O (R j) m x).toNat := by
+  obtain ⟨j, hj⟩ := j
+  simp only [Node.value, hj, ↓reduceDIte]
+  rw [← Leaf.value_of_rst O (leaves ⟨j, hj⟩) hk (R ⟨j, hj⟩) m x]
+  try exact Nat.mod_eq_of_lt (BitVec.isLt _)
+
 theorem Node.value_memRead (j : Fin S.length) (m : Fin S[j].2.values.length)
     (x : S[j].2.values[m].arg.denote) {mm : Mem} (hk : (leaves j).kind = .mem mm) {a : Nat}
     (ha : (p a).2 = x.toNat) :
@@ -809,6 +948,9 @@ theorem addCircuitWith_correct (hmk : Adder mkNode) (ctx : Nat)
           unfold Node.valueIn
           refine Node.value_extValue O leaves R env resets _ j m _ hk ?_
           rw [hna.prior])).of_extends leaves ctxVals he1
+    · rename_i rs clock hk
+      exact node_gives leaves ctxVals hmk hinv hb (by simp [Node.args]) rfl
+        (fun O R env resets => Node.value_rst O leaves R env resets _ j m _ hk)
     · rename_i hk
       refine node_gives leaves ctxVals hmk hinv hb (by simp [Node.args]) rfl
         (fun O R env resets => ?_)
@@ -1220,10 +1362,10 @@ def AddSound (ctx : Nat) (add : {τ : Ty} → Circuit S I τ → StateM (Conv S 
   ∀ {τ : Ty} (x : Circuit S I τ) (st : Conv S I) (i : Nat) (st' : Conv S I),
     Conv.Inv leaves ctxVals st → (add x).run st = (i, st') → Conv.Gives leaves ctxVals ctx x st i st'
 
-theorem RootSpec.imp {N N' : String → (τ : Ty) → Circuit S I τ → Nat → Prop}
+theorem RootSpec.imp {N N' : String → (τ : Ty) → Circuit S I τ → Nat → Prop} {σ : Binding}
     (hN : ∀ c τ x i, N c τ x i → N' c τ x i) :
     ∀ {J : Interface} (l : Leaf J) (nx : String → Option (l.Next S I)) (root : LeafRoot),
-      RootSpec N l nx root → RootSpec N' l nx root
+      RootSpec N σ l nx root → RootSpec N' σ l nx root
   | _, .reg r, nx, .reg rr, h => by
     simp only [RootSpec] at h ⊢
     split at h
@@ -1244,6 +1386,8 @@ theorem RootSpec.imp {N N' : String → (τ : Ty) → Circuit S I τ → Nat →
     obtain ⟨en, arg, h1, h2, h3⟩ := h k next hk
     exact ⟨en, arg, h1, hN _ _ _ _ h2, hN _ _ _ _ h3⟩
   | _, .childless _ _, _, .childless, h => h
+  | _, .rst _ _, _, .childless, h => h
+  | _, .rst .., _, .reg _, h | _, .rst .., _, .mem _, h | _, .rst .., _, .extern _, h
   | _, .reg _, _, .mem _, h | _, .reg _, _, .extern _, h | _, .reg _, _, .childless, h
   | _, .mem _, _, .reg _, h | _, .mem _, _, .extern _, h | _, .mem _, _, .childless, h
   | _, .extern .., _, .reg _, h | _, .extern .., _, .mem _, h | _, .extern .., _, .childless, h
@@ -1280,14 +1424,14 @@ theorem add3_correct {ctx : Nat} {add : {τ : Ty} → Circuit S I τ → StateM 
 /-- `buildLeaf` gives a root that says what the leaf's next-state circuits
 are, given converters that give nodes computing them on each clock. -/
 theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
-    (j : Nat) {J : Interface} (l : Leaf J)
+    (j : Nat) (σ : Binding) {J : Interface} (l : Leaf J)
     (nextOf : String → Option (l.Next S I × ({τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat)))
     (hnext : ∀ c (nx : l.Next S I) (add : {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat),
       nextOf c = some (nx, @add) → AddSound leaves ctxVals (ctxOf c) add)
     (st : Conv S I) (root : LeafRoot) (st' : Conv S I) (hinv : Conv.Inv leaves ctxVals st)
-    (h : (buildLeaf j l nextOf).run st = (root, st')) :
+    (h : (buildLeaf j σ l nextOf).run st = (root, st')) :
     Conv.Inv leaves ctxVals st' ∧ st.1.Extends st'.1 ∧
-      RootSpec (fun c _ x i => Conv.NodeOf leaves ctxVals st'.1 (ctxOf c) x i) l
+      RootSpec (fun c _ x i => Conv.NodeOf leaves ctxVals st'.1 (ctxOf c) x i) σ l
         (fun c => (nextOf c).map (·.1)) root := by
   cases l with
   | reg r =>
@@ -1302,7 +1446,8 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
       refine ⟨hinv1, he1, ?_⟩
       simp [RootSpec, heq]
     · rename_i next add heq
-      have hadd : AddSound leaves ctxVals (ctxOf r.clock) add := hnext r.clock next add heq
+      have hadd : AddSound leaves ctxVals (ctxOf (σ.clock r.clock)) add :=
+        hnext (σ.clock r.clock) next add heq
       have fin : ∀ (reset : Option String) (x : Circuit S I r.ty),
           (reset = none ∧ x = next ∨ ∃ rs, reset = some rs ∧
             next = .mux (.inputReset rs) (.const r.init) x) →
@@ -1312,7 +1457,7 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
                 | .reg k _ => k != j
                 | _ => true) })) st = (root, st') →
           Conv.Inv leaves ctxVals st' ∧ st.1.Extends st'.1 ∧
-            RootSpec (fun c _ x i => Conv.NodeOf leaves ctxVals st'.1 (ctxOf c) x i) (Leaf.reg r)
+            RootSpec (fun c _ x i => Conv.NodeOf leaves ctxVals st'.1 (ctxOf c) x i) σ (Leaf.reg r)
               (fun c => (nextOf c).map (·.1)) root := by
         intro reset x hrx h
         rw [run_bind'] at h
@@ -1331,9 +1476,9 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
       · rcases hm : Circuit.asMux? (next : Circuit S I r.ty) with _ | ⟨c, t, e⟩
         · simp only [hrs, hm] at h
           exact fin none next (Or.inl ⟨rfl, rfl⟩) h
-        · by_cases hc : c.asReset? = some rs ∧ t.isConst? = some r.init
+        · by_cases hc : c.asReset? = some (σ.reset rs) ∧ t.isConst? = some r.init
           · simp only [hrs, hm, hc, and_self, ↓reduceIte] at h
-            refine fin (some rs) e (Or.inr ⟨rs, rfl, ?_⟩) h
+            refine fin (some (σ.reset rs)) e (Or.inr ⟨σ.reset rs, rfl, ?_⟩) h
             have := Circuit.eq_of_asMux? hm
             obtain ⟨hc1, hc2⟩ := hc
             rw [eq_of_heq (eq_of_asReset' hc1).2, Circuit.eq_of_isConst? hc2] at this
@@ -1342,7 +1487,7 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
             exact fin none next (Or.inl ⟨rfl, rfl⟩) h
   | mem m =>
     simp only [buildLeaf] at h
-    cases hm : nextOf m.clock with
+    cases hm : nextOf (σ.clock m.clock) with
     | none =>
       simp only [hm] at h
       cases h
@@ -1350,7 +1495,8 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
       simp [RootSpec, hm]
     | some p =>
       obtain ⟨⟨p0, p1⟩, add⟩ := p
-      have hadd : AddSound leaves ctxVals (ctxOf m.clock) add := hnext m.clock (p0, p1) add hm
+      have hadd : AddSound leaves ctxVals (ctxOf (σ.clock m.clock)) add :=
+        hnext (σ.clock m.clock) (p0, p1) add hm
       simp only [hm] at h
       obtain ⟨t0, st1, h1, h⟩ := run_bind_eq h
       obtain ⟨t1, st2, h2, h⟩ := run_bind_eq h
@@ -1370,9 +1516,9 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
     obtain ⟨hi, he, -, hq⟩ := mapM_spec' (P := Conv.Inv leaves ctxVals)
       (E := fun s s' => s.1.Extends s'.1)
       (Q := fun (k : Fin J.actions.length) (r : Nat × Nat) (s : Conv S I) => ∀ (next : ExternNext S I J) (add : {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat),
-        nextOf J.actions[k].clock = some (next, @add) →
-          Conv.NodeOf leaves ctxVals s.1 (ctxOf J.actions[k].clock) (next.ports k).en r.1 ∧
-          Conv.NodeOf leaves ctxVals s.1 (ctxOf J.actions[k].clock) (next.ports k).arg r.2)
+        nextOf (σ.clock J.actions[k].clock) = some (next, @add) →
+          Conv.NodeOf leaves ctxVals s.1 (ctxOf (σ.clock J.actions[k].clock)) (next.ports k).en r.1 ∧
+          Conv.NodeOf leaves ctxVals s.1 (ctxOf (σ.clock J.actions[k].clock)) (next.ports k).arg r.2)
       (fun s => Builder.Extends.refl _) (fun _ _ _ h₁ h₂ => h₁.trans h₂)
       (fun k r s s' hs _ he hq next add hn =>
         ⟨(hq next add hn).1.mono leaves ctxVals hs.1 he, (hq next add hn).2.mono leaves ctxVals hs.1 he⟩)
@@ -1380,7 +1526,7 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
         intro k _ s hs r s' h
         split at h
         · rename_i next add hn
-          have hadd : AddSound leaves ctxVals (ctxOf J.actions[k].clock) add :=
+          have hadd : AddSound leaves ctxVals (ctxOf (σ.clock J.actions[k].clock)) add :=
             hnext _ next add hn
           obtain ⟨a, s1, h1, h⟩ := run_bind_eq h
           obtain ⟨b, s2, h2, h⟩ := run_bind_eq h
@@ -1405,8 +1551,8 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
     refine ⟨hi, he, ?_⟩
     simp only [RootSpec]
     intro k next hk
-    have hk' : Option.map (fun x => x.fst) (nextOf J.actions[k].clock) = some next := hk
-    cases hn : nextOf J.actions[k].clock with
+    have hk' : Option.map (fun x => x.fst) (nextOf (σ.clock J.actions[k].clock)) = some next := hk
+    cases hn : nextOf (σ.clock J.actions[k].clock) with
     | none => rw [hn] at hk'; cases hk'
     | some p =>
       obtain ⟨next', add⟩ := p
@@ -1418,6 +1564,10 @@ theorem buildLeaf_correct (hmk : Adder mkNode) (ctxOf : String → Nat)
       have e : (List.finRange J.actions.length)[k.val]'hlt = k := by simp
       rw [e] at hq
       exact ⟨y.1, y.2, hy, hq _ add hn⟩
+  | rst rs clock =>
+    simp only [buildLeaf] at h
+    cases h
+    exact ⟨hinv, Builder.Extends.refl _, trivial⟩
   | childless body hb =>
     simp only [buildLeaf] at h
     cases h
@@ -1545,24 +1695,26 @@ theorem port_eval {m : Mem} (p : WritePort S I m) {val : Nat → Nat} {e a d : N
 /-- The netlist's step of a leaf is the circuits' (`Leaf.step`), given a
 root that says what the leaf's next-state circuits of the tick's clock
 compute (`RootSpec`, with `val` the netlist's values) and an extern's
-calls on other clocks idle. -/
-theorem stepLeaf_correct (c : String) (rdecls : List ResetDecl) (val : Nat → Nat) {J : Interface}
+calls on other clocks idle: the registers read the resets `resets` the
+circuits are evaluated with, and the externs' reset ports `ext`. -/
+theorem stepLeaf_correct (c : String) (σ : Binding) (ext : String → Bool) (val : Nat → Nat)
+    {J : Interface}
     (l : Leaf J) (st : l.State O) (L : LeafLog S I J)
     (rd : (m : Fin J.values.length) → Circuit S I J.values[m].arg → Circuit S I J.values[m].ret)
     (hrd : ∀ m a, (rd m a).eval O leaves R env resets vals =
       l.value O st m (a.eval O leaves R env resets vals))
-    (nx : String → Option (l.Next S I)) (hnx : nx c = some (l.next c rdecls L rd))
+    (nx : String → Option (l.Next S I)) (hnx : nx c = some (l.next c σ L rd))
     (root : LeafRoot)
     (hspec : RootSpec (fun c' _ x i => c' = c → val i = (x.eval O leaves R env resets vals).toNat)
-      l nx root)
-    (hidle : Leaf.IdleOff c (fun x => x.eval O leaves R env resets vals) l (l.next c rdecls L rd)) :
-    Built.stepLeaf val O c rdecls resets l root st =
-      l.step O c (fun x => x.eval O leaves R env resets vals) (l.next c rdecls L rd) st := by
+      σ l nx root)
+    (hidle : Leaf.IdleOff c σ (fun x => x.eval O leaves R env resets vals) l (l.next c σ L rd)) :
+    Built.stepLeaf val O c σ resets ext l root st =
+      l.step O c σ ext (fun x => x.eval O leaves R env resets vals) (l.next c σ L rd) st := by
   cases l with
   | reg r =>
     cases root with
     | reg rr =>
-      by_cases hc : r.clock = c
+      by_cases hc : σ.clock r.clock = c
       · subst hc
         simp only [RootSpec, hnx] at hspec
         simp only [Built.stepLeaf, ↓reduceIte, Leaf.step]
@@ -1579,9 +1731,9 @@ theorem stepLeaf_correct (c : String) (rdecls : List ResetDecl) (val : Nat → N
   | mem m =>
     cases root with
     | mem mr =>
-      by_cases hc : m.clock = c
+      by_cases hc : σ.clock m.clock = c
       · subst hc
-        generalize Leaf.next m.clock rdecls (Leaf.mem m) L rd = N at hnx hidle ⊢
+        generalize Leaf.next (σ.clock m.clock) σ (Leaf.mem m) L rd = N at hnx hidle ⊢
         obtain ⟨p0, p1⟩ := N
         simp only [RootSpec, hnx] at hspec
         obtain ⟨e₀, a₀, d₀, e₁, a₁, d₁, hp, h1, h2, h3, h4, h5, h6⟩ := hspec
@@ -1595,23 +1747,19 @@ theorem stepLeaf_correct (c : String) (rdecls : List ResetDecl) (val : Nat → N
   | extern e J args =>
     cases root with
     | extern er =>
-      have hres : (Leaf.next c rdecls (Leaf.extern e J args) L rd).resets =
-          if J.hasClock c then
-            (rdecls.filter fun d => d.clock == c).map fun d => (d.name, Circuit.inputReset d.name)
-          else [] := rfl
-      generalize Leaf.next c rdecls (Leaf.extern e J args) L rd = N at hnx hidle hres ⊢
+      generalize Leaf.next c σ (Leaf.extern e J args) L rd = N at hnx hidle ⊢
       simp only [RootSpec] at hspec
       have hwr : (fun k : Fin J.actions.length =>
             match er.actions[k.val]? with
             | some p =>
-              if J.actions[k].clock = c ∧ val p.1 % 2 = 1 then
+              if σ.clock J.actions[k].clock = c ∧ val p.1 % 2 = 1 then
                 some (BitVec.ofNat J.actions[k].arg.width (val p.2))
               else none
             | none => none) =
           fun k => if (N.ports k).en.eval O leaves R env resets vals = 1#1 then
             some ((N.ports k).arg.eval O leaves R env resets vals) else none := by
         funext k
-        by_cases hk : J.actions[k].clock = c
+        by_cases hk : σ.clock J.actions[k].clock = c
         · obtain ⟨en, arg, ha, hen, harg⟩ := hspec k N (hk ▸ hnx)
           rw [ha]
           simp only [hk, true_and, hen hk, harg hk, BitVec.ofNat_toNat, BitVec.setWidth_eq]
@@ -1629,13 +1777,11 @@ theorem stepLeaf_correct (c : String) (rdecls : List ResetDecl) (val : Nat → N
               exact absurd h.1 hk
             · rfl
           · rfl
-      simp only [Built.stepLeaf, Leaf.step, hres]
+      simp only [Built.stepLeaf, Leaf.step]
       rw [hwr]
-      split
-      · refine Eq.symm ((List.foldl_map ..).trans (foldl_congr_fun (fun s d => ?_) _ _))
-        exact ite_ofBool _ _ _
-      · rfl
     | _ => simp [RootSpec] at hspec
+  | rst rs clock =>
+    cases root <;> rfl
   | childless body hb =>
     cases root <;> rfl
 
@@ -1821,25 +1967,25 @@ theorem buildLeaves_correct (hmk : Adder mkNode) (D : Design)
     (C : Compiled D) {st : Conv C.flat.S D.iface} {roots : List LeafRoot}
     {st' : Conv C.flat.S D.iface} (hinv : Conv.Inv C.flat.leaves (ctxValsC D C) st)
     (h : ((List.finRange C.flat.S.length).mapM fun (j : Fin C.flat.S.length) =>
-      buildLeaf j.val (C.flat.leaves j) fun c =>
+      buildLeaf j.val (C.flat.body.binds j) (C.flat.leaves j) fun c =>
         ((clockConvs D C).lookup c).map fun (p : ClockCircuits C.flat.S D.iface C.flat.leaves × ClockConv C.flat.S D.iface) =>
           (p.1.next j, addNext C.flat.leaves p.2)).run st = (roots, st')) :
     Conv.Inv C.flat.leaves (ctxValsC D C) st' ∧ st.1.Extends st'.1 ∧
       ∀ j : Fin C.flat.S.length, ∃ root, roots[j.val]? = some root ∧
         RootSpec (fun c _ x i => Conv.NodeOf C.flat.leaves (ctxValsC D C) st'.1 (ctxOfC D C c) x i)
-          (C.flat.leaves j) (fun c => ((clockConvs D C).lookup c).map fun p => p.1.next j) root := by
+          (C.flat.body.binds j) (C.flat.leaves j) (fun c => ((clockConvs D C).lookup c).map fun p => p.1.next j) root := by
   obtain ⟨hi, he, -, hq⟩ := mapM_spec' (P := Conv.Inv C.flat.leaves (ctxValsC D C))
     (E := fun s s' => s.1.Extends s'.1)
     (Q := fun (j : Fin C.flat.S.length) (root : LeafRoot) (s : Conv C.flat.S D.iface) =>
       RootSpec (fun c _ x i => Conv.NodeOf C.flat.leaves (ctxValsC D C) s.1 (ctxOfC D C c) x i)
-        (C.flat.leaves j) (fun c => ((clockConvs D C).lookup c).map fun p => p.1.next j) root)
+        (C.flat.body.binds j) (C.flat.leaves j) (fun c => ((clockConvs D C).lookup c).map fun p => p.1.next j) root)
     (fun s => Builder.Extends.refl _) (fun _ _ _ h₁ h₂ => h₁.trans h₂)
     (fun j r s s' hs _ he hq => RootSpec.imp
       (fun _ _ _ _ hn => hn.mono C.flat.leaves (ctxValsC D C) hs.1 he) _ _ _ hq)
     h hinv (by
       intro j _ s hs r s' h
       have := buildLeaf_correct C.flat.leaves (ctxValsC D C) hmk (ctxOfC D C) j.val
-        (C.flat.leaves j) _ ?_ s r s' hs h
+        (C.flat.body.binds j) (C.flat.leaves j) _ ?_ s r s' hs h
       · obtain ⟨hi, he, hr⟩ := this
         refine ⟨hi, he, ?_⟩
         have e : ∀ c, (Option.map (fun x => x.1) (((clockConvs D C).lookup c).map
@@ -2098,7 +2244,7 @@ theorem buildM_correct (hmk : Adder mkNode) (D : Design) (C : Compiled D)
     Conv.Inv C.flat.leaves (ctxValsC D C) st' ∧
     (∀ j : Fin C.flat.S.length, ∃ root, lv[j.val]? = some root ∧
       RootSpec (fun c _ x i => Conv.NodeOf C.flat.leaves (ctxValsC D C) st'.1 (ctxOfC D C c) x i)
-        (C.flat.leaves j) (fun c => ((clockConvs D C).lookup c).map fun p => p.1.next j) root) ∧
+        (C.flat.body.binds j) (C.flat.leaves j) (fun c => ((clockConvs D C).lookup c).map fun p => p.1.next j) root) ∧
     (∀ m : Fin D.iface.values.length, ∃ v, vs[m.val]? = some v ∧
       ∀ cv k o, foundValue D C m = some (cv, k, o) → ∃ ir iok, v = some (ir, iok) ∧
         Conv.NodeOf C.flat.leaves (ctxValsC D C) st'.1 (cv.base + k) o.ret ir ∧
@@ -2179,9 +2325,9 @@ theorem ctx_of_clock {D : Design} (C : Compiled D) {c : String} (hc : c ∈ D.cl
   rfl
 
 theorem FlatModule.compile_next {I : Interface} (F : FlatModule I) (f : Flags)
-    (rdecls : List ResetDecl) (c : String) (j : Fin F.S.length) :
-    ∃ L, (F.compile f rdecls c).next j =
-      (F.leaves j).next c rdecls L (fun m a => .leafValue j m a) := by
+    (c : String) (j : Fin F.S.length) :
+    ∃ L, (F.compile f c).next j =
+      (F.leaves j).next c (F.body.binds j) L (fun m a => .leafValue j m a) := by
   cases F
   exact ⟨_, rfl⟩
 
@@ -2191,39 +2337,85 @@ theorem build_eq (D : Design) (C : Compiled D) :
         values := ((buildM D C).run ({}, {})).1.2.1, actions := ((buildM D C).run ({}, {})).1.2.2.1,
         clocks := ((buildM D C).run ({}, {})).1.2.2.2 } := rfl
 
-/-- The netlist's next state is the circuits': a tick of a declared clock
-`c` of the netlist `build D C` of a design compiled under any flags
-steps the design's state as `Compiled.step` does, for any sound way of
-adding nodes that keeps widths, provided that the externs' action calls
-of `c`'s tick are on `c` (`Compiled.ExternsIdle`). -/
-theorem build_step {D : Design} {f : Flags}
-    {C : Compiled D} (hC : D.compileWith f = some C) {c : String} (hc : c ∈ D.clocks)
-    (hidle : C.ExternsIdle c) (O : Oracle) (env : TickEnv D.iface) (resets : String → Bool)
-    (R : D.State O) : (build D C).step C O c env resets R = C.step O c env resets R := by
-  generalize hr : (buildM D C).run ({}, {}) = r
-  obtain ⟨⟨lv, vs, as, cs⟩, st'⟩ := r
+/-- A netlist with the roots `buildM` gives whose nodes extend the netlist
+`buildM` leaves: `build`'s (`build_extending`), and `buildAll`'s, which
+appends the derived resets' signals (`buildAll_extending`). The theorems
+of this section hold of every one, since the nodes after `buildM`'s change
+none of theirs (`Netlist.values_extends`). -/
+def Built.Extending (B : Built) (D : Design) (C : Compiled D) : Prop :=
+  ∃ st' : Conv C.flat.S D.iface,
+    (buildM D C).run ({}, {}) = ((B.leaves, B.values, B.actions, B.clocks), st') ∧
+      st'.1.Extends { nodes := B.nodes }
+
+/-- `build` is one. -/
+theorem build_extending (D : Design) (C : Compiled D) : (build D C).Extending D C :=
+  ⟨((buildM D C).run ({}, {})).2, rfl, Nat.le_refl _, fun _ _ => rfl⟩
+
+/-- The value of a node of `buildM`'s netlist in one that extends it. -/
+theorem Built.Extending.val {B : Built} {D : Design} {C : Compiled D}
+    {st' : Conv C.flat.S D.iface}
+    (hr : (buildM D C).run ({}, {}) = ((B.leaves, B.values, B.actions, B.clocks), st'))
+    (hext : st'.1.Extends { nodes := B.nodes }) (O : Oracle)
+    (R : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O) (env : TickEnv D.iface)
+    (resets : String → Bool) {i : Nat} (hi : i < st'.1.nodes.size) :
+    B.val C O R env resets i =
+      (Netlist.values O C.flat.leaves R env resets st'.1.nodes)[i]?.getD 0 :=
+  Netlist.values_extends' O C.flat.leaves R env resets (buildM_correct mkNode_adder D C hr).1.1
+    hext hi
+
+/-- The netlist's step of a leaf is the circuits': in a tick of a
+declared clock `c` of a netlist that extends `buildM`'s (`Built.Extending`)
+of a design compiled under any flags, each leaf takes what the circuits of
+`c` give it (`Leaf.step`), evaluated with the resets `resets`, which the
+registers read too, and with the externs' reset ports asserted by `ext`,
+provided that the externs' action calls of `c`'s tick are on `c`
+(`Compiled.ExternsIdle`). -/
+theorem Built.stepLeaf_of_extending {B : Built} {D : Design} {f : Flags}
+    {C : Compiled D} (hB : B.Extending D C) (hC : D.compileWith f = some C) {c : String}
+    (hc : c ∈ D.clocks) (hidle : C.ExternsIdle c) (O : Oracle) (env : TickEnv D.iface)
+    (resets ext : String → Bool) (R' : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O)
+    (j : Fin C.flat.S.length) :
+    Built.stepLeaf (B.val C O R' env resets) O c (C.flat.body.binds j) resets ext (C.flat.leaves j)
+        (B.leaves.getD j.val .childless) (R' j) =
+      (C.flat.leaves j).step O c (C.flat.body.binds j) ext
+        (fun x => x.eval O C.flat.leaves R' env resets ((C.clock c).run O R' env resets).vals)
+        ((C.clock c).next j) (R' j) := by
+  obtain ⟨st', hr, hext⟩ := hB
   obtain ⟨-, hl, -, -, -, -⟩ := buildM_correct mkNode_adder D C hr
   obtain ⟨cv, hlook, hvals⟩ := ctx_of_clock C hc
-  simp only [Built.step, Compiled.step, FlatModule.step]
-  congr 2
-  funext j
-  unfold FlatModule.stepFrom
-  generalize cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R) = R'
-  obtain ⟨L, hL⟩ := FlatModule.compile_next C.flat f D.resets c j
+  obtain ⟨L, hL⟩ := FlatModule.compile_next C.flat f c j
   rw [← Compiled.clock_of_compileWith hC] at hL
   obtain ⟨root, hroot, hspec⟩ := hl j
-  have hget : (build D C).leaves.getD j.val .childless = root := by
-    rw [build_eq, hr]
+  have hget : B.leaves.getD j.val .childless = root := by
     simp only [List.getD_eq_getElem?_getD, hroot, Option.getD_some]
   rw [hget, hL]
-  refine stepLeaf_correct O C.flat.leaves R' env resets _ c D.resets _ (C.flat.leaves j) (R' j) L
+  refine stepLeaf_correct O C.flat.leaves R' env resets _ c (C.flat.body.binds j) ext _
+    (C.flat.leaves j) (R' j) L
     _ (fun m a => rfl) (fun c' => ((clockConvs D C).lookup c').map fun p => p.1.next j)
     (by simp only [hlook, Option.map_some, hL]) root
     (RootSpec.imp (fun c' τ x i h hc' => ?_) _ _ _ hspec) (hL ▸ hidle O R' env resets j)
   subst hc'
   have := h.2.2 O R' env resets
   rw [hvals] at this
-  rw [← this, Built.val, build_eq, hr]
+  rw [← this]
+  exact Built.Extending.val hr hext O R' env resets h.1
+
+/-- The netlist's next state is the circuits': a tick of a declared clock
+`c` of a netlist that extends `buildM`'s (`Built.Extending`, `build D C`
+and `buildAll D C`) of a design compiled under any flags steps the
+design's state as `Compiled.step` does, the registers and the externs
+reading the same resets, provided that the externs' action calls of `c`'s
+tick are on `c` (`Compiled.ExternsIdle`). -/
+theorem Built.stepCore_of_extending {B : Built} {D : Design} {f : Flags}
+    {C : Compiled D} (hB : B.Extending D C) (hC : D.compileWith f = some C) {c : String}
+    (hc : c ∈ D.clocks) (hidle : C.ExternsIdle c) (O : Oracle) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    B.stepCore C O c env resets resets R = C.stepCore O c env resets R := by
+  simp only [Built.stepCore, Compiled.stepCore, FlatModule.step]
+  congr 2
+  funext j
+  unfold FlatModule.stepFrom
+  exact Built.stepLeaf_of_extending hB hC hc hidle O env resets resets _ j
 
 theorem forall2_of_index {α β : Type} {R : α → β → Prop} :
     ∀ {l₁ : List α} {l₂ : List β}, l₂.length = l₁.length →
@@ -2274,14 +2466,14 @@ theorem FlatModule.fired_eq (O : Oracle) {I : Interface} (F : FlatModule I)
   rfl
 
 /-- The netlist's fire wires are the circuits': in a tick of a declared
-clock `c` of the netlist `build D C`, the rules of `c`'s schedule, in
-order, with whether each one's `fire` node is `1`, are `Compiled.fired`'s,
-for any sound way of adding nodes that keeps widths. -/
-theorem build_fired {D : Design} {C : Compiled D}
-    {c : String} (hc : c ∈ D.clocks) (O : Oracle) (env : TickEnv D.iface) (resets : String → Bool)
-    (R : D.State O) : (build D C).fired C O c env resets R = C.fired O c env resets R := by
-  generalize hr : (buildM D C).run ({}, {}) = r
-  obtain ⟨⟨lv, vs, as, cs⟩, st'⟩ := r
+clock `c` of a netlist that extends `buildM`'s (`Built.Extending`), the
+rules of `c`'s schedule, in order, with whether each one's `fire` node is
+`1`, are `Compiled.fired`'s. -/
+theorem Built.firedCore_of_extending {B : Built} {D : Design} {C : Compiled D}
+    (hB : B.Extending D C) {c : String} (hc : c ∈ D.clocks) (O : Oracle) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    B.firedCore C O c env resets R = C.firedCore O c env resets R := by
+  obtain ⟨st', hr, hext⟩ := hB
   obtain ⟨-, -, -, -, hcl, hcs⟩ := buildM_correct mkNode_adder D C hr
   obtain ⟨cv, hlook, -⟩ := ctx_of_clock C hc
   obtain ⟨roots, hfind, hspec⟩ := find_of_lookup (forall2_of_index hcl hcs) hlook
@@ -2289,9 +2481,8 @@ theorem build_fired {D : Design} {C : Compiled D}
   have hreads := reads_clockConvs hmem
   have hlogs := (mem_clockConvs hmem).2
   simp only at hreads hlogs
-  simp only [Built.fired, Built.clockRoots, Compiled.fired, FlatModule.fired_eq]
-  rw [show (build D C).clocks = cs by rw [build_eq, hr], hfind, Option.map_some, Option.getD_some,
-    ClockCircuits.run, run_fired]
+  simp only [Built.firedCore, Built.clockRoots, Compiled.firedCore, FlatModule.fired_eq]
+  rw [hfind, Option.map_some, Option.getD_some, ClockCircuits.run, run_fired]
   generalize cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R) = R'
   refine Forall2.map_eq hspec.2.2.2 fun a ha p hp => ?_
   obtain ⟨h1, h2⟩ := hp
@@ -2301,9 +2492,7 @@ theorem build_fired {D : Design} {C : Compiled D}
     ClockConv.vals_eq O C.flat.leaves R' env resets _ cv hlogs _ (by omega)] at hv
   simp only [Prod.mk.injEq]
   refine ⟨h1, ?_⟩
-  rw [Built.val, build_eq, hr]
-  simp only
-  rw [hv]
+  rw [Built.Extending.val hr hext O R' env resets h2.1, hv]
   exact decide_eq_decide.mpr (bit_eq_one_iff _)
 
 theorem mem_clockList_name {D : Design} (C : Compiled D) :
@@ -2413,15 +2602,15 @@ theorem sel_of_actionIdx {S : Scope} {I : Interface} {m : Fin I.actions.length}
     simp [ha]
   | _ => cases h
 
-/-- The netlist's outputs are the circuits': in a tick of a declared clock
-`c` of the netlist `build D C`, what the environment sees of the methods
-`c`'s schedule calls is `Compiled.outputs`, provided that no other
-declared clock's schedule calls them (`Compiled.MethodsApart`). -/
-theorem build_outputs {D : Design} {C : Compiled D} {c : String} (hc : c ∈ D.clocks)
-    (hapart : C.MethodsApart c) (O : Oracle) (env : TickEnv D.iface) (resets : String → Bool)
-    (R : D.State O) : (build D C).outputs C O c env resets R = C.outputs O c env resets R := by
-  generalize hr : (buildM D C).run ({}, {}) = r
-  obtain ⟨⟨lv, vs, as, cs⟩, st'⟩ := r
+/-- What the environment sees of a tick of a declared clock `c` of a
+netlist that extends `buildM`'s (`Built.Extending`) is what it sees of the
+circuits', provided that no other declared clock calls the methods of
+`c`'s schedule (`Compiled.MethodsApart`). -/
+theorem Built.outputsCore_of_extending {B : Built} {D : Design} {C : Compiled D}
+    (hB : B.Extending D C) {c : String} (hc : c ∈ D.clocks) (hapart : C.MethodsApart c)
+    (O : Oracle) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    B.outputsCore C O c env resets R = C.outputsCore O c env resets R := by
+  obtain ⟨st', hr, hext⟩ := hB
   obtain ⟨-, -, hv, ha, hcl, hcs⟩ := buildM_correct mkNode_adder D C hr
   obtain ⟨cv, hlook, -⟩ := ctx_of_clock C hc
   obtain ⟨roots, hfind, hspec⟩ := find_of_lookup (forall2_of_index hcl hcs) hlook
@@ -2435,15 +2624,12 @@ theorem build_outputs {D : Design} {C : Compiled D} {c : String} (hc : c ∈ D.c
     refine ⟨(mem_clockConvs he).1, ?_⟩
     rw [clockConvs_eq] at he
     exact mem_clockList_name C _ _ he
-  have hBc : (build D C).clocks = cs := by rw [build_eq, hr]
-  have hBv : (build D C).values = vs := by rw [build_eq, hr]
-  have hBa : (build D C).actions = as := by rw [build_eq, hr]
-  simp only [Built.outputs, Built.clockRoots, Compiled.outputs, FlatModule.outputs_eq, hBc, hBv,
-    hBa, hfind, Option.map_some, Option.getD_some, hspec.2.1, hspec.2.2.1]
+  simp only [Built.outputsCore, Built.clockRoots, Compiled.outputsCore, FlatModule.outputs_eq,
+    hfind, Option.map_some, Option.getD_some, hspec.2.1, hspec.2.2.1]
   generalize cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R) = R'
   have hval : ∀ k, k ≤ (C.clock c).stages.length → ∀ {τ : Ty} (x : Circuit C.flat.S D.iface τ) i,
       Conv.NodeOf C.flat.leaves (ctxValsC D C) st'.1 (cv.base + k) x i →
-        (build D C).val C O R' env resets i =
+        B.val C O R' env resets i =
           (x.eval O C.flat.leaves R' env resets
             (((C.clock c).stages.take k).foldl (Stage.run O C.flat.leaves R' env resets)
               StageVals.empty).vals).toNat := by
@@ -2451,7 +2637,7 @@ theorem build_outputs {D : Design} {C : Compiled D} {c : String} (hc : c ∈ D.c
     have h := hn.2.2 O R' env resets
     rw [hreads O R' env resets k (by rw [hlogs]; simp only [List.size_toArray, List.length_map]; omega),
       ClockConv.vals_eq O C.flat.leaves R' env resets _ cv hlogs _ hk] at h
-    rw [Built.val, build_eq, hr]
+    rw [Built.Extending.val hr hext O R' env resets hn.1]
     exact h
   have hidx : ∀ {β : Type} (g g' : Stage C.flat.S D.iface → Option β), (∀ s, g s = g' s) →
       ∀ (l : List (Stage C.flat.S D.iface)), l.filterMap g = l.filterMap g' := by
@@ -2583,42 +2769,74 @@ theorem build_outputs {D : Design} {C : Compiled D} {c : String} (hc : c ∈ D.c
         exact decide_eq_decide.mpr (bit_eq_one_iff _)
     · simp only [hen, false_and, Bool.false_eq_true, ↓reduceIte]
 
+/-- The next state of a netlist that extends `buildM`'s is the circuits':
+`Built.stepCore_of_extending` between the levels the tick sets and the
+settles, which both make alike (`Built.step`, `Compiled.step`). -/
+theorem Built.step_of_extending {B : Built} {D : Design} {f : Flags} {C : Compiled D}
+    (hB : B.Extending D C) (hC : D.compileWith f = some C) {c : String} (hc : c ∈ D.clocks)
+    (hidle : C.ExternsIdle c) (O : Oracle) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) : B.step C O c env resets R = C.step O c env resets R :=
+  congrArg (fun s => D.settleAll O (D.setLevels O (D.raisedLevels c resets) s))
+    (Built.stepCore_of_extending hB hC hc hidle O env _ _)
+
+/-- The fire wires of a netlist that extends `buildM`'s are the circuits'
+(`Built.firedCore_of_extending`, on the state with the tick's levels). -/
+theorem Built.fired_of_extending {B : Built} {D : Design} {C : Compiled D}
+    (hB : B.Extending D C) {c : String} (hc : c ∈ D.clocks) (O : Oracle) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) : B.fired C O c env resets R = C.fired O c env resets R :=
+  Built.firedCore_of_extending hB hc O env _ _
+
+/-- What the environment sees of the tick of a netlist that extends
+`buildM`'s is the circuits' (`Built.outputsCore_of_extending`, on the
+state with the tick's levels). -/
+theorem Built.outputs_of_extending {B : Built} {D : Design} {C : Compiled D}
+    (hB : B.Extending D C) {c : String} (hc : c ∈ D.clocks) (hapart : C.MethodsApart c)
+    (O : Oracle) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    B.outputs C O c env resets R = C.outputs O c env resets R :=
+  Built.outputsCore_of_extending hB hc hapart O env _ _
+
 end Design
 
 /-! ## The netlist and the cycle semantics -/
 
-/-- The netlist the SystemVerilog emitter prints steps as the cycle
-semantics does (`Design.compile_step`): for a design that compiles, total
-externs, a declared clock `c`, and the externs' action calls of `c`'s tick
-on `c`, the state after a tick of `c` of the netlist `build D C` is the
-tick's. -/
-theorem _root_.Tuna.Design.netlist_step {D : Design} {C : Compiled D} (hC : D.compile = some C) {O : Oracle}
-    (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (hidle : C.ExternsIdle c)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (build D C).step C O c env resets R = (D.tick .fjfj O c env R resets).1 :=
-  (build_step hC hc hidle O env resets R).trans (Design.compile_step hC hO c env resets R)
+/-- A netlist that extends `buildM`'s (`Built.Extending`: `build D C`'s,
+and `buildAll D C`'s, which the SystemVerilog emitter prints) steps as the
+cycle semantics does (`Built.step_of_extending`, `Design.compile_step`):
+for a design that compiles, total externs, a declared clock `c`, and the
+externs' action calls of `c`'s tick on `c`, the state after a tick of `c`
+of the netlist is the tick's. -/
+theorem _root_.Tuna.Design.netlist_step {D : Design} {C : Compiled D} {B : Built}
+    (hB : B.Extending D C) (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String}
+    (hc : c ∈ D.clocks) (hidle : C.ExternsIdle c) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) :
+    B.step C O c env resets R = (D.tick .fjfj O c env R resets).1 :=
+  (Built.step_of_extending hB hC hc hidle O env resets R).trans
+    (Design.compile_step hC hO c env resets R)
 
-/-- What the environment sees of the netlist's tick is what it sees of the
-cycle semantics' (`Design.compile_outputs`), when no other declared clock
-calls the methods of `c`'s schedule. -/
-theorem _root_.Tuna.Design.netlist_outputs {D : Design} {C : Compiled D} (hC : D.compile = some C) {O : Oracle}
-    (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (hapart : C.MethodsApart c)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (build D C).outputs C O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
-  (build_outputs hc hapart O env resets R).trans (Design.compile_outputs hC hO c env resets R)
-
-/-- The rules whose fire nodes are `1` in the netlist are the rules that
-fire in the tick, and the others those that fail, in schedule order
-(`Design.compile_fired`). -/
-theorem _root_.Tuna.Design.netlist_fired {D : Design} {C : Compiled D} (hC : D.compile = some C) {O : Oracle}
-    (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+/-- What the environment sees of the tick of a netlist that extends
+`buildM`'s is what it sees of the cycle semantics'
+(`Built.outputs_of_extending`, `Design.compile_outputs`), when no other
+declared clock calls the methods of `c`'s schedule. -/
+theorem _root_.Tuna.Design.netlist_outputs {D : Design} {C : Compiled D} {B : Built}
+    (hB : B.Extending D C) (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String}
+    (hc : c ∈ D.clocks) (hapart : C.MethodsApart c) (env : TickEnv D.iface)
     (resets : String → Bool) (R : D.State O) :
-    (((build D C).fired C O c env resets R).filter (·.2)).map (·.1) =
-        (D.tick .fjfj O c env R resets).2.fired.fired ∧
-      (((build D C).fired C O c env resets R).filter (!·.2)).map (·.1) =
-        (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) := by
-  rw [build_fired hc O env resets R]
-  exact Design.compile_fired hC hO c env resets R
+    B.outputs C O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
+  (Built.outputs_of_extending hB hc hapart O env resets R).trans
+    (Design.compile_outputs hC hO c env resets R)
 
+/-- The rules whose fire nodes are `1` in a netlist that extends
+`buildM`'s are the rules that fire in the tick, and the others those that
+fail, in schedule order (`Built.fired_of_extending`,
+`Design.compile_fired`). -/
+theorem _root_.Tuna.Design.netlist_fired {D : Design} {C : Compiled D} {B : Built}
+    (hB : B.Extending D C) (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String}
+    (hc : c ∈ D.clocks) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    ((B.fired C O c env resets R).filter (·.2)).map (·.1) =
+        (D.tick .fjfj O c env R resets).2.fired.fired ∧
+      ((B.fired C O c env resets R).filter (!·.2)).map (·.1) =
+        (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) := by
+  rw [Built.fired_of_extending hB hc O env resets R]
+  exact Design.compile_fired hC hO c env resets R
 
 end Tuna.Verilog

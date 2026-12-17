@@ -1,0 +1,31 @@
+cc_mux: 7 events of a stimulus on clk, mode fjfj
+initial: {}
+cycle 1 @clk [dout=0x01021324354#43]
+  fired: nothing
+  outputs: dout = 0x10#8
+  state: {}
+cycle 2 @clk [dout=0x11021324354#43]
+  fired: nothing
+  outputs: dout = 0x21#8
+  state: {}
+cycle 3 @clk [dout=0x21021324354#43]
+  fired: nothing
+  outputs: dout = 0x32#8
+  state: {}
+cycle 4 @clk [dout=0x31021324354#43]
+  fired: nothing
+  outputs: dout = 0x43#8
+  state: {}
+cycle 5 @clk [dout=0x41021324354#43]
+  fired: nothing
+  outputs: dout = 0x54#8
+  state: {}
+cycle 6 @clk [dout=0x51021324354#43]
+  fired: nothing
+  outputs: dout = 0x00#8
+  state: {}
+cycle 7 @clk [dout=0x71021324354#43]
+  fired: nothing
+  outputs: dout = 0x00#8
+  state: {}
+final: {}

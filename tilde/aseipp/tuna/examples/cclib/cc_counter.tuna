@@ -1,0 +1,35 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_counter at WIDTH = 8, SATURATE = 1, INIT = 200. The three controls
+// come in one call, so their fixed priority, clear over load over en, is the
+// method's chain of conditionals, as the SV's. Saturation holds the count at
+// an end of the range instead of wrapping; with SATURATE = 0#1 the two
+// conditions fold away and the counter wraps.
+
+design cc_counter
+const SATURATE = 1#1
+const INIT = 200
+type ctl = { clear : bool; load : bool; value : bits 8; en : bool; down : bool }
+module top @(clk, rst : async @clk) : {
+    value q : unit -> bits 8 @clk;
+    value at_min : unit -> bool @clk;
+    value at_max : unit -> bool @clk;
+    action ctl : ctl @clk }
+  reg cnt : bits 8 @clk = INIT reset rst
+  method q(arg) =
+    cnt.rd0
+  method at_min(arg) =
+    cnt.rd0 == 0
+  method at_max(arg) =
+    cnt.rd0 == 0xff
+  method ctl(c) =
+    let v = cnt.rd0 in
+    if c.clear then cnt.wr0(0)
+    else if c.load then cnt.wr0(c.value)
+    else if c.en then
+      if c.down then
+        if not(SATURATE == 1 && v == 0) then cnt.wr0(v - 1)
+      else
+        if not(SATURATE == 1 && v == 0xff) then cnt.wr0(v + 1)
+  schedule clk = [value q; value at_min; value at_max; action ctl]

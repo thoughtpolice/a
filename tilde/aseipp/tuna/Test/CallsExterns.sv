@@ -60,11 +60,15 @@ module acc (
     else sum <= cleared;
 
   // The ticks, of both clocks: one more at each, then the resets of clk_1,
-  // which win, the asynchronous one at once and at every edge while it is
-  // high, the synchronous one at an edge of clk_1 (it is never driven here).
-  // A register on two clocks, for simulation only, as the specification is.
+  // which win, the asynchronous one at once and at every edge of clk_1
+  // while it is high, the synchronous one at an edge of clk_1 (it is never
+  // driven here). An edge of clk_0 counts whatever the resets of clk_1,
+  // which reach the ticks only at once and at the ticks of clk_1, though
+  // the asynchronous one's port stays high until the next of them (its
+  // level). A register on two clocks, for simulation only, as the
+  // specification is.
   always_ff @(posedge clk_0 or posedge clk_1 or posedge arst_1)
-    if (arst_1) ticks <= 8'h00;
+    if (arst_1 && !clk_0) ticks <= 8'h00;
     else if (rst_1 && clk_1) ticks <= 8'h00;
     else ticks <= ticks + 8'h01;
 endmodule

@@ -30,7 +30,6 @@
 // the next word, as the port discipline of `bram` asks.
 
 design cpu
-clock clk
 // The opcode groups, the opcode's high nibble.
 const LOAD = 0x0#4
 const STORE = 0x1#4
@@ -70,7 +69,7 @@ type decoded = {
 // `mkFIFO`: `deq` and `first` on port 0 and `enq` on port 1, so a stage can
 // take a FIFO's element and the stage behind it put the next one in the same
 // cycle.
-module fifo(t) : { value first : unit -> t @clk; action deq : unit @clk; action enq : t @clk }
+module fifo(t) @(clk) : { value first : unit -> t @clk; action deq : unit @clk; action enq : t @clk }
   reg valid : bits 1 @clk = 0
   reg data : t @clk = 0
   method first(arg) when valid.rd0 =
@@ -82,19 +81,19 @@ module fifo(t) : { value first : unit -> t @clk; action deq : unit @clk; action 
     else
       data.wr0(x);
       valid.wr1(1)
-module top : { value halted : unit -> bits 1 @clk; value out_port : unit -> bits 8 @clk }
+module top @(clk) : { value halted : unit -> bits 1 @clk; value out_port : unit -> bits 8 @clk }
   // The FIFOs between the first four stages.
-  inst if1_if2 = fifo(fetched)
-  inst if2_de = fifo(decodedRaw)
-  inst de_ag = fifo(decoded)
+  inst if1_if2 = fifo(fetched) @(clk)
+  inst if2_de = fifo(decodedRaw) @(clk)
+  inst de_ag = fifo(decoded) @(clk)
   // The instruction ROM, 256 words of 32 bits indexed by pc[7:0], and the
   // data RAM, 512 bytes: the library's block RAM, whose read is registered.
-  extern imem = bram : { value read_resp : unit -> bits 32 @clk; action read_req : bits 8 @clk }
+  extern imem = bram : { value read_resp : unit -> bits 32 @clk; action read_req : bits 8 @clk } @(clk)
       = file "../fixtures/cpu.mif"
   extern dmem = bram : {
       value read_resp : unit -> bits 8 @clk;
       action read_req : bits 9 @clk;
-      action write : bits 17 @clk }
+      action write : bits 17 @clk } @(clk)
   // The architectural state. `in_port` is the input port's fixed pin.
   reg a : bits 8 @clk = 0
   reg x : bits 8 @clk = 0

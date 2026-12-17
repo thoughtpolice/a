@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// Derived resets (notes/design.md, "Modules", derived resets): resets
+// computed from expressions of the design. An external active-low reset,
+// `ext_n`, and a free-running `tick`, standing for an IP's lock output, make
+// an asynchronous power-on reset, `por`, asserted while `ext_n` is or for the
+// first three cycles. A two-flop synchronizer on `por` makes the design's
+// synchronous active-low reset, `srst`, its output: a counter and an extern
+// run on it. `in_reset` restates the reset's condition: a module reads its
+// own derived reset by its condition. `in_por` reads `por` through the
+// synchronizer's level of its port: a sub-module bound to a derived reset
+// reads it as it reads a reset port.
+
+design derived
+module sync() @(clk, rst : async @clk) : {
+    value out_n : unit -> bool @clk;
+    value busy : unit -> bool @clk }
+  reg s1 : bool @clk = 0 reset rst
+  reg s2 : bool @clk = 0 reset rst
+  reset held = rst
+  rule shift @clk =
+    s1.wr0(1);
+    s2.wr0(s1.rd0)
+  method out_n(arg) =
+    s2.rd0
+  method busy(arg) =
+    held.asserted
+  schedule clk = [shift]
+module top @(clk, ext_n : async low @clk) : {
+    value count : unit -> bits 8 @clk;
+    value ticks : unit -> bits 32 @clk;
+    value in_reset : unit -> bool @clk;
+    value in_por : unit -> bool @clk }
+  extern ip = tick : { value count : unit -> bits 32 @clk } @(clk)
+  reset ext = ext_n
+  reset por : async @clk = ext.asserted || ip.count <u 3
+  inst s = sync() @(clk, por)
+  reset srst : sync low @clk = s.out_n
+  reg n : bits 8 @clk = 0 reset srst
+  extern t = tick : { value count : unit -> bits 32 @clk } @(clk, srst)
+  rule step @clk =
+    n.wr0(n.rd0 + 1)
+  method count(arg) =
+    n.rd0
+  method ticks(arg) =
+    t.count
+  method in_reset(arg) =
+    not(s.out_n)
+  method in_por(arg) =
+    s.busy
+  schedule clk = [value count; value ticks; value in_reset; value in_por; step; inst s]

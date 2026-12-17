@@ -16,7 +16,9 @@ Lemma 1 (`Design.oraat`, and `Design.oraat_externs` with externs): the
 rules a tick of the cycle semantics fires, run one at a time in schedule
 order in the kernel, with the inputs the environment drives successfully
 at their places in the schedule and the resets asserted in the tick after
-them, reach the state the tick commits; and every output the environment
+them, all between the levels of resets the tick sets before its schedule
+and those it raises after its commit (`Design.levelSteps`), reach the
+state the tick commits; and every output the environment
 reads in the tick returns, in the kernel, what it returns in the tick, in
 the state the events before it reach. `Tuna.Proofs.OraatTree` extends it,
 through `flatten`, to every design.
@@ -54,6 +56,10 @@ through its calls (`Denot.CallDriven`, which `Module.LeafOK` and
   says which steps each item stands for, and `Module.tickSteps_flat` that
   they are the tick's), and `Body.runSchedule_fst` shows that the cycle's
   own fold leaves the same log.
+- `Design.oraat_core` is the theorem for the schedule and the commit
+  (`Design.tickCore`), from any state, and `Design.oraat_of` puts the level
+  events around it (`Design.Replays.levels`): a reset level is a leaf no
+  rule writes, read as a register is (`Module.value_sim`).
 - `Module.commit_leaf`: the commit is `applyLog` followed by the asserted
   resets, given the clock discipline of the schedule (`Module.ActsOnClock`:
   only leaves on the tick's clock are written) and that a register's reset
@@ -89,15 +95,16 @@ their own rather than from a `variable`. -/
 namespace Module
 
 /-- Whether the module is a leaf the theorem without externs covers: a
-register, a memory, or a node with neither children nor rules, such as a
-flattening's token (`Module.token`), which has no state and no log and
-calls nothing, so its methods only compute. Not an extern, and not a node
-with children. -/
+register, a memory, or a node with neither children nor rules nor derived
+resets, such as a flattening's token (`Module.token`), which has no state
+and no log and calls nothing, so its methods only compute. Not an extern,
+and not a node with children. -/
 def isPlainLeaf : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
   | _, extern _ _ _ => false
-  | _, @node S body _ => S.isEmpty && body.rules.isEmpty
+  | _, rst _ _ => true
+  | _, @node S body _ => S.isEmpty && body.rules.isEmpty && body.derived.isEmpty
 
 /-- Whether the module is flat for the theorem: a node whose children are
 all plain leaves (`isPlainLeaf`: no externs, no sub-modules but childless
@@ -108,6 +115,7 @@ def flat : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
   | _, extern _ _ _ => false
+  | _, rst _ _ => true
 
 /-- Whether the module is a leaf the theorem with externs covers: a plain
 leaf (`isPlainLeaf`) or an extern. -/
@@ -115,13 +123,15 @@ def isFlatLeaf : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
   | _, extern _ _ _ => true
+  | _, rst _ _ => true
   | _, node body children => (node body children).isPlainLeaf
 
 /-- Whether the module is flat for the theorem with externs: a node whose
 children are all leaves (`isFlatLeaf`: registers, memories, externs, and
 nodes with neither children nor rules), or a register, a memory or an
 extern on its own. Every flattening is (`Module.flatten_flatExt`). It is
-`Module.IsFlat` without rules below the top (`Module.flatExt_of_isFlat`).
+`Module.IsFlat` without rules or derived resets below the top
+(`Module.flatExt_of_isFlat`).
 A childless child with rules is excluded: the kernel fires its rule `r` by
 its path, `q.r`, which the rule names of the theorem's hypothesis do not
 keep apart from a rule of the top named `q.r`. -/
@@ -130,6 +140,7 @@ def flatExt : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
   | _, extern _ _ _ => true
+  | _, rst _ _ => true
 
 /-- What the proof needs of a leaf (`isFlatLeaf`) under the oracle `O`: an
 extern's meaning changes its state only through its calls
@@ -138,6 +149,7 @@ def LeafOK (O : Oracle) : {I : Interface} → Module I → Prop
   | _, reg _ => True
   | _, mem _ => True
   | _, extern e I args => (O.denot e I args).CallDriven
+  | _, rst _ _ => True
   | _, node body children => (node body children).isPlainLeaf = true
 
 /-- What the proof needs of a flat module (`flatExt`) under the oracle `O`:
@@ -148,26 +160,80 @@ def FlatOK (O : Oracle) : {I : Interface} → Module I → Prop
   | _, reg _ => True
   | _, mem _ => True
   | _, extern e I args => (O.denot e I args).CallDriven
+  | _, rst _ _ => True
 
-/-- Every register of the tree has its reset, if it has one, declared in
-`rdecls` on the register's own clock: what well-formedness says about
-resets (`Module.resetsDeclared_of_problems`), and what makes the resets of
-a tick, which reset the registers on the tick's clock only, the kernel's. -/
-def ResetsDeclared (rdecls : List ResetDecl) : {I : Interface} → Module I → Prop
-  | _, reg r => ∀ rs, r.reset = some rs → ∃ d ∈ rdecls, d.name = rs ∧ d.clock = r.clock
+/-- Every register of the tree, whose ports are connected to those of
+`rdecls` by `σ`, has its reset, if it has one, connected to one of the
+resets `rdecls` (the reset ports and the derived resets of the module the
+tree is in) on the clock its own clock is connected to, and to no reset
+of that name on another clock, the children of a node through their
+bindings (`Body.binds`): what well-formedness says about resets
+(`Module.resetsDeclared_of_problems`), and what makes the resets of a
+tick, which reset the registers on the tick's clock only, the
+kernel's. -/
+def ResetsDeclared (rdecls : List ResetPort) :
+    Binding → List String → {I : Interface} → Module I → Prop
+  | σ, _, _, reg r =>
+    ∀ rs, r.reset = some rs → ∀ d ∈ rdecls, d.name = σ.reset rs → d.clock = σ.clock r.clock
+  | _, _, _, mem _ => True
+  | _, _, _, extern _ _ _ => True
+  | _, _, _, rst _ _ => True
+  | σ, path, _, @node S body children =>
+    ∀ j, ResetsDeclared rdecls ((σ.withDerived path body.derivedNames).comp (body.binds j))
+      (path ++ [S[j].1]) (children j)
+
+/-- Every reset of `rdecls` named `name` is on `clock`. -/
+def Determines (rdecls : List ResetPort) (name clock : String) : Prop :=
+  ∀ d ∈ rdecls, d.name = name → d.clock = clock
+
+/-- Every derived reset of the tree at `path`, whose ports are connected to
+those of `rdecls` by `σ`, is determined in `rdecls` by its name, its path
+joined with dots as a flattening names it, to be on the clock its own
+clock is connected to (`Determines`), the children of a node through
+their bindings as `ResetsDeclared` takes them: what the flattening's
+reset namespace says of the derived resets it hoists. -/
+def DerivedDeclared (rdecls : List ResetPort) :
+    Binding → List String → {I : Interface} → Module I → Prop
+  | σ, path, _, @node S body children =>
+    (∀ d ∈ body.derived, Determines rdecls (String.intercalate "." (path ++ [d.name]))
+      (σ.clock d.clock)) ∧
+    ∀ j, DerivedDeclared rdecls ((σ.withDerived path body.derivedNames).comp (body.binds j))
+      (path ++ [S[j].1]) (children j)
+  | _, _, _, reg _ => True
+  | _, _, _, mem _ => True
+  | _, _, _, extern _ _ _ => True
+  | _, _, _, rst _ _ => True
+
+/-- The resets of a module's reset namespace as reset ports: a node's
+ports and derived resets (`Body.resetSpace`), a leaf's ports. -/
+def resetSpace : {I : Interface} → Module I → List ResetPort
+  | _, node body _ => body.resetSpace.resets
+  | _, reg r => r.iface.resets
+  | _, mem m => m.iface.resets
+  | _, extern _ I _ => I.resets
+  | _, rst _ clock => (Interface.resetLevel clock).resets
+
+/-- A register's reset, connected by `σ`, is asserted by `P` only if the
+register is on `c`, through `σ`: what makes a tick's commit of `c` and the
+kernel's reset agree on a register of another clock. Nothing of the
+other modules. -/
+def RegResetsOn (P : String → Bool) (σ : Binding) (c : String) : {I : Interface} → Module I → Prop
+  | _, reg r => ∀ rs, r.reset = some rs → P (σ.reset rs) = true → σ.clock r.clock = c
   | _, mem _ => True
   | _, extern _ _ _ => True
-  | _, node _ children => ∀ j, ResetsDeclared rdecls (children j)
+  | _, rst _ _ => True
+  | _, node _ _ => True
 
 /-- The state the kernel reaches from `R` by running, one at a time, the
 rules whose writes the cycle log `L` records: a register's latest write, a
 memory's port-0 write then its port-1 write. At an extern, its recorded
-calls in method order, and at a node, pointwise; only the leaves matter
-here. -/
+calls in method order; a reset level, which no rule changes, as it is; and
+at a node, pointwise; only the leaves matter here. -/
 def applyLog (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → M.Log → M.State O
   | _, reg _, R, L => RegLog.latest L R
   | _, mem _, R, L => MemLog.apply L R
   | _, extern e I args, R, L => ExternLog.apply (O.denot e I args) L R
+  | _, rst _ _, R, _ => R
   | _, node _ children, R, L => fun j => applyLog O (children j) (R j) (L j)
 
 /-- The log records no write. -/
@@ -175,6 +241,7 @@ def NoWrites : {I : Interface} → (M : Module I) → M.Log → Prop
   | _, reg r, L => (L : RegLog r.ty).wr0 = none ∧ (L : RegLog r.ty).wr1 = none
   | _, mem m, L => (L : MemLog m).wr0 = none ∧ (L : MemLog m).wr1 = none
   | _, extern _ I _, L => ∀ m, (L : ExternLog I).wr m = none
+  | _, rst _ _, _ => True
   | _, node _ children, L => ∀ j, NoWrites (children j) (L j)
 
 end Module
@@ -194,20 +261,25 @@ def ExternLog.applyStep {I : Interface} (d : Denot I) (l : ExternLog I) (s : d.S
 
 /-- One step of a kernel run that a tick stands for: a rule fires, the
 environment drives an input with an argument, the environment reads an
-output with an argument and gets `ret`, or a reset is asserted. The steps
+output with an argument and gets `ret`, reset ports and derived resets are
+asserted, the level of a reset is set, or the design settles. The steps
 other than reads are `Design.Event`s (`Design.stepEvent`). -/
 inductive TickStep (I : Interface) where
   | fire (rule : String)
   | action (m : Fin I.actions.length) (arg : I.actions[m].arg.denote)
   | value (m : Fin I.values.length) (arg : I.values[m].arg.denote) (ret : I.values[m].ret.denote)
-  | reset (rs : String)
+  | reset (rs ds : List String)
+  | level (rs : String) (b : Bool)
+  | settle
 
 /-- The rule a step fires, if it fires one. -/
 def TickStep.rule? {I : Interface} : TickStep I → Option String
   | .fire name => some name
   | .action _ _ => none
   | .value _ _ _ => none
-  | .reset _ => none
+  | .reset _ _ => none
+  | .level _ _ => none
+  | .settle => none
 
 namespace Body
 
@@ -275,17 +347,21 @@ def stepSchedule {S : Scope} {O : Oracle} {children : (j : Fin S.length) → Mod
         (stepSchedule mode body inv env R items (body.stepItem mode inv env R item L).2).1,
       (stepSchedule mode body inv env R items (body.stepItem mode inv env R item L).2).2)
 
-/-- Every action call in the syntax of `a` is of a method on clock `c`. -/
-def ActsOn {S : Scope} (c : String) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : Prop :=
+/-- Every action call in the syntax of `a` is of a method on clock `c`, as
+the body whose instances are connected by `binds` sees it: the method's
+clock through the instance's binding. -/
+def ActsOn {S : Scope} (binds : Fin S.length → Binding) (c : String) {Γ : Ctx} {τ : Ty}
+    (a : Action S Γ τ) : Prop :=
   ∀ (j : Fin S.length) (mm : Fin S[j].2.actions.length), (j, mm.val) ∈ a.actionCalls →
-    S[j].2.actions[mm].clock = c
+    (binds j).clock S[j].2.actions[mm].clock = c
 
 /-- Every child either has no write in `L` or has an action method on
-clock `c` (for a register or a memory, all of them are on its clock). -/
-def ClockOK {S : Scope} {children : (j : Fin S.length) → Module S[j].2} (c : String)
-    (L : ChildLog children) : Prop :=
+clock `c` through its binding (for a register or a memory, all of them are
+on its clock). -/
+def ClockOK {S : Scope} {children : (j : Fin S.length) → Module S[j].2}
+    (binds : Fin S.length → Binding) (c : String) (L : ChildLog children) : Prop :=
   ∀ j, (children j).NoWrites (L j) ∨
-    ∃ mm : Fin S[j].2.actions.length, S[j].2.actions[mm].clock = c
+    ∃ mm : Fin S[j].2.actions.length, (binds j).clock S[j].2.actions[mm].clock = c
 
 /-- How the environment's results and the rules run so far in a tick of a
 top module relate to the steps so far: the rules that fired are those the
@@ -336,26 +412,41 @@ the clock discipline, which well-formedness gives
 (`Module.actsOnClock_of_treeWF`). -/
 def ActsOnClock (c : String) : {I : Interface} → Module I → Prop
   | _, @node _ body _ =>
-    (∀ i, .rule i ∈ body.schedule c → Body.ActsOn c body.rules[i].body) ∧
-      ∀ m, .action m ∈ body.schedule c → Body.ActsOn c (body.actions m)
+    (∀ i, .rule i ∈ body.schedule c → Body.ActsOn body.binds c body.rules[i].body) ∧
+      ∀ m, .action m ∈ body.schedule c → Body.ActsOn body.binds c (body.actions m)
   | _, reg _ => True
   | _, mem _ => True
   | _, extern _ _ _ => True
+  | _, rst _ _ => True
 
-/-- What well-formedness says about clocks at every node of a tree, for the
-declared clock `c` (`Module.treeWF_of_problems`): the rules and the inputs
-in the schedule of `c` are on `c`, a rule's action calls are on its clock,
-and an action method's are on the method's. -/
-def TreeWF (c : String) : {I : Interface} → Module I → Prop
-  | _, @node _ body children =>
+/-- What well-formedness says about the schedules of every node of a tree
+that a tick of its clock port `c` runs (`Module.treeWF_of_problems`): the
+rules and the inputs in the schedule of `c` are on `c`; and the same of
+each child for each of its clock ports its binding connects to `c`
+(`Binding.ticking`), whose schedules the tick runs. -/
+def TreeWF : String → {I : Interface} → Module I → Prop
+  | c, _, @node S body children =>
     ((∀ i, .rule i ∈ body.schedule c → body.rules[i].clock = c) ∧
-      (∀ m, .action m ∈ body.schedule c → body.iface.actions[m].clock = c) ∧
-      (∀ i : Fin body.rules.length, Body.ActsOn body.rules[i].clock body.rules[i].body) ∧
-      ∀ m, Body.ActsOn body.iface.actions[m].clock (body.actions m)) ∧
-    ∀ j, TreeWF c (children j)
+      (∀ m, .action m ∈ body.schedule c → body.iface.actions[m].clock = c)) ∧
+    ∀ j, ∀ c' ∈ (body.binds j).ticking S[j].2 c, TreeWF c' (children j)
+  | _, _, reg _ => True
+  | _, _, mem _ => True
+  | _, _, extern _ _ _ => True
+  | _, _, rst _ _ => True
+
+/-- What well-formedness says about the clocks of the code of every node of
+a tree (`Module.methodsOK_of_problems`): a rule's action calls are on its
+clock, and an action method's are on the method's, each through the
+callee's binding (`Body.ActsOn`). -/
+def MethodsOK : {I : Interface} → Module I → Prop
+  | _, @node _ body children =>
+    ((∀ i : Fin body.rules.length, Body.ActsOn body.binds body.rules[i].clock body.rules[i].body) ∧
+      ∀ m, Body.ActsOn body.binds body.iface.actions[m].clock (body.actions m)) ∧
+    ∀ j, MethodsOK (children j)
   | _, reg _ => True
   | _, mem _ => True
   | _, extern _ _ _ => True
+  | _, rst _ _ => True
 
 /-- One item of a top node's schedule in a tick of `c`, with the
 environment `env`, from the state `R`, as `Module.runSchedule` runs it
@@ -366,10 +457,7 @@ abbrev topItem (mode : Mode) (O : Oracle) (c : String) {S : Scope} (body : Body 
     (item : SchedItem S body.iface body.rules.length) :
     Body.ChildLog children × TickOut body.iface × Fired :=
   body.runItem mode (fun j => invoker mode O S[j].1 (children j))
-    (fun j Rj Lj =>
-      match runSchedule mode O c (children j) none ([] ++ [S[j].1]) Rj Lj with
-      | (Lj, _, fj) => (Lj, fj))
-    (some env) [] R item acc
+    (childRun mode O c body.binds children []) (some env) [] R item acc
 
 /-- The kernel steps a tick of clock `c` of a module stands for, from the
 state `R` with the environment `env`, read off the tick: the top node's
@@ -386,17 +474,24 @@ def tickSteps (mode : Mode) (O : Oracle) (c : String) :
   | _, reg _, _, _ => []
   | _, mem _, _, _ => []
   | _, extern _ _ _, _, _ => []
+  | _, rst _ _, _, _ => []
 
 end Module
 
 namespace Design
+
+/-- The resets of the design's reset namespace as reset ports: its reset
+ports, and its top module's derived resets (`Module.resetSpace`). -/
+def resetSpace (D : Design) : List ResetPort := D.top.resetSpace
 
 /-- The kernel event of a step, if it is one: reading an output is not. -/
 def stepEvent (D : Design) : TickStep D.iface → Option D.Event
   | .fire name => some (.fire name)
   | .action m arg => some (.action m arg)
   | .value _ _ _ => none
-  | .reset rs => some (.reset rs)
+  | .reset rs ds => some (.reset rs ds)
+  | .level rs b => some (.level rs b)
+  | .settle => some .settle
 
 /-- `D.Replays mode O steps s s'`: the kernel runs the events of `steps`
 in order from `s` to `s'`, each succeeding, and every output read in
@@ -416,24 +511,63 @@ inductive Replays (mode : Mode) (O : Oracle) (D : Design) :
       {ret : D.iface.values[m].ret.denote} {s s'' : D.State O} {rest : List (TickStep D.iface)} :
       D.callValue mode O m arg s = .ok ret → Replays mode O D rest s s'' →
       Replays mode O D (.value m arg ret :: rest) s s''
-  | reset {rs : String} {s s'' : D.State O} {rest : List (TickStep D.iface)} :
-      Replays mode O D rest (D.reset O rs s) s'' → Replays mode O D (.reset rs :: rest) s s''
+  | reset {rs ds : List String} {s s'' : D.State O} {rest : List (TickStep D.iface)} :
+      Replays mode O D rest (D.reset O (fun x => rs.contains x) s (fun x => ds.contains x)) s'' →
+        Replays mode O D (.reset rs ds :: rest) s s''
+  | level {rs : String} {b : Bool} {s s'' : D.State O} {rest : List (TickStep D.iface)} :
+      Replays mode O D rest (D.level O rs b s) s'' →
+        Replays mode O D (.level rs b :: rest) s s''
+  | settle {s s'' : D.State O} {rest : List (TickStep D.iface)} :
+      Replays mode O D rest (D.settle O s) s'' → Replays mode O D (.settle :: rest) s s''
 
-/-- The resets asserted in a tick, by name: the declared resets for which
-`resets` holds, in declaration order. -/
-def assertedResets (D : Design) (resets : String → Bool) : List String :=
-  (D.resets.filter fun d => resets d.name).map (·.name)
+/-- The step asserting the reset ports `rs` and the derived resets `ds`
+together, if there are any. -/
+def resetSteps {I : Interface} (rs ds : List String) : List (TickStep I) :=
+  if rs.isEmpty && ds.isEmpty then [] else [.reset rs ds]
 
-/-- The kernel steps a tick of clock `c` from `s` stands for: those of the
-top module's schedule (`Module.tickSteps`), then a reset for every reset
-asserted in the tick. -/
+/-- The steps settling the design: a `settle` for each pass of
+`Design.settleAll`, `settlePasses` of them (none for a design without
+derived resets), each a kernel event of its own (`Design.Event.settle`,
+one pass). -/
+def settleSteps (D : Design) : List (TickStep D.iface) :=
+  List.replicate D.settlePasses .settle
+
+/-- The levels `ls` set in order, as steps. -/
+def levelSteps {I : Interface} (ls : List (String × Bool)) : List (TickStep I) :=
+  ls.map fun l => .level l.1 l.2
+
+/-- The kernel steps the schedule and the commit of a tick of clock `c`
+stand for, from the state `s` the schedule reads (`Design.tickCore`):
+those of the top module's schedule (`Module.tickSteps`), then, if the tick
+samples any reset, one step asserting the reset ports it samples
+(`Design.sampledResets`) and the derived resets of `c` whose conditions
+hold on `s` (`Module.derivedAssertedNames`), together, as its commit
+does. The derived resets are named: the commit reads their conditions on
+`s`, the state the rules started from, not on the one the rules before
+the step leave. -/
+def tickStepsCore (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
+    (s : D.State O) (resets : String → Bool := fun _ => false) : List (TickStep D.iface) :=
+  D.top.tickSteps mode O c env s ++
+    resetSteps (D.sampledResets c resets) (D.top.derivedAssertedNames O (fun c' _ => c' == c) s)
+
+/-- The kernel steps a tick of clock `c` from `s` stands for: the levels of
+the resets of `c` that it sets before its schedule (`sampledLevels`) and
+the settles (`settleSteps`, a pass each), the steps of its schedule and
+commit from the state they reach (`tickStepsCore`), then the levels of
+the asynchronous resets it asserts raised (`raisedLevels`) and the
+settles again. -/
 def tickSteps (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
     (s : D.State O) (resets : String → Bool := fun _ => false) : List (TickStep D.iface) :=
-  D.top.tickSteps mode O c env s ++ (D.assertedResets resets).map TickStep.reset
+  levelSteps (D.sampledLevels c resets) ++ D.settleSteps ++
+    D.tickStepsCore mode O c env (D.settleAll O (D.setLevels O (D.sampledLevels c resets) s))
+      resets ++
+    levelSteps (D.raisedLevels c resets) ++ D.settleSteps
 
-/-- The kernel events of `tickSteps`: in schedule order, a `fire` for every
-rule that fired and an `action` for every input driven successfully, then
-a `reset` for every reset asserted. -/
+/-- The kernel events of `tickSteps`: the levels the tick sets and the
+settles, then in schedule order a `fire` for every rule that fired and an
+`action` for every input driven successfully, then a `reset` of the resets
+it samples, if any, and the levels it raises and the settles; the settles,
+one per pass (`Design.settlePasses`). -/
 def tickEvents (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
     (s : D.State O) (resets : String → Bool := fun _ => false) : List D.Event :=
   (D.tickSteps mode O c env s resets).filterMap D.stepEvent
@@ -634,13 +768,14 @@ theorem noWrites_empty : {I : Interface} → (M : Module I) → M.NoWrites (Log.
   | _, reg _ => ⟨rfl, rfl⟩
   | _, mem _ => ⟨rfl, rfl⟩
   | _, extern _ _ _ => fun _ => rfl
+  | _, rst _ _ => trivial
   | _, node _ children => fun j => noWrites_empty (children j)
 
 /-- A plain leaf that is a node has no children. -/
 theorem scope_nil {S : Scope} {body : Body S} {children : (j : Fin S.length) → Module S[j].2}
     (h : (node body children).isPlainLeaf) : S = [] := by
   simp only [isPlainLeaf, Bool.and_eq_true, List.isEmpty_iff] at h
-  exact h.1
+  exact h.1.1
 
 /-- A plain leaf is a leaf the proof takes, under every oracle. -/
 theorem isPlainLeaf_leafOK {I : Interface} (M : Module I) (h : M.isPlainLeaf) : M.LeafOK O := by
@@ -648,11 +783,12 @@ theorem isPlainLeaf_leafOK {I : Interface} (M : Module I) (h : M.isPlainLeaf) : 
   | reg r => trivial
   | mem m => trivial
   | extern e J args => simp [isPlainLeaf] at h
+  | rst _ _ => trivial
   | node body children => exact h
 
 theorem leafOK_isFlatLeaf {I : Interface} (M : Module I) (h : M.LeafOK O) : M.isFlatLeaf := by
   cases M with
-  | reg _ | mem _ | extern _ _ _ => rfl
+  | reg _ | mem _ | extern _ _ _ | rst _ _ => rfl
   | node body children => exact h
 
 /-- A leaf whose externs are call-driven is a leaf the proof takes. -/
@@ -662,6 +798,7 @@ theorem leafOK_of_isFlatLeaf {I : Interface} (M : Module I) (h : M.isFlatLeaf)
   | reg r => trivial
   | mem m => trivial
   | extern e _ args => exact hO [] e I args (List.mem_singleton_self _)
+  | rst _ _ => trivial
   | node body children => exact h
 
 /-- A flat module without externs is a flat module the proof takes, under
@@ -671,6 +808,7 @@ theorem flat_flatOK {I : Interface} (M : Module I) (h : M.flat) : M.FlatOK O := 
   | reg r => trivial
   | mem m => trivial
   | extern e J args => simp [flat] at h
+  | rst _ _ => trivial
   | node body children =>
     simp only [flat, List.all_eq_true, List.mem_finRange, true_implies] at h
     exact fun j => isPlainLeaf_leafOK (children j) (h j)
@@ -683,6 +821,7 @@ theorem flatOK_of_flatExt {I : Interface} (M : Module I) (h : M.flatExt)
   | reg r => trivial
   | mem m => trivial
   | extern e _ args => exact hO [] e I args (List.mem_singleton_self _)
+  | rst _ _ => trivial
   | @node S body children =>
     simp only [flatExt, List.all_eq_true, List.mem_finRange, true_implies] at h
     refine fun j => leafOK_of_isFlatLeaf (children j) (h j) fun p e J args hm =>
@@ -692,7 +831,7 @@ theorem flatOK_of_flatExt {I : Interface} (M : Module I) (h : M.flatExt)
 
 theorem flatOK_flatExt {I : Interface} (M : Module I) (h : M.FlatOK O) : M.flatExt := by
   cases M with
-  | reg _ | mem _ | extern _ _ _ => rfl
+  | reg _ | mem _ | extern _ _ _ | rst _ _ => rfl
   | node body children =>
     simp only [flatExt, List.all_eq_true, List.mem_finRange, true_implies]
     exact fun j => leafOK_isFlatLeaf (children j) (h j)
@@ -706,6 +845,7 @@ theorem applyLog_empty {I : Interface} (M : Module I) (hM : M.LeafOK O) (R : M.S
   | reg r => rfl
   | mem m => rfl
   | extern e J args => exact ExternLog.apply_of_none _ _ _ fun _ => rfl
+  | rst _ _ => rfl
   | node body children =>
     obtain rfl := scope_nil (body := body) (children := children) hM
     funext j; exact j.elim0
@@ -727,6 +867,7 @@ theorem noWrites_append {I : Interface} (M : Module I) (hM : M.LeafOK O) {L ℓ 
     have h1 : (ℓ : ExternLog I).wr k = none := hℓ k
     show (ExternLog.append L ℓ).wr k = none
     simp [ExternLog.append, h0, h1]
+  | rst _ _ => trivial
   | node body children =>
     obtain rfl := scope_nil (body := body) (children := children) hM
     exact fun j => j.elim0
@@ -749,6 +890,7 @@ theorem applyLog_append_noWrites {I : Interface} (M : Module I) (hM : M.LeafOK O
     refine ExternLog.apply_congr _ (fun k => ?_) R
     have h0 : (ℓ : ExternLog I).wr k = none := hℓ k
     simp [ExternLog.append, h0]
+  | rst _ _ => rfl
   | node body children =>
     obtain rfl := scope_nil (body := body) (children := children) hM
     funext j; exact j.elim0
@@ -802,6 +944,13 @@ theorem value_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
     show body.runValue mode (fun j => (children j).denot mode O) m _ v = _
     simp only [Body.runValue, hk]
     rfl
+  case rst rs clock =>
+    -- A level reads the state, which no rule changes, and records nothing.
+    obtain ⟨_ | k, hk⟩ := m
+    · simp only [invoker, rstInvoker] at h
+      cases h
+      exact ⟨rfl, rfl, id⟩
+    · exact absurd hk (by simp [Interface.resetLevel])
   case reg r =>
     -- `rd0` succeeds only before any write and `rd1` only before a port-1
     -- write: the kernel reads what the earlier writes left.
@@ -864,6 +1013,7 @@ theorem action_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
     show body.runAction mode (fun j => (children j).denot mode O) m _ v = _
     simp only [Body.runAction, hk]
     exact congrArg Except.ok (funext fun j => j.elim0)
+  case rst rs clock => exact absurd m.isLt (by simp [Interface.resetLevel])
   case reg r =>
     -- `wr0` succeeds only before any write and any `rd1`, `wr1` only before
     -- a port-1 write: the kernel's write is the one the log records last.
@@ -887,11 +1037,11 @@ theorem action_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
 theorem rules_nil_of_isFlatLeaf {I : Interface} (M : Module I) (hM : M.isFlatLeaf) :
     M.rules = [] := by
   cases M with
-  | reg _ | mem _ | extern _ _ _ => rfl
+  | reg _ | mem _ | extern _ _ _ | rst _ _ => rfl
   | @node S body children =>
     have hr : body.rules = [] := by
       simp only [isFlatLeaf, isPlainLeaf, Bool.and_eq_true, List.isEmpty_iff] at hM
-      exact hM.2
+      exact hM.1.2
     obtain rfl := scope_nil (body := body) (children := children) hM
     simp [rules, hr]
 
@@ -1056,6 +1206,8 @@ theorem append {xs ys : List (TickStep D.iface)} {s s' s'' : D.State O}
   | action ha _ ih => exact .action ha (ih h₂)
   | value hv _ ih => exact .value hv (ih h₂)
   | reset _ ih => exact .reset (ih h₂)
+  | level _ ih => exact .level (ih h₂)
+  | settle _ ih => exact .settle (ih h₂)
 
 /-- The events of a replayed run run in the kernel. -/
 theorem run {steps : List (TickStep D.iface)} {s s' : D.State O}
@@ -1066,13 +1218,40 @@ theorem run {steps : List (TickStep D.iface)} {s s' : D.State O}
   | action ha _ ih => simp only [List.filterMap_cons, stepEvent, Design.run, Design.step, ha, ih]
   | value _ _ ih => simpa only [List.filterMap_cons, stepEvent] using ih
   | reset _ ih => simp only [List.filterMap_cons, stepEvent, Design.run, Design.step, ih]
+  | level _ ih => simp only [List.filterMap_cons, stepEvent, Design.run, Design.step, ih]
+  | settle _ ih => simp only [List.filterMap_cons, stepEvent, Design.run, Design.step, ih]
 
-/-- Asserting resets one after the other. -/
-theorem resets (rss : List String) (s : D.State O) :
-    Replays mode O D (rss.map .reset) s (rss.foldl (fun s rs => D.reset O rs s) s) := by
-  induction rss generalizing s with
+/-- Asserting the reset ports `rs` and the derived resets `ds` together,
+if there are any (`resetSteps`): asserting none changes nothing
+(`Module.reset_none`). -/
+theorem resetSteps (rs ds : List String) (s : D.State O) :
+    Replays mode O D (Design.resetSteps rs ds) s
+      (D.reset O (fun x => rs.contains x) s (fun x => ds.contains x)) := by
+  unfold Design.resetSteps
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact (congrArg (Replays mode O D [] s) (Module.reset_none D.top s)).mpr (.nil s)
+  · exact .reset (.nil _)
+
+/-- Settling the design (`settleSteps`), one `settle` a pass, the last
+pass after the ones before it. -/
+theorem settleSteps (s : D.State O) : Replays mode O D D.settleSteps s (D.settleAll O s) := by
+  unfold Design.settleSteps Design.settleAll
+  generalize D.settlePasses = n
+  induction n with
+  | zero => exact .nil s
+  | succ n ih =>
+    rw [List.replicate_succ']
+    exact ih.append (.settle (.nil _))
+
+/-- Setting levels one after the other (`Design.setLevels`). -/
+theorem levels (ls : List (String × Bool)) (s : D.State O) :
+    Replays mode O D (levelSteps ls) s (D.setLevels O ls s) := by
+  induction ls generalizing s with
   | nil => exact .nil s
-  | cons rs rss ih => exact .reset (ih _)
+  | cons l ls ih => exact .level (ih _)
 
 /-- An output read in a replayed run returns what the step says, in the
 state that the events before it reach in the kernel. -/
@@ -1182,18 +1361,19 @@ theorem runSchedule_fst (mode : Mode) (c : String) (body : Body S)
     ((Module.node body children).runSchedule mode O c env path R L).1 =
       (body.stepSchedule mode (fun j => (children j).invoker mode O S[j].1) env R
         (body.schedule c) L).2 := by
-  simp only [Module.runSchedule]
+  rw [Module.runSchedule_node]
   exact foldl_runItem_fst mode body _ _
-    (fun j Rj Lj => by rw [Module.runSchedule_rules_nil mode O c (children j)
+    (fun j Rj Lj => by rw [Module.childRun_rules_nil mode O c body.binds children path j
       (Module.rules_nil_of_isFlatLeaf _ (hleaf j))]) env path R _ _
 /-- A log on clock `c` stays on `c` after a body's log `ℓ` when the body
 writes only instances it calls an action method of in its syntax
 (`runRule_sim`), and calls action methods on `c` only. -/
-private theorem ClockOK.append {c : String} {L ℓ : ChildLog children} {Γ : Ctx} {τ : Ty}
-    {a : Action S Γ τ} (hL : ClockOK c L) (hleaf : ∀ j, (children j).LeafOK O)
+private theorem ClockOK.append {binds : Fin S.length → Binding} {c : String}
+    {L ℓ : ChildLog children} {Γ : Ctx} {τ : Ty}
+    {a : Action S Γ τ} (hL : ClockOK binds c L) (hleaf : ∀ j, (children j).LeafOK O)
     (hw : ∀ j, (children j).NoWrites (ℓ j) ∨
       ∃ mm : Fin S[j].2.actions.length, (j, mm.val) ∈ a.actionCalls)
-    (ha : ActsOn c a) : ClockOK c (L.append ℓ) := fun j => by
+    (ha : ActsOn binds c a) : ClockOK binds c (L.append ℓ) := fun j => by
   rcases hL j with h1 | h1
   · rcases hw j with h2 | ⟨mm, hmm⟩
     · exact .inl (Module.noWrites_append _ (hleaf j) h1 h2)
@@ -1204,21 +1384,21 @@ private theorem ClockOK.append {c : String} {L ℓ : ChildLog children} {Γ : Ct
 in the kernel from the state the earlier items left, provided its rules
 and its input write only on clock `c`; afterwards, every child still
 either has no write or is on `c`. -/
-theorem stepItem_sim (mode : Mode) (dname : String) (clocks : List String)
-    (rdecls : List ResetDecl) (body : Body S) (hleaf : ∀ j, (children j).LeafOK O)
+theorem stepItem_sim (mode : Mode) (dname : String) (body : Body S) (hleaf : ∀ j, (children j).LeafOK O)
     (hfire : ∀ (i : Fin body.rules.length) (s : (Module.node body children).State O),
-      Design.fire mode O ⟨dname, clocks, rdecls, body.iface, .node body children⟩
+      Design.fire mode O ⟨dname, body.iface, .node body children⟩
         body.rules[i].name s = runRule mode (fun j => (children j).denot mode O) body.rules[i] s)
     (c : String) (env : Option (TickEnv body.iface)) (R : ChildState O children)
     (item : SchedItem S body.iface body.rules.length) (L : ChildLog children)
-    (hr : ∀ i, item = .rule i → ActsOn c body.rules[i].body)
-    (ha : ∀ m, item = .action m → ActsOn c (body.actions m)) (hL : ClockOK c L) :
-    Design.Replays mode O ⟨dname, clocks, rdecls, body.iface, .node body children⟩
+    (hr : ∀ i, item = .rule i → ActsOn body.binds c body.rules[i].body)
+    (ha : ∀ m, item = .action m → ActsOn body.binds c (body.actions m))
+    (hL : ClockOK body.binds c L) :
+    Design.Replays mode O ⟨dname, body.iface, .node body children⟩
         (body.stepItem mode (fun j => (children j).invoker mode O S[j].1) env R item L).1
         (applyLog O R L)
         (applyLog O R (body.stepItem mode (fun j => (children j).invoker mode O S[j].1) env R
           item L).2) ∧
-      ClockOK c
+      ClockOK body.binds c
         (body.stepItem mode (fun j => (children j).invoker mode O S[j].1) env R item L).2 := by
   -- One case per equation of `stepItem` and per outcome of the call it
   -- makes; nothing happens where the call fails or there is no call.
@@ -1244,27 +1424,27 @@ theorem stepItem_sim (mode : Mode) (dname : String) (clocks : List String)
 
 /-- A flat module's schedule, as `stepSchedule` runs it, replays in the
 kernel item by item (`stepItem_sim`). -/
-theorem stepSchedule_sim (mode : Mode) (dname : String) (clocks : List String)
-    (rdecls : List ResetDecl) (body : Body S) (hleaf : ∀ j, (children j).LeafOK O)
+theorem stepSchedule_sim (mode : Mode) (dname : String) (body : Body S) (hleaf : ∀ j, (children j).LeafOK O)
     (hfire : ∀ (i : Fin body.rules.length) (s : (Module.node body children).State O),
-      Design.fire mode O ⟨dname, clocks, rdecls, body.iface, .node body children⟩
+      Design.fire mode O ⟨dname, body.iface, .node body children⟩
         body.rules[i].name s = runRule mode (fun j => (children j).denot mode O) body.rules[i] s)
     (c : String) (env : Option (TickEnv body.iface)) (R : ChildState O children) :
     ∀ (items : List (SchedItem S body.iface body.rules.length)) (L : ChildLog children),
-      (∀ i, .rule i ∈ items → ActsOn c body.rules[i].body) →
-      (∀ m, .action m ∈ items → ActsOn c (body.actions m)) → ClockOK c L →
-      Design.Replays mode O ⟨dname, clocks, rdecls, body.iface, .node body children⟩
+      (∀ i, .rule i ∈ items → ActsOn body.binds c body.rules[i].body) →
+      (∀ m, .action m ∈ items → ActsOn body.binds c (body.actions m)) →
+      ClockOK body.binds c L →
+      Design.Replays mode O ⟨dname, body.iface, .node body children⟩
           (body.stepSchedule mode (fun j => (children j).invoker mode O S[j].1) env R items L).1
           (applyLog O R L)
           (applyLog O R (body.stepSchedule mode (fun j => (children j).invoker mode O S[j].1) env R
             items L).2) ∧
-        ClockOK c
+        ClockOK body.binds c
           (body.stepSchedule mode (fun j => (children j).invoker mode O S[j].1) env R items L).2
   | [], L, _, _, hL => ⟨.nil _, hL⟩
   | item :: items, L, hr, ha, hL => by
-    obtain ⟨h₁, hL₁⟩ := stepItem_sim mode dname clocks rdecls body hleaf hfire c env R item L
+    obtain ⟨h₁, hL₁⟩ := stepItem_sim mode dname body hleaf hfire c env R item L
       (fun i h => hr i (h ▸ List.mem_cons_self)) (fun m h => ha m (h ▸ List.mem_cons_self)) hL
-    obtain ⟨h₂, hL₂⟩ := stepSchedule_sim mode dname clocks rdecls body hleaf hfire c env R items _
+    obtain ⟨h₂, hL₂⟩ := stepSchedule_sim mode dname body hleaf hfire c env R items _
       (fun i h => hr i (List.mem_cons_of_mem _ h)) (fun m h => ha m (List.mem_cons_of_mem _ h))
       hL₁
     exact ⟨h₁.append h₂, hL₂⟩
@@ -1386,8 +1566,8 @@ theorem tickSteps_flat (mode : Mode) (O : Oracle) (c : String) {S : Scope} (body
       (body.stepSchedule mode (fun j => (children j).invoker mode O S[j].1) (some env) R
         (body.schedule c) (Log.empty (node body children))).1 :=
   Body.runSteps_runItem mode body _ _
-    (fun j Rj Lj => by simp only [runSchedule_rules_nil mode O c (children j)
-      (rules_nil_of_isFlatLeaf _ (hleaf j))]) env R _ _
+    (fun j Rj Lj => childRun_rules_nil mode O c body.binds children [] j
+      (rules_nil_of_isFlatLeaf _ (hleaf j)) Rj Lj) env R _ _
 
 end Module
 
@@ -1397,140 +1577,71 @@ namespace Module
 
 variable {O : Oracle}
 
-theorem reset_reg (r : Reg) (cs : List String) (rs : String) (s : (reg r).State O) :
-    (reg r).reset O cs rs s = if r.reset = some rs then r.init else s := rfl
-
-/-- Resets one after the other on a register, each declared on the clocks
-`cs` says: `init` if any of them is the register's reset. -/
-theorem foldl_reset_reg (r : Reg) (cs : String → List String) (rss : List String)
-    (s : (reg r).State O) :
-    rss.foldl (fun s rs => (reg r).reset O (cs rs) rs s) s =
-      match r.reset with
-      | some rs => if rs ∈ rss then r.init else s
-      | none => s := by
-  induction rss generalizing s with
-  | nil => cases r.reset <;> rfl
-  | cons x rss ih =>
-    simp only [List.foldl_cons]
-    rw [ih, reset_reg]
-    rcases hr : r.reset with _ | rs
-    · simp
-    · by_cases h₁ : rs ∈ rss
-      · simp [h₁] <;> rfl
-      · by_cases h₂ : rs = x
-        · subst h₂; simp [h₁] <;> rfl
-        · simp [h₁, h₂]
-
-/-- Resets do nothing to a memory. -/
-theorem foldl_reset_mem (m : Mem) (cs : String → List String) (rss : List String)
-    (s : (mem m).State O) :
-    rss.foldl (fun s rs => (mem m).reset O (cs rs) rs s) s = s := by
-  induction rss generalizing s with
-  | nil => rfl
-  | cons x rss ih => exact ih s
-
-/-- A fold of functions that agree on the elements of the list. -/
-theorem foldl_congr_mem {α β : Type _} {f g : β → α → β} :
-    ∀ (l : List α) (b : β), (∀ a ∈ l, ∀ b, f b a = g b a) → l.foldl f b = l.foldl g b
-  | [], _, _ => rfl
-  | a :: l, b, h => by
-    simp only [List.foldl_cons]
-    rw [h a List.mem_cons_self b]
-    exact foldl_congr_mem l _ fun a' ha' => h a' (List.mem_cons_of_mem _ ha')
-
 /-- A fold that changes nothing. -/
 theorem foldl_id {α β : Type _} : ∀ (l : List α) (b : β), l.foldl (fun b _ => b) b = b
   | [], _ => rfl
   | _ :: l, b => foldl_id l b
 
-/-- When every asserted reset that the design declares is on `c`, an
-asserted reset is declared on `c` and on no other clock, so it reaches an
-extern (`Module.reset`) exactly when one of the extern's methods is on
-`c`, as a tick of `c` presents it (`externResets`). -/
-theorem resetClocks_any (D : Design) {c : String} {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) {rs : String}
-    (hrs : rs ∈ D.assertedResets resets) (I : Interface) :
-    (D.resetClocks rs).any I.hasClock = I.hasClock c := by
-  simp only [Design.assertedResets, List.mem_map, List.mem_filter] at hrs
-  obtain ⟨d, ⟨hd, hdr⟩, rfl⟩ := hrs
-  -- The reset is declared on `c` (`d`), and on no other clock.
-  have := hres d hd hdr
-  cases h : I.hasClock c <;>
-    simp only [List.any_eq_false, List.any_eq_true, Design.resetClocks, List.mem_map,
-      List.mem_filter, beq_iff_eq] <;> grind
+/-- A reset port of `c` that the tick samples is asserted (`Design.sampledResets`). -/
+theorem sampledPred_asserted (D : Design) {c : String} {resets : String → Bool} {x : String}
+    (h : D.sampledPred c resets x = true) : resets x = true := by
+  simp only [Design.sampledPred, Design.sampledResets, List.contains_iff_mem, List.mem_map,
+    List.mem_filter, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨d, ⟨-, -, hd⟩, rfl⟩ := h
+  exact hd
 
-/-- When every asserted reset that `rdecls` declares is on `c`, the
-resets a tick of `c` presents to an extern are all the asserted ones, in
-declaration order. -/
-theorem sampledResets_eq (rdecls : List ResetDecl) {c : String} {resets : String → Bool}
-    (hres : ∀ d ∈ rdecls, resets d.name = true → d.clock = c) :
-    sampledResets rdecls c resets = (rdecls.filter fun d => resets d.name).map (·.name) := by
-  unfold sampledResets
-  congr 1
-  apply List.filter_congr
-  intro d hd
-  by_cases h : resets d.name = true
-  · simp [h, hres d hd h]
-  · simp [h]
+/-- When every asserted reset port is on `c`, a declared reset port is
+sampled by a tick of `c` exactly when it is asserted. -/
+theorem sampledPred_iff (D : Design) {c : String} {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) {d : ResetPort}
+    (hd : d ∈ D.resets) : D.sampledPred c resets d.name = resets d.name := by
+  cases h : resets d.name
+  · cases h' : D.sampledPred c resets d.name
+    · rfl
+    · exact absurd (sampledPred_asserted D h') (by simp [h])
+  · simp only [Design.sampledPred, Design.sampledResets, List.contains_iff_mem, List.mem_map,
+      List.mem_filter, Bool.and_eq_true, beq_iff_eq]
+    exact ⟨d, ⟨hd, hres d hd h, h⟩, rfl⟩
 
-/-- The commit of a leaf that is well formed, where every asserted reset
-that the design declares is on the tick's clock and the log writes only
-leaves on that clock: the writes of the log applied (`applyLog`), then the
-asserted resets one after the other, as the kernel's events do. At an
-extern, whatever its clock: its calls applied, then `tick c`, which
-changes nothing (`Denot.CallDriven`), then the resets the tick presents to
-it, which are the asserted ones if one of its methods is on `c`
-(`sampledResets_eq`) and none otherwise, as the kernel's resets reach it
-(`resetClocks_any`: the asserted resets are declared on `c`). -/
-theorem commit_leaf (D : Design) {c : String} {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c)
-    {I : Interface} (M : Module I) (hM : M.LeafOK O) (hrst : M.ResetsDeclared D.resets)
+/-- The commit of a leaf, its ports connected to the design's by `σ`, at a
+tick of `c` presenting the resets `P` (over the design's reset namespace)
+and whose log writes only leaves on that clock: the writes of the log
+applied (`applyLog`), then the resets `P`, together, as the kernel's reset
+step does, each presented to the leaf through `σ`, whatever derived resets
+`ds` names (a leaf has none of its own). At an extern, whatever its
+clock: its calls applied, then its tick, which changes nothing
+(`Denot.CallDriven`), then its reset ports among the asserted ones, as the
+kernel's reset reaches it (`Denot.resetPorts`). A register on another
+clock than `c` is not written, and its reset is not among `P`
+(`RegResetsOn`). -/
+theorem commit_leaf {c : String} (P ds : String → Bool) (σ : Binding)
+    {I : Interface} (M : Module I) (hM : M.LeafOK O) (hP : M.RegResetsOn P σ c)
     (R : M.State O) (L : M.Log)
-    (hw : M.NoWrites L ∨ ∃ mm : Fin I.actions.length, I.actions[mm].clock = c) :
-    M.commit O c D.resets resets R L =
-      (D.assertedResets resets).foldl (fun s rs => M.reset O (D.resetClocks rs) rs s)
-        (M.applyLog O R L) := by
+    (hw : M.NoWrites L ∨ ∃ mm : Fin I.actions.length, σ.clock I.actions[mm].clock = c) :
+    M.commit O (fun x => σ.clock x == c) (fun x => P (σ.reset x)) R L =
+      M.reset O (fun x => P (σ.reset x)) ds (M.applyLog O R L) := by
   cases M
   case extern e args =>
     have hd : (O.denot e I args).CallDriven := hM
-    show (externResets I D.resets c resets).foldl (fun s rs => (O.denot e I args).reset rs s)
-        ((O.denot e I args).tick c (ExternLog.apply (O.denot e I args) L R)) =
-      (D.assertedResets resets).foldl
-        (fun s rs => if (D.resetClocks rs).any I.hasClock then (O.denot e I args).reset rs s else s)
+    show (O.denot e I args).resetPorts (fun x => P (σ.reset x))
+        ((O.denot e I args).tick (fun x => σ.clock x == c)
+          (ExternLog.apply (O.denot e I args) L R)) =
+      (O.denot e I args).resetPorts (fun x => P (σ.reset x))
         (ExternLog.apply (O.denot e I args) L R)
-    have hk : (D.assertedResets resets).foldl
-        (fun s rs => if (D.resetClocks rs).any I.hasClock then (O.denot e I args).reset rs s else s)
-        (ExternLog.apply (O.denot e I args) L R) =
-      (D.assertedResets resets).foldl
-        (fun s rs => if I.hasClock c then (O.denot e I args).reset rs s else s)
-        (ExternLog.apply (O.denot e I args) L R) :=
-      foldl_congr_mem _ _ fun rs hrs s => by rw [resetClocks_any D hres hrs I]
-    rw [hd.tick c, hk]
-    unfold externResets
-    cases h : I.hasClock c
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-      exact (foldl_id _ _).symm
-    · simp only [↓reduceIte]
-      rw [sampledResets_eq D.resets hres]
-      rfl
+    rw [hd.tick]
   case node S body children =>
     obtain rfl := scope_nil (body := body) (children := children) hM
     funext j; exact j.elim0
+  case rst rs clock => rfl
   case reg r =>
-    have hdecl : ∀ rs, r.reset = some rs → ∃ d ∈ D.resets, d.name = rs ∧ d.clock = r.clock :=
-      hrst
-    rw [foldl_reset_reg]
-    by_cases hrc : r.clock = c
-    · -- On `c`: the register's reset, declared, is asserted exactly when it
-      -- is among the asserted resets.
-      simp only [commit, commitReg, hrc, ↓reduceIte]
-      rcases hr : r.reset with _ | rs
-      · rfl
-      · have : rs ∈ D.assertedResets resets ↔ resets rs := by
-          have := hdecl rs hr
-          grind [Design.assertedResets]
-        simp only [this]
-        rfl
+    have hreg : ∀ rs, r.reset = some rs → P (σ.reset rs) = true → σ.clock r.clock = c := hP
+    by_cases hrc : σ.clock r.clock = c
+    · -- On `c`: the register's reset, if asserted, or its latest write.
+      simp only [commit, commitReg, hrc, beq_self_eq_true, ↓reduceIte]
+      show _ = (match r.reset with
+        | some x => if P (σ.reset x) = true then r.init else RegLog.latest L R
+        | none => RegLog.latest L R)
+      rcases r.reset with _ | rs <;> rfl
     · -- On another clock: the log writes nothing (its methods are on the
       -- register's clock), and the register's reset is not asserted.
       have hnw : (reg r).NoWrites L := by
@@ -1538,26 +1649,93 @@ theorem commit_leaf (D : Design) {c : String} {resets : String → Bool}
         · exact h
         · rcases mm with ⟨_ | _ | k, hk⟩ <;>
             first | exact absurd hmm hrc | (simp [Reg.iface] at hk; omega)
-      simp only [commit, commitReg, hrc, ↓reduceIte, applyLog_noWrites (reg r) trivial R hnw]
+      simp only [commit, commitReg, beq_iff_eq, hrc, ↓reduceIte,
+        applyLog_noWrites (reg r) trivial R hnw]
+      show R = (match r.reset with
+        | some x => if P (σ.reset x) = true then r.init else R
+        | none => R)
       rcases hr : r.reset with _ | rs
       · rfl
-      · have := hdecl rs hr
-        have : rs ∉ D.assertedResets resets := by grind [Design.assertedResets]
+      · have : P (σ.reset rs) = false := by
+          cases h : P (σ.reset rs)
+          · rfl
+          · exact absurd (hreg rs hr h) hrc
         simp [this]
   case mem m =>
     -- A memory has no reset; on another clock than `c` its log writes nothing.
-    rw [foldl_reset_mem]
     simp only [commit, commitMem]
-    by_cases hmc : m.clock = c
-    · simp only [hmc, ↓reduceIte]
+    by_cases hmc : σ.clock m.clock = c
+    · simp only [hmc, beq_self_eq_true, ↓reduceIte]
       rfl
-    · simp only [hmc, ↓reduceIte]
+    · simp only [beq_iff_eq, hmc, ↓reduceIte]
       have hnw : (mem m).NoWrites L := by
         rcases hw with h | ⟨mm, hmm⟩
         · exact h
         · rcases mm with ⟨_ | _ | k, hk⟩ <;>
             first | exact absurd hmm hmc | (simp [Mem.iface] at hk; omega)
       exact (applyLog_noWrites (mem m) trivial R hnw).symm
+
+/-- A register declared in `rdecls` (`ResetsDeclared`) has its reset
+asserted by `P` only on `c` when `P` asserts only resets of `rdecls` on
+`c`. -/
+theorem regResetsOn_of_declared (rdecls : List ResetPort) (P : String → Bool) (σ : Binding)
+    (path : List String) (c : String) {I : Interface} (M : Module I)
+    (h : M.ResetsDeclared rdecls σ path)
+    (hP : ∀ x, P x = true → ∃ d ∈ rdecls, d.name = x ∧ d.clock = c) : M.RegResetsOn P σ c := by
+  cases M with
+  | reg r =>
+    intro rs hrs hp
+    obtain ⟨d, hd, hn, hc⟩ := hP _ hp
+    exact (h rs hrs d hd hn).symm.trans hc
+  | _ => trivial
+
+/-- A reset port a tick of `c` samples is a reset port of the design on
+`c`. -/
+theorem sampledPred_on (D : Design) {c : String} {resets : String → Bool} {x : String}
+    (h : D.sampledPred c resets x = true) : ∃ d ∈ D.resets, d.name = x ∧ d.clock = c := by
+  simp only [Design.sampledPred, Design.sampledResets, List.contains_iff_mem, List.mem_map,
+    List.mem_filter, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨d, ⟨hd, hc, -⟩, rfl⟩ := h
+  exact ⟨d, hd, rfl, hc⟩
+
+/-- A reset the commit of a tick of `c` asserts at a node whose reset ports
+are the design's is one of the node's reset namespace on `c`: a reset port
+of `c` the tick samples, or a derived reset of `c` whose condition holds. -/
+theorem commitResets_on (D : Design) {S : Scope} (body : Body S)
+    (children : (j : Fin S.length) → Module S[j].2) (hI : body.iface.resets = D.resets)
+    {c : String} {resets : String → Bool} (R : Body.ChildState O children) (x : String)
+    (h : commitResets O body children (· == c) (D.sampledPred c resets) R x = true) :
+    ∃ d ∈ body.resetSpace.resets, d.name = x ∧ d.clock = c := by
+  simp only [commitResets, Body.resetPred] at h
+  split at h
+  · simp only [Body.derivedAsserted, List.contains_iff_mem, List.mem_map, List.mem_filter,
+      Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨d, ⟨hd, hc, -⟩, rfl⟩ := h
+    exact ⟨⟨d.name, d.clock, d.kind, d.polarity⟩,
+      List.mem_append_right _ (List.mem_map.mpr ⟨d, hd, rfl⟩), rfl, hc⟩
+  · obtain ⟨d, hd, hn, hc⟩ := sampledPred_on D h
+    exact ⟨d, List.mem_append_left _ (hI ▸ hd), hn, hc⟩
+
+/-- A leaf of a flat module has no derived resets to assert. -/
+theorem derivedAssertedNames_leaf (join : String → ResetKind → Bool) {I : Interface}
+    (M : Module I) (hM : M.isFlatLeaf) (s : M.State O) : M.derivedAssertedNames O join s = [] := by
+  cases M with
+  | reg _ | mem _ | extern _ _ _ | rst _ _ => rfl
+  | @node S body children =>
+    have hd : body.derived = [] := by
+      simp only [isFlatLeaf, isPlainLeaf, Bool.and_eq_true, List.isEmpty_iff] at hM
+      exact hM.2
+    obtain rfl := scope_nil (body := body) (children := children) hM
+    simp [derivedAssertedNames, Body.derivedAsserted, hd]
+
+/-- The derived resets a flat module asserts are its own. -/
+theorem derivedAssertedNames_flat (join : String → ResetKind → Bool) {S : Scope} (body : Body S)
+    (children : (j : Fin S.length) → Module S[j].2) (hleaf : ∀ j, (children j).isFlatLeaf)
+    (R : Body.ChildState O children) :
+    (node body children).derivedAssertedNames O join R = body.derivedAsserted O children join R := by
+  simp only [derivedAssertedNames]
+  rw [List.flatMap_eq_nil_iff.mpr fun j _ => by
+    rw [derivedAssertedNames_leaf _ (children j) (hleaf j)]; rfl, List.append_nil]
 
 end Module
 
@@ -1568,8 +1746,10 @@ namespace Body
 variable {S : Scope}
 
 /-- No `actionOnOtherClock` problem: every action call is on the clock. -/
-theorem actsOn_of_actionClocks {Γ : Ctx} {τ : Ty} {path : List String} {caller clock : String}
-    {a : Action S Γ τ} (h : Problems.actionClocks path caller clock a = []) : ActsOn clock a := by
+theorem actsOn_of_actionClocks {Γ : Ctx} {τ : Ty} {path : List String}
+    {binds : Fin S.length → Binding} {caller clock : String}
+    {a : Action S Γ τ} (h : Problems.actionClocks path binds caller clock a = []) :
+    ActsOn binds clock a := by
   intro j mm hmem
   have h' := List.flatMap_eq_nil_iff.mp h (j, mm.val) (List.mem_eraseDups.mpr hmem)
   simp only [List.getElem?_eq_getElem mm.isLt] at h'
@@ -1616,19 +1796,35 @@ end Body
 namespace Module
 
 /-- The clock discipline of a tree whose problems are none, at every node
-(`TreeWF`), for a declared clock `c`. -/
-theorem treeWF_of_problems (D : Design) {c : String} (hc : c ∈ D.clocks) :
-    ∀ {I : Interface} (M : Module I) (path : List String), M.problems D path = [] → M.TreeWF c
-  | _, reg _, _, _ => trivial
-  | _, mem _, _, _ => trivial
-  | _, extern _ _ _, _, _ => trivial
-  | _, @node S body children, path, h => by
+a tick of its clock port `c` reaches (`TreeWF`). -/
+theorem treeWF_of_problems (D : Design) :
+    ∀ {I : Interface} (M : Module I) (path : List String), M.problems D path = [] →
+      ∀ c ∈ I.clocks, M.TreeWF c
+  | _, reg _, _, _, _, _ => trivial
+  | _, mem _, _, _, _, _ => trivial
+  | _, extern _ _ _, _, _, _, _ => trivial
+  | _, rst _ _, _, _, _, _ => trivial
+  | _, @node S body children, path, h, c, hc => by
     simp only [problems, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h
     obtain ⟨⟨⟨⟨⟨⟨-, -⟩, hruleP⟩, -⟩, hactP⟩, hschedP⟩, hkids⟩ := h
     have hsched := hschedP c (List.mem_eraseDups.mpr hc)
-    refine ⟨⟨fun i hi => Body.rule_clock hsched i hi, fun m hm => Body.action_clock hsched m hm,
-      fun i => ?_, fun m => ?_⟩,
-      fun j => treeWF_of_problems D hc (children j) _ (hkids j (List.mem_finRange j))⟩
+    exact ⟨⟨fun i hi => Body.rule_clock hsched i hi, fun m hm => Body.action_clock hsched m hm⟩,
+      fun j c' hc' => treeWF_of_problems D (children j) _ (hkids j (List.mem_finRange j)) c'
+        (List.mem_filter.mp hc').1⟩
+
+/-- The clocks of the code of a tree whose problems are none, at every
+node (`MethodsOK`). -/
+theorem methodsOK_of_problems (D : Design) :
+    ∀ {I : Interface} (M : Module I) (path : List String), M.problems D path = [] → M.MethodsOK
+  | _, reg _, _, _ => trivial
+  | _, mem _, _, _ => trivial
+  | _, extern _ _ _, _, _ => trivial
+  | _, rst _ _, _, _ => trivial
+  | _, @node S body children, path, h => by
+    simp only [problems, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h
+    obtain ⟨⟨⟨⟨⟨⟨-, -⟩, hruleP⟩, -⟩, hactP⟩, -⟩, hkids⟩ := h
+    refine ⟨⟨fun i => ?_, fun m => ?_⟩,
+      fun j => methodsOK_of_problems D (children j) _ (hkids j (List.mem_finRange j))⟩
     · have hr := hruleP body.rules[i] (List.getElem_mem _)
       simp only [Problems.rule, List.append_eq_nil_iff] at hr
       exact Body.actsOn_of_actionClocks hr.1.2
@@ -1636,42 +1832,128 @@ theorem treeWF_of_problems (D : Design) {c : String} (hc : c ∈ D.clocks) :
       simp only [Problems.actionMethod, List.append_eq_nil_iff] at ha
       exact Body.actsOn_of_actionClocks ha.1
 
-/-- No problem with a register's own declarations: its reset is declared,
-on its clock. -/
-theorem resetsDeclared_reg (D : Design) (path : List String) (name : String) (r : Reg)
-    (hp : (reg r).leafProblems D path name = []) : (reg r).ResetsDeclared D.resets := by
+theorem resetsDeclared_reg (P P' : Interface) (path : List String) (name : String)
+    (σ : Binding) (r : Reg) (hp : (reg r).leafProblems P P' path name σ = []) :
+    ∀ rs, r.reset = some rs →
+      ∃ d ∈ P'.resets, d.name = σ.reset rs ∧ d.clock = σ.clock r.clock := by
   intro rs hrs
-  simp only [leafProblems, Problems.reg, hrs, List.append_eq_nil_iff] at hp
+  simp only [leafProblems, Problems.reg, hrs, Problems.siteReset, Interface.resetPort?,
+    List.append_eq_nil_iff] at hp
   obtain ⟨_, hp⟩ := hp
   split at hp
   · cases hp
-  · rename_i decl hfind
+  · rename_i port hfind
     split at hp
     · rename_i hcl
-      exact ⟨decl, List.mem_of_find?_eq_some hfind, by simpa using List.find?_some hfind, hcl⟩
+      exact ⟨port, List.mem_of_find?_eq_some hfind, by simpa using List.find?_some hfind, hcl⟩
     · cases hp
 
-/-- Every register of a tree whose problems are none has its reset declared
-on its clock. -/
-theorem resetsDeclared_of_problems (D : Design) :
-    ∀ {I : Interface} (M : Module I) (path path' : List String) (name : String),
-      M.leafProblems D path name = [] → M.problems D path' = [] → M.ResetsDeclared D.resets
-  | _, reg r, path, _, name, hp, _ => resetsDeclared_reg D path name r hp
-  | _, mem _, _, _, _, _, _ => trivial
-  | _, extern _ _ _, _, _, _, _, _ => trivial
-  | _, @node S body children, _, _, _, _, h => by
+/-- No problem with how a sub-module whose ports are `P'` is connected by
+`σ` in a module whose reset namespace is `P`: each of its reset ports is
+connected to a reset of `P` on the clock its clock is connected to. -/
+theorem resets_bound (P P' : Interface) (path : List String) (name : String) (σ : Binding)
+    (hb : Problems.bound P path name σ P' = []) :
+    ∀ p ∈ P'.resets, ∃ q ∈ P.resets, q.name = σ.reset p.name ∧ q.clock = σ.clock p.clock := by
+  intro p hp
+  simp only [Problems.bound, Interface.resetPort?, List.append_eq_nil_iff,
+    List.flatMap_eq_nil_iff] at hb
+  have h := hb.2 p hp
+  split at h
+  · cases h
+  · rename_i q hfind
+    split at h
+    · rename_i hq
+      exact ⟨q, List.mem_of_find?_eq_some hfind, by simpa using List.find?_some hfind, hq.1⟩
+    · cases h
+
+/-- An interface without port problems names each of its resets once. -/
+theorem resets_nodup_of_iface (path : List String) (I : Interface) (h : Problems.iface path I = []) :
+    (I.resets.map (·.name)).Nodup := by
+  simp only [Problems.iface, Problems.ports, List.append_eq_nil_iff, List.map_eq_nil_iff,
+    List.filter_eq_nil_iff, List.mem_eraseDups, decide_eq_true_eq, Nat.not_le] at h
+  have hnd : (I.clocks ++ I.resets.map (·.name)).Nodup :=
+    List.nodup_iff_count.mpr fun n => by
+      by_cases hn : n ∈ I.clocks ++ I.resets.map (·.name)
+      · exact Nat.le_of_lt_succ (h.1.1.1 n hn)
+      · rw [List.count_eq_zero_of_not_mem hn]; omega
+  exact (List.nodup_append.mp hnd).2.1
+
+/-- The resets of a list that names each once are determined by their
+names. -/
+theorem determines_of_nodup {rdecls : List ResetPort} (h : (rdecls.map (·.name)).Nodup)
+    {p : ResetPort} (hp : p ∈ rdecls) : Determines rdecls p.name p.clock :=
+  fun _ hd hn => congrArg ResetPort.clock (eq_of_nodup_map _ h hd hp hn)
+
+/-- Every register of a tree whose problems are none, in a module whose
+reset namespace `P'` has its resets connected by `τ` to resets that
+`rdecls` determines, whose own ports the module sees through `σ`, and
+whose derived resets `rdecls` determines too (`DerivedDeclared`), has its
+reset connected to a reset that `rdecls` determines on its clock: a
+register's reset is a reset of its parent's namespace, a sub-module's
+reset ports are connected to its parent's on the same clocks, and a
+node's derived resets are named by their paths. -/
+theorem resetsDeclared_of_problems (D : Design) (rdecls : List ResetPort) :
+    ∀ {I : Interface} (M : Module I) (P P' : Interface) (τ σ : Binding)
+      (path path' dpath : List String) (name : String),
+      (∀ p ∈ P'.resets, Determines rdecls (τ.reset p.name) (τ.clock p.clock)) →
+      M.DerivedDeclared rdecls (τ.comp σ) dpath →
+      M.leafProblems P P' path name σ = [] → M.problems D path' = [] →
+        M.ResetsDeclared rdecls (τ.comp σ) dpath
+  | _, reg r, P, P', τ, σ, path, _, _, name, hP, _, hp, _ => fun rs hrs => by
+    obtain ⟨p, hp, hpn, hc⟩ := resetsDeclared_reg P P' path name σ r hp rs hrs
+    intro d hd hn
+    exact (hP p hp d hd (hn.trans (congrArg τ.reset hpn.symm))).trans (congrArg τ.clock hc)
+  | _, mem _, _, _, _, _, _, _, _, _, _, _, _, _ => trivial
+  | _, extern _ _ _, _, _, _, _, _, _, _, _, _, _, _, _ => trivial
+  | _, rst _ _, _, _, _, _, _, _, _, _, _, _, _, _ => trivial
+  | _, @node S body children, P, P', τ, σ, path, path', dpath, name, hP, hD, hb, h => by
+    have hnd := resets_nodup_of_iface path' body.resetSpace (by
+      simp only [problems, List.append_eq_nil_iff] at h
+      exact h.1.1.1.1.1.1)
     simp only [problems, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h
     obtain ⟨⟨⟨⟨⟨⟨-, hleafP⟩, -⟩, -⟩, -⟩, -⟩, hkids⟩ := h
-    exact fun j => resetsDeclared_of_problems D (children j) _ _ _ (hleafP j (List.mem_finRange j))
-      (hkids j (List.mem_finRange j))
+    -- The node's reset namespace through its binding to the top: a port is
+    -- its parent's reset it is connected to, a derived reset its path.
+    have hsp : body.resetSpace.resets = body.iface.resets ++
+        body.derived.map fun d => ⟨d.name, d.clock, d.kind, d.polarity⟩ := rfl
+    have hnd' := List.nodup_append.mp (by rw [hsp, List.map_append] at hnd; exact hnd)
+    have hP' : ∀ p ∈ body.resetSpace.resets, Determines rdecls
+        (((τ.comp σ).withDerived dpath body.derivedNames).reset p.name)
+        (((τ.comp σ).withDerived dpath body.derivedNames).clock p.clock) := by
+      intro p hp
+      rw [hsp] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · -- A port, which no derived reset is named as.
+        have hnot : body.derivedNames.contains p.name = false := by
+          rw [Bool.eq_false_iff]
+          intro hc
+          obtain ⟨d, hd, hdn⟩ := List.mem_map.mp (List.contains_iff_mem.mp hc)
+          exact hnd'.2.2 p.name (List.mem_map_of_mem hp) p.name
+            (List.mem_map.mpr ⟨⟨d.name, d.clock, d.kind, d.polarity⟩,
+              List.mem_map.mpr ⟨d, hd, rfl⟩, hdn⟩) rfl
+        obtain ⟨q, hq, hn, hc⟩ := resets_bound P' body.iface path name σ hb p hp
+        have h := hP q hq
+        simp only [Binding.withDerived, Binding.comp, hnot, Bool.false_eq_true, ↓reduceIte]
+        rw [← hn, ← hc]
+        exact h
+      · -- A derived reset, named by its path.
+        obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hp
+        have hin : body.derivedNames.contains d.name = true :=
+          List.contains_iff_mem.mpr (List.mem_map.mpr ⟨d, hd, rfl⟩)
+        simp only [Binding.withDerived, hin, ↓reduceIte]
+        exact hD.1 d hd
+    exact fun j => resetsDeclared_of_problems D rdecls (children j) body.iface body.resetSpace
+      ((τ.comp σ).withDerived dpath body.derivedNames) (body.binds j) path' _ _ _ hP'
+      (hD.2 j) (hleafP j (List.mem_finRange j)) (hkids j (List.mem_finRange j))
 
 /-- The clock discipline at every node gives the theorem's at the top. -/
-theorem actsOnClock_of_treeWF {c : String} {I : Interface} (M : Module I) (h : M.TreeWF c) :
-    M.ActsOnClock c := by
+theorem actsOnClock_of_treeWF {c : String} {I : Interface} (M : Module I) (h : M.TreeWF c)
+    (hm : M.MethodsOK) : M.ActsOnClock c := by
   cases M with
-  | reg _ | mem _ | extern _ _ _ => trivial
+  | reg _ | mem _ | extern _ _ _ | rst _ _ => trivial
   | node body children =>
-    obtain ⟨⟨hr, ha, hra, haa⟩, -⟩ := h
+    obtain ⟨⟨hr, ha⟩, -⟩ := h
+    obtain ⟨⟨hra, haa⟩, -⟩ := hm
     refine ⟨fun i hi => ?_, fun m hm => ?_⟩
     · rw [← hr i hi]; exact hra i
     · rw [← ha m hm]; exact haa m
@@ -1680,20 +1962,108 @@ end Module
 
 namespace Design
 
-/-- A well-formed design's clock discipline, at every node, for a declared
-clock. -/
+/-- A well-formed design's module tree has no problems: what is left of
+its problems without those of its derived resets' conditions and names. -/
+theorem problems_tree {D : Design} (hwf : D.WF) :
+    D.top.topProblems D.iface D.name ++ D.top.problems D [] = [] :=
+  (List.append_eq_nil_iff.mp hwf).1
+
+/-- A well-formed design's clock discipline, at every node a tick of a
+declared clock reaches. -/
 theorem treeWF {D : Design} (hwf : D.WF) {c : String} (hc : c ∈ D.clocks) : D.top.TreeWF c :=
-  Module.treeWF_of_problems D hc D.top []
-    (List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp (show Problems.declarations D ++
-      (D.top.leafProblems D [] D.name ++ D.top.problems D []) = [] from hwf)).2).2
+  Module.treeWF_of_problems D D.top [] (List.append_eq_nil_iff.mp (problems_tree hwf)).2 c hc
+
+/-- A well-formed design's code is on its clocks, at every node. -/
+theorem methodsOK {D : Design} (hwf : D.WF) : D.top.MethodsOK :=
+  Module.methodsOK_of_problems D D.top [] (List.append_eq_nil_iff.mp (problems_tree hwf)).2
 
 /-- A well-formed design's registers have their resets declared on their
-clocks. -/
-theorem resetsDeclared {D : Design} (hwf : D.WF) : D.top.ResetsDeclared D.resets :=
-  have h := List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp
-    (show Problems.declarations D ++ (D.top.leafProblems D [] D.name ++ D.top.problems D []) = []
-      from hwf)).2
-  Module.resetsDeclared_of_problems D D.top [] [] D.name h.1 h.2
+clocks in `rdecls`, when `rdecls` determines the design's reset ports and
+its derived resets, these by their paths (`DerivedDeclared`): a top
+module that is a node has its ports for the design's. -/
+theorem resetsDeclared_of {D : Design} (hwf : D.WF) (rdecls : List ResetPort)
+    (hports : ∀ p ∈ D.resets, Module.Determines rdecls p.name p.clock)
+    (hder : D.top.DerivedDeclared rdecls .id []) : D.top.ResetsDeclared rdecls .id [] := by
+  have h := List.append_eq_nil_iff.mp (problems_tree hwf)
+  obtain ⟨name, I, top⟩ := D
+  cases top with
+  | @node S body children =>
+    have h2 := h.2
+    simp only [Module.problems, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h2
+    obtain ⟨⟨⟨⟨⟨⟨-, hleafP⟩, -⟩, -⟩, -⟩, -⟩, hkids⟩ := h2
+    have hid : ∀ x, (Binding.id.withDerived [] body.derivedNames).reset x = x := fun x => by
+      simp only [Binding.withDerived, Binding.id, List.nil_append,
+        String.intercalate_dot_singleton, ite_self]
+    have hP : ∀ p ∈ body.resetSpace.resets, Module.Determines rdecls
+        ((Binding.id.withDerived [] body.derivedNames).reset p.name)
+        ((Binding.id.withDerived [] body.derivedNames).clock p.clock) := by
+      intro p hp
+      rw [hid]
+      rcases List.mem_append.mp hp with hp | hp
+      · exact hports p hp
+      · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hp
+        have := hder.1 d hd
+        simpa [Binding.withDerived] using this
+    exact fun j => Module.resetsDeclared_of_problems ⟨name, _, .node body children⟩ rdecls
+      (children j) body.iface body.resetSpace _ (body.binds j) [] ([] ++ [S[j].1]) [S[j].1] _ hP
+      (hder.2 j) (hleafP j (List.mem_finRange j)) (hkids j (List.mem_finRange j))
+  | reg r =>
+    exact Module.resetsDeclared_of_problems _ rdecls _ r.iface r.iface .id .id [] [] [] name hports
+      hder h.1 h.2
+  | mem m =>
+    exact Module.resetsDeclared_of_problems _ rdecls _ m.iface m.iface .id .id [] [] [] name hports
+      hder h.1 h.2
+  | extern e _ args =>
+    exact Module.resetsDeclared_of_problems _ rdecls (.extern e I args) I I .id .id [] [] [] name
+      hports hder h.1 h.2
+  | rst r clock =>
+    exact Module.resetsDeclared_of_problems _ rdecls _ (Interface.resetLevel clock)
+      (Interface.resetLevel clock) .id .id [] [] [] name hports hder h.1 h.2
+
+/-- A leaf of a flat module has no derived resets to declare. -/
+theorem _root_.Tuna.Module.derivedDeclared_leaf (rdecls : List ResetPort) (σ : Binding)
+    (path : List String) {I : Interface} (M : Module I) (hM : M.isFlatLeaf) :
+    M.DerivedDeclared rdecls σ path := by
+  cases M with
+  | reg _ | mem _ | extern _ _ _ | rst _ _ => trivial
+  | @node S body children =>
+    have hd : body.derived = [] := by
+      simp only [Module.isFlatLeaf, Module.isPlainLeaf, Bool.and_eq_true, List.isEmpty_iff] at hM
+      exact hM.2
+    obtain rfl := Module.scope_nil (body := body) (children := children) hM
+    exact ⟨fun d hdm => absurd (hd ▸ hdm) List.not_mem_nil, fun j => j.elim0⟩
+
+/-- A well-formed flat design's registers have their resets declared on
+their clocks among its reset namespace (`Module.resetSpace`), which names
+each reset once. -/
+theorem resetsDeclared {D : Design} (hwf : D.WF) (hflat : D.top.flatExt) :
+    D.top.ResetsDeclared D.resetSpace .id [] := by
+  have h := List.append_eq_nil_iff.mp (problems_tree hwf)
+  obtain ⟨name, I, top⟩ := D
+  cases top with
+  | @node S body children =>
+    have h2 := h.2
+    simp only [Module.problems, List.append_eq_nil_iff] at h2
+    have hnd := Module.resets_nodup_of_iface [] body.resetSpace h2.1.1.1.1.1.1
+    refine resetsDeclared_of hwf _ (fun p hp => Module.determines_of_nodup hnd
+      (List.mem_append_left _ hp)) ⟨fun d hd => ?_, fun j => ?_⟩
+    · have := Module.determines_of_nodup hnd (List.mem_append_right _ (List.mem_map.mpr ⟨d, hd, rfl⟩))
+      simpa [Binding.id, Design.resetSpace, Module.resetSpace] using this
+    · have hleaf : (children j).isFlatLeaf := by
+        simp only [Module.flatExt, List.all_eq_true, List.mem_finRange, true_implies] at hflat
+        exact hflat j
+      exact Module.derivedDeclared_leaf _ _ _ (children j) hleaf
+  | reg r =>
+    exact resetsDeclared_of hwf _ (fun p hp => by simp [Design.resets, Reg.iface] at hp) trivial
+  | mem m =>
+    exact resetsDeclared_of hwf _ (fun p hp => by simp [Design.resets, Mem.iface] at hp) trivial
+  | rst r clock =>
+    exact resetsDeclared_of hwf _
+      (fun p hp => by simp [Design.resets, Interface.resetLevel] at hp) trivial
+  | extern e _ args =>
+    have hnd := Module.resets_nodup_of_iface [] _ (by
+      simpa [Module.problems] using h.2)
+    exact resetsDeclared_of hwf _ (fun p hp => Module.determines_of_nodup hnd hp) trivial
 
 end Design
 
@@ -1719,44 +2089,107 @@ theorem lookup_rules {S : Scope} {β : Type} (rules : List (Rule S)) (f : Rule S
 
 namespace Design
 
-/-- The state after a tick is the commit of the schedule's log. -/
-theorem tick_fst (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
+/-- The state after a tick's schedule and commit is the commit of the
+schedule's log, of the clock and the resets the tick samples. -/
+theorem tickCore_fst (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
     (s : D.State O) (resets : String → Bool) :
-    (D.tick mode O c env s resets).1 =
-      D.top.commit O c D.resets resets s
+    (D.tickCore mode O c env s resets).1 =
+      D.top.commit O (· == c) (D.sampledPred c resets) s
         (D.top.runSchedule mode O c (some env) [] s (Module.Log.empty D.top)).1 :=
   rfl
 
-/-- Resets one after the other on a design whose top module is a node act
-on each child separately, each declared on the clocks the design declares
-it on. -/
-theorem foldl_reset_node {O : Oracle} {S : Scope} {dname : String} {clocks : List String}
-    {rdecls : List ResetDecl} {body : Body S} {children : (j : Fin S.length) → Module S[j].2}
-    (rss : List String) (s : (Module.node body children).State O) (j : Fin S.length) :
-    (rss.foldl
-      (fun s rs => Design.reset O ⟨dname, clocks, rdecls, body.iface, .node body children⟩ rs s)
-      s) j = rss.foldl (fun x rs => (children j).reset O
-        (Design.resetClocks ⟨dname, clocks, rdecls, body.iface, .node body children⟩ rs) rs x)
-        (s j) := by
-  induction rss generalizing s with
-  | nil => rfl
-  | cons rs rss ih => exact ih _
-
-/-- `oraat_of` for a design whose top module is a leaf, which runs no
+/-- `oraat_core` for a design whose top module is a leaf, which runs no
 schedule: the tick is its commit of the empty log, and the steps are the
-asserted resets (`Module.commit_leaf`). -/
+resets the tick samples (`Module.commit_leaf`). -/
 private theorem oraat_leaf (mode : Mode) (O : Oracle) (D : Design) {c : String}
-    {resets : String → Bool} (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c)
-    (hM : D.top.LeafOK O) (hrst : D.top.ResetsDeclared D.resets) (env : TickEnv D.iface)
-    (R : D.State O)
+    {resets : String → Bool}
+    (hM : D.top.LeafOK O) (hrst : D.top.RegResetsOn (D.sampledPred c resets) .id c)
+    (env : TickEnv D.iface) (R : D.State O)
     (hL : (D.top.runSchedule mode O c (some env) [] R (Module.Log.empty D.top)).1 =
       Module.Log.empty D.top)
-    (hS : D.top.tickSteps mode O c env R = []) :
-    D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1 := by
-  rw [tick_fst, hL, Module.commit_leaf D hres D.top hM hrst R _ (.inl (Module.noWrites_empty _)),
-    Module.applyLog_empty _ hM R]
-  simp only [tickSteps, hS, List.nil_append]
-  exact Replays.resets _ _
+    (hS : D.top.tickSteps mode O c env R = [])
+    (hds : D.top.derivedAssertedNames O (fun c' _ => c' == c) R = []) :
+    D.Replays mode O (D.tickStepsCore mode O c env R resets) R
+      (D.tickCore mode O c env R resets).1 := by
+  have hc := Module.commit_leaf (D.sampledPred c resets) (fun x => ([] : List String).contains x)
+    .id D.top hM hrst R _ (.inl (Module.noWrites_empty _))
+  rw [tickCore_fst, hL]
+  erw [hc]
+  rw [Module.applyLog_empty _ hM R]
+  simp only [tickStepsCore, hS, List.nil_append, hds]
+  exact Replays.resetSteps _ _ _
+
+/-- **One rule at a time, for the schedule and the commit**: `oraat_of`
+for a tick's schedule and commit (`Design.tickCore`) from the state they
+read, whatever its levels, which no rule changes. -/
+theorem oraat_core (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.FlatOK O) {c : String}
+    (hclk : D.top.ActsOnClock c) (hrst : D.top.ResetsDeclared D.resetSpace .id [])
+    (hnames : (D.rules.map (·.2.1)).Nodup) {resets : String → Bool} (env : TickEnv D.iface)
+    (R : D.State O) :
+    D.Replays mode O (D.tickStepsCore mode O c env R resets) R
+      (D.tickCore mode O c env R resets).1 := by
+  obtain ⟨dname, I, top⟩ := D
+  cases top with
+  | reg _ | mem _ | extern _ _ _ | rst _ _ =>
+    refine oraat_leaf mode O _ ?_ ?_ env R rfl rfl rfl
+    · exact hflat
+    · exact Module.regResetsOn_of_declared _ _ _ _ c _ hrst fun x hx =>
+        Module.sampledPred_on _ hx
+  | @node S body children =>
+    -- A node over leaves: its schedule replays item by item
+    -- (`Body.stepSchedule_sim`), and its commit is the log applied, then
+    -- the resets the tick samples, leaf by leaf (`Module.commit_leaf`).
+    have hleaf : ∀ j, (children j).LeafOK O := hflat
+    have hleaf' : ∀ j, (children j).isFlatLeaf :=
+      fun j => Module.leafOK_isFlatLeaf (children j) (hleaf j)
+    obtain ⟨hrule, haction⟩ := hclk
+    have hnd : (body.rules.map (·.name)).Nodup := by
+      simp only [Design.rules, Module.rules, List.map_append, List.map_map] at hnames
+      exact (List.nodup_append.mp hnames).1
+    have hfire : ∀ (i : Fin body.rules.length) (s : (Module.node body children).State O),
+        Design.fire mode O ⟨dname, body.iface, .node body children⟩
+          body.rules[i].name s = Body.runRule mode (fun j => (children j).denot mode O)
+            body.rules[i] s := fun i s => by
+      unfold Design.fire
+      erw [lookup_rules body.rules _ _ hnd i]
+      rfl
+    rw [tickCore_fst]
+    erw [Body.runSchedule_fst mode c body hleaf']
+    show Replays mode O _ (Module.tickSteps mode O c (.node body children) env R ++ _) R _
+    rw [Module.tickSteps_flat mode O c body children hleaf' env R]
+    obtain ⟨hrep, hclk⟩ := Body.stepSchedule_sim mode dname body hleaf hfire c
+      (some env) R (body.schedule c) (Module.Log.empty (.node body children)) hrule haction
+      fun j => .inl (Module.noWrites_empty (children j))
+    rw [show Body.applyLog O R (Module.Log.empty (Module.node body children)) = R from
+      funext fun j => Module.applyLog_empty (children j) (hleaf j) (R j)] at hrep
+    refine (congrArg (Replays mode O _ _ R) ?_).mpr (hrep.append (Replays.resetSteps _ _ _))
+    -- The kernel's reset step asserts what the commit does at the node: the
+    -- reset ports the tick samples, and the derived resets of `c` whose
+    -- conditions hold on `R`, which it names.
+    have hpred : (fun x => body.resetPred
+        (fun x => ((⟨dname, body.iface, .node body children⟩ : Design).sampledResets c resets).contains x)
+        (fun x => ((Module.node body children).derivedAssertedNames O (fun c' _ => c' == c) R).contains x)
+        x) =
+        Module.commitResets O body children (· == c)
+          ((⟨dname, body.iface, .node body children⟩ : Design).sampledPred c resets) R := by
+      rw [Module.derivedAssertedNames_flat _ body children hleaf' R]
+      rfl
+    funext j
+    have hon := Module.regResetsOn_of_declared _
+      (Module.commitResets O body children (· == c)
+        ((⟨dname, body.iface, .node body children⟩ : Design).sampledPred c resets) R)
+      (body.binds j) _ c (children j)
+      (by
+        have h := hrst j
+        rwa [show (Binding.id.withDerived [] body.derivedNames).comp (body.binds j) = body.binds j
+          from Binding.withDerived_nil_comp _ _] at h)
+      (Module.commitResets_on ⟨dname, body.iface, .node body children⟩ body children rfl
+        (c := c) (resets := resets) R)
+    show _ = (children j).reset O (fun x => body.resetPred _ _ ((body.binds j).reset x)) _ _
+    rw [show (fun x => body.resetPred _ _ ((body.binds j).reset x)) = _ from
+      congrArg (fun f => fun x => f ((body.binds j).reset x)) hpred]
+    exact Module.commit_leaf _ _ (body.binds j) (children j) (hleaf j) hon (R j) _ (hclk j)
+
 /-- **One rule at a time** (`Design.oraat`, `Design.oraat_externs`) under
 the exact hypotheses the proof uses: the design is flat, and its externs
 change their state between resets only through their calls
@@ -1766,47 +2199,18 @@ every register's reset is declared on its clock (`Module.ResetsDeclared`);
 the rules have distinct names; and every declared reset asserted in the
 tick is a reset of `c`. Well-formedness gives the second and the third
 (`Design.oraat`); the flattening of a design, whose well-formedness is not
-proved, has them too (`Tuna.Proofs.OraatTree`). -/
+proved, has them too (`Tuna.Proofs.OraatTree`). The levels the tick
+sets before its schedule and raises after its commit are kernel events
+of their own (`Replays.levels`), between which the schedule and the commit
+replay (`oraat_core`). -/
 theorem oraat_of (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.FlatOK O) {c : String}
-    (hclk : D.top.ActsOnClock c) (hrst : D.top.ResetsDeclared D.resets)
-    (hnames : (D.rules.map (·.2.1)).Nodup) {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (hclk : D.top.ActsOnClock c) (hrst : D.top.ResetsDeclared D.resetSpace .id [])
+    (hnames : (D.rules.map (·.2.1)).Nodup) {resets : String → Bool} (env : TickEnv D.iface)
     (R : D.State O) :
-    D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1 := by
-  obtain ⟨dname, clocks, rdecls, I, top⟩ := D
-  cases top with
-  | reg _ | mem _ | extern _ _ _ => exact oraat_leaf mode O _ hres hflat hrst env R rfl rfl
-  | @node S body children =>
-    -- A node over leaves: its schedule replays item by item
-    -- (`Body.stepSchedule_sim`), and its commit is the log applied, then
-    -- the asserted resets, leaf by leaf (`Module.commit_leaf`).
-    have hleaf : ∀ j, (children j).LeafOK O := hflat
-    have hleaf' : ∀ j, (children j).isFlatLeaf :=
-      fun j => Module.leafOK_isFlatLeaf (children j) (hleaf j)
-    obtain ⟨hrule, haction⟩ := hclk
-    have hnd : (body.rules.map (·.name)).Nodup := by
-      simp only [Design.rules, Module.rules, List.map_append, List.map_map] at hnames
-      exact (List.nodup_append.mp hnames).1
-    have hfire : ∀ (i : Fin body.rules.length) (s : (Module.node body children).State O),
-        Design.fire mode O ⟨dname, clocks, rdecls, body.iface, .node body children⟩
-          body.rules[i].name s = Body.runRule mode (fun j => (children j).denot mode O)
-            body.rules[i] s := fun i s => by
-      unfold Design.fire
-      erw [lookup_rules body.rules _ _ hnd i]
-      rfl
-    rw [tick_fst]
-    erw [Body.runSchedule_fst mode c body hleaf']
-    show Replays mode O _ (Module.tickSteps mode O c (.node body children) env R ++ _) R _
-    rw [Module.tickSteps_flat mode O c body children hleaf' env R]
-    obtain ⟨hrep, hclk⟩ := Body.stepSchedule_sim mode dname clocks rdecls body hleaf hfire c
-      (some env) R (body.schedule c) (Module.Log.empty (.node body children)) hrule haction
-      fun j => .inl (Module.noWrites_empty (children j))
-    rw [show Body.applyLog O R (Module.Log.empty (Module.node body children)) = R from
-      funext fun j => Module.applyLog_empty (children j) (hleaf j) (R j)] at hrep
-    refine (congrArg (Replays mode O _ _ R) ?_).mpr (hrep.append (Replays.resets _ _))
-    funext j
-    erw [foldl_reset_node]
-    exact Module.commit_leaf _ hres (children j) (hleaf j) (hrst j) (R j) _ (hclk j)
+    D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1 :=
+  ((((Replays.levels _ R).append (Replays.settleSteps _)).append
+    (oraat_core mode O D hflat hclk hrst hnames env _)).append (Replays.levels _ _)).append
+    (Replays.settleSteps _)
 
 /-- **One rule at a time** (Kôika, Theorem 1, in the strengthened form of
 its Lemma 1), for a flat design: a node whose children are registers,
@@ -1832,20 +2236,21 @@ designs with externs, and `Design.oraat_tree_externs` the theorem for
 every design, in `Mode.fjfj`. -/
 theorem oraat (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flat) (hwf : D.WF)
     (hnames : (D.rules.map (·.2.1)).Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (env : TickEnv D.iface)
     (R : D.State O) :
     D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1 :=
-  oraat_of mode O D (D.top.flat_flatOK hflat) (D.top.actsOnClock_of_treeWF (treeWF hwf hc))
-    (resetsDeclared hwf) hnames hres env R
+  oraat_of mode O D (D.top.flat_flatOK hflat)
+    (D.top.actsOnClock_of_treeWF (treeWF hwf hc) (methodsOK hwf))
+    (resetsDeclared hwf (D.top.flat_flatExt hflat)) hnames env R
 
 /-- The kernel events of a tick run from the state the tick started in to
 the state it commits (`oraat`). -/
 theorem oraat_run (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flat) (hwf : D.WF)
     (hnames : (D.rules.map (·.2.1)).Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (env : TickEnv D.iface)
     (R : D.State O) :
     D.run mode O (D.tickEvents mode O c env R resets) R = .ok (D.tick mode O c env R resets).1 :=
-  (oraat mode O D hflat hwf hnames hc hres env R).run
+  (oraat mode O D hflat hwf hnames hc env R).run
 
 /-- **One rule at a time with externs**: `oraat` for a flat design whose
 leaves may be externs (`Module.flatExt`), when the oracle's meaning of each
@@ -1858,9 +2263,10 @@ one the cycle started in, is the one the kernel reads, the one the earlier
 rules left; an action call succeeds only if the cycle so far made no call
 of the same or a later method, so the cycle's calls, which the commit
 applies in method order (`ExternLog.apply`), are made in that order, the
-kernel's. The commit then presents the asserted resets of `c` to every
-extern, in declaration order (`Module.commitExtern`), which are all the
-asserted resets, as the kernel's reset steps after the rules are. What the
+kernel's. The commit then presents the resets the tick samples, those of
+`c` and the derived resets of `c` asserted, to every extern, in
+declaration order (`Module.commitExtern`), as the kernel's reset step
+after the rules does. What the
 oracle must add: `tick c` changes nothing, since a kernel run has no
 cycles; and ordered readiness, since the cycle checks every call on the
 state the cycle started in and the kernel on the state the earlier calls
@@ -1869,11 +2275,12 @@ Either mode, the other hypotheses as `oraat`'s. -/
 theorem oraat_externs (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
     (hwf : D.WF) (hnames : (D.rules.map (·.2.1)).Nodup) (hO : O.CallDrivenOn D) {c : String}
     (hc : c ∈ D.clocks) {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (env : TickEnv D.iface)
     (R : D.State O) :
     D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1 :=
   oraat_of mode O D (D.top.flatOK_of_flatExt hflat hO)
-    (D.top.actsOnClock_of_treeWF (treeWF hwf hc)) (resetsDeclared hwf) hnames hres env R
+    (D.top.actsOnClock_of_treeWF (treeWF hwf hc) (methodsOK hwf)) (resetsDeclared hwf hflat)
+    hnames env R
 
 /-- The kernel events of a tick of a flat design with call-driven externs
 run from the state the tick started in to the state it commits
@@ -1881,10 +2288,10 @@ run from the state the tick started in to the state it commits
 theorem oraat_externs_run (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
     (hwf : D.WF) (hnames : (D.rules.map (·.2.1)).Nodup) (hO : O.CallDrivenOn D) {c : String}
     (hc : c ∈ D.clocks) {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (env : TickEnv D.iface)
     (R : D.State O) :
     D.run mode O (D.tickEvents mode O c env R resets) R = .ok (D.tick mode O c env R resets).1 :=
-  (oraat_externs mode O D hflat hwf hnames hO hc hres env R).run
+  (oraat_externs mode O D hflat hwf hnames hO hc env R).run
 
 end Design
 
@@ -1897,17 +2304,17 @@ theorem runSchedule_outOK (mode : Mode) (O : Oracle) {I : Interface} (M : Module
     Body.OutOK env (M.runSchedule mode O c (some env) [] R (Log.empty M))
       (M.tickSteps mode O c env R) := by
   cases M with
-  | reg _ | mem _ | extern _ _ _ =>
+  | reg _ | mem _ | extern _ _ _ | rst _ _ =>
     -- A leaf runs nothing and reports nothing.
     exact ⟨rfl, fun m v h => by simp [runSchedule, TickOut.empty] at h,
       fun m h => by simp [runSchedule, TickOut.empty] at h⟩
   | node body children =>
     have hleaf : ∀ j, (children j).isFlatLeaf := by simpa [flatExt] using hflat
     rw [tickSteps_flat mode O c body children hleaf env R]
-    simp only [runSchedule]
+    erw [runSchedule_node]
     exact Body.foldl_runItem_out mode body _ _
-      (fun j Rj Lj => by simp only [runSchedule_rules_nil mode O c (children j)
-      (rules_nil_of_isFlatLeaf _ (hleaf j))]) env R
+      (fun j Rj Lj => childRun_rules_nil mode O c body.binds children [] j
+        (rules_nil_of_isFlatLeaf _ (hleaf j)) Rj Lj) env R
       (body.schedule c) _ [] ⟨rfl, fun m v h => by simp [TickOut.empty] at h,
         fun m h => by simp [TickOut.empty] at h⟩
 
@@ -1921,11 +2328,19 @@ theorem tickSteps_fired (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.f
     (c : String) (env : TickEnv D.iface) (R : D.State O) (resets : String → Bool) :
     (D.tickSteps mode O c env R resets).filterMap TickStep.rule? =
       (D.tick mode O c env R resets).2.fired.fired := by
-  have h := (Module.runSchedule_outOK mode O D.top hflat c env R).1
-  have hr : ((D.assertedResets resets).map TickStep.reset).filterMap
-      (TickStep.rule? (I := D.iface)) = [] := by
-    simp [List.filterMap_map, Function.comp_def, TickStep.rule?]
-  simp only [tickSteps, List.filterMap_append, hr, List.append_nil]
+  have h := (Module.runSchedule_outOK mode O D.top hflat c env
+    (D.settleAll O (D.setLevels O (D.sampledLevels c resets) R))).1
+  have hr : ∀ rs ds : List String, (resetSteps rs ds).filterMap
+      (TickStep.rule? (I := D.iface)) = [] := fun rs ds => by
+    unfold resetSteps
+    split <;> simp [TickStep.rule?]
+  have hl : ∀ ls : List (String × Bool),
+      (levelSteps ls).filterMap (TickStep.rule? (I := D.iface)) = [] := fun ls => by
+    simp [levelSteps, List.filterMap_map, Function.comp_def, TickStep.rule?]
+  have hs : D.settleSteps.filterMap (TickStep.rule? (I := D.iface)) = [] := by
+    simp [settleSteps, TickStep.rule?]
+  simp only [tickSteps, tickStepsCore, List.filterMap_append, hr, hl, hs, List.append_nil,
+    List.nil_append]
   exact h.symm
 
 /-- Every output a flat design's tick reports as read successfully is a
@@ -1934,8 +2349,10 @@ theorem tickSteps_value (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.f
     (c : String) (env : TickEnv D.iface) (R : D.State O) (resets : String → Bool)
     {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}
     (h : (D.tick mode O c env R resets).2.out.values m = some (.ok v)) :
-    TickStep.value m (env.values m) v ∈ D.tickSteps mode O c env R resets :=
-  List.mem_append_left _ ((Module.runSchedule_outOK mode O D.top hflat c env R).2.1 m v h)
+    TickStep.value m (env.values m) v ∈ D.tickSteps mode O c env R resets := by
+  have h' := (Module.runSchedule_outOK mode O D.top hflat c env _).2.1 m v h
+  simp only [tickSteps, tickStepsCore, List.mem_append]
+  exact Or.inl (Or.inl (Or.inr (Or.inl h')))
 
 /-- Every input a flat design's tick reports as taken is an action among
 its steps, with the argument the environment gave. -/
@@ -1944,8 +2361,10 @@ theorem tickSteps_action (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.
     {m : Fin D.iface.actions.length}
     (h : (D.tick mode O c env R resets).2.out.actions m = some (.ok ())) :
     ∃ v, env.actions m = some v ∧ TickStep.action m v ∈ D.tickSteps mode O c env R resets :=
-  ((Module.runSchedule_outOK mode O D.top hflat c env R).2.2 m h).imp
-    fun _ h => ⟨h.1, List.mem_append_left _ h.2⟩
+  ((Module.runSchedule_outOK mode O D.top hflat c env _).2.2 m h).imp fun _ h =>
+    ⟨h.1, by
+      simp only [tickSteps, tickStepsCore, List.mem_append]
+      exact Or.inl (Or.inl (Or.inr (Or.inl h.2)))⟩
 
 /-- An output read in a tick is replayed: the read is among the steps, and
 returns what it returned in the tick, in the state the steps before it
@@ -1968,13 +2387,13 @@ environment reads successfully in a tick returns the same in the kernel,
 in the state that the tick's kernel events before the read reach. -/
 theorem oraat_value (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flat) (hwf : D.WF)
     (hnames : (D.rules.map (·.2.1)).Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (env : TickEnv D.iface)
     (R : D.State O) {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}
     (h : (D.tick mode O c env R resets).2.out.values m = some (.ok v)) :
     ∃ pre post s, D.tickSteps mode O c env R resets = pre ++ .value m (env.values m) v :: post ∧
       D.run mode O (pre.filterMap D.stepEvent) R = .ok s ∧
       D.callValue mode O m (env.values m) s = .ok v :=
-  replays_value (D.top.flat_flatExt hflat) (oraat mode O D hflat hwf hnames hc hres env R) h
+  replays_value (D.top.flat_flatExt hflat) (oraat mode O D hflat hwf hnames hc env R) h
 
 /-- **The outputs of a tick with externs**, under `oraat_externs`'s
 hypotheses: every output the environment reads successfully in a tick
@@ -1983,13 +2402,13 @@ before the read reach. -/
 theorem oraat_externs_value (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
     (hwf : D.WF) (hnames : (D.rules.map (·.2.1)).Nodup) (hO : O.CallDrivenOn D) {c : String}
     (hc : c ∈ D.clocks) {resets : String → Bool}
-    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (env : TickEnv D.iface)
     (R : D.State O) {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}
     (h : (D.tick mode O c env R resets).2.out.values m = some (.ok v)) :
     ∃ pre post s, D.tickSteps mode O c env R resets = pre ++ .value m (env.values m) v :: post ∧
       D.run mode O (pre.filterMap D.stepEvent) R = .ok s ∧
       D.callValue mode O m (env.values m) s = .ok v :=
-  replays_value hflat (oraat_externs mode O D hflat hwf hnames hO hc hres env R) h
+  replays_value hflat (oraat_externs mode O D hflat hwf hnames hO hc env R) h
 
 end Design
 

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# wreq is be ++ addr ++ data: a whole word at 5, then its low byte with a read of 5 the same cycle (the old word)
+tick clk write=0x35abcd#22
+tick clk write=0x150011#22 read=5
+tick clk read=5
+tick clk write=0x26ff00#22 read=6
+tick clk read=6
+tick clk

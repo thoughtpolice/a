@@ -113,7 +113,7 @@ def Items.env {I : Interface} (st : Items) : TickEnv I where
   actions m := (st.inputs.lookup m.val).map (BitVec.ofNat _)
 
 /-- The first declaration of the reset `rs`. -/
-def resetDecl? (D : Design) (rs : String) : Option ResetDecl := D.resets.find? (·.name == rs)
+def resetDecl? (D : Design) (rs : String) : Option ResetPort := D.resets.find? (·.name == rs)
 
 /-- A method an item names: whether it is an input, its position, its
 argument's width and its clock. -/
@@ -281,8 +281,9 @@ def Step.state {O : Oracle} {D : Design} : Step O D → D.State O
   | .tick _ _ _ _ s => s
   | .async _ s => s
 
-/-- Runs `evs` in order from the design's initial state, as
-`Design.runCycles` does: the step of every event. Every state is forced
+/-- Runs `evs` in order from the state a simulation starts in
+(`Design.start`, the initial state settled), as `Design.runCycles` does:
+the step of every event. Every state is forced
 (`Module.force`), the contents of the memories whose addresses have at
 most `mems` bits included, so that the events after it, and a trace that
 lists or digests every entry, read it as lookups. -/
@@ -301,7 +302,7 @@ def run (mode : Mode) (O : Oracle) (D : Design) (evs : List (CycleEvent D))
       | .asyncReset rs =>
         let s' := D.top.force O mems (D.asyncReset O rs s)
         (s', counts, steps.push (.async rs s')))
-    (D.top.force O mems (D.init O), [], #[])
+    (D.top.force O mems (D.start O), [], #[])
   steps.toList
 
 end Tuna.Stimulus

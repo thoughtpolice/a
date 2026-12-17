@@ -39,7 +39,7 @@ inductive Steps {I : Interface} (d : Denot I) : d.State → d.State → Prop
 simulation"): related states agree on value methods, and every step of
 `impl` (a rule or an action method) is matched by `spec` up to rule steps
 of `spec`, which may be none. A reset of either is matched by the same
-reset of the other. -/
+reset of the other, and so is setting the level of a reset. -/
 structure Simulation {I : Interface} (impl spec : Denot I) (φ : impl.State → spec.State → Prop) :
     Prop where
   init : φ impl.init spec.init
@@ -49,6 +49,7 @@ structure Simulation {I : Interface} (impl spec : Denot I) (φ : impl.State → 
   action : ∀ s₁ s₂ m arg s₁', φ s₁ s₂ → impl.action m s₁ arg = .ok s₁' →
     ∃ s₂' s₂'', spec.action m s₂ arg = .ok s₂' ∧ spec.Steps s₂' s₂'' ∧ φ s₁' s₂''
   reset : ∀ s₁ s₂ rs, φ s₁ s₂ → φ (impl.reset rs s₁) (spec.reset rs s₂)
+  level : ∀ s₁ s₂ rs b, φ s₁ s₂ → φ (impl.level rs b s₁) (spec.level rs b s₂)
 
 /-- `impl` refines `spec` (Fjfj's `impl ⊑ spec`): some relation between
 their states is a simulation. -/
@@ -56,16 +57,17 @@ def Refines {I : Interface} (impl spec : Denot I) : Prop :=
   ∃ φ : impl.State → spec.State → Prop, Simulation impl spec φ
 
 /-- What the environment can do with an instance, and see of it: call an
-action method, call a value method and see its result, or assert a
-reset. -/
+action method, call a value method and see its result, assert a reset, or
+set the level of a reset. -/
 inductive Interaction (I : Interface) where
   | action (m : Fin I.actions.length) (arg : I.actions[m].arg.denote)
   | value (m : Fin I.values.length) (arg : I.values[m].arg.denote) (ret : I.values[m].ret.denote)
-  | reset (rs : String)
+  | reset (rs : String → Bool)
+  | level (rs : String → Bool) (b : Bool)
 
 /-- `d.Behavior l s e`: the interactions `l` happen in order from the state
 `s`, with rules of `d` interleaved, ending in the state `e` (Fjfj §6.3,
-with resets). -/
+with resets and levels). -/
 inductive Behavior {I : Interface} (d : Denot I) : List (Interaction I) → d.State → d.State → Prop
   | nil {s s' : d.State} : d.Steps s s' → Behavior d [] s s'
   | action {s s₁ s₂ e : d.State} {l : List (Interaction I)} {m : Fin I.actions.length}
@@ -76,8 +78,10 @@ inductive Behavior {I : Interface} (d : Denot I) : List (Interaction I) → d.St
       {arg : I.values[m].arg.denote} {ret : I.values[m].ret.denote} :
       d.Steps s s₁ → d.value m s₁ arg = .ok ret → Behavior d l s₁ e →
       Behavior d (.value m arg ret :: l) s e
-  | reset {s s₁ e : d.State} {l : List (Interaction I)} {rs : String} :
+  | reset {s s₁ e : d.State} {l : List (Interaction I)} {rs : String → Bool} :
       d.Steps s s₁ → Behavior d l (d.reset rs s₁) e → Behavior d (.reset rs :: l) s e
+  | level {s s₁ e : d.State} {l : List (Interaction I)} {rs : String → Bool} {b : Bool} :
+      d.Steps s s₁ → Behavior d l (d.level rs b s₁) e → Behavior d (.level rs b :: l) s e
 
 end Denot
 

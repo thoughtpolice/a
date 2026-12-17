@@ -1,0 +1,20 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_mux at WIDTH = 8, NUM_INPUTS = 5: a select of 3 bits picks one of five
+// inputs, which arrive in one bundle; a select with no input (5, 6, 7) gives
+// 0, as the SV's does.
+
+design cc_mux
+type muxin = { sel : bits 3; d0 : bits 8; d1 : bits 8; d2 : bits 8; d3 : bits 8; d4 : bits 8 }
+module top @(clk) : { value dout : muxin -> bits 8 @clk }
+  method dout(x) =
+    match x.sel with
+    | 0 => x.d0
+    | 1 => x.d1
+    | 2 => x.d2
+    | 3 => x.d3
+    | 4 => x.d4
+    | _ => 0
+    end
+  schedule clk = [value dout]

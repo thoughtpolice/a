@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# three entries fill it; a fourth push and a pop of an empty FIFO abort; a flush wins over a push
+tick clk push=0x11
+tick clk push=0x22
+tick clk push=0x33
+tick clk push=0x44
+tick clk pop=tt
+tick clk pop=tt push=0x55
+tick clk pop=tt
+tick clk pop=tt
+tick clk pop=tt
+tick clk push=0x66
+tick clk flush=tt push=0x77
+tick clk pop=tt
+tick clk push=0x88 rst
+tick clk

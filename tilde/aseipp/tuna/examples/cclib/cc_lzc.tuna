@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_lzc at WIDTH = 8, both modes: `leading` counts the zeros before the
+// first set bit from the top, `trailing` from the bottom; each is the
+// index of that bit from the scanned end, 0 with `empty` when no bit is
+// set. The SV's loop, last assignment wins, is a chain of conditionals here,
+// the bit nearest the scanned end tested first.
+
+design cc_lzc
+type lz = { cnt : bits 3; empty : bool }
+module top @(clk) : {
+    value leading : bits 8 -> lz @clk;
+    value trailing : bits 8 -> lz @clk }
+  method leading(x) =
+    let cnt =
+      (if slice[7,1](x) == 1 then 0#3
+      else if slice[6,1](x) == 1 then 1
+      else if slice[5,1](x) == 1 then 2
+      else if slice[4,1](x) == 1 then 3
+      else if slice[3,1](x) == 1 then 4
+      else if slice[2,1](x) == 1 then 5
+      else if slice[1,1](x) == 1 then 6
+      else if slice[0,1](x) == 1 then 7
+      else 0) in
+    lz { cnt, empty = x == 0 }
+  method trailing(x) =
+    let cnt =
+      (if slice[0,1](x) == 1 then 0#3
+      else if slice[1,1](x) == 1 then 1
+      else if slice[2,1](x) == 1 then 2
+      else if slice[3,1](x) == 1 then 3
+      else if slice[4,1](x) == 1 then 4
+      else if slice[5,1](x) == 1 then 5
+      else if slice[6,1](x) == 1 then 6
+      else if slice[7,1](x) == 1 then 7
+      else 0) in
+    lz { cnt, empty = x == 0 }
+  schedule clk = [value leading; value trailing]

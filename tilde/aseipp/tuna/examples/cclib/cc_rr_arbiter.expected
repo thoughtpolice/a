@@ -1,0 +1,35 @@
+cc_rr_arbiter: 8 events of a stimulus on clk, mode fjfj
+initial: { ptr := 0x0#3 }
+cycle 1 @clk [update=0x0#3 grant=0x0b#8]
+  fired: nothing
+  outputs: grant = 0x011#12, update ok
+  state: { ptr := 0x1#3 }
+cycle 2 @clk [update=0x1#3 grant=0x0b#8]
+  fired: nothing
+  outputs: grant = 0x023#12, update ok
+  state: { ptr := 0x2#3 }
+cycle 3 @clk [update=0x3#3 grant=0x0b#8]
+  fired: nothing
+  outputs: grant = 0x087#12, update ok
+  state: { ptr := 0x4#3 }
+cycle 4 @clk [update=0x0#3 grant=0x0b#8]
+  fired: nothing
+  outputs: grant = 0x011#12, update ok
+  state: { ptr := 0x1#3 }
+cycle 5 @clk [update=0x7#3 grant=0x80#8]
+  fired: nothing
+  outputs: grant = 0x80f#12, update ok
+  state: { ptr := 0x0#3 }
+cycle 6 @clk
+  fired: nothing
+  outputs: grant = 0x000#12
+  state: { ptr := 0x0#3 }
+cycle 7 @clk [grant=0xff#8 rst]
+  fired: nothing
+  outputs: grant = 0x011#12
+  state: { ptr := 0x0#3 }
+cycle 8 @clk [grant=0xff#8]
+  fired: nothing
+  outputs: grant = 0x011#12
+  state: { ptr := 0x0#3 }
+final: { ptr := 0x0#3 }

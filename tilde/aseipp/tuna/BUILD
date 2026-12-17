@@ -52,6 +52,7 @@ depot.lean.library(
         "Tuna/Proofs/KernelEquiv.lean",
         "Tuna/Proofs/Netlist.lean",
         "Tuna/Proofs/NetlistBuild.lean",
+        "Tuna/Proofs/NetlistDerived.lean",
         "Tuna/Proofs/NetlistExpr.lean",
         "Tuna/Proofs/NetlistNames.lean",
         "Tuna/Proofs/NetlistRules.lean",
@@ -69,6 +70,7 @@ depot.lean.library(
         "Tuna/Semantics/Cycle.lean",
         "Tuna/Semantics/Equiv.lean",
         "Tuna/Semantics/Force.lean",
+        "Tuna/Semantics/ForceState.lean",
         "Tuna/Semantics/Kernel.lean",
         "Tuna/Semantics/Refinement.lean",
         "Tuna/Semantics/Spec.lean",
@@ -227,6 +229,77 @@ depot.lean.test(
     **LEAN
 )
 
+# Bindings (Test/Bound.lean): composed along paths, elaborated from
+# examples/bound.tuna, through the flattening, in both semantics, their
+# errors and their printing, while the test elaborates; then that the files
+# are the texts the test checks.
+depot.lean.test(
+    name = "bound",
+    srcs = ["Test/Bound.lean"],
+    args = [
+        "$(location :example-files)/examples",
+        "$(location :stimulus-files)/stimuli",
+    ],
+    executable = True,
+    deps = DRIVER,
+    **LEAN
+)
+
+# Reset polarity (Test/LowReset.lean): examples/lowReset.tuna, active-low
+# resets elaborated, printed, checked, traced as their active-high twin's,
+# emitted as SystemVerilog and driven by the testbench in their polarity,
+# while the test elaborates; then that the files are the texts the test
+# checks.
+depot.lean.test(
+    name = "low-reset",
+    srcs = ["Test/LowReset.lean"],
+    args = [
+        "$(location :example-files)/examples",
+        "$(location :stimulus-files)/stimuli",
+    ],
+    executable = True,
+    deps = DRIVER,
+    **LEAN
+)
+
+# Derived resets (Test/Derived.lean): examples/derived.tuna, resets derived
+# from expressions, elaborated, printed, flattened (a sub-module's hoisted by
+# its path) and read back, traced the same every way, replayed by the kernel
+# with its settles, refused and checked where they are wrong, and emitted as
+# SystemVerilog wires and C++, while the test elaborates; then that the files
+# are the texts the test checks.
+depot.lean.test(
+    name = "derived",
+    srcs = ["Test/Derived.lean"],
+    args = [
+        "$(location :example-files)/examples",
+        "$(location :stimulus-files)/stimuli",
+    ],
+    executable = True,
+    deps = DRIVER + [":test-common"],
+    **LEAN
+)
+
+# A cascade of derived resets (Test/Cascade.lean): examples/cascade.tuna, a
+# power-on reset through three stages, each resetting the next by the reset
+# its output derives, well formed without a lint, traced the same every way,
+# every stage reset at once when the first reset is asserted, which a settle's
+# passes reach, emitted as SystemVerilog wires, whose netlist nodes are
+# evaluated against the resets' assertions on a run, and a C++ settle of four
+# passes, while the test elaborates; then that the files are the texts the
+# test checks.
+depot.lean.test(
+    name = "cascade",
+    srcs = ["Test/Cascade.lean"],
+    args = [
+        "$(location :example-files)/examples",
+        "$(location :stimulus-files)/stimuli",
+    ],
+    executable = True,
+    deps = DRIVER + [":test-common"],
+    **LEAN
+)
+
 # Memory image files (Tuna/Concrete/MemFile.lean): the readers of `.hex`,
 # `.bin` and `.mif` and their errors, the writer of `.hex` read back, and a
 # design whose memory is read from a file, while the test elaborates; then
@@ -314,12 +387,36 @@ depot.command_test(
     """,
 )
 
+# The cells of cclib, a library of common SystemVerilog cells, written in
+# the concrete syntax (examples/cclib/<cell>.tuna, one parameterization each;
+# notes/design.md, "The cclib cells"): the design files that the simulators
+# are compared on (below), that `cli-files` round-trips, and whose stimuli
+# the `cclib-*` tests run.
+CCLIB = [
+    "cc_mux",
+    "cc_onehot_mux",
+    "cc_lzc",
+    "cc_gray_codec",
+    "cc_counter",
+    "cc_edge_detect",
+    "cc_fifo",
+    "cc_fifo_ft",
+    "cc_rr_arbiter",
+    "cc_sync",
+    "cc_pulse_sync",
+    "cc_rst_sync",
+    "cc_cdc_fifo",
+    "cc_sram",
+    "cc_dp_sram",
+]
+
 # The design files of examples/, in the concrete syntax.
 depot.filegroup(
     name = "example-files",
     srcs = glob([
         "examples/*.tuna",
         "examples/egpu/*.tuna",
+        "examples/cclib/*.tuna",
     ]) + ["fixtures/cpu.mif"],
 )
 
@@ -328,8 +425,8 @@ depot.filegroup(
 # module, as `fifoPipe`), and every other command takes it. `dma`, whose
 # externs are the library's, also runs its stimulus as the example does, and
 # compiles to the same simulator. The designs that are files only, `bram`,
-# `cpu`, `fsm` and `decode`, parse, check, flatten, and print to a text that
-# parses and prints the same.
+# `cpu`, `fsm` and `decode`, and the cells of examples/cclib, parse, check,
+# flatten, and print to a text that parses and prints the same.
 depot.command_test(
     name = "cli-files",
     script = """
@@ -355,7 +452,7 @@ depot.command_test(
         "$tuna" check "$dir/dma.tuna"
         tmp="`mktemp -d`"
         trap 'rm -rf "$tmp"' EXIT
-        for design in bram cpu fsm decode egpu/egpu; do
+        for design in bram cpu fsm decode bound lowReset derived cascade egpu/egpu """ + " ".join(["cclib/" + name for name in CCLIB]) + """; do
             file="$dir/$design.tuna"
             base="${design##*/}"
             "$tuna" parse "$file"
@@ -364,6 +461,23 @@ depot.command_test(
             "$tuna" print "$file" > "$tmp/$base.tuna"
             "$tuna" parse "$tmp/$base.tuna"
             diff "$tmp/$base.tuna" <("$tuna" print "$tmp/$base.tuna")
+        done
+        # A flattening prints its leaves in the top's names, through their
+        # bindings: the text reads back as a design that prints the same and,
+        # with the library's externs, runs the same.
+        "$tuna" flatten "$dir/bound.tuna" > "$tmp/flat.tuna"
+        diff "$tmp/flat.tuna" <("$tuna" print "$tmp/flat.tuna")
+        stim="$(location :stimulus-files)/stimuli/bound.stim"
+        diff <("$tuna" run --plain "$tmp/flat.tuna" --stimulus "$stim") \
+            <("$tuna" run --plain "$dir/bound.tuna" --stimulus "$stim")
+        # So does a flattening with derived resets, which it prints at the
+        # top, the leaves on them named by them, a cascade of them too.
+        for design in derived cascade; do
+            "$tuna" flatten "$dir/$design.tuna" > "$tmp/flat_$design.tuna"
+            diff "$tmp/flat_$design.tuna" <("$tuna" print "$tmp/flat_$design.tuna")
+            stim="$(location :stimulus-files)/stimuli/$design.stim"
+            diff <("$tuna" run --plain "$tmp/flat_$design.tuna" --stimulus "$stim") \
+                <("$tuna" run --plain "$dir/$design.tuna" --stimulus "$stim")
         done
     """,
 )
@@ -408,41 +522,41 @@ depot.command_test(
         tuna="$(exe :tuna)"
         tmp="`mktemp -d`"
         trap 'rm -rf "$tmp"' EXIT
-        printf 'design bad\\nclock clk\\nmodule top : {}\\n  rule r @clk =\\n    nope.rd0\\n' \
+        printf 'design bad\\nmodule top @(clk) : {}\\n  rule r @clk =\\n    nope.rd0\\n' \
             > "$tmp/bad.tuna"
 """ + EXPECT_ERROR + """
-        expect_error "bad.tuna:5:5: unknown instance nope; the module has no instances" \\
+        expect_error "bad.tuna:4:5: unknown instance nope; the module has no instances" \\
             print "$tmp/bad.tuna"
         expect_error "cannot read $tmp/missing.tuna" run "$tmp/missing.tuna"
         # The sugar is checked as what it stands for: a literal without a
         # width where nothing gives one, inside a guarded rule's `match`.
-        printf 'design sugar\\nclock clk\\nmodule top : {}\\n  reg r : bits 8 @clk = 0\\n  rule a @clk when r.rd0 != 0 =\\n    match r.rd0 with | 1 => r.wr0(2) | _ => (let x = 3 in r.wr0(x)) end\\n' \
+        printf 'design sugar\\nmodule top @(clk) : {}\\n  reg r : bits 8 @clk = 0\\n  rule a @clk when r.rd0 != 0 =\\n    match r.rd0 with | 1 => r.wr0(2) | _ => (let x = 3 in r.wr0(x)) end\\n' \
             > "$tmp/sugar.tuna"
-        expect_error "sugar.tuna:6:54: literal 3 has no width here; write it with one, 3#w" \\
+        expect_error "sugar.tuna:5:54: literal 3 has no width here; write it with one, 3#w" \\
             check "$tmp/sugar.tuna"
         # A bundle's field that it does not have.
-        printf 'design bun\\nclock clk\\ntype p = { hi : bits 4; lo : bits 4 }\\nmodule top : {}\\n  reg r : bits 8 @clk = 0\\n  rule a @clk =\\n    r.wr0((r.rd0 : p).mid)\\n' \\
+        printf 'design bun\\ntype p = { hi : bits 4; lo : bits 4 }\\nmodule top @(clk) : {}\\n  reg r : bits 8 @clk = 0\\n  rule a @clk =\\n    r.wr0((r.rd0 : p).mid)\\n' \\
             > "$tmp/bun.tuna"
-        expect_error "bun.tuna:7:23: p has no field mid; its fields are hi and lo" check "$tmp/bun.tuna"
+        expect_error "bun.tuna:6:23: p has no field mid; its fields are hi and lo" check "$tmp/bun.tuna"
         # A named module given more types than it has parameters.
-        printf 'design nm\\nclock clk\\nmodule fifo(t) : {}\\n  reg r : t @clk = 0\\nmodule top : {}\\n  inst q = fifo(bits 8, bool)\\n' \\
+        printf 'design nm\\nmodule fifo(t) @(clk) : {}\\n  reg r : t @clk = 0\\nmodule top @(clk) : {}\\n  inst q = fifo(bits 8, bool) @(clk)\\n' \\
             > "$tmp/nm.tuna"
-        expect_error "nm.tuna:6:12: fifo takes 1 type parameter, t, and 2 are given" check "$tmp/nm.tuna"
+        expect_error "nm.tuna:5:12: fifo takes 1 type parameter, t, and 2 are given" check "$tmp/nm.tuna"
         # A memory larger than the backends support, refused with their message.
-        printf 'design big\\nclock clk\\nmodule top : {}\\n  mem m : [bits 21] bits 8 @clk\\n' \
+        printf 'design big\\nmodule top @(clk) : {}\\n  mem m : [bits 21] bits 8 @clk\\n' \
             > "$tmp/big.tuna"
-        expect_error "big.tuna:4:3: memory m has 2 ^ 21 entries (up to 2 ^ 20 are supported)" \\
+        expect_error "big.tuna:3:3: memory m has 2 ^ 21 entries (up to 2 ^ 20 are supported)" \\
             check "$tmp/big.tuna"
         # A memory's image file, read relative to the design's directory: one
         # that is missing, and one with a word too wide for the memory.
-        printf 'design rom\\nclock clk\\nmodule top : {}\\n  mem m : [bits 3] bits 8 @clk = file "rom.hex"\\n' \\
+        printf 'design rom\\nmodule top @(clk) : {}\\n  mem m : [bits 3] bits 8 @clk = file "rom.hex"\\n' \\
             > "$tmp/rom.tuna"
-        expect_error "rom.tuna:4:39: cannot read rom.hex" print "$tmp/rom.tuna"
+        expect_error "rom.tuna:3:39: cannot read rom.hex" print "$tmp/rom.tuna"
         printf '00\\n1ff\\n' > "$tmp/rom.hex"
-        expect_error "rom.tuna:4:39: rom.hex:2: the word 1ff does not fit in 8 bits" \\
+        expect_error "rom.tuna:3:39: rom.hex:2: the word 1ff does not fit in 8 bits" \\
             run "$tmp/rom.tuna"
         printf '00\\n@8 01\\n' > "$tmp/rom.hex"
-        expect_error "rom.tuna:4:39: rom.hex:2: the address 8 is past the end" check "$tmp/rom.tuna"
+        expect_error "rom.tuna:3:39: rom.hex:2: the address 8 is past the end" check "$tmp/rom.tuna"
         printf 'ff\\n' > "$tmp/rom.hex"
         "$tuna" print "$tmp/rom.tuna" | grep -qF '= [0xff#8]'
     """,
@@ -450,7 +564,7 @@ depot.command_test(
 
 # A design file whose externs the library does not cover: `tuna check` reports
 # each, an unknown name or an interface that differs from the library's and
-# how (methods on more than one clock among others), and exits with 1, as for
+# how (clock ports other than its one among others), and exits with 1, as for
 # a problem. A library extern on a clock of the design's choosing is bound.
 depot.command_test(
     name = "cli-extern-errors",
@@ -460,14 +574,12 @@ depot.command_test(
         trap 'rm -rf "$tmp"' EXIT
         cat > "$tmp/bad.tuna" <<'END'
 design bad
-clock clk
-clock sys
-module top : {}
+module top @(clk, sys) : {}
   reg r : bits 32 @clk = 0
-  extern mem = dram : { value data : unit -> bits 32 @clk }
-  extern m2 = ddr : { value valid : unit -> bool @clk; value data : unit -> bits 16 @clk; action deq : unit @clk; action write : bits 48 @clk; action read : bits 16 @clk }
-  extern t = tick : { value count : unit -> bits 32 @sys }
-  extern rng = random : { value value : unit -> bits 32 @clk; action seed : bits 32 @sys }
+  extern mem = dram : { value data : unit -> bits 32 @clk } @(clk)
+  extern m2 = ddr : { value valid : unit -> bool @clk; value data : unit -> bits 16 @clk; action deq : unit @clk; action write : bits 48 @clk; action read : bits 16 @clk } @(clk)
+  extern t = tick : { value count : unit -> bits 32 @sys } @(sys)
+  extern rng = random : { value value : unit -> bits 32 @clk; action seed : bits 32 @sys } @(clk, sys)
   rule go @clk =
     r.wr0(mem.data + zext[32](m2.data))
   schedule clk = [go]
@@ -487,7 +599,7 @@ END
         }
         expect "  unbound extern: mem = dram: no extern named dram; the library has tick, random, ddr, bram (tuna externs)"
         expect "  unbound extern: m2 = ddr: not the interface of ddr: value data must return bits 32, not bits 16; the action methods must come in the order deq, read, write"
-        expect "  unbound extern: rng = random: not the interface of random: methods on more than one clock, clk, sys, where random's are on one"
+        expect "  unbound extern: rng = random: not the interface of random: its clock ports must be clk, not clk, sys; action seed must be on clock clk, not sys"
         expect "bad: well formed, 3 unbound externs, 1 lint"
         # A library extern on any one clock is bound: `t`, on sys.
         if grep -q "unbound extern: t " "$tmp/out"; then
@@ -531,6 +643,7 @@ SIM_EXAMPLES = [
     "memSum",
     "memFwd",
     "memConflict",
+    "resetLevels",
 ]
 
 # `tuna opt` on every example the simulators are compared on, and the plain
@@ -604,14 +717,33 @@ SIM_CPP_BIN = '"$(exe :cpp--bin)" --no-opt'
 # compiler (Figures 3–5)"), so that the `rtl-fsm-*` targets compare certified
 # circuits with the cycle semantics; and `decode`, a dispatch of sixteen
 # exclusive rules on an opcode after one rule that conflicts with them all,
-# whose certified circuits keep some of the checks and leave out others.
+# whose certified circuits keep some of the checks and leave out others; and
+# `bound`, sub-modules with ports of their own names bound to the top's
+# clocks and resets, two instances of one module on two clocks and a module
+# with two clock ports bound to one; `lowReset`, active-low resets, one
+# asynchronous and one synchronous, emitted and driven in their polarity; and
+# `derived`, resets derived from expressions, an asynchronous one from a port
+# and an extern's count bound to a synchronizer's port and an active-low
+# synchronous one from the synchronizer's output, emitted as wires; and
+# `cascade`, a cascade of derived resets, a power-on reset asserting an
+# active-low asynchronous one through a stage it resets, which asserts a
+# third through another, and that a synchronous one, every stage in reset at
+# once when the first is asserted.
 SIM_FILES = [
     ("bram", "$(location :example-files)/examples/bram.tuna", 40),
     ("cpu", "$(location :example-files)/examples/cpu.tuna", 150),
     ("fsm", "$(location :example-files)/examples/fsm.tuna", 40),
     ("decode", "$(location :example-files)/examples/decode.tuna", 40),
+    ("bound", "$(location :example-files)/examples/bound.tuna", 12),
+    ("lowReset", "$(location :example-files)/examples/lowReset.tuna", 8),
+    ("derived", "$(location :example-files)/examples/derived.tuna", 16),
+    ("cascade", "$(location :example-files)/examples/cascade.tuna", 16),
     ("egpu", "$(location :example-files)/examples/egpu/egpu.tuna", 8),
-]
+] + [(
+    name,
+    "$(location :example-files)/examples/cclib/" + name + ".tuna",
+    8,
+) for name in CCLIB]
 
 # Every simulator: the name of its targets, its program (above), the cycles
 # they are compared for, the file of Test/ that implements its externs, if
@@ -698,6 +830,11 @@ SIM_STIMULI = [
     "bramTest",
     "fsm",
     "decode",
+    "resetLevels",
+    "bound",
+    "lowReset",
+    "derived",
+    "cascade",
 ]
 
 # Each stimulus run by the cycle semantics (`<program> run --plain`, as in
@@ -1175,6 +1312,77 @@ depot.genrule(
         } > "$OUT"
     """,
 )
+
+# The cclib cells (examples/cclib; notes/design.md, "The cclib cells"): each
+# has a stimulus that exercises the SV cell's contract and the trace of `tuna
+# run` on it, checked against the cell's SystemVerilog by hand when it was
+# written. `cclib-<cell>-trace` runs the stimulus by the cycle semantics and
+# compares the trace with the golden; `cclib-<cell>-sim` runs it on the C++
+# simulator and `cclib-<cell>-rtl` on the Verilator model, each against the
+# cycle semantics' plain trace, as the `sim-*-stim` and `rtl-*-stim` tests
+# do for the stimuli of stimuli/. Backticks as in `EXPECT_ERROR`.
+depot.filegroup(
+    name = "cclib-files",
+    srcs = glob([
+        "examples/cclib/*.stim",
+        "examples/cclib/*.expected",
+    ]),
+)
+
+[
+    depot.command_test(
+        name = "cclib-" + name + "-trace",
+        script = """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+            dir="$(location :cclib-files)/examples/cclib"
+            design="$(location :example-files)/examples/cclib/""" + name + """.tuna"
+            "$(exe :tuna)" run "$design" --stimulus "$dir/""" + name + """.stim" > "$tmp/actual"
+            diff -u "$dir/""" + name + """.expected" "$tmp/actual"
+            head -n 1 "$tmp/actual"
+        """,
+    )
+    for name in CCLIB
+]
+
+[
+    depot.command_test(
+        name = "cclib-" + name + "-sim",
+        script = """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+            dir="$(location :cclib-files)/examples/cclib"
+            design="$(location :example-files)/examples/cclib/""" + name + """.tuna"
+            """ + SIM_TUNA + """ run --plain "$design" --stimulus "$dir/""" + name + """.stim" > "$tmp/expected"
+            "$(exe :sim-""" + name + """)" --stimulus "$dir/""" + name + """.stim" > "$tmp/actual"
+            diff -u "$tmp/expected" "$tmp/actual"
+            echo "same trace: `wc -l < "$tmp/actual"` lines"
+        """,
+    )
+    for name in CCLIB
+]
+
+[
+    depot.command_test(
+        name = "cclib-" + name + "-rtl",
+        script = """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+""" + IN_RUN + """
+            dir="$(location :cclib-files)/examples/cclib"
+            design="$(location :example-files)/examples/cclib/""" + name + """.tuna"
+            stim="`abs "$dir/""" + name + """.stim"`"
+            """ + SIM_TUNA + """ run --plain --rtl "$design" --stimulus "$stim" > "$tmp/expected"
+            in_run "$(location :rtl-""" + name + """)" --stimulus "$stim" > "$tmp/actual"
+            if ! cmp -s "$tmp/expected" "$tmp/actual"; then
+                diff -u "$tmp/expected" "$tmp/actual"
+                exit 1
+            fi
+            echo "same trace: `wc -l < "$tmp/actual"` lines"
+        """,
+    )
+    for name in CCLIB
+]
 
 # A stimulus that does not parse: `tuna run` and the simulator both exit with
 # 2 and report the same line and message, after their own names.

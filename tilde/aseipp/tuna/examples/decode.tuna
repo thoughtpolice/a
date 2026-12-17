@@ -24,8 +24,6 @@
 // constant compares itself.
 
 design decode
-clock clk
-reset rst : sync @clk
 const ADD = 0x0#4
 const SUB = 0x1#4
 const XOR = 0x2#4
@@ -42,7 +40,7 @@ const TOP = 0xc#4
 const RSUB = 0xd#4
 const SHL2 = 0xe#4
 const ADD3 = 0xf#4
-module top : {
+module top @(clk, rst : sync @clk) : {
     value result : unit -> bits 8 @clk;
     action feed : bits 8 @clk }
   reg op : bits 4 @clk = 0 reset rst

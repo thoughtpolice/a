@@ -62,12 +62,14 @@ fields in the order the type declares them, each ascribed its type, the
 whole ascribed the bundle (`constructor`); a field access, `e.f`, needs
 the type of `e`, and is the elaborator's (`Expr.field`).
 
-A named module, `module fifo(t) : …` at the design's level (`Template`),
-is read once where it is defined, to check it, and again for each of its
-instances, `inst q = fifo(bits 8)`, from where its text starts, its type
-parameters standing for the types given and the scope its definition's
-(`declaration`): an instance is the inline module it stands for, and the
-surface syntax has no named modules.
+A named module, `module fifo(t) @(c, r : sync @c) : …` at the design's
+level (`Template`), is read once where it is defined, to check it, and
+again for each of its instances, `inst q = fifo(bits 8) @(clk, rst)`, from
+where its text starts, its type parameters standing for the types given,
+the scope its definition's and its ports connected as the instance says
+(`declaration`): an instance is the inline module it stands for, `inst q =
+module q @(c, r : sync @c) : … @(clk, rst)`, and the surface syntax has no
+named modules.
 
 Every function is total. The lexer consumes a character per step and runs
 on fuel of the text's length; the parser's functions recurse on fuel that
@@ -280,9 +282,10 @@ def lex (src : String) : Except Error (Array Token) :=
 
 /-! ## The parser's monad -/
 
-/-- A named module, `module name(t, …) : iface decls` at the design's
-level, kept to be read again for each instance (`declaration`): its
-parameters, the position of the token after them, its `module` token, by
+/-- A named module, `module name(t, …) ports : iface decls` at the
+design's level, kept to be read again for each instance (`declaration`):
+its parameters, the position of the token after them (its ports), its
+`module` token, by
 which its declarations are laid out, and what is in scope where it is
 defined: the design's constants and the named modules before it. -/
 structure Template where
@@ -509,6 +512,51 @@ where
 def clock : P String := do
   let _ ← sym "@" "`@` and a clock"
   return (← name "the name of a clock").2
+
+/-- A module's ports, `@(clk, rst : sync @clk, rst_n : async low @clk)`, or
+`@()`: clock ports by name, reset ports with their kind, their polarity
+(`high` unless `low` is written) and their clock. -/
+def ports : P (List Surface.Port) := do
+  let _ ← sym "@" "`@(` and the module's ports"
+  let _ ← sym "(" "`(` and the module's ports"
+  if (← peek).isSym ")" then
+    bump
+    return []
+  let mut ps : Array Surface.Port := #[]
+  for _ in [0:(← read).toks.size] do
+    let (pp, x) ← ident "the name of a port"
+    if (← peek).isSym ":" then
+      bump
+      let k ← peek
+      let kind ←
+        if k.isKw "sync" then do bump; pure ResetKind.sync
+        else if k.isKw "async" then do bump; pure ResetKind.async
+        else expected "`sync` or `async`, the reset's kind"
+      let p ← peek
+      let polarity ←
+        if p.isKw "low" then do bump; pure Polarity.low
+        else if p.isKw "high" then do bump; pure Polarity.high
+        else pure Polarity.high
+      ps := ps.push (Surface.Port.reset pp x kind polarity (← clock))
+    else ps := ps.push (Surface.Port.clock pp x)
+    if (← peek).isSym "," then bump else break
+  let _ ← sym ")" "`,` or `)` after the port"
+  return ps.toList
+
+/-- How an instance is connected, `@(clk, rst)`, or `@()`: the enclosing
+module's ports, by name, positionally. -/
+def binding : P Surface.Binding := do
+  let _ ← sym "@" "`@(` and the ports the instance is connected to"
+  let _ ← sym "(" "`(` and the ports the instance is connected to"
+  if (← peek).isSym ")" then
+    bump
+    return []
+  let mut ns : Array (Pos × String) := #[]
+  for _ in [0:(← read).toks.size] do
+    ns := ns.push (← name "the name of a port of this module")
+    if (← peek).isSym "," then bump else break
+  let _ ← sym ")" "`,` or `)` after the port"
+  return ns.toList
 
 /-! ## Actions -/
 
@@ -972,6 +1020,7 @@ inductive Decl where
   | rule (r : Rule)
   | method (m : Method)
   | schedule (s : Schedule)
+  | derived (d : Surface.DerivedReset)
 
 /-- A module's declarations so far, each kind in order. -/
 structure Decls where
@@ -980,10 +1029,12 @@ structure Decls where
   rules : Array Rule := #[]
   methods : Array Method := #[]
   schedules : Array Schedule := #[]
+  derived : Array Surface.DerivedReset := #[]
 
 /-- Whether the module has a declaration other than a constant yet. -/
 def Decls.started (ds : Decls) : Bool :=
-  !(ds.children.isEmpty && ds.rules.isEmpty && ds.methods.isEmpty && ds.schedules.isEmpty)
+  !(ds.children.isEmpty && ds.rules.isEmpty && ds.methods.isEmpty && ds.schedules.isEmpty &&
+    ds.derived.isEmpty)
 
 /-- `ds` and then `d`. -/
 def Decls.push (ds : Decls) : Decl → Decls
@@ -992,11 +1043,13 @@ def Decls.push (ds : Decls) : Decl → Decls
   | .rule r => { ds with rules := ds.rules.push r }
   | .method m => { ds with methods := ds.methods.push m }
   | .schedule s => { ds with schedules := ds.schedules.push s }
+  | .derived d => { ds with derived := ds.derived.push d }
 
 mutual
 
-/-- One declaration: `const`, `reg`, `mem`, `extern`, `inst`, `rule`,
-`method` or `schedule`. -/
+/-- One declaration: `const`, `reg`, `mem`, `extern`, `inst`, `reset` (a
+reset's level, `reset q.rst = rst`, or a derived reset, `reset srst : sync
+low @clk = body`), `rule`, `method` or `schedule`. -/
 def declaration : Nat → P Decl
   | 0 => tooDeep
   | n + 1 => do
@@ -1024,7 +1077,10 @@ def declaration : Nat → P Decl
               fail it s!"{x} is a type parameter; a constructor names a bundle type"
             fail it s!"unknown type {x}; a constructor names a bundle type"
         | _, _ => lit "the register's initial value"
-      let rs ← if (← peek).isKw "reset" then do
+      -- `reset` on the line of the register is its reset; one that starts
+      -- the next line is a declaration of a reset's level.
+      let rt ← peek
+      let rs ← if rt.isKw "reset" && !rt.bol then do
           bump
           pure (some (← name "the name of a reset").2)
         else pure none
@@ -1049,6 +1105,7 @@ def declaration : Nat → P Decl
         else pure e
       let _ ← sym ":" "`:` and the extern's interface"
       let i ← iface
+      let b ← binding
       -- Its arguments: `= contents`, the image, then `with name = value`.
       let mut args : Array (Pos × String × Surface.ExternArg) := #[]
       if (← peek).isSym "=" then
@@ -1064,7 +1121,7 @@ def declaration : Nat → P Decl
         match p.tok with
         | .num n _ => bump; args := args.push (kp, k, .nat p.pos n)
         | _ => args := args.push (kp, k, .image p.pos (← memInit))
-      return .child (.extern t.pos e ext i args.toList)
+      return .child (.extern t.pos e ext i b args.toList)
     | .ident "inst" =>
       bump
       let (_, i) ← name "the name of the instance"
@@ -1097,16 +1154,40 @@ def declaration : Nat → P Decl
           | ps => s!"{ps.length} type parameters, {listing ps}"
         let given := if args.size == 1 then "1 is given" else s!"{args.size} are given"
         fail mt s!"{nm} takes {takes}, and {given}"
+      let b ← binding
       -- The named module read again where it is defined, its parameters
-      -- standing for the types given, in the scope of its definition.
+      -- standing for the types given, in the scope of its definition, and
+      -- connected as the instance says.
       let here ← get
       set tpl.start
       let ps := tpl.params.zip args.toList
       let m ← withReader (fun e => { e with
           consts := tpl.consts, vars := [], params := ps, templates := e.templates.take tpl.before })
-        (moduleRest n tpl.mt i)
+        (moduleRest n tpl.mt i (pure b))
       set here
       return .child m
+    | .ident "reset" =>
+      bump
+      let (_, x) ← name "the name of the reset's level, or of a derived reset"
+      if (← peek).isSym ":" then
+        -- A derived reset: its kind, its polarity and its clock, then its
+        -- condition, a method body without an argument.
+        bump
+        let k ← peek
+        let kind ←
+          if k.isKw "sync" then do bump; pure ResetKind.sync
+          else if k.isKw "async" then do bump; pure ResetKind.async
+          else expected "`sync` or `async`, the derived reset's kind"
+        let p ← peek
+        let polarity ←
+          if p.isKw "low" then do bump; pure Polarity.low
+          else if p.isKw "high" then do bump; pure Polarity.high
+          else pure Polarity.high
+        let c ← clock
+        let _ ← sym "=" "`=` and the derived reset's condition"
+        return .derived ⟨t.pos, x, kind, polarity, c, ← body n⟩
+      let _ ← sym "=" "`=` and the reset whose level it is, or `:` and a derived reset's kind"
+      return .child (.rst t.pos x (← name "the name of a reset").2)
     | .ident "rule" =>
       bump
       let (_, r) ← name "the name of the rule"
@@ -1133,31 +1214,37 @@ def declaration : Nat → P Decl
       return .schedule ⟨t.pos, c, ← schedItems⟩
     | _ =>
       expected
-        "a declaration: `const`, `reg`, `mem`, `extern`, `inst`, `rule`, `method` or `schedule`"
+        ("a declaration: `const`, `reg`, `mem`, `extern`, `inst`, `reset`, `rule`, `method` " ++
+          "or `schedule`")
 
-/-- What follows `module` (the token `mt`): the module's name, and then
-the rest (`moduleRest`). -/
+/-- What follows `module` (the token `mt`) of an instance's inline
+module: the module's name, and then the rest (`moduleRest`), with the
+binding after its interface. -/
 def moduleBody : Nat → Token → P Module
   | 0, _ => tooDeep
   | n + 1, mt => do
     let (_, nm) ← name "the name of the module"
-    moduleRest n mt nm
+    moduleRest n mt nm binding
 
 /-- What follows the name of a module (whose `module` is the token `mt`):
-its interface, and its declarations, the lines at the column of the first
-deeper than `mt`'s line; the module is called `nm`. -/
-def moduleRest : Nat → Token → String → P Module
-  | 0, _, _ => tooDeep
-  | n + 1, mt, nm => do
+its ports, its interface, how it is connected (`bind`: read after the
+interface for an inline module, the instance's for a named one, none for
+the top module), and its declarations, the lines at the column of the
+first deeper than `mt`'s line; the module is called `nm`. -/
+def moduleRest : Nat → Token → String → P Surface.Binding → P Module
+  | 0, _, _, _ => tooDeep
+  | n + 1, mt, nm, bind => do
+    let ps ← ports
     let _ ← sym ":" "`:` and the module's interface"
     let I ← iface
+    let b ← bind
     let t ← peek
     let ds ←
       if !t.isEof && t.bol && mt.indent < t.pos.col then declarations n mt.indent t.pos.col {}
       else if !t.isEof && !t.bol then fail t s!"expected the end of the line, found {t.describe}"
       else pure {}
-    return .node mt.pos nm I ds.children.toList ds.rules.toList ds.methods.toList
-      ds.schedules.toList
+    return .node mt.pos nm ps I b ds.children.toList ds.rules.toList ds.methods.toList
+      ds.schedules.toList ds.derived.toList
 
 /-- The declarations at column `k` of a module whose line starts at
 `anchor`, after `ds`. A constant comes before the module's other
@@ -1214,14 +1301,12 @@ def bundleDecl (tt : Token) : P Bundle := do
     (lo + ty.width, ⟨f, ty, lo⟩ :: acc)
   return ⟨tt.pos, x, fields, width⟩
 
-/-- A whole design: `design name`, its clocks, resets, constants and
-bundle types, its named modules, and the top module, the one without
-parentheses after its name. -/
+/-- A whole design: `design name`, its constants and bundle types, its
+named modules, and the top module, the one without parentheses after its
+name, whose ports are the design's clocks and resets. -/
 def designP (fuel : Nat) : P Design := do
   let dt ← kw "design" "`design` and the design's name"
   let (_, nm) ← name "the name of the design"
-  let mut clocks : Array Clock := #[]
-  let mut resets : Array Reset := #[]
   let mut consts : Array (String × Lit) := #[]
   let mut bundles : Array Bundle := #[]
   for _ in [0:fuel] do
@@ -1238,19 +1323,6 @@ def designP (fuel : Nat) : P Design := do
       let _ ← sym "=" "`=` and the constant's value"
       -- A constant may name one declared before it.
       consts := consts.push (x, ← withConsts consts.toList (lit "the constant's value, a literal"))
-    else if t.isKw "clock" then
-      bump
-      clocks := clocks.push ⟨t.pos, (← name "the name of the clock").2⟩
-    else if t.isKw "reset" then
-      bump
-      let (_, r) ← name "the name of the reset"
-      let _ ← sym ":" "`:` and the reset's kind, `sync` or `async`"
-      let k ← peek
-      let kind ←
-        if k.isKw "sync" then do bump; pure ResetKind.sync
-        else if k.isKw "async" then do bump; pure ResetKind.async
-        else expected "`sync` or `async`"
-      resets := resets.push ⟨t.pos, r, kind, ← clock⟩
     else break
   let bs := bundles.toList
   let cs := consts.toList
@@ -1258,13 +1330,13 @@ def designP (fuel : Nat) : P Design := do
   let mut templates : Array Template := #[]
   let mut top : Option Module := none
   for _ in [0:fuel] do
-    let mt ← kw "module" (if templates.isEmpty then "`clock`, `reset`, `const`, `type` or `module`"
+    let mt ← kw "module" (if templates.isEmpty then "`const`, `type` or `module`"
       else "`module`, a named module or the top one")
     let (_, nm) ← name "the name of the module"
     let tpls := templates.toList
     if !(← peek).isSym "(" then
       top := some (← withReader (fun e => { e with bundles := bs, templates := tpls })
-        (withConsts cs (moduleRest fuel mt nm)))
+        (withConsts cs (moduleRest fuel mt nm (pure []))))
       break
     bump
     if tpls.any (·.name == nm) then fail mt s!"module {nm} is defined twice"
@@ -1284,12 +1356,12 @@ def designP (fuel : Nat) : P Design := do
     -- for a type of one bit; each instance reads it again (`declaration`).
     let _ ← withReader (fun e => { e with
         bundles := bs, consts := cs, params := params.toList.map (·, .bits 1), templates := tpls })
-      (moduleRest fuel mt nm)
+      (moduleRest fuel mt nm (pure []))
     templates := templates.push ⟨nm, params.toList, start, mt, cs, tpls.length⟩
   let some topM := top | tooDeep
   let t ← peek
   if !t.isEof then fail t s!"expected the end of the file, found {t.describe}"
-  return ⟨dt.pos, nm, clocks.toList, resets.toList, bs, topM⟩
+  return ⟨dt.pos, nm, bs, topM⟩
 
 /-- Parses a design from its concrete syntax. -/
 def design (src : String) : Except Error Design := do

@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# requesters 0, 1 and 3 pending: the pointer walks 0, 1, 2, 4 and wraps; the result is gnt ++ idx ++ valid
+tick clk grant=0x0b update=0
+tick clk grant=0x0b update=1
+tick clk grant=0x0b update=3
+tick clk grant=0x0b update=0
+tick clk grant=0x80 update=7
+tick clk grant=0x00
+tick clk grant=0xff rst
+tick clk grant=0xff

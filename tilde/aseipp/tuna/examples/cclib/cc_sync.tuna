@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_sync at WIDTH = 2, STAGES = 2: two bits, each through two flops on
+// `dst`. The SV's input comes from another domain; here it is a register on
+// `src`, which `shift`, on `dst`, reads: the clock crossing, which `tuna
+// check` lists. Two bits that move together may be seen one at a time by
+// the stages' sampling, which is the SV's warning; the semantics has no
+// metastability, so here they move together.
+
+design cc_sync
+module top @(src, dst, src_rst : async @src, dst_rst : async @dst) : {
+    value q : unit -> bits 2 @dst;
+    action d : bits 2 @src }
+  reg d_in : bits 2 @src = 0 reset src_rst
+  reg s1 : bits 2 @dst = 0 reset dst_rst
+  reg s2 : bits 2 @dst = 0 reset dst_rst
+  method q(arg) =
+    s2.rd0
+  method d(x) =
+    d_in.wr0(x)
+  rule shift @dst =
+    s1.wr0(d_in.rd0);
+    s2.wr0(s1.rd0)
+  schedule src = [action d]
+  schedule dst = [value q; shift]

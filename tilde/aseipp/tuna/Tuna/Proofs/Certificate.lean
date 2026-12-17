@@ -44,7 +44,7 @@ namespace Tuna
 rules, whether or not the semantics lets the read happen: a register's or
 a memory's port-1 read is the earlier rules' port-0 write if there is one
 (`RegLog.read1`, `MemLog.forward`), every other read of a register, a
-memory or an extern is the leaf on its state (`Leaf.value`), and a
+memory, an extern or a reset level is the leaf on its state (`Leaf.value`), and a
 childless node's is its method's body on the argument, which may abort
 (`none`). -/
 def Leaf.relaxed (O : Oracle) : {J : Interface} → (l : Leaf J) → l.State O → l.Log →
@@ -56,6 +56,7 @@ def Leaf.relaxed (O : Oracle) : {J : Interface} → (l : Leaf J) → l.State O �
   | _, mem _, R, L, ⟨1, _⟩, a => some (MemLog.forward R a L)
   | _, mem _, _, _, ⟨_ + 2, h⟩, _ => absurd h (by simp [Mem.iface])
   | _, extern e J args, R, _, m, a => some ((Leaf.extern e J args).value O R m a)
+  | _, rst rs clock, R, _, m, a => some ((Leaf.rst rs clock).value O R m a)
   | _, childless body h, R, _, m, a =>
     match (Module.invoker .fjfj O "" (Leaf.childless body h).toModule).value m a R
         (Module.Log.empty _) (Module.Log.empty _) with

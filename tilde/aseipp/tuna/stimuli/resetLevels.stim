@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `resetLevels` (Tuna/Examples.lean): `record` copies the levels of `rst`
+# (synchronous) and `arst` (asynchronous), both on `clk`, into `inReset` and
+# `inAsync`; `hold`, on `slow`, copies `arst`'s into `held`; the output
+# `levels` reads `q.busy ++ arst.asserted`. A tick of `clk` sets the levels
+# from what it asserts before its schedule, but an asynchronous reset asserted
+# in a tick rises at its edge, after the schedule; between ticks one rises at
+# once, and stays raised until the next tick of `clk`.
+tick clk
+tick clk rst               # inReset = 1, read in the asserting tick; count = 0
+tick clk                   # inReset = 0 again
+tick clk arst              # inAsync = 0: arst rises at the edge, after record
+tick slow                  # held = 1: arst is still asserted
+tick clk arst              # inAsync = 1, asserted from the tick before
+tick clk                   # inAsync = 0 again
+tick slow                  # held = 0
+async arst                 # arst rises at once
+tick slow                  # held = 1
+tick clk rst arst          # both read asserted
+tick clk
+tick slow

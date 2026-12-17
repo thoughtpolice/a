@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// Sub-modules with ports of their own names, bound to the top module's
+// (notes/design.md, "Modules", ports). `counter` is written on its clock
+// port `c` and its reset port `r`, and instantiated twice: `a` on `fast`,
+// reset by `rstF`, and `b` on `slow`, reset by `rstS`, so each instance's
+// register, extern and reset level follow the top's ports their binding
+// names. Its rule `step` adds the low byte of the library's `tick`, which
+// counts the ticks of `c` and starts again when `r` is asserted, and waits
+// while `r` is (`busy`, the level of `r`). `pair` has two clock ports, both
+// bound to `fast`, so a tick of `fast` runs the schedule of `p`, then that
+// of `q`, in its port order. The top reads `b` across the clocks, which
+// `tuna check` lists as a clock crossing.
+
+design bound
+module counter() @(c, r : sync @c) : {
+    value count : unit -> bits 8 @c;
+    action add : bits 8 @c }
+  reg n : bits 8 @c = 0 reset r
+  extern ticks = tick : { value count : unit -> bits 32 @c } @(c, r)
+  reset busy = r
+  rule step @c when not(busy.asserted) =
+    n.wr0(n.rd0 + slice[0,8](ticks.count))
+  method count(arg) =
+    n.rd0
+  method add(x) =
+    n.wr1(n.rd1 + x)
+  schedule c = [step]
+module pair() @(p, q, rp : sync @p) : {
+    value both : unit -> bits 16 @p }
+  reg x : bits 8 @p = 0 reset rp
+  reg y : bits 8 @q = 0
+  rule incX @p =
+    x.wr0(x.rd0 + 1)
+  rule incY @q =
+    y.wr0(y.rd0 + x.rd1)
+  method both(arg) =
+    x.rd0 ++ y.rd0
+  schedule p = [incX]
+  schedule q = [incY]
+module top @(fast, slow, rstF : sync @fast, rstS : sync @slow) : {
+    value total : unit -> bits 8 @fast;
+    value pairOut : unit -> bits 16 @fast;
+    value slowCount : unit -> bits 8 @slow;
+    action poke : bits 8 @fast }
+  inst a = counter() @(fast, rstF)
+  inst b = counter() @(slow, rstS)
+  inst w = pair() @(fast, fast, rstF)
+  reg sum : bits 8 @fast = 0 reset rstF
+  rule collect @fast =
+    sum.wr0(a.count + b.count)
+  method total(arg) =
+    sum.rd0
+  method pairOut(arg) =
+    w.both
+  method slowCount(arg) =
+    b.count
+  method poke(x) =
+    a.add(x)
+  schedule fast = [value total; value pairOut; collect; inst a; inst w; action poke]
+  schedule slow = [value slowCount; inst b]

@@ -53,22 +53,23 @@ parameters. An instance's arguments (`ExternArgs`, `bram`'s image) go to
 its specification and provider, and `tuna check` holds them to what the
 extern takes (`Extern.checkArgs`).
 
-**Clocks.** A library extern is generic in its clock: its interface and
-its specification are functions of a clock name `c` (`Extern.iface`,
-`Extern.denot`), every method on `c`, and the specification counts the
-ticks of `c` and ignores the others. A design chooses the clock by the
-interface it declares, which must have every method on one clock, any
-one (`soleClock?`): `extern t = tick : { value count : unit -> bits 32
-@sys }` is the library's `tick` on `sys` (`Extern.clockOf?`, `findIn`).
-`tuna externs` writes the declarations with the placeholder clock `c`
-(`placeholder`). A reset puts an extern back in its initial state,
-whatever the reset's name. Which resets reach it is the design's to say,
-not the specification's: the resets declared on the extern's clock, and
-no other (`Module.reset`), at the commit of a tick of that clock in which
-one is asserted (`Module.commitExtern`) and, for an asynchronous one, at
-once too (`Design.asyncReset`). So in a design with resets on several
-clocks a library extern is reset by those of its own clock only, in the
-semantics, the simulator and the modules alike.
+**Clocks and resets.** A library extern is generic in its clock and its
+resets: its interface and its specification are functions of a clock port
+`c` and of reset ports `rs` (`Extern.iface`, `Extern.denot`), every method
+on `c`, and the specification counts the ticks of `c` and ignores the
+others. A design chooses them by the interface it declares, whose ports it
+binds to its own (the instance's `I.clocks` and `I.resets`), which must
+have one clock port, any one (`soleClock?`), every method on it, and any
+reset ports: `extern t = tick : { value count : unit -> bits 32 @sys }
+@(sys, rst)` is the library's `tick` on `sys` reset by `rst`
+(`Extern.clockOf?`, `findIn`). `tuna externs` writes the declarations with
+the placeholder clock `c` and no reset (`placeholder`). A reset puts an
+extern back in its initial state, whatever the reset's name, and only a
+reset port of the instance reaches it (`Module.reset`), at the commit of a
+tick in which it is asserted (`Module.commitExtern`) and, for an
+asynchronous one, at once too (`Design.asyncReset`): which resets reach
+an instance is the design's to say, by its reset ports, in the semantics,
+the simulator and the modules alike.
 
 Value methods never fail (`Oracle.TotalOn`, which the compiler's
 correctness needs, holds of designs that use only library externs); an
@@ -84,17 +85,18 @@ same state (a list as an array and a length), results and readiness as
 functions of the state the cycle started in, and at the edge the cycle's
 calls in method order, each skipped if the state the one before left
 refuses it (`ExternLog.apply`), then the tick, then a reset to the
-initial state, which wins: `rst`, the design's synchronous resets on the
-instance's clock, at an edge, and `arst`, its asynchronous ones, at once
-and at every edge while it is high. The ports are those
+initial state, which wins: `rst`, the instance's synchronous reset ports,
+at an edge, and `arst`, its asynchronous ones, at once and at every edge
+while it is high. The ports are those
 `Verilog.libraryPorts` derives from the interface, which
 `Test/VerilogExterns.lean` checks. They are simulated with Verilator
 against the specifications cycle by cycle on `dma` and `clockDomains`, by
 the `rtl-*` targets (notes/design.md, "Externs").
 
 **Adding an extern.** A specification here (an interface and a `Denot`
-on any clock `c`, whose value methods never fail, whose `tick c'` acts
-only when `c'` is `c`, and whose `format` prints its state on one line),
+on any clock `c` and reset ports `rs`, whose value methods never fail,
+whose `tick q` acts only when `q c` holds, whose `reset q` acts only when
+`q` holds of one of `rs`, and whose `format` prints its state on one line),
 its module (`verilog`, with the ports `Verilog.libraryPorts` gives), its
 entry in `all`, `sv/tuna_externs.sv` printed again (`buck2 run
 :verilog-externs--bin -- print`), a provider of the same name in
@@ -115,11 +117,11 @@ namespace Tuna.Externs
 externs, which a design replaces with a clock of its own. -/
 def placeholder : String := "c"
 
-/-- The clocks of the methods of `I` (`Interface.clocks`). -/
+/-- The clock ports of `I`. -/
 def clocks (I : Interface) : List String := I.clocks
 
-/-- The clock of every method of `I`, if they are all on one: none if `I`
-has no method or methods on several clocks. -/
+/-- The clock port of `I`, if it has exactly one: none if it has none or
+several. A library extern is on one clock. -/
 def soleClock? (I : Interface) : Option String :=
   match clocks I with
   | [c] => some c
@@ -127,7 +129,8 @@ def soleClock? (I : Interface) : Option String :=
 
 /-- `I` with every method on the clock `c`. -/
 def onClock (c : String) (I : Interface) : Interface :=
-  ⟨I.values.map ({ · with clock := c }), I.actions.map ({ · with clock := c })⟩
+  { I with values := I.values.map ({ · with clock := c })
+           actions := I.actions.map ({ · with clock := c }) }
 
 /-- A value as the traces print it (`Tuna.showBits`). -/
 def showBits {w : Nat} (v : BitVec w) : String := Tuna.showBits v
@@ -170,16 +173,18 @@ structure Extern where
   /-- The parameters of the instance `tuna externs` declares. -/
   sample : Params := []
   /-- The parameters of the instances whose interface has the extern's
-  shape, if `I` does: then `iface (fit I) c` must still be `I` on the clock
-  `c` of its methods (`Extern.clockOf?`). -/
+  shape, if `I` does: then `iface (fit I) c I.resets` must still be `I`
+  on its clock port `c` (`Extern.clockOf?`). -/
   fit : Interface → Option Params := fun _ => some []
-  /-- The interface with the parameters `p` on the clock `c`: every method
-  is on `c`. -/
-  iface : Params → String → Interface
+  /-- The interface with the parameters `p` on the clock port `c` with the
+  reset ports `rs`: every method is on `c`. -/
+  iface : Params → String → List ResetPort → Interface
   /-- The specification of an instance with the parameters `p` and the
-  arguments `args` on the clock `c`: it counts the ticks of `c` and
-  ignores those of other clocks. -/
-  denot : (p : Params) → (c : String) → ExternArgs → Denot (iface p c)
+  arguments `args` on the clock port `c` with the reset ports `rs`: it
+  counts the ticks of `c` and ignores those of other clocks, and a reset
+  of one of `rs` puts its initial state back. -/
+  denot : (p : Params) → (c : String) → (rs : List ResetPort) → ExternArgs →
+    Denot (iface p c rs)
   /-- The module `tuna verilog` instantiates for an instance, with the ports
   `Verilog.libraryPorts` lists for `iface (moduleParams p)`, from its comment
   to `endmodule` and a newline: a transcription of `denot`, its state, its
@@ -220,7 +225,9 @@ structure Extern where
 namespace Tick
 
 /-- `count`, the number of ticks of `c` so far. -/
-def iface (c : String) : Interface where
+def iface (c : String) (rs : List ResetPort) : Interface where
+  clocks := [c]
+  resets := rs
   values := [⟨"count", .unit, .bits 32, c⟩]
   actions := []
 
@@ -229,7 +236,7 @@ def iface (c : String) : Interface where
 `n + 1`, as the pipeline example's `clock` register does. A tick of
 another clock changes nothing. A reset clears it at the end of its cycle,
 so the cycle after the one that asserts it reads 0. -/
-def denot (c : String) : Denot (iface c) where
+def denot (c : String) (rs : List ResetPort) : Denot (iface c rs) where
   State := BitVec 32
   init := 0
   rules := []
@@ -237,8 +244,8 @@ def denot (c : String) : Denot (iface c) where
     | ⟨0, _⟩, s, _ => .ok s
     | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
   action m := absurd m.isLt (by simp [iface])
-  reset _ _ := 0
-  tick c' s := if c' = c then s + 1 else s
+  reset q s := if rs.any (q ·.name) then 0 else s
+  tick q s := if q c then s + 1 else s
   format s := showBits s
 
 /-- `tick`'s module: `Tick.denot` on `clk`, the clock of the instance. -/
@@ -273,7 +280,7 @@ def tick : Extern where
   name := "tick"
   summary := "the number of ticks of its clock so far, modulo 2^32; a reset clears it"
   iface _ := Tick.iface
-  denot _ c _ := Tick.denot c
+  denot _ c rs _ := Tick.denot c rs
   verilog := Tick.verilog
 
 /-! ## `random`: xorshift32 -/
@@ -293,7 +300,9 @@ def xorshift32 (s : BitVec 32) : BitVec 32 :=
 
 /-- `value`, the current number, and `seed`, which restarts the sequence,
 on the clock `c`. -/
-def iface (c : String) : Interface where
+def iface (c : String) (rs : List ResetPort) : Interface where
+  clocks := [c]
+  resets := rs
   values := [⟨"value", .unit, .bits 32, c⟩]
   actions := [⟨"seed", .bits 32, c⟩]
 
@@ -305,7 +314,7 @@ of `c` (and not at those of other clocks), so cycle `n + 1` of `c` reads
 the cycle after the call reads `xorshift32 v`: the call makes `v` the
 value of the cycle it is made in, as far as the sequence goes. A reset
 puts `seed0` back after the tick, so the cycle after it reads `seed0`. -/
-def denot (c : String) : Denot (iface c) where
+def denot (c : String) (rs : List ResetPort) : Denot (iface c rs) where
   State := BitVec 32
   init := seed0
   rules := []
@@ -315,8 +324,8 @@ def denot (c : String) : Denot (iface c) where
   action
     | ⟨0, _⟩, _, v => .ok (if v = 0 then seed0 else v)
     | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
-  reset _ _ := seed0
-  tick c' s := if c' = c then xorshift32 s else s
+  reset q s := if rs.any (q ·.name) then seed0 else s
+  tick q s := if q c then xorshift32 s else s
   format s := showBits s
 
 /-- `random`'s module: `Random.denot` on `clk`, the clock of the
@@ -374,7 +383,7 @@ def random : Extern where
   name := "random"
   summary := "xorshift32 from 0x12345678, a step per tick of its clock; seed restarts it"
   iface _ := Random.iface
-  denot _ c _ := Random.denot c
+  denot _ c rs _ := Random.denot c rs
   verilog := Random.verilog
 
 /-! ## `ddr`: a memory controller with latency and queues -/
@@ -402,7 +411,9 @@ cycle's calls take effect in method order, so a response dequeued frees
 its place before a read of the same cycle takes one, and a read of the
 same cycle as a write does not see it. Every method is on the clock
 `c`. -/
-def iface (c : String) : Interface where
+def iface (c : String) (rs : List ResetPort) : Interface where
+  clocks := [c]
+  resets := rs
   values := [⟨"valid", .unit, .bool, c⟩, ⟨"data", .unit, .bits 32, c⟩]
   actions := [⟨"deq", .unit, c⟩, ⟨"read", .bits 16, c⟩, ⟨"write", .bits 48, c⟩]
 
@@ -514,7 +525,7 @@ after a `read` or `write` of an earlier rule aborts, and so does a `read`
 after a `write`. Readiness is checked on the state the cycle started in,
 and is ordered (`ready_ordered`): the commit applies `deq`, `read`, then
 `write` and each still accepts. -/
-def denot (c : String) : Denot (iface c) where
+def denot (c : String) (rs : List ResetPort) : Denot (iface c rs) where
   State := State
   init := {}
   rules := []
@@ -527,8 +538,8 @@ def denot (c : String) : Denot (iface c) where
     | ⟨1, _⟩, s, a => accept (s.read a)
     | ⟨2, _⟩, s, v => accept (s.write (v.extractLsb' 32 16) (v.setWidth 32))
     | ⟨_ + 3, h⟩, _, _ => absurd h (by simp [iface])
-  reset _ _ := {}
-  tick c' s := if c' = c then s.tick else s
+  reset q s := if rs.any (q ·.name) then {} else s
+  tick q s := if q c then s.tick else s
   format s := s.format
 
 /-- `ddr`'s module: `Ddr.denot` on `clk`, the clock of the instance, its
@@ -679,7 +690,7 @@ def ddr : Extern where
   name := "ddr"
   summary := "a 2^16 x 32-bit memory behind queues of 4 reads and 2 writes, latency 4"
   iface _ := Ddr.iface
-  denot _ c _ := Ddr.denot c
+  denot _ c rs _ := Ddr.denot c rs
   verilog := Ddr.verilog
 
 /-! ## Digests -/
@@ -739,7 +750,9 @@ bits, a read; and, for a RAM, `write`, an address above a word, as a
 memory's write. In this order: a cycle's calls take effect in method
 order, so a read and a write of one cycle read the word the write
 replaces. Every method is on the clock `c`. -/
-def iface (p : Params) (c : String) : Interface where
+def iface (p : Params) (c : String) (rs : List ResetPort) : Interface where
+  clocks := [c]
+  resets := rs
   values := [⟨"read_resp", .unit, .bits (dataOf p), c⟩]
   actions := ⟨"read_req", .bits (addrOf p), c⟩ ::
     if writable p then [⟨"write", .bits (addrOf p + dataOf p), c⟩] else []
@@ -847,7 +860,8 @@ state that a reset must clear, and a design that needs its memory cleared
 writes it. Ticks change nothing (the state changes only through the
 calls), so `bram` is call-driven (`Bram.callDriven`) and one rule at a
 time explains its cycles. -/
-def denot (p : Params) (c : String) (args : ExternArgs) : Denot (iface p c) where
+def denot (p : Params) (c : String) (rs : List ResetPort) (args : ExternArgs) :
+    Denot (iface p c rs) where
   State := State (dataOf p)
   init := State.ofImage (addrOf p) (dataOf p) (imageOf args)
   rules := []
@@ -962,13 +976,13 @@ def bram : Extern where
 def all : List Extern := [tick, random, ddr, bram]
 
 /-- The parameters and the clock with which `e` has the interface `I`, if
-it has it: the clock of `I`'s methods, if they are all on one, and the
-parameters `e.fit` finds in `I`, if `I` is `e`'s interface with them on
-that clock. -/
+it has it: `I`'s clock port, if it has one, and the parameters `e.fit`
+finds in `I`, if `I` is `e`'s interface with them on that clock and with
+`I`'s reset ports. -/
 def Extern.clockOf? (e : Extern) (I : Interface) : Option (Params × String) := do
   let c ← soleClock? I
   let p ← e.fit I
-  if e.iface p c == I then some (p, c) else none
+  if e.iface p c I.resets == I then some (p, c) else none
 
 /-- The extern of `lib` that an instance of `name` at interface `I` is,
 with its parameters and its clock: the first of that name that has the
@@ -1013,15 +1027,17 @@ where
       List (String × (Σ I : Interface, Denot I)) → Option (Denot I)
     | [] => none
     | (n, ⟨J, d⟩) :: rest => if h : n = name ∧ J = I then some (h.2 ▸ d) else find? name I rest
-  /-- The specification on `c`, with `args`, of the first extern of `lib`
-  called `name` that has the interface `I` on `c` with the parameters its
-  `fit` finds. -/
+  /-- The specification on `c`, with `I`'s reset ports and `args`, of the
+  first extern of `lib` called `name` that has the interface `I` on `c`
+  with the parameters its `fit` finds. -/
   library (c name : String) (I : Interface) (args : ExternArgs) : List Extern → Denot I
     | [] => Denot.stuck I
     | e :: es =>
       if e.name = name then
         match e.fit I with
-        | some p => if h : e.iface p c = I then h ▸ e.denot p c args else library c name I args es
+        | some p =>
+          if h : e.iface p c I.resets = I then h ▸ e.denot p c I.resets args
+          else library c name I args es
         | none => library c name I args es
       else library c name I args es
 
@@ -1106,12 +1122,22 @@ def methodsDiff (ext what : String) (want here : List (String × Ty × Option Ty
   missing ++ extra ++ order ++ sigs
 
 /-- How the interface `here` of an instance of the extern `ext` differs
-from `want`, the interface it has: `methodsDiff` for its value methods,
-then for its action methods. Empty only if they are equal. -/
+from `want`, the interface it has: its clock ports, its reset ports, then
+`methodsDiff` for its value methods, then for its action methods. Empty
+only if they are equal. -/
 def ifaceDiff (ext : String) (want here : Interface) : List String :=
   let values (I : Interface) := I.values.map fun s => (s.name, s.arg, some s.ret, s.clock)
   let actions (I : Interface) := I.actions.map fun s => (s.name, s.arg, none, s.clock)
-  let diff := methodsDiff ext "value" (values want) (values here) ++
+  let resetsOf (I : Interface) : List String := I.resets.map fun r =>
+    s!"{r.name} : {match r.kind with | .sync => "sync" | .async => "async"} @{r.clock}"
+  let ports :=
+    (if want.clocks = here.clocks then []
+     else [s!"its clock ports must be {", ".intercalate want.clocks}, " ++
+       s!"not {", ".intercalate here.clocks}"]) ++
+    (if want.resets = here.resets then []
+     else [s!"its reset ports must be {Surface.listing (resetsOf want)}, " ++
+       s!"not {Surface.listing (resetsOf here)}"])
+  let diff := ports ++ methodsDiff ext "value" (values want) (values here) ++
     methodsDiff ext "action" (actions want) (actions here)
   -- Methods can differ only in ways the cases above do not name (a value
   -- method's result type that is equal by name but not by position, say);
@@ -1119,24 +1145,23 @@ def ifaceDiff (ext : String) (want here : Interface) : List String :=
   if diff.isEmpty && want != here then [s!"its interface is not {ext}'s"] else diff
 
 /-- How the interface `here` of an instance of the library's extern `e`
-differs from `e`'s on one clock: that its methods are on more than one
-clock, if they are, then `ifaceDiff` against `e`'s interface on the clock
-of its first method, every method of `here` taken on that clock, so that
-only the methods, their order, arguments and results are compared. Empty
-only if `here` is `e`'s interface on a clock. -/
+differs from `e`'s on one clock: that it has no clock port, if it has
+none, and otherwise `ifaceDiff` against `e`'s interface on its first clock
+port with its reset ports, so that its clock ports, its methods, their
+order, arguments, results and clocks are compared. Empty only if `here` is
+`e`'s interface on a clock. -/
 def Extern.ifaceDiff (e : Extern) (here : Interface) : List String :=
-  let cs := clocks here
-  let c := cs.head?.getD placeholder
-  let several := if cs.length ≤ 1 then []
-    else [s!"methods on more than one clock, {", ".intercalate cs}, where {e.name}'s are on one"]
+  match clocks here with
+  | [] => [s!"no clock port, where {e.name} has one"]
+  | c :: _ =>
   match e.fit here with
-  | some p => several ++ Externs.ifaceDiff e.name (e.iface p c) (onClock c here)
+  | some p => Externs.ifaceDiff e.name (e.iface p c here.resets) here
   | none =>
-    if e.shape.isEmpty then several ++ Externs.ifaceDiff e.name (e.iface e.sample c) (onClock c here)
+    if e.shape.isEmpty then Externs.ifaceDiff e.name (e.iface e.sample c here.resets) here
     else
       -- A generic extern: the shape, which has no one interface to compare
       -- with.
-      several ++ [s!"not one of {e.name}'s interfaces, which tuna externs describes"]
+      [s!"not one of {e.name}'s interfaces, which tuna externs describes"]
 
 /-- The instance `p = e` as `tuna check` names it: its path joined by
 dots, then `= e` if it calls the extern by another name. -/
@@ -1182,18 +1207,19 @@ def unbound (own : List (String × Interface)) (D : Design) : List String :=
   D.externs.filterMap fun (p, e, I, args) => unboundOne own p e I args
 
 /-- The library as `tuna externs` prints it: a comment that says how to
-choose an extern's clock, then for each extern a comment that says what it
-is, for an extern generic in its widths what its interfaces are (`shape`),
-and the declaration a design file makes to use it, `extern name : {…}`,
-on the clock `placeholder` (with the parameters `sample`), rendered at
-`width`. -/
+choose an extern's clock and resets, then for each extern a comment that
+says what it is, for an extern generic in its widths what its interfaces
+are (`shape`), and the declaration a design file makes to use it, `extern
+name : {…} @(c)`, on the clock `placeholder` without resets (with the
+parameters `sample`), rendered at `width`. -/
 def listing (width : Nat) : String :=
   "// The library's externs, each with the declaration a design makes to use it.\n" ++
-  s!"// The methods of an extern are on one clock, the design's to choose: @{placeholder}\n" ++
-  "// stands for it, so `extern t = tick : { value count : unit -> bits 32 @sys }`\n" ++
-  "// counts the ticks of sys.\n\n" ++
+  "// An extern has one clock port, and any reset ports, which the declaration\n" ++
+  s!"// binds to the design's: @{placeholder} and @({placeholder}) stand for its clock, so\n" ++
+  "// `extern t = tick : { value count : unit -> bits 32 @sys } @(sys, rst)`\n" ++
+  "// counts the ticks of sys, and starts again at 0 when rst is asserted.\n\n" ++
   "\n".intercalate (all.map fun e =>
     s!"// {e.name}: {e.summary}\n" ++ String.join (e.shape.map (s!"// " ++ · ++ "\n")) ++
-      (Module.externLine e.name e.name (e.iface e.sample placeholder)).pretty width ++ "\n")
+      (Module.externLine e.name e.name (e.iface e.sample placeholder [])).pretty width ++ "\n")
 
 end Tuna.Externs

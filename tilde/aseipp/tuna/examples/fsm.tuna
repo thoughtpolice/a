@@ -18,12 +18,10 @@
 // against them say, so the certificate keeps them.
 
 design fsm
-clock clk
-reset rst : sync @clk
 const IDLE = 0x0#2
 const SHIFT = 0x1#2
 const MIX = 0x2#2
-module top : {
+module top @(clk, rst : sync @clk) : {
     value result : unit -> bits 8 @clk;
     value counter : unit -> bits 8 @clk;
     action load : bits 8 @clk }

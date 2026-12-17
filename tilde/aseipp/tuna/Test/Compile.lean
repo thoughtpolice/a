@@ -67,8 +67,11 @@ def firedAgree (fs : List (String × Bool)) (r : Fired) : Bool :=
   (fs.filter (·.2)).map (·.1) == r.fired && (fs.filter (!·.2)).map (·.1) == r.failed.map (·.1)
 
 /-- A tick of clock `c` of `C` from `R` by the circuits `cc`, evaluated
-once (`ClockCircuits.run`): the state after it, what the environment sees
-of it, and each rule of the schedule with whether it fires. With
+once (`ClockCircuits.run`) on the state with the tick's levels set and
+settled (`Compiled.start`), with the resets it samples
+(`Compiled.resetsAt`): the state after it, with the levels it raises and
+settled again, what the environment sees of
+it, and each rule of the schedule with whether it fires. With
 `cc = C.clock c` these are `C.step`, `C.outputs` and `C.fired`
 (`circuitTick_eq`), each of which compiles the clock and evaluates its
 circuits anew. -/
@@ -76,10 +79,13 @@ def circuitTick (O : Oracle) {D : Design} (C : Compiled D) (c : String)
     (cc : ClockCircuits C.flat.S D.iface C.flat.leaves) (env : TickEnv D.iface)
     (resets : String → Bool) (R : D.State O) :
     D.State O × TickObs D.iface × List (String × Bool) :=
-  let R' := cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)
-  let sv := cc.run O R' env resets
-  (cast (C.state_eq O).symm (cast (C.flat.state_eq_leaves O).symm
-      (FlatModule.stepFrom O c C.flat.leaves cc.next R' env resets sv.vals)),
+  let R₁ := C.start O c resets R
+  let R' := cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R₁)
+  let rs := C.resetsAt O c resets R₁
+  let sv := cc.run O R' env rs
+  (D.settleAll O (D.setLevels O (D.raisedLevels c resets) (cast (C.state_eq O).symm
+      (cast (C.flat.state_eq_leaves O).symm
+        (FlatModule.stepFrom O c C.flat.body.binds C.flat.leaves cc.next R' env rs sv.vals)))),
     ⟨sv.values, sv.actions⟩, sv.fired.reverse)
 
 /-- What `FlatModule.outputs` and `FlatModule.fired` give: the stages
@@ -101,7 +107,8 @@ theorem circuitTick_eq (O : Oracle) {D : Design} (C : Compiled D) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     circuitTick O C c (C.clock c) env resets R =
       (C.step O c env resets R, C.outputs O c env resets R, C.fired O c env resets R) := by
-  obtain ⟨ho, hf⟩ := outputs_fired_run O C.flat (C.clock c) env resets (cast (C.state_eq O) R)
+  obtain ⟨ho, hf⟩ := outputs_fired_run O C.flat (C.clock c) env
+    (C.resetsAt O c resets (C.start O c resets R)) (cast (C.state_eq O) (C.start O c resets R))
   rw [show C.outputs O c env resets R = _ from ho, show C.fired O c env resets R = _ from hf]
   rfl
 
@@ -141,11 +148,12 @@ def silent (D : Design) (n : Nat := 4) : List (Design.CycleEvent D) := List.repl
 
 /-! ## Which designs compile
 
-A design compiles when its top module is flat: every example but the three
+A design compiles when its top module is flat: every example but the four
 whose top module has a module child. -/
 
 #guard all.all fun e =>
-  e.design.compile.isSome == !["fifoPipe", "fifoPipe2", "fjfjViolation"].contains e.name
+  e.design.compile.isSome ==
+    !["fifoPipe", "fifoPipe2", "fjfjViolation", "resetLevels"].contains e.name
 #guard fifoPipe.design.toFlat?.isNone && fifoPipe2.design.toFlat?.isNone &&
   fjfjViolation.design.toFlat?.isNone
 
@@ -168,7 +176,7 @@ whose top module has a module child. -/
 
 -- Every registered flat example under its own oracle, a dozen ticks.
 #guard all.all fun e =>
-  ["fifoPipe", "fifoPipe2", "fjfjViolation"].contains e.name ||
+  ["fifoPipe", "fifoPipe2", "fjfjViolation", "resetLevels"].contains e.name ||
     agrees e.oracle e.design (silent _ 12)
 
 /-! ## The states of `Test/Cycle.lean` -/
@@ -185,6 +193,7 @@ where
     | _, .reg r, _ => (BitVec.ofNat r.ty.width v : r.ty.denote)
     | _, .mem _, s => s
     | _, .extern _ _ _, s => s
+    | _, .rst _ _, s => s
     | _, .childless _ _, s => s
   /-- The flat module's state with leaf `j` set. -/
   set : {I : Interface} → (F : FlatModule I) → F.State O → F.State O
@@ -252,9 +261,7 @@ def check_r : Rule fwd.scope where
 /-- `fwd` with that `check_r`. -/
 def design : Design where
   name := "fwdRd0"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods [fwd.inc_r, check_r] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]))
     (.cons "r" (.reg fwd.r) (.cons "s" (.reg fwd.s) .nil))
 
@@ -266,7 +273,7 @@ end fwdRd0
 namespace accum
 
 /-- An accumulator: `peek` reads it and `add` adds to it. -/
-def iface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
+def iface : Interface := ⟨["clk"], [], [⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
 
 /-- What the accumulator means: a byte, read by `peek` and added to by
 `add`, which refuses to add 0. -/
@@ -307,9 +314,7 @@ def body : Body scope :=
 /-- The rules over the accumulator and a register. -/
 def design : Design where
   name := "accum"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end accum
@@ -333,7 +338,7 @@ namespace ports
 /-- A byte: `peek` reads it, `add` adds to it, refusing to add 0, and
 `double` doubles it, in that order. `add` and `double` do not commute. -/
 def iface : Interface :=
-  ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩, ⟨"double", .unit, "clk"⟩]⟩
+  ⟨["clk"], [], [⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩, ⟨"double", .unit, "clk"⟩]⟩
 
 /-- What the byte means; it starts at 3. -/
 def denot : Denot iface where
@@ -380,9 +385,7 @@ def addLook : Rule scope :=
 /-- The rules `rules`, scheduled in order. -/
 def design (rules : List (Rule scope)) : Design where
   name := "ports"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top :=
     .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
     (.cons "x" (.extern "byte" iface []) (.cons "seen" (.reg seen) .nil))
@@ -417,20 +420,26 @@ end ports
 
 namespace resetAcc
 
--- `accum`'s interface, register and scope.
-open accum (iface seen scope)
+-- `accum`'s register.
+open accum (seen)
 
-/-- The accumulator, from 0; any reset sets it to 16. -/
+/-- `accum`'s interface, connected to the reset `rst` of `clk`. -/
+def iface : Interface := { accum.iface with resets := [⟨"rst", "clk", .sync, .high⟩] }
+
+/-- `acc`, `seen`. -/
+def scope : Scope := [("acc", iface), ("seen", seen.iface)]
+
+/-- The accumulator, from 0; any reset it is presented sets it to 16. -/
 def denot : Denot iface where
   State := BitVec 8
   init := 0
   rules := []
   value
     | ⟨0, _⟩, s, _ => .ok s
-    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface, accum.iface])
   action
     | ⟨0, _⟩, s, v => .ok (BitVec.add s v)
-    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface, accum.iface])
   reset _ _ := 16
   tick _ s := s
   format s := repr s
@@ -440,7 +449,7 @@ def O : Oracle := .ofList [("accum", ⟨iface, denot⟩)]
 
 /-- `[look; add_one]` on `clk`. -/
 def body : Body scope :=
-  .noMethods
+  .noMethodsOn ["clk", "clk2"] [⟨"rst", "clk", .sync, .high⟩, ⟨"rst2", "clk2", .sync, .high⟩]
     [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩, ⟨"add_one", "clk", .act 0 0 (.const 1)⟩]
     (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
 
@@ -448,29 +457,31 @@ def body : Body scope :=
 resets `rst` on `clk` and `rst2` on `clk2`. -/
 def design : Design where
   name := "resetAcc"
-  clocks := ["clk", "clk2"]
-  resets := [⟨"rst", "clk", .sync⟩, ⟨"rst2", "clk2", .sync⟩]
-  iface := .empty
+  iface := .onClocks ["clk", "clk2"] [⟨"rst", "clk", .sync, .high⟩, ⟨"rst2", "clk2", .sync, .high⟩]
   top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end resetAcc
 
 -- An extern sampling resets: the circuits apply the asserted resets of the
--- tick's clock after the calls, as the commit does, and no others.
+-- tick's clock that the extern is connected to after the calls, as the
+-- commit does, and no others.
 #guard agrees resetAcc.O resetAcc.design
   [.silent "clk", .tick "clk" (.silent _) (asserted ["rst"]),
    .tick "clk" (.silent _) (asserted ["rst2"]), .tick "clk2" (.silent _) (asserted ["rst"]),
    .silent "clk", .tick "clk2" (.silent _) (asserted ["rst2"]), .asyncReset "rst",
    .tick "clk" (.silent _) (asserted ["rst", "rst2"]), .silent "clk"]
--- The check sees the extern's reset: the circuits compiled without the
--- design's resets agree when none is asserted, and not when `rst` is.
+-- The circuits' tick resets the extern by its reset ports: `rst` puts the
+-- accumulator back to 16 after `add_one`, and `rst2`, which it is not
+-- connected to, does nothing to it.
 #guard match resetAcc.design.compile with
   | some C =>
-    let noResets : Compiled resetAcc.design := { C with clock := C.flat.compile .plain [] }
     let R := resetAcc.design.init resetAcc.O
-    runAgrees resetAcc.O resetAcc.design noResets [.silent "clk"] R == [true] &&
-      runAgrees resetAcc.O resetAcc.design noResets [.tick "clk" (.silent _) (asserted ["rst"])] R ==
-        [false]
+    let acc (rs : List String) : String :=
+      toString (resetAcc.design.formatState resetAcc.O
+        (C.step resetAcc.O "clk" (.silent _) (asserted rs) R))
+    acc ["rst"] == "{ acc := 0x10#8, seen := 0x00#8 }" &&
+      acc ["rst2"] == "{ acc := 0x01#8, seen := 0x00#8 }" &&
+      acc [] == "{ acc := 0x01#8, seen := 0x00#8 }"
   | none => false
 
 -- Externs on two clocks, each with a synchronous and an asynchronous
@@ -488,21 +499,50 @@ end resetAcc
    .tick "clkB" (.silent _) (asserted ["rstA", "arstA", "rstB", "arstB"]),
    .tick "clkA" (.silent _) (asserted ["rstB", "arstB"]),
    .tick "clkB" (.silent _) (asserted ["rstA", "arstA"]), .silent "clkA", .silent "clkB"]
--- The check sees which resets reach an extern: circuits compiled as if
--- every reset were declared on the tick's clock reset `accA` at a tick of
--- `clkA` with `rstB` asserted, which reaches nothing in the commit.
+-- The check sees which resets reach an extern: circuits evaluated with
+-- every reset a tick asserts, rather than those it samples, reset `accA` at
+-- a tick of `clkA` with `rstB` asserted, which reaches nothing in the
+-- commit.
 #guard match resetDomains.design.compile with
   | some C =>
-    let onClock (c : String) : List ResetDecl :=
-      resetDomains.design.resets.map fun d => ⟨d.name, c, d.kind⟩
-    let everywhere : Compiled resetDomains.design :=
-      { C with clock := fun c => C.flat.compile .plain (onClock c) c }
     let R := resetDomains.design.init resetDomains.oracle
-    let warm : List (Design.CycleEvent resetDomains.design) :=
-      [.silent "clkA", .silent "clkB"]
-    runAgrees resetDomains.oracle resetDomains.design everywhere warm R == [true, true] &&
-      runAgrees resetDomains.oracle resetDomains.design everywhere
-        (warm ++ [.tick "clkA" (.silent _) (asserted ["rstB"])]) R == [true, true, false]
+    let warm := (resetDomains.design.runCycles .fjfj resetDomains.oracle
+      [.silent "clkA", .silent "clkB"] R).1
+    let raw := C.stepCore resetDomains.oracle "clkA" (.silent _) (asserted ["rstB"]) warm
+    let sampled := C.step resetDomains.oracle "clkA" (.silent _) (asserted ["rstB"]) warm
+    toString (resetDomains.design.formatState resetDomains.oracle sampled) ==
+        toString (resetDomains.design.formatState resetDomains.oracle
+          (resetDomains.design.tick .fjfj resetDomains.oracle "clkA" (.silent _) warm
+            (asserted ["rstB"])).1) &&
+      toString (resetDomains.design.formatState resetDomains.oracle raw) !=
+        toString (resetDomains.design.formatState resetDomains.oracle sampled)
+  | none => false
+
+-- Resets read as values (`resetLevels`, flattened, its sub-module's level
+-- a leaf of the top): the circuits read a level as its leaf's state, which
+-- the tick sets before its circuits are evaluated and raises after them, at
+-- every tick of the run of `stimuli/resetLevels.stim`, under either flags.
+
+/-- The events of `stimuli/resetLevels.stim`. -/
+def levelEvents (D : Design) : List (Design.CycleEvent D) :=
+  [.silent "clk", .tick "clk" (.silent _) (asserted ["rst"]), .silent "clk",
+   .tick "clk" (.silent _) (asserted ["arst"]), .silent "slow",
+   .tick "clk" (.silent _) (asserted ["arst"]), .silent "clk", .silent "slow",
+   .asyncReset "arst", .silent "slow", .tick "clk" (.silent _) (asserted ["rst", "arst"]),
+   .silent "clk", .silent "slow"]
+
+#guard agrees O₀ resetLevels.design.flatten (levelEvents _)
+#guard agrees O₀ resetLevels.design.flatten (levelEvents _) (f := .optimized)
+-- The circuits do read the levels: those of a tick asserting `rst` give
+-- `record` a `1` for `inReset`, and those of one that asserts nothing a
+-- `0`, from one state.
+#guard match resetLevels.design.flatten.compile with
+  | some C =>
+    let D := resetLevels.design.flatten
+    let R := D.init O₀
+    let inReset (rs : List String) : Option Nat :=
+      (regValues O₀ D.top (C.step O₀ "clk" (.silent _) (asserted rs) R)).lookup "inReset"
+    inReset ["rst"] == some 1 && inReset [] == some 0
   | none => false
 
 namespace memPorts
@@ -546,9 +586,7 @@ def own : Rule scope :=
 /-- The rules `rules`, scheduled in order. -/
 def design (rules : List (Rule scope)) : Design where
   name := "memPorts"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top :=
     .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
     (.cons "rf" (.mem rf) (.cons "t" (.reg t) .nil))
@@ -587,9 +625,7 @@ def readThenWrite : Rule scope :=
 /-- A design with the rules `rules`, in order. -/
 def design (rules : List (Rule scope)) : Design where
   name := "modes"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
     (.cons "r" (.reg r) (.cons "s" (.reg s) .nil))
 
@@ -630,8 +666,6 @@ def body : Body scope where
 /-- The FIFO as a design. -/
 def design : Design where
   name := "fifoTop"
-  clocks := ["clk"]
-  resets := []
   iface := iface
   top := .node' body (.cons "valid" (.reg fifo1.valid) (.cons "data" (.reg fifo1.data) .nil))
 
@@ -695,7 +729,7 @@ def c : Reg := .mk' (.bits 8) 1
 def pScope : Scope := [("c", c.iface)]
 
 /-- `p`'s interface: read the counter, bump it. -/
-def pIface : Interface := ⟨[⟨"get", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
+def pIface : Interface := ⟨["clk"], [], [⟨"get", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
 
 /-- `get() = c.rd0`, `bump() = c.wr0(c.rd0 + 1)`, and `rule double =
 c.wr1(c.rd1 + c.rd1)`, which sees `bump`'s write through port 1. -/
@@ -717,7 +751,7 @@ def x : Reg := .mk' (.bits 8) 0
 def qScope : Scope := [("p", pIface), ("x", x.iface)]
 
 /-- `q`'s interface: peek at `p` and `x`, push a value. -/
-def qIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"push", .bits 8, "clk"⟩]⟩
+def qIface : Interface := ⟨["clk"], [], [⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"push", .bits 8, "clk"⟩]⟩
 
 /-- `peek() = p.get() + x.rd0`, `push(v) = x.wr0(v); p.bump()`, and `rule
 step = x.wr1(x.rd1 + 1)`; `p`'s schedule after `step`. -/
@@ -747,9 +781,7 @@ def body : Body scope :=
 /-- The design. -/
 def design : Design where
   name := "twoLevel"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' body (.cons "q" q (.cons "out" (.reg out) .nil))
 
 end twoLevel
@@ -788,9 +820,7 @@ def rule (i : Nat) : Rule scope where
 /-- Rules `0` to `k - 1` over `r`, in that order. -/
 def design (k : Nat) : Design where
   name := s!"chain{k}"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods ((List.range k).map rule)
       (Body.singleClock "clk" ((List.finRange _).map .rule)))
     (.cons "r" (.reg r) .nil)
@@ -891,7 +921,7 @@ semantics wherever Kôika's do: every example, the designs above, from the
 same states. -/
 
 #guard all.all fun e =>
-  ["fifoPipe", "fifoPipe2", "fjfjViolation"].contains e.name ||
+  ["fifoPipe", "fifoPipe2", "fjfjViolation", "resetLevels"].contains e.name ||
     agrees e.oracle e.design (silent _ 12) (f := .optimized)
 #guard all.all fun e => agrees e.oracle e.design.flatten (silent _ 12) (f := .optimized)
 #guard [6, 7, 8, 9, 12].all fun v =>
@@ -999,9 +1029,7 @@ def rules : List (Rule scope) := [tick, s0, s1, s2, stall]
 /-- The state machine. -/
 def design : Design where
   name := "fsm"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top :=
     .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
       (.cons "state" (.reg state) (.cons "out" (.reg out) (.cons "count" (.reg count) .nil)))

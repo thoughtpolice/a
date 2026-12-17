@@ -35,7 +35,7 @@ def m : Mem := { addr := 2, data := 8, clock := "clk", init := fun a => 0x10 + a
 def S : Scope := [("r", r.iface), ("m", m.iface)]
 
 /-- One output, `get`, taking a byte; one input, `put`. -/
-def I : Interface := ⟨[⟨"get", .bits 8, .bits 8, "clk"⟩], [⟨"put", .bits 8, "clk"⟩]⟩
+def I : Interface := ⟨["clk"], [], [⟨"get", .bits 8, .bits 8, "clk"⟩], [⟨"put", .bits 8, "clk"⟩]⟩
 
 /-- The leaves of `S`. -/
 def leaves : (j : Fin S.length) → Leaf S[j].2

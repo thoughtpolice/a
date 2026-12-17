@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# a pulse, busy until the echo returns; a second pulse while busy is refused
+tick src src_pulse=tt
+tick src src_pulse=tt
+tick dst
+tick dst
+tick dst
+tick src
+tick src
+tick src
+tick src src_pulse=tt
+tick dst
+tick dst
+tick dst
+tick dst
+tick src
+tick src
+tick src

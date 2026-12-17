@@ -53,30 +53,7 @@ def events (D : Design) (stim : String) : String :=
 
 /-- A design with inputs and outputs on two clocks, one of them 128 bits
 wide, an input that takes no argument, and three resets. -/
-def twoText : String := "design two
-clock clk
-clock clkB
-reset r1 : sync @clk
-reset r2 : async @clkB
-reset r3 : sync @clkB
-module top : { value get : unit -> bits 8 @clk; value peek : bits 4 -> bits 8 @clkB; action put : bits 8 @clk; action ping : unit @clk; action wide : bits 128 @clkB }
-  reg v : bits 8 @clk = 0 reset r1
-  reg w : bits 128 @clkB = 0 reset r2
-  rule bump @clk =
-    v.wr1(v.rd1 + 1)
-  method get(arg) =
-    v.rd1
-  method peek(arg) =
-    slice[0,8](w.rd0) + zext[8](arg)
-  method put(arg) =
-    v.wr0(arg)
-  method ping(arg) =
-    skip
-  method wide(arg) =
-    w.wr0(arg)
-  schedule clk = [action put; action ping; value get; bump]
-  schedule clkB = [value peek; action wide]
-"
+def twoText : String := "design two\nmodule top @(clk, clkB, r1 : sync @clk, r2 : async @clkB, r3 : sync @clkB) : { value get : unit -> bits 8 @clk; value peek : bits 4 -> bits 8 @clkB; action put : bits 8 @clk; action ping : unit @clk; action wide : bits 128 @clkB }\n  reg v : bits 8 @clk = 0 reset r1\n  reg w : bits 128 @clkB = 0 reset r2\n  rule bump @clk =\n    v.wr1(v.rd1 + 1)\n  method get(arg) =\n    v.rd1\n  method peek(arg) =\n    slice[0,8](w.rd0) + zext[8](arg)\n  method put(arg) =\n    v.wr0(arg)\n  method ping(arg) =\n    skip\n  method wide(arg) =\n    w.wr0(arg)\n  schedule clk = [action put; action ping; value get; bump]\n  schedule clkB = [value peek; action wide]\n"
 
 /-- `events` for the design of `twoText`. -/
 def twoEvents (stim : String) : String :=
@@ -103,7 +80,8 @@ def twoEvents (stim : String) : String :=
 #guard events io.design "tick clkB" == "error 1: no clock named clkB; the clocks are clk"
 #guard events twoClocks.design "tick clk" ==
   "error 1: no clock named clk; the clocks are clkA, clkB"
-#guard events { io.design with clocks := [] } "tick clk" ==
+#guard events { name := "none", iface := .empty, top := .node' (.noMethodsOn [] [] [] fun _ => []) .nil }
+    "tick clk" ==
   "error 1: no clock named clk; the design has no clocks"
 #guard events io.design "tick clk foo=1" == "error 1: no input or output named foo"
 #guard events io.design "tick clk put" == "error 1: put needs a value, put=v"

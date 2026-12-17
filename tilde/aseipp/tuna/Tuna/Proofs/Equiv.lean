@@ -330,7 +330,8 @@ variable (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) {p p' : Parts 
   (hv : ∀ m, Action.CycleEquiv (p.values m) (p'.values m))
   (ha : ∀ m, Action.CycleEquiv (p.actions m) (p'.actions m))
   (hs : ∀ c, (ofParts I p').schedule c = ((ofParts I p).schedule c).map (SchedItem.castRules hn))
-include hr hv ha hs
+  (hb : p'.binds = p.binds)
+include hr hv ha hs hb
 
 /-- Parts with rules of the same names and equivalent bodies, equivalent
 methods and the same schedules run every schedule the same, as the top
@@ -339,26 +340,32 @@ theorem runSchedule_congr (c : String) (env : Option (TickEnv I)) (path : List S
     (R : ChildState O cs) (L : ChildLog cs) :
     SameAcc ((Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L)
       ((Module.node (ofParts I p') cs).runSchedule .fjfj O c env path R L) := by
+  erw [Module.runSchedule_node .fjfj O c (ofParts I p) cs env path R L,
+    Module.runSchedule_node .fjfj O c (ofParts I p') cs env path R L]
+  rw [show (ofParts I p').binds = p.binds from hb]
   have h := SameAcc.foldl ((ofParts I p).schedule c) (SchedItem.castRules hn)
     (g := fun acc x => (ofParts I p).runItem .fjfj (Module.childInvokers .fjfj O cs)
-      (Module.childRun .fjfj O c cs path) env path R x acc)
+      (Module.childRun .fjfj O c p.binds cs path) env path R x acc)
     (g' := fun acc x => (ofParts I p').runItem .fjfj (Module.childInvokers .fjfj O cs)
-      (Module.childRun .fjfj O c cs path) env path R x acc)
+      (Module.childRun .fjfj O c p.binds cs path) env path R x acc)
     (fun x a a' h => runItem_congr (Module.childInvokers .fjfj O cs)
-      (Module.childRun .fjfj O c cs path) hn hr hv ha env path R x a a' h)
+      (Module.childRun .fjfj O c p.binds cs path) hn hr hv ha env path R x a a' h)
     (L, TickOut.empty _, Fired.empty) _ (SameAcc.refl _)
   rw [← hs c] at h
   exact h
 
-theorem tickEquiv_of_congr : TickEquiv O cs p p' where
+theorem tickEquiv_of_congr (hd : p'.derived = p.derived) : TickEquiv O cs p p' where
+  binds := hb
+  derived := hd
   value m := cycleValue_congr _ m (hv m)
   action m := cycleAction_congr _ m (ha m)
   schedule c env path R L :=
-    let h := runSchedule_congr O cs hn hr hv ha hs c env path R L
+    let h := runSchedule_congr O cs hn hr hv ha hs hb c env path R L
     ⟨h.1, h.2.1⟩
 
-theorem sameFired_of_congr : SameFired O cs p p' := fun c env path R L =>
-  (runSchedule_congr O cs hn hr hv ha hs c env path R L).2.2
+theorem sameFired_of_congr (hd : p'.derived = p.derived) : SameFired O cs p p' :=
+  ⟨⟨hb, hd⟩, fun c env path R L =>
+  (runSchedule_congr O cs hn hr hv ha hs hb c env path R L).2.2⟩
 
 end Parts
 
@@ -395,13 +402,13 @@ private theorem mapActions_congr :
 parts tick the same. -/
 theorem mapActions_tickEquiv : TickEquiv O cs p (p.mapActions f) :=
   let ⟨hr, hv, ha, hs⟩ := mapActions_congr hf p
-  tickEquiv_of_congr O cs _ hr hv ha hs
+  tickEquiv_of_congr O cs _ hr hv ha hs rfl rfl
 
 /-- Rewriting every rule and method body keeps the rules run, by name and
 in order. -/
 theorem mapActions_sameFired : SameFired O cs p (p.mapActions f) :=
   let ⟨hr, hv, ha, hs⟩ := mapActions_congr hf p
-  sameFired_of_congr O cs _ hr hv ha hs
+  sameFired_of_congr O cs _ hr hv ha hs rfl rfl
 
 end Parts
 
@@ -413,58 +420,75 @@ namespace Design
 
 variable {O : Oracle}
 
-variable {S : Scope} {I : Interface} (name : String) (clocks : List String)
-  (resets : List ResetDecl) (cs : (j : Fin S.length) → Module S[j].2)
+variable {S : Scope} {I : Interface} (name : String) (cs : (j : Fin S.length) → Module S[j].2)
 
 /-- The design with the node of parts `p` over `cs` at the top: what
 `Design.applyTop` makes of a design whose top is a node. -/
 abbrev ofTopParts (p : Body.Parts S I) : Design :=
-  ⟨name, clocks, resets, I, .node (Body.ofParts I p) cs⟩
+  ⟨name, I, .node (Body.ofParts I p) cs⟩
 
 /-- A tick of a design whose top is a node with tick-equivalent parts in
 place of its own ends in the same state, with the same log and the same
 results for the environment up to failures: the states and logs of the
 two designs are their children's, so of the same type by definition. -/
 theorem applyTop_tick_node {p p' : Body.Parts S I} (h : Body.TickEquiv O cs p p') (c : String)
-    (env : TickEnv I) (s : (ofTopParts name clocks resets cs p).State O) (rs : String → Bool) :
-    let D := ofTopParts name clocks resets cs p
-    let D' := ofTopParts name clocks resets cs p'
+    (env : TickEnv I) (s : (ofTopParts name cs p).State O) (rs : String → Bool) :
+    let D := ofTopParts name cs p
+    let D' := ofTopParts name cs p'
     (D.tick .fjfj O c env s rs).1 = (D'.tick .fjfj O c env s rs).1 ∧
       (D.tick .fjfj O c env s rs).2.log = (D'.tick .fjfj O c env s rs).2.log ∧
       (D.tick .fjfj O c env s rs).2.out.forget = (D'.tick .fjfj O c env s rs).2.out.forget := by
-  -- The schedule leaves the same log, so the commit, a function of the children's, is the same.
-  obtain ⟨hL, hout⟩ := h.schedule c (some env) [] s Body.ChildLog.empty
-  exact ⟨congrArg (Module.commit O c resets rs (.node (Body.ofParts I p) cs) s) hL, hL, hout⟩
+  -- The levels and the settles are the children's and the derived resets', the same in
+  -- both; the schedule leaves the same log, so the commit, a function of the children's,
+  -- of their bindings and of the derived resets, the same, is the same.
+  obtain ⟨r', v', a', sch', b', d'⟩ := p'
+  obtain rfl : b' = p.binds := h.binds
+  obtain rfl : d' = p.derived := h.derived
+  let s' := (ofTopParts name cs p).settleAll O ((ofTopParts name cs p).setLevels O
+    ((ofTopParts name cs p).sampledLevels c rs) s)
+  obtain ⟨hL, hout⟩ := h.schedule c (some env) [] s' Body.ChildLog.empty
+  exact ⟨congrArg (fun L => (ofTopParts name cs p).settleAll O ((ofTopParts name cs p).setLevels O
+    ((ofTopParts name cs p).raisedLevels c rs)
+    (Module.commit O (· == c) ((ofTopParts name cs p).sampledPred c rs)
+      (.node (Body.ofParts I p) cs) s' L))) hL, hL, hout⟩
 
 /-- With the same rules run (`Body.SameFired`), the tick reports the same
 rules fired and failed, up to why they failed. -/
 theorem applyTop_fired_node {p p' : Body.Parts S I} (h : Body.SameFired O cs p p') (c : String)
-    (env : TickEnv I) (s : (ofTopParts name clocks resets cs p).State O) (rs : String → Bool) :
-    ((ofTopParts name clocks resets cs p).tick .fjfj O c env s rs).2.fired.forget =
-      ((ofTopParts name clocks resets cs p').tick .fjfj O c env s rs).2.fired.forget :=
-  h c (some env) [] s Body.ChildLog.empty
+    (env : TickEnv I) (s : (ofTopParts name cs p).State O) (rs : String → Bool) :
+    ((ofTopParts name cs p).tick .fjfj O c env s rs).2.fired.forget =
+      ((ofTopParts name cs p').tick .fjfj O c env s rs).2.fired.forget := by
+  obtain ⟨r', v', a', sch', b', d'⟩ := p'
+  obtain rfl : b' = p.binds := h.1.1
+  obtain rfl : d' = p.derived := h.1.2
+  exact h.2 c (some env) [] ((ofTopParts name cs p).settleAll O ((ofTopParts name cs p).setLevels O
+    ((ofTopParts name cs p).sampledLevels c rs) s)) Body.ChildLog.empty
 
 /-- The two designs start in the same state. -/
 theorem applyTop_init_node (p p' : Body.Parts S I) :
-    (ofTopParts name clocks resets cs p).init O = (ofTopParts name clocks resets cs p').init O :=
+    (ofTopParts name cs p).init O = (ofTopParts name cs p').init O :=
   rfl
 
-/-- An asynchronous reset does the same to both designs. -/
-theorem applyTop_asyncReset_node (p p' : Body.Parts S I) (rs : String)
-    (s : (ofTopParts name clocks resets cs p).State O) :
-    (ofTopParts name clocks resets cs p).asyncReset O rs s =
-      (ofTopParts name clocks resets cs p').asyncReset O rs s :=
+/-- An asynchronous reset does the same to both designs, whose children's
+ports are connected alike and whose derived resets are the same. -/
+theorem applyTop_asyncReset_node (p p' : Body.Parts S I) (hb : p'.binds = p.binds)
+    (hd : p'.derived = p.derived) (rs : String) (s : (ofTopParts name cs p).State O) :
+    (ofTopParts name cs p).asyncReset O rs s =
+      (ofTopParts name cs p').asyncReset O rs s := by
+  obtain ⟨r', v', a', sch', b', d'⟩ := p'
+  obtain rfl : b' = p.binds := hb
+  obtain rfl : d' = p.derived := hd
   rfl
 
 /-- An event of the design with parts `p` at the top as one of the design
 with parts `p'`: the two have the same interface. -/
 def CycleEvent.toParts {p p' : Body.Parts S I} :
-    CycleEvent (ofTopParts name clocks resets cs p) →
-      CycleEvent (ofTopParts name clocks resets cs p')
+    CycleEvent (ofTopParts name cs p) →
+      CycleEvent (ofTopParts name cs p')
   | .tick c env rs => .tick c env rs
   | .asyncReset rs => .asyncReset rs
 
-omit name clocks resets cs in
+omit name cs in
 theorem runCycles_cons_tick (mode : Mode) (D : Design) (c : String) (env : TickEnv D.iface)
     (rs : String → Bool) (es : List (CycleEvent D)) (s : D.State O) :
     D.runCycles mode O (.tick c env rs :: es) s =
@@ -472,7 +496,7 @@ theorem runCycles_cons_tick (mode : Mode) (D : Design) (c : String) (env : TickE
         ⟨some (D.tick mode O c env s rs).2, (D.tick mode O c env s rs).1⟩ ::
           (D.runCycles mode O es (D.tick mode O c env s rs).1).2) := rfl
 
-omit name clocks resets cs in
+omit name cs in
 theorem runCycles_cons_asyncReset (mode : Mode) (D : Design) (rs : String)
     (es : List (CycleEvent D)) (s : D.State O) :
     D.runCycles mode O (.asyncReset rs :: es) s =
@@ -484,15 +508,15 @@ tick-equivalent parts at the top ends in the same state, and passes
 through the same states with the same results for the environment, up
 to failures. -/
 theorem runCycles_node {p p' : Body.Parts S I} (h : Body.TickEquiv O cs p p')
-    (es : List (CycleEvent (ofTopParts name clocks resets cs p)))
-    (s : (ofTopParts name clocks resets cs p).State O) :
-    ((ofTopParts name clocks resets cs p).runCycles .fjfj O es s).1 =
-        ((ofTopParts name clocks resets cs p').runCycles .fjfj O
-          (es.map (CycleEvent.toParts name clocks resets cs)) s).1 ∧
-      ((ofTopParts name clocks resets cs p).runCycles .fjfj O es s).2.map
+    (es : List (CycleEvent (ofTopParts name cs p)))
+    (s : (ofTopParts name cs p).State O) :
+    ((ofTopParts name cs p).runCycles .fjfj O es s).1 =
+        ((ofTopParts name cs p').runCycles .fjfj O
+          (es.map (CycleEvent.toParts name cs)) s).1 ∧
+      ((ofTopParts name cs p).runCycles .fjfj O es s).2.map
           (fun st => (st.state, st.result.map (·.out.forget))) =
-        ((ofTopParts name clocks resets cs p').runCycles .fjfj O
-          (es.map (CycleEvent.toParts name clocks resets cs)) s).2.map
+        ((ofTopParts name cs p').runCycles .fjfj O
+          (es.map (CycleEvent.toParts name cs)) s).2.map
           (fun st => (st.state, st.result.map (·.out.forget))) := by
   induction es generalizing s with
   | nil => exact ⟨rfl, rfl⟩
@@ -500,18 +524,21 @@ theorem runCycles_node {p p' : Body.Parts S I} (h : Body.TickEquiv O cs p p')
     cases e with
     | tick c env rs =>
       -- A tick: the same state and results, then the rest of the run from the same state.
-      obtain ⟨h₁, -, h₃⟩ := applyTop_tick_node name clocks resets cs h c env s rs
-      obtain ⟨ih₁, ih₂⟩ := ih ((ofTopParts name clocks resets cs p').tick .fjfj O c env s rs).1
+      obtain ⟨h₁, -, h₃⟩ := applyTop_tick_node name cs h c env s rs
+      obtain ⟨ih₁, ih₂⟩ := ih ((ofTopParts name cs p').tick .fjfj O c env s rs).1
       simp only [List.map_cons, CycleEvent.toParts, runCycles_cons_tick, Option.map_some]
       rw [h₁, h₃]
       exact ⟨ih₁, by rw [ih₂]; rfl⟩
     | asyncReset rs =>
       -- An asynchronous reset does the same to both.
-      obtain ⟨ih₁, ih₂⟩ := ih ((ofTopParts name clocks resets cs p).asyncReset O rs s)
+      obtain ⟨ih₁, ih₂⟩ := ih ((ofTopParts name cs p).asyncReset O rs s)
+      have ha := applyTop_asyncReset_node name cs p p' h.binds h.derived rs s
       simp only [List.map_cons, CycleEvent.toParts, runCycles_cons_asyncReset]
+      erw [runCycles_cons_asyncReset .fjfj (ofTopParts name cs p') rs]
+      rw [← ha]
       exact ⟨ih₁, by rw [ih₂]; rfl⟩
 
-omit name clocks resets cs in
+omit name cs in
 /-- **A tick-equivalent top body ticks the same.** If an optimization
 makes tick-equivalent parts of every body, a tick of the optimized design
 from the same state (the states' types are the same only after a case on
@@ -527,21 +554,21 @@ theorem applyTop_tick (o : BodyOpt)
       HEq (D.tick .fjfj O c env s rs).2.log ((D.applyTop o).tick .fjfj O c env s' rs).2.log ∧
       (D.tick .fjfj O c env s rs).2.out.forget =
         ((D.applyTop o).tick .fjfj O c env s' rs).2.out.forget := by
-  obtain ⟨name, clocks, resets, I, top⟩ := D
+  obtain ⟨name, I, top⟩ := D
   cases top with
   | node b cs =>
     -- The node's body is `ofParts` of its own parts.
-    obtain ⟨iface, rules, values, actions, schedule⟩ := b
+    obtain ⟨iface, rules, values, actions, schedule, binds, derived⟩ := b
     obtain rfl := eq_of_heq hs
-    obtain ⟨h₁, h₂, h₃⟩ := applyTop_tick_node name clocks resets cs
-      (ho ⟨rules, values, actions, schedule⟩ cs) c env s rs
+    obtain ⟨h₁, h₂, h₃⟩ := applyTop_tick_node name cs
+      (ho ⟨rules, values, actions, schedule, binds, derived⟩ cs) c env s rs
     exact ⟨heq_of_eq h₁, heq_of_eq h₂, h₃⟩
   | _ =>
     -- A leaf is left alone.
     obtain rfl := eq_of_heq hs
     exact ⟨HEq.rfl, HEq.rfl, rfl⟩
 
-omit name clocks resets cs in
+omit name cs in
 /-- With an optimization that keeps the rules run (`Body.SameFired`), the
 optimized design's tick reports the same rules fired and failed, up to
 why they failed. -/
@@ -552,14 +579,14 @@ theorem applyTop_fired (o : BodyOpt)
     (s' : (D.applyTop o).State O) (hs : HEq s s') :
     (D.tick .fjfj O c env s rs).2.fired.forget =
       ((D.applyTop o).tick .fjfj O c env s' rs).2.fired.forget := by
-  obtain ⟨name, clocks, resets, I, top⟩ := D
+  obtain ⟨name, I, top⟩ := D
   cases top with
   | node b cs =>
     -- The node's body is `ofParts` of its own parts.
-    obtain ⟨iface, rules, values, actions, schedule⟩ := b
+    obtain ⟨iface, rules, values, actions, schedule, binds, derived⟩ := b
     obtain rfl := eq_of_heq hs
-    exact applyTop_fired_node name clocks resets cs (ho ⟨rules, values, actions, schedule⟩ cs) c
-      env s rs
+    exact applyTop_fired_node name cs (ho ⟨rules, values, actions, schedule, binds, derived⟩ cs)
+      c env s rs
   | _ =>
     -- A leaf is left alone.
     obtain rfl := eq_of_heq hs

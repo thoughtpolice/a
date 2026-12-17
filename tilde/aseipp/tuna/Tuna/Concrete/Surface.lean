@@ -256,6 +256,19 @@ structure Method where
   body : Expr
   deriving Inhabited, Repr
 
+/-- `reset name : kind [low] @clock = body`, a derived reset of the
+module: a reset of its reset namespace computed from the condition
+`body`, a method body without an argument (see "Modules" in
+`notes/design.md`). -/
+structure DerivedReset where
+  pos : Pos
+  name : String
+  kind : ResetKind
+  polarity : Polarity
+  clock : String
+  body : Expr
+  deriving Inhabited, Repr
+
 /-- An item of a schedule: a rule by its name, `inst q`, `value m` or
 `action m`. -/
 inductive SchedItem where
@@ -292,60 +305,74 @@ inductive ExternArg where
   | image (pos : Pos) (init : MemInit)
   deriving Inhabited, Repr
 
+/-- A port of a module, as its header writes it (`@(clk, rst : sync
+@clk, rst_n : async low @clk)`): a clock port, or a reset port of a kind
+and a polarity (`high` unless written) on a clock port of the same list. -/
+inductive Port where
+  | clock (pos : Pos) (name : String)
+  | reset (pos : Pos) (name : String) (kind : ResetKind) (polarity : Polarity) (clock : String)
+  deriving Inhabited, Repr
+
+/-- Where the port is written. -/
+def Port.pos : Port → Pos
+  | .clock p _ | .reset p .. => p
+
+/-- The port's name. -/
+def Port.name : Port → String
+  | .clock _ n | .reset _ n .. => n
+
+/-- How an instance is connected to the ports of the module it is in, as
+written after its interface (`@(clk, rst)`): a name of the enclosing
+module's ports for each of the instance's, positionally, clocks then
+resets, each with where it is written. -/
+abbrev Binding := List (Pos × String)
+
 /-- An instance declaration, a module of the tree: a register, a memory, an
-extern (its instance name, the name its oracle knows it by, its interface
+extern (its instance name, the name its oracle knows it by, its interface,
+the ports of the enclosing module it is connected to, clocks then resets,
 and its arguments, by name, in the order written: `= contents` is the
-argument `image`, then `with name = value` each other), or a module with its
-instances, rules, methods and schedules, each kind in the order written. -/
+argument `image`, then `with name = value` each other), the level of a
+reset port of the enclosing module (`reset name = rst`, the only way a
+module reads a reset, as `name.asserted`), or a module with its ports, its
+interface, how its ports are connected to the enclosing module's (none for
+the top module, whose ports are the design's), and its instances, rules,
+methods, schedules and derived resets, each kind in the order written. -/
 inductive Module where
   | reg (pos : Pos) (name : String) (ty : SType) (clock : String) (init : Lit)
       (reset : Option String)
   | mem (pos : Pos) (name : String) (addr data : Nat) (clock : String) (init : MemInit)
-  | extern (pos : Pos) (name ext : String) (iface : Iface) (args : List (Pos × String × ExternArg))
-  | node (pos : Pos) (name : String) (iface : Iface) (children : List Module) (rules : List Rule)
-      (methods : List Method) (schedules : List Schedule)
+  | extern (pos : Pos) (name ext : String) (iface : Iface) (binding : Binding)
+      (args : List (Pos × String × ExternArg))
+  | rst (pos : Pos) (name reset : String)
+  | node (pos : Pos) (name : String) (ports : List Port) (iface : Iface) (binding : Binding)
+      (children : List Module) (rules : List Rule) (methods : List Method)
+      (schedules : List Schedule) (derived : List DerivedReset)
   deriving Inhabited, Repr
 
 /-- Where the declaration starts. -/
 def Module.pos : Module → Pos
-  | .reg p .. | .mem p .. | .extern p .. | .node p .. => p
+  | .reg p .. | .mem p .. | .extern p .. | .rst p .. | .node p .. => p
 
 /-- The instance name the declaration gives. -/
 def Module.name : Module → String
-  | .reg _ n .. | .mem _ n .. | .extern _ n .. | .node _ n .. => n
+  | .reg _ n .. | .mem _ n .. | .extern _ n .. | .rst _ n .. | .node _ n .. => n
 
 /-- The image files the declaration and those inside it name (`file
 "rom.hex"`), by the path as written, in the order written. -/
 def Module.imagePaths : Module → List String
   | .mem _ _ _ _ _ (.file _ path) => [path]
-  | .extern _ _ _ _ args => args.filterMap fun
+  | .extern _ _ _ _ _ args => args.filterMap fun
     | (_, _, .image _ (.file _ path)) => some path
     | _ => none
-  | .node _ _ _ children _ _ _ => children.flatMap fun c => c.imagePaths
+  | .node _ _ _ _ _ children _ _ _ _ => children.flatMap fun c => c.imagePaths
   | _ => []
 
-/-- `clock name`. -/
-structure Clock where
-  pos : Pos
-  name : String
-  deriving Inhabited, Repr
-
-/-- `reset name : sync @clock` or `async`. -/
-structure Reset where
-  pos : Pos
-  name : String
-  kind : ResetKind
-  clock : String
-  deriving Repr
-
-/-- A design: its name, clocks and resets, its bundle types, and its top
-module, in which the named modules it defines are instantiated
-(`Parse.designP`). -/
+/-- A design: its name, its bundle types, and its top module, whose ports
+are the design's clocks and resets, in which the named modules it defines
+are instantiated (`Parse.designP`). -/
 structure Design where
   pos : Pos
   name : String
-  clocks : List Clock
-  resets : List Reset
   bundles : List Bundle := []
   top : Module
   deriving Inhabited, Repr

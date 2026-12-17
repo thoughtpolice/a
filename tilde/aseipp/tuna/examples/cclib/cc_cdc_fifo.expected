@@ -1,0 +1,683 @@
+cc_cdc_fifo: 41 events of a stimulus on wr_clk, rd_clk, mode fjfj
+initial: { m := [0x00#8,
+   0x00#8,
+   0x00#8,
+   0x00#8,
+   0x00#8,
+   0x00#8,
+   0x00#8,
+   0x00#8,
+   ...],
+  wr_bin := 0x00#5, wr_gray := 0x00#5, full := 0x0#1, rq1 := 0x00#5,
+  rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x00#5, rd_gray := 0x00#5,
+  mem_empty := 0x1#1, out_valid := 0x0#1, out := 0x00#8, wq1 := 0x00#5,
+  wq2 := 0x00#5, popped := 0x0#1 }
+cycle 1 @wr_clk [wr_push=0xa1#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x01#5, wr_gray := 0x01#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x00#5, rd_gray := 0x00#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0x00#8, wq1 := 0x00#5,
+    wq2 := 0x00#5, popped := 0x0#1 }
+cycle 2 @wr_clk [wr_push=0xa2#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x02#5, wr_gray := 0x03#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x00#5, rd_gray := 0x00#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0x00#8, wq1 := 0x00#5,
+    wq2 := 0x00#5, popped := 0x0#1 }
+cycle 3 @wr_clk [wr_push=0xa3#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x00#5, rd_gray := 0x00#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0x00#8, wq1 := 0x00#5,
+    wq2 := 0x00#5, popped := 0x0#1 }
+cycle 1 @rd_clk
+  fired: rdSide
+  outputs: rd_data = 0x00#8, rd_empty = 0x1#1
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x00#5, rd_gray := 0x00#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0x00#8, wq1 := 0x02#5,
+    wq2 := 0x00#5, popped := 0x0#1 }
+cycle 2 @rd_clk
+  fired: rdSide
+  outputs: rd_data = 0x00#8, rd_empty = 0x1#1
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x00#5, rd_gray := 0x00#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0x00#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 3 @rd_clk
+  fired: rdSide
+  outputs: rd_data = 0x00#8, rd_empty = 0x1#1
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x00#5, rd_gray := 0x00#5,
+    mem_empty := 0x0#1, out_valid := 0x0#1, out := 0x00#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 4 @rd_clk
+  fired: rdSide
+  outputs: rd_data = 0x00#8, rd_empty = 0x1#1
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x01#5, rd_gray := 0x01#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0xa1#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 5 @rd_clk [rd_pop=0x0#0]
+  fired: rdSide
+  outputs: rd_data = 0xa1#8, rd_empty = 0x0#1, rd_pop ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x02#5, rd_gray := 0x03#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0xa2#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 6 @rd_clk [rd_pop=0x0#0]
+  fired: rdSide
+  outputs: rd_data = 0xa2#8, rd_empty = 0x0#1, rd_pop ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x1#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 7 @rd_clk [rd_pop=0x0#0]
+  fired: rdSide
+  outputs: rd_data = 0xa3#8, rd_empty = 0x0#1, rd_pop ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 8 @rd_clk [rd_pop=0x0#0]
+  fired: rdSide
+  outputs: rd_data = 0xa3#8, rd_empty = 0x1#1, rd_pop failed: abort
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x00#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 4 @wr_clk
+  fired: wrSide
+  outputs: wr_full = 0x0#1
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x00#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 5 @wr_clk
+  fired: wrSide
+  outputs: wr_full = 0x0#1
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x03#5, wr_gray := 0x02#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 6 @wr_clk [wr_push=0x01#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x04#5, wr_gray := 0x06#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 7 @wr_clk [wr_push=0x02#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x00#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x05#5, wr_gray := 0x07#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 8 @wr_clk [wr_push=0x03#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x00#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x06#5, wr_gray := 0x05#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 9 @wr_clk [wr_push=0x04#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x00#8,
+     ...],
+    wr_bin := 0x07#5, wr_gray := 0x04#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 10 @wr_clk [wr_push=0x05#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x08#5, wr_gray := 0x0c#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 11 @wr_clk [wr_push=0x06#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x09#5, wr_gray := 0x0d#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 12 @wr_clk [wr_push=0x07#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x0a#5, wr_gray := 0x0f#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 13 @wr_clk [wr_push=0x08#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x0b#5, wr_gray := 0x0e#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 14 @wr_clk [wr_push=0x09#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x0c#5, wr_gray := 0x0a#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 15 @wr_clk [wr_push=0x0a#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x0d#5, wr_gray := 0x0b#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 16 @wr_clk [wr_push=0x0b#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x0e#5, wr_gray := 0x09#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 17 @wr_clk [wr_push=0x0c#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x0f#5, wr_gray := 0x08#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 18 @wr_clk [wr_push=0x0d#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0xa1#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x10#5, wr_gray := 0x18#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 19 @wr_clk [wr_push=0x0e#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0x0e#8,
+     0xa2#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x11#5, wr_gray := 0x19#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 20 @wr_clk [wr_push=0x0f#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0xa3#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x12#5, wr_gray := 0x1b#5, full := 0x0#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 21 @wr_clk [wr_push=0x10#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x1#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 22 @wr_clk [wr_push=0x11#8]
+  fired: wrSide
+  outputs: wr_full = 0x1#1, wr_push failed: abort
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x1#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x02#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 9 @rd_clk
+  fired: rdSide
+  outputs: rd_data = 0xa3#8, rd_empty = 0x1#1
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x1#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x1a#5,
+    wq2 := 0x02#5, popped := 0x0#1 }
+cycle 10 @rd_clk
+  fired: rdSide
+  outputs: rd_data = 0xa3#8, rd_empty = 0x1#1
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x1#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x1#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x1a#5,
+    wq2 := 0x1a#5, popped := 0x0#1 }
+cycle 11 @rd_clk
+  fired: rdSide
+  outputs: rd_data = 0xa3#8, rd_empty = 0x1#1
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x1#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x03#5, rd_gray := 0x02#5,
+    mem_empty := 0x0#1, out_valid := 0x0#1, out := 0xa3#8, wq1 := 0x1a#5,
+    wq2 := 0x1a#5, popped := 0x0#1 }
+cycle 12 @rd_clk
+  fired: rdSide
+  outputs: rd_data = 0xa3#8, rd_empty = 0x1#1
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x1#1, rq1 := 0x02#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x04#5, rd_gray := 0x06#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x01#8, wq1 := 0x1a#5,
+    wq2 := 0x1a#5, popped := 0x0#1 }
+cycle 23 @wr_clk
+  fired: wrSide
+  outputs: wr_full = 0x1#1
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x1#1, rq1 := 0x06#5,
+    rq2 := 0x02#5, pushed := 0x0#1, rd_bin := 0x04#5, rd_gray := 0x06#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x01#8, wq1 := 0x1a#5,
+    wq2 := 0x1a#5, popped := 0x0#1 }
+cycle 24 @wr_clk
+  fired: wrSide
+  outputs: wr_full = 0x1#1
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x1#1, rq1 := 0x06#5,
+    rq2 := 0x06#5, pushed := 0x0#1, rd_bin := 0x04#5, rd_gray := 0x06#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x01#8, wq1 := 0x1a#5,
+    wq2 := 0x1a#5, popped := 0x0#1 }
+cycle 25 @wr_clk
+  fired: wrSide
+  outputs: wr_full = 0x1#1
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x01#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x13#5, wr_gray := 0x1a#5, full := 0x0#1, rq1 := 0x06#5,
+    rq2 := 0x06#5, pushed := 0x0#1, rd_bin := 0x04#5, rd_gray := 0x06#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x01#8, wq1 := 0x1a#5,
+    wq2 := 0x1a#5, popped := 0x0#1 }
+cycle 26 @wr_clk [wr_push=0x11#8]
+  fired: wrSide
+  outputs: wr_full = 0x0#1, wr_push ok
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x11#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x14#5, wr_gray := 0x1e#5, full := 0x1#1, rq1 := 0x06#5,
+    rq2 := 0x06#5, pushed := 0x0#1, rd_bin := 0x04#5, rd_gray := 0x06#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x01#8, wq1 := 0x1a#5,
+    wq2 := 0x1a#5, popped := 0x0#1 }
+cycle 13 @rd_clk [rd_pop=0x0#0]
+  fired: rdSide
+  outputs: rd_data = 0x01#8, rd_empty = 0x0#1, rd_pop ok
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x11#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x14#5, wr_gray := 0x1e#5, full := 0x1#1, rq1 := 0x06#5,
+    rq2 := 0x06#5, pushed := 0x0#1, rd_bin := 0x05#5, rd_gray := 0x07#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x02#8, wq1 := 0x1e#5,
+    wq2 := 0x1a#5, popped := 0x0#1 }
+cycle 14 @rd_clk [rd_pop=0x0#0]
+  fired: rdSide
+  outputs: rd_data = 0x02#8, rd_empty = 0x0#1, rd_pop ok
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x11#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x14#5, wr_gray := 0x1e#5, full := 0x1#1, rq1 := 0x06#5,
+    rq2 := 0x06#5, pushed := 0x0#1, rd_bin := 0x06#5, rd_gray := 0x05#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x03#8, wq1 := 0x1e#5,
+    wq2 := 0x1e#5, popped := 0x0#1 }
+cycle 15 @rd_clk [rd_pop=0x0#0]
+  fired: rdSide
+  outputs: rd_data = 0x03#8, rd_empty = 0x0#1, rd_pop ok
+  state: { m := [0x0e#8,
+     0x0f#8,
+     0x10#8,
+     0x11#8,
+     0x02#8,
+     0x03#8,
+     0x04#8,
+     0x05#8,
+     ...],
+    wr_bin := 0x14#5, wr_gray := 0x1e#5, full := 0x1#1, rq1 := 0x06#5,
+    rq2 := 0x06#5, pushed := 0x0#1, rd_bin := 0x07#5, rd_gray := 0x04#5,
+    mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x04#8, wq1 := 0x1e#5,
+    wq2 := 0x1e#5, popped := 0x0#1 }
+final: { m := [0x0e#8,
+   0x0f#8,
+   0x10#8,
+   0x11#8,
+   0x02#8,
+   0x03#8,
+   0x04#8,
+   0x05#8,
+   ...],
+  wr_bin := 0x14#5, wr_gray := 0x1e#5, full := 0x1#1, rq1 := 0x06#5,
+  rq2 := 0x06#5, pushed := 0x0#1, rd_bin := 0x07#5, rd_gray := 0x04#5,
+  mem_empty := 0x0#1, out_valid := 0x1#1, out := 0x04#8, wq1 := 0x1e#5,
+  wq2 := 0x1e#5, popped := 0x0#1 }

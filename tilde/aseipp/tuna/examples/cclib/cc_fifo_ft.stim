@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# a push into an empty FIFO shows on rdata the same tick and may be popped then
+tick clk push=0x11 pop=tt
+tick clk push=0x22
+tick clk push=0x33 pop=tt
+tick clk push=0x44
+tick clk push=0x55
+tick clk push=0x66
+tick clk push=0x77
+tick clk pop=tt
+tick clk pop=tt
+tick clk pop=tt
+tick clk flush=tt push=0x88
+tick clk pop=tt
+tick clk

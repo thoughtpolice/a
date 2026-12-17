@@ -1,0 +1,57 @@
+cc_rst_sync: 14 events of a stimulus on clk, mode fjfj
+initial: { s0 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1, rst := false }
+async rst
+  state: { s0 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1, rst := true }
+cycle 1 @clk [rst_sync_n=0x1#1 rst]
+  fired: shift
+  outputs: rst_sync_n = 0x0#1
+  state: { s0 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1, rst := true }
+cycle 2 @clk [rst_sync_n=0x1#1]
+  fired: shift
+  outputs: rst_sync_n = 0x1#1
+  state: { s0 := 0x1#1, s1 := 0x0#1, s2 := 0x0#1, rst := false }
+cycle 3 @clk
+  fired: shift
+  outputs: rst_sync_n = 0x0#1
+  state: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x0#1, rst := false }
+cycle 4 @clk
+  fired: shift
+  outputs: rst_sync_n = 0x0#1
+  state: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1, rst := false }
+cycle 5 @clk
+  fired: shift
+  outputs: rst_sync_n = 0x1#1
+  state: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1, rst := false }
+cycle 6 @clk
+  fired: shift
+  outputs: rst_sync_n = 0x1#1
+  state: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1, rst := false }
+cycle 7 @clk [rst_sync_n=0x1#1]
+  fired: shift
+  outputs: rst_sync_n = 0x1#1
+  state: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1, rst := false }
+cycle 8 @clk [rst]
+  fired: shift
+  outputs: rst_sync_n = 0x1#1
+  state: { s0 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1, rst := true }
+cycle 9 @clk [rst_sync_n=0x1#1 rst]
+  fired: shift
+  outputs: rst_sync_n = 0x0#1
+  state: { s0 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1, rst := true }
+cycle 10 @clk
+  fired: shift
+  outputs: rst_sync_n = 0x0#1
+  state: { s0 := 0x1#1, s1 := 0x0#1, s2 := 0x0#1, rst := false }
+cycle 11 @clk
+  fired: shift
+  outputs: rst_sync_n = 0x0#1
+  state: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x0#1, rst := false }
+cycle 12 @clk
+  fired: shift
+  outputs: rst_sync_n = 0x0#1
+  state: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1, rst := false }
+cycle 13 @clk
+  fired: shift
+  outputs: rst_sync_n = 0x1#1
+  state: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1, rst := false }
+final: { s0 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1, rst := false }

@@ -209,6 +209,17 @@ example : fifo2.body.actions ⟨1, by decide⟩ = fifo2.enq := rfl
 example : memConflict.first.body =
     .callAction ⟨0, by decide⟩ ⟨0, by decide⟩ (.binop .concat (.const 0#2) (.const 0x11#8)) := rfl
 
+/-! ## Resets read as values -/
+
+-- `resetLevels` reads its resets through levels of its own, one of them in
+-- `q`, which `rsts` lists with their paths, resets and clocks.
+#guard resetLevels.design.rsts ==
+  [(["q", "rst"], "rst", "clk"), (["rst"], "rst", "clk"), (["arst"], "arst", "clk")]
+#guard resetLevels.record.body.valueCalls.map (fun (i, m) => (i.val, m)) == [(5, 0), (6, 0)]
+#guard resetLevels.hold.body.valueCalls.map (fun (i, m) => (i.val, m)) == [(6, 0)]
+#guard resetLevels.design.regs.map (·.1) == [["count"], ["inReset"], ["inAsync"], ["held"]]
+#guard resetLevels.design.size == 9
+
 /-! ## Children by position -/
 
 example : pipeline.module = .node pipeline.body (Children.get
@@ -236,12 +247,13 @@ def designs : List Design :=
    collatzEhr.design, fwd.design, blocked.design, parallel.design, oraat.design,
    pipeline.design, fifoPipe.design, fifoPipe2.design, fjfjViolation.design, twoClocks.design,
    io.design, memSum.design, memFwd.design, memConflict.design, dma.design,
-   clockDomains.design, resetDomains.design]
+   clockDomains.design, resetDomains.design, resetLevels.design]
 
 #guard designs.map (·.name) ==
   ["increment", "swap", "aborts", "conditionalAbort", "collatz", "collatzEhr", "fwd",
    "blocked", "parallel", "oraat", "pipeline", "fifoPipe", "fifoPipe2", "fjfjViolation",
-   "twoClocks", "io", "memSum", "memFwd", "memConflict", "dma", "clockDomains", "resetDomains"]
+   "twoClocks", "io", "memSum", "memFwd", "memConflict", "dma", "clockDomains", "resetDomains",
+   "resetLevels"]
 -- Every rule is on a declared clock, and every register and memory too.
 #guard designs.all fun d => d.rules.all fun (_, _, c) => d.clocks.contains c
 #guard designs.all fun d => d.regs.all fun (_, r) => d.clocks.contains r.clock

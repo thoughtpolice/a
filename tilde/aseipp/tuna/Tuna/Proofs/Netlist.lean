@@ -34,9 +34,11 @@ namespace Tuna.Verilog
 
 /-! ## The values of leaves, as the netlist names them -/
 
-/-- A register leaf's value, as a natural number; `0` for another leaf. -/
+/-- A register leaf's value, or a reset level's, as a natural number (the
+level as `0` or `1`, as a read of it gives it); `0` for another leaf. -/
 def Leaf.regVal (O : Oracle) : {J : Interface} → (l : Leaf J) → l.State O → Nat
   | _, .reg _, R => R.toNat
+  | _, .rst _ _, R => (BitVec.ofBool R).toNat
   | _, _, _ => 0
 
 /-- A memory leaf's entry at the address `a`, as a natural number; `0`

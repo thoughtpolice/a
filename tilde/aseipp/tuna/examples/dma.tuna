@@ -11,9 +11,7 @@
 // providers of cpp/tuna_externs.hpp.
 
 design dma
-clock sys
-reset rst : sync @sys
-module top : { value checksum : unit -> bits 32 @sys }
+module top @(sys, rst : sync @sys) : { value checksum : unit -> bits 32 @sys }
   // The addresses read and written next, the sum of the responses taken and
   // how many there were. The reset puts them back to 0, and the externs too.
   reg raddr : bits 3 @sys = 0x0#3 reset rst
@@ -27,11 +25,11 @@ module top : { value checksum : unit -> bits 32 @sys }
       value data : unit -> bits 32 @sys;
       action deq : unit @sys;
       action read : bits 16 @sys;
-      action write : bits 48 @sys }
-  extern t = tick : { value count : unit -> bits 32 @sys }
+      action write : bits 48 @sys } @(sys, rst)
+  extern t = tick : { value count : unit -> bits 32 @sys } @(sys, rst)
   extern rng = random : {
       value value : unit -> bits 32 @sys;
-      action seed : bits 32 @sys }
+      action seed : bits 32 @sys } @(sys, rst)
   // When the random number is odd, take the response; `mem.deq()` refuses,
   // and the rule aborts, if none is ready.
   rule drain @sys =

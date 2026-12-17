@@ -8,8 +8,7 @@
 // the first at its own: `tuna print` prints the file and the example alike.
 
 design fifoPipe2
-clock clk
-module fifo(t) : {
+module fifo(t) @(clk) : {
     value first : unit -> t @clk;
     value canEnq : unit -> bool @clk;
     value canDeq : unit -> bool @clk;
@@ -32,14 +31,14 @@ module fifo(t) : {
       valid.wr1(1)
 // `enq` and `canEnq` are `q1`'s, `first`, `canDeq` and `deq` `q2`'s: an
 // element passes through `q1` on its way to `q2`.
-module fifo2(t) : {
+module fifo2(t) @(clk) : {
     value first : unit -> t @clk;
     value canEnq : unit -> bool @clk;
     value canDeq : unit -> bool @clk;
     action deq : unit @clk;
     action enq : t @clk }
-  inst q1 = fifo(t)
-  inst q2 = fifo(t)
+  inst q1 = fifo(t) @(clk)
+  inst q2 = fifo(t) @(clk)
   rule move @clk =
     q2.enq(q1.first);
     q1.deq()
@@ -54,8 +53,8 @@ module fifo2(t) : {
   method enq(x) =
     q1.enq(x)
   schedule clk = [move; inst q1; inst q2]
-module top : {}
-  inst q = fifo2(bits 8)
+module top @(clk) : {}
+  inst q = fifo2(bits 8) @(clk)
   reg counter : bits 8 @clk = 0
   reg sink : bits 8 @clk = 0
   rule produce @clk =

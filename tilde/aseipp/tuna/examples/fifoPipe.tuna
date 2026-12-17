@@ -5,17 +5,16 @@
 // of Tuna/Examples.lean written by hand: `tuna print` prints both alike.
 
 design fifoPipe
-clock clk
-module top : {}
+module top @(clk) : {}
   // The FIFO: `deq` and `first` use port 0 and `enq` port 1, so in a cycle
   // that dequeues first an enqueue can still fire.
   inst q =
-    module q : {
+    module q @(clk) : {
         value first : unit -> bits 8 @clk;
         value canEnq : unit -> bool @clk;
         value canDeq : unit -> bool @clk;
         action deq : unit @clk;
-        action enq : bits 8 @clk }
+        action enq : bits 8 @clk } @(clk)
       reg valid : bool @clk = 0
       reg data : bits 8 @clk = 0
       method first(arg) =

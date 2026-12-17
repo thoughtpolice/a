@@ -42,7 +42,9 @@ tuna testbench <example>                     a Verilator harness for its SystemV
 `check`, `run`, `fire`, `verilog`, `images`, `cpp` and `testbench` take
 the design flattened and optimized, and `verilog` and `testbench` compile
 it with every optimization of the compiler; `--no-opt` turns all of that
-off.
+off. `check` also checks the design as written, whose problems and lints
+it reports first: the tree's bindings and sub-modules are its own, which
+the flattening has resolved.
 
 Every `<example>` may also be a design file, `path.tuna`, in the concrete
 syntax (`Design.parse`); its externs are bound by name to the library's
@@ -306,8 +308,8 @@ def print (e : Entry) : Output :=
   supported e "printed" fun _ => { out := e.design.toString width ++ "\n" }
 
 /-- `tuna flatten`: the design flattened (`Design.flatten`), in the concrete
-syntax: one module whose children are registers, memories, externs and the
-tokens of the former sub-modules. -/
+syntax: one module whose children are registers, memories, externs, reset
+levels and the tokens of the former sub-modules. -/
 def flatten (e : Entry) : Output :=
   supported e "printed" fun _ => { out := e.design.flatten.toString width ++ "\n" }
 
@@ -321,14 +323,31 @@ def opt (e : Entry) : Output :=
 the example's oracle does not cover (`Externs.unbound`, against
 `Entry.externs` and the library), every memory larger than the backends
 support (`Design.unsupported`, with their message) and every lint, one per
-line. The exit code is 1 if the design is not well formed, has an unbound
-extern or has such a memory: it cannot run, simulate, compile or print as
-it is. -/
-def check (e : Entry) : Output :=
-  let ps := e.design.problems
+line, each once. The problems are those of `tree`, the design as written,
+whose check sees them all, a sub-module's binding that does not match and
+a loop of derived resets across modules too (`Design.derivedLoops`); only
+if it has none, those of the design as the command takes it (`e.design`,
+flattened and optimized unless `--no-opt` is given), which would
+otherwise restate the tree's in the flattening's names, but which a
+well-formed tree whose flattening is not would need said. The lints are
+the tree's, then those of `e.design` about something no lint of the tree
+is about (`Lint.key`, which names the item as the flattening does): the
+register `y` of `k` is `k: register y is never written` in the tree and
+`(top): register k.y is never written` in the flattening, one lint, while
+a register that only a method no one calls reads is never read in the
+flattening alone. The exit code is 1 if the design is not well formed,
+has an unbound extern or has such a memory: it cannot run, simulate,
+compile or print as it is. -/
+def check (e : Entry) (tree : Design := e.design) : Output :=
+  let ps := (match tree.problems with
+    | [] => e.design.problems
+    | ps => ps).map (toString ∘ Problem.format)
+  let treeLints := tree.lints
+  let keys := treeLints.map Lint.key
+  let ls := (treeLints ++ e.design.lints.filter fun l => !keys.contains l.key).map
+    (toString ∘ Lint.format)
   let us := Externs.unbound e.externs e.design
   let ms := e.design.unsupported
-  let ls := e.design.lints
   let verdict := if ps.isEmpty then "well formed" else count ps.length "problem"
   let unbound := if us.isEmpty then "" else ", " ++ count us.length "unbound extern"
   let large := match ms.length with
@@ -337,10 +356,10 @@ def check (e : Entry) : Output :=
     | k => s!", {k} unsupported memories"
   let lines :=
     [s!"{e.name}: {verdict}{unbound}{large}, {count ls.length "lint"}"] ++
-      ps.map (fun p => "  problem: " ++ toString p.format) ++
+      ps.map ("  problem: " ++ ·) ++
       us.map ("  unbound extern: " ++ ·) ++
       ms.map ("  unsupported: " ++ ·) ++
-      ls.map (fun l => "  lint: " ++ toString l.format)
+      ls.map ("  lint: " ++ ·)
   { out := joinLines lines,
     code := if ps.isEmpty && us.isEmpty && ms.isEmpty then 0 else 1 }
 
@@ -369,15 +388,15 @@ def clockList (D : Design) : String :=
   | cs => ", ".intercalate cs
 
 /-- The events `evs` of `D` under `O` in the cycle semantics, from the
-initial state: a header, `{D.name}: {what}, mode M`, the initial state,
+state a simulation starts in (`Design.start`): a header, `{D.name}: {what}, mode M`, the initial state,
 every event (`tickFormat`, `asyncFormat`), and the final state. -/
 def runEvents (mode : Mode) (O : Oracle) (D : Design) (what : String)
     (evs : List (Design.CycleEvent D)) : Format :=
   let steps := Stimulus.run mode O D evs
-  let final := (steps.getLast?.map (·.state)).getD (D.init O)
+  let final := (steps.getLast?.map (·.state)).getD (D.start O)
   Format.joinSep
     ([Format.text s!"{D.name}: {what}, mode {mode.name}",
-      "initial: " ++ D.formatState O (D.init O)] ++
+      "initial: " ++ D.formatState O (D.start O)] ++
       steps.map (fun
         | .tick k c args r s => tickFormat O D k c args r s
         | .async rs s => asyncFormat O D rs s) ++
@@ -430,7 +449,9 @@ def fireDesign (mode : Mode) (O : Oracle) (D : Design) (rules : List String) : F
       let name := match ev with
         | .fire n => n
         | .action _ _ => "an input"
-        | .reset rs => rs
+        | .reset rs ds => ", ".intercalate (rs ++ ds)
+        | .level rs b => s!"the level of {rs}, {b}"
+        | .settle => "a settle"
       let (s, failure) := match r with
         | .ok s => (s, Format.nil)
         | .error f => (acc.1, Format.line ++ "failed: " ++ f.format)
@@ -518,12 +539,12 @@ def prepare (opts : Options) (cmd : String) (D : Design) : Design :=
   else if opts.flatten then D.flatten else D
 
 /-- Runs `k` on the entry of `entries` called `name`, the first if there
-are several, its design prepared as `opts` say (`prepare`), or reports that
-there is none. -/
-def withEntry (entries : List Entry) (opts : Options) (cmd name : String) (k : Entry → Output) :
-    Output :=
+are several, its design prepared as `opts` say (`prepare`), and on the
+design as written, or reports that there is none. -/
+def withEntry (entries : List Entry) (opts : Options) (cmd name : String)
+    (k : Entry → Design → Output) : Output :=
   match entries.find? (·.name == name) with
-  | some e => k { e with design := prepare opts cmd e.design }
+  | some e => k { e with design := prepare opts cmd e.design } e.design
   | none => fail s!"no example named {name}; `tuna list` lists them"
 
 /-! ## Design files -/
@@ -545,12 +566,13 @@ def imagePath (design path : String) : String :=
     | some dir => (dir / path).toString
     | none => path
 
-/-- Runs `k` on the design `arg` names, prepared as `opts` say (`prepare`):
-the file of that path if `main` read one, and otherwise the entry of
-`entries` of that name (`withEntry`). A file's design is named as it says,
-and its externs are the library's (`Entry.of`). -/
+/-- Runs `k` on the design `arg` names, prepared as `opts` say (`prepare`),
+and on the design as written: the file of that path if `main` read one,
+and otherwise the entry of `entries` of that name (`withEntry`). A file's
+design is named as it says, and its externs are the library's
+(`Entry.of`). -/
 def withDesign (entries : List Entry) (files : Files) (opts : Options) (cmd arg : String)
-    (k : Entry → Output) : Output :=
+    (k : Entry → Design → Output) : Output :=
   match files.lookup arg with
   | some (.ok text) =>
     let parsed := do
@@ -560,7 +582,7 @@ def withDesign (entries : List Entry) (files : Files) (opts : Options) (cmd arg 
         (files.lookup (imagePath arg p)).map (p, ·)
       Elab.elabDesign sd images
     match parsed with
-    | .ok d => k (.of (prepare opts cmd d))
+    | .ok d => k (.of (prepare opts cmd d)) d
     | .error e => fail s!"{arg}:{e.toString}"
   | some (.error msg) => cannotRead arg (some msg)
   | none => if isDesignFile arg then cannotRead arg else withEntry entries opts cmd arg k
@@ -592,7 +614,10 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
     let cmd := positional.head?.getD "help"
     -- The compiler's optimizations go with the design's.
     let flags : Flags := if opts.optimizes cmd then .optimized else .plain
-    let withEntry := withDesign entries files opts cmd
+    -- `check` reads the design as written too; every other command takes
+    -- it as `opts` prepare it.
+    let withTree := withDesign entries files opts cmd
+    let withEntry (arg : String) (k : Entry → Output) := withTree arg fun e _ => k e
     -- `run` with a number of cycles, if given, and the stimulus, if any.
     let runWith (n : Option Nat) (e : Entry) : Output :=
       match opts.stimulus with
@@ -609,7 +634,7 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
     | ["print", name] => withEntry name print
     | ["flatten", name] => withEntry name flatten
     | ["opt", name] => withEntry name opt
-    | ["check", name] => withEntry name check
+    | ["check", name] => withTree name fun e tree => check e tree
     | ["run", name] => withEntry name (runWith none)
     | ["run", name, n] =>
       match n.toNat? with

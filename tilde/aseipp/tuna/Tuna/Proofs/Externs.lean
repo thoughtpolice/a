@@ -56,11 +56,12 @@ action method that the controller accepts on a state, it still accepts
 after a successful call of an earlier one (`State.deq_read`,
 `State.deq_write`, `State.read_write`). So a cycle's calls, each accepted
 on the state the cycle started in, are all applied at its commit. -/
-theorem ready_ordered (c : String) : ∀ (m' m : Fin (iface c).actions.length), m' < m →
-    ∀ (s s' : (denot c).State)
-    (a' : (iface c).actions[m'].arg.denote) (a : (iface c).actions[m].arg.denote),
-    (denot c).action m' s a' = .ok s' → (∃ t, (denot c).action m s a = .ok t) →
-    ∃ t, (denot c).action m s' a = .ok t := by
+theorem ready_ordered (c : String) (rs : List ResetPort) :
+    ∀ (m' m : Fin (iface c rs).actions.length), m' < m →
+    ∀ (s s' : (denot c rs).State)
+    (a' : (iface c rs).actions[m'].arg.denote) (a : (iface c rs).actions[m].arg.denote),
+    (denot c rs).action m' s a' = .ok s' → (∃ t, (denot c rs).action m s a = .ok t) →
+    ∃ t, (denot c rs).action m s' a = .ok t := by
   intro m' m hlt s s' a' a h₁ ⟨t, ht⟩
   -- the pairs of methods `m' < m` of the three
   rcases m' with ⟨_ | _ | _ | i, hi⟩ <;> rcases m with ⟨_ | _ | _ | j, hj⟩
@@ -84,10 +85,10 @@ namespace Tuna.Externs
 /-! ### `bram` -/
 
 /-- A `bram` is call-driven (`Denot.CallDriven`), whatever its widths,
-clock and image: a tick changes nothing, and no action method refuses. So
-the ORAAT theorems with externs apply to designs that use it. -/
-theorem Bram.callDriven (p : Params) (c : String) (args : ExternArgs) :
-    (Bram.denot p c args).CallDriven where
+clock, resets and image: a tick changes nothing, and no action method
+refuses. So the ORAAT theorems with externs apply to designs that use it. -/
+theorem Bram.callDriven (p : Params) (c : String) (rs : List ResetPort) (args : ExternArgs) :
+    (Bram.denot p c rs args).CallDriven where
   tick _ _ := rfl
   ready m' m _ s s' a' a _ _ := by
     match m, a with

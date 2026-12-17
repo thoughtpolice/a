@@ -103,6 +103,7 @@ theorem Simulation.refl (sp : Spec I) : Simulation sp sp Eq where
   step := fun _ _ s₁' h hs => ⟨s₁', h ▸ Steps.single hs, rfl⟩
   action := fun _ _ _ _ s₁' h ha => ⟨s₁', s₁', h ▸ ha, .refl _, rfl⟩
   reset := fun _ _ _ s₁' h hr => ⟨s₁', h ▸ hr, rfl⟩
+  level := fun _ _ _ _ s₁' h hl => ⟨s₁', h ▸ hl, rfl⟩
 
 /-- Simulations compose. -/
 theorem Simulation.trans {sp₁ sp₂ sp₃ : Spec I} {φ₁₂ : sp₁.State → sp₂.State → Prop}
@@ -131,6 +132,11 @@ theorem Simulation.trans {sp₁ sp₂ sp₃ : Spec I} {φ₁₂ : sp₁.State �
     obtain ⟨s₂', hr₂, h₁'⟩ := h₁₂.reset _ _ _ _ h₁ hr
     obtain ⟨s₃', hr₃, h₂'⟩ := h₂₃.reset _ _ _ _ h₂ hr₂
     exact ⟨s₃', hr₃, s₂', h₁', h₂'⟩
+  level := by
+    rintro s₁ s₃ rs b s₁' ⟨s₂, h₁, h₂⟩ hl
+    obtain ⟨s₂', hl₂, h₁'⟩ := h₁₂.level _ _ _ _ _ h₁ hl
+    obtain ⟨s₃', hl₃, h₂'⟩ := h₂₃.level _ _ _ _ _ h₂ hl₂
+    exact ⟨s₃', hl₃, s₂', h₁', h₂'⟩
 
 theorem Refines.refl (sp : Spec I) : sp.Refines sp := ⟨Eq, Simulation.refl sp⟩
 
@@ -150,6 +156,7 @@ theorem Behavior.steps {sp : Spec I} {l : List (Denot.Interaction I)} {s s' e : 
   | action h ha hb => exact .action (hs.trans h) ha hb
   | value h hv hb => exact .value (hs.trans h) hv hb
   | reset h hr hb => exact .reset (hs.trans h) hr hb
+  | level h hl hb => exact .level (hs.trans h) hl hb
 
 /-- A simulation matches behaviors. -/
 theorem Simulation.behavior {sp₁ sp₂ : Spec I} {φ : sp₁.State → sp₂.State → Prop}
@@ -177,6 +184,12 @@ theorem Simulation.behavior {sp₁ sp₂ : Spec I} {φ : sp₁.State → sp₂.S
     obtain ⟨u₂, hr₂, hφu⟩ := hsim.reset _ _ _ _ hφt hr
     obtain ⟨e₂, hb, hφe⟩ := ih u₂ hφu
     exact ⟨e₂, .reset hs₂ hr₂ hb, hφe⟩
+  | level hs hl _ ih =>
+    intro s₂ hφ
+    obtain ⟨t₂, hs₂, hφt⟩ := hsim.steps hs s₂ hφ
+    obtain ⟨u₂, hl₂, hφu⟩ := hsim.level _ _ _ _ _ hφt hl
+    obtain ⟨e₂, hb, hφe⟩ := ih u₂ hφu
+    exact ⟨e₂, .level hs₂ hl₂ hb, hφe⟩
 
 /-- **Trace inclusion**: every behavior of a specification from one of
 its initial states is a behavior, from one of its initial states, of a
@@ -219,6 +232,9 @@ theorem Behavior.toDenot {d : Denot I} {l : List (Denot.Interaction I)}
   | reset hs hr _ ih =>
     subst hr
     exact .reset hs.toDenot ih
+  | level hs hl _ ih =>
+    subst hl
+    exact .level hs.toDenot ih
 
 theorem Behavior.ofDenot {d : Denot I} {l : List (Denot.Interaction I)} {s e : d.State}
     (h : d.Behavior l s e) : (ofDenot d).Behavior l s e := by
@@ -227,6 +243,7 @@ theorem Behavior.ofDenot {d : Denot I} {l : List (Denot.Interaction I)} {s e : d
   | action hs ha _ ih => exact .action (Steps.ofDenot hs) ha ih
   | value hs hv _ ih => exact .value (Steps.ofDenot hs) hv ih
   | reset hs _ ih => exact .reset (Steps.ofDenot hs) rfl ih
+  | level hs _ ih => exact .level (Steps.ofDenot hs) rfl ih
 
 /-- The behaviors of a denotation's specification are its behaviors. -/
 theorem behavior_ofDenot {d : Denot I} {l : List (Denot.Interaction I)} {s e : d.State} :
@@ -241,11 +258,13 @@ theorem refines_ofDenot_iff {d₁ d₂ : Denot I} :
   -- (`steps_ofDenot`), and their initial states and resets the denotations'.
   constructor <;> rintro ⟨φ, hsim⟩
   · refine ⟨φ, by simpa using hsim.init, hsim.value, ?_,
-      by simpa [steps_ofDenot] using hsim.action, by simpa using hsim.reset⟩
+      by simpa [steps_ofDenot] using hsim.action, by simpa using hsim.reset,
+      by simpa using hsim.level⟩
     intro s₁ s₂ _ _ s₁' hφ hm hf
     simpa [steps_ofDenot] using hsim.step s₁ s₂ s₁' hφ ⟨_, hm, hf⟩
   · refine ⟨φ, by simpa using hsim.init, hsim.value, ?_,
-      by simpa [steps_ofDenot] using hsim.action, by simpa using hsim.reset⟩
+      by simpa [steps_ofDenot] using hsim.action, by simpa using hsim.reset,
+      by simpa using hsim.level⟩
     rintro s₁ s₂ s₁' hφ ⟨⟨_, _⟩, hm, hf⟩
     simpa [steps_ofDenot] using hsim.rule _ _ _ _ _ hφ hm hf
 
@@ -260,8 +279,8 @@ variable {I : Interface}
 /-- `RefinesSpec` unfolded: `Denot.Refines` with relations. Some relation
 between the states holds between `impl.init` and an initial state of
 `spec`, and matches value results, rule steps by zero or more internal
-steps, action calls followed by zero or more internal steps, and
-resets. -/
+steps, action calls followed by zero or more internal steps, resets and
+levels. -/
 theorem refinesSpec_iff {impl : Denot I} {spec : Spec I} :
     RefinesSpec impl spec ↔ ∃ φ : impl.State → spec.State → Prop,
       (∃ s, spec.init s ∧ φ impl.init s) ∧
@@ -270,14 +289,15 @@ theorem refinesSpec_iff {impl : Denot I} {spec : Spec I} :
         ∃ s₂', spec.Steps s₂ s₂' ∧ φ s₁' s₂') ∧
       (∀ s₁ s₂ m arg s₁', φ s₁ s₂ → impl.action m s₁ arg = .ok s₁' →
         ∃ s₂' s₂'', spec.action m s₂ arg s₂' ∧ spec.Steps s₂' s₂'' ∧ φ s₁' s₂'') ∧
-      (∀ s₁ s₂ rs, φ s₁ s₂ → ∃ t, spec.reset rs s₂ t ∧ φ (impl.reset rs s₁) t) := by
+      (∀ s₁ s₂ rs, φ s₁ s₂ → ∃ t, spec.reset rs s₂ t ∧ φ (impl.reset rs s₁) t) ∧
+      (∀ s₁ s₂ rs b, φ s₁ s₂ → ∃ t, spec.level rs b s₂ t ∧ φ (impl.level rs b s₁) t) := by
   constructor
   · rintro ⟨φ, hsim⟩
     exact ⟨φ, hsim.init _ rfl, hsim.value, fun s₁ s₂ _ _ s₁' hφ hm hf =>
       hsim.step s₁ s₂ s₁' hφ ⟨_, hm, hf⟩, hsim.action, fun s₁ s₂ rs hφ =>
-      hsim.reset s₁ s₂ rs _ hφ rfl⟩
-  · rintro ⟨φ, hi, hv, hr, ha, hres⟩
-    refine ⟨φ, by simpa using hi, hv, ?_, ha, by simpa using hres⟩
+      hsim.reset s₁ s₂ rs _ hφ rfl, fun s₁ s₂ rs b hφ => hsim.level s₁ s₂ rs b _ hφ rfl⟩
+  · rintro ⟨φ, hi, hv, hr, ha, hres, hlev⟩
+    refine ⟨φ, by simpa using hi, hv, ?_, ha, by simpa using hres, by simpa using hlev⟩
     rintro s₁ s₂ s₁' hφ ⟨⟨_, _⟩, hm, hf⟩
     exact hr _ _ _ _ _ hφ hm hf
 
@@ -596,6 +616,10 @@ theorem denotRel_simulation (mode : Mode) (body : Body S)
     intro s₁ s₂ rs s₁' hs hr
     obtain ⟨t, ht⟩ := Classical.axiomOfChoice fun j => (hφ j).reset _ _ _ _ (hs j) (hr j)
     exact ⟨t, fun j => (ht j).1, fun j => (ht j).2⟩
+  level := by
+    intro s₁ s₂ rs b s₁' hs hl
+    obtain ⟨t, ht⟩ := Classical.axiomOfChoice fun j => (hφ j).level _ _ _ _ _ (hs j) (hl j)
+    exact ⟨t, fun j => (ht j).1, fun j => (ht j).2⟩
 end Congruence
 
 /-- **Refinement is a congruence for bodies over relational children**
@@ -737,6 +761,9 @@ theorem ofDenot_denot_simulation (mode : Mode) (body : Body S)
   reset := by
     rintro s _ rs t rfl rfl
     exact ⟨_, fun _ => rfl, rfl⟩
+  level := by
+    rintro s _ rs b t rfl rfl
+    exact ⟨_, fun _ => rfl, rfl⟩
 
 /-- Over deterministic children, the relational denotation of a body
 refines its functional denotation, with equality as the simulation. -/
@@ -759,6 +786,9 @@ theorem denotRel_ofDenot_simulation (mode : Mode) (body : Body S)
       .refl _, rfl⟩
   reset := by
     intro s _ rs t rfl h
+    exact ⟨t, funext h, rfl⟩
+  level := by
+    intro s _ rs b t rfl h
     exact ⟨t, funext h, rfl⟩
 
 /-- **The relational semantics agrees with the functional one** over

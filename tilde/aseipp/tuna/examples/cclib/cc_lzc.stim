@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# the result is cnt ++ empty
+tick clk leading=0x01 trailing=0x01
+tick clk leading=0x80 trailing=0x80
+tick clk leading=0x00 trailing=0x00
+tick clk leading=0x18 trailing=0x18
+tick clk leading=0x55 trailing=0x55
+tick clk leading=0xff trailing=0xff

@@ -30,21 +30,34 @@ as the C++ simulator is compared with `tuna run --plain`.
   (`verilatorName`); and Verilator's values converted to the prelude's: a
   signal of up to 64 bits is an integer, a wider one a `VlWide` of 32-bit
   words, which `vl_u128` and `vl_wide` read into a `u128` or a `wide`.
+- **A reset's port is its level in the port's polarity** (`Design.level`,
+  `Polarity`), which the design reads as `rs.asserted` and which the
+  harness holds between events, as the semantics keeps it in the state:
+  only a tick of the reset's clock and an asynchronous reset change it. An
+  active-high port is 1 while its reset is asserted, an active-low one 0;
+  the model starts with every reset deasserted, an active-low port at 1.
 - **A tick** of the clock `c` sets the inputs of the tick (each action
-  method's enable and argument, each value method's argument) and its
-  synchronous resets, every other reset low, and evaluates the model: the
-  circuits of the cycle are combinational in the state it started in and
-  those inputs, and the harness reads them there, which rules fired (each
-  rule's `<rule>_fired`) and what the outputs of `c`'s schedule returned
-  (`<m>_ret`, `<m>_ok`). Then the edge: the asynchronous resets the tick
-  asserts rise with the clock, in one evaluation, so that a register or a
-  module with `posedge clk or posedge arst` takes its reset at the edge, as
-  the commit does, and not before the cycle's circuits are read; then the
-  clock falls. One tick is one rising edge, as the emitter says.
-- **An asynchronous reset** `async rs` raises the reset's port, evaluates,
-  lowers it and evaluates: every register and module sensitive to its
-  rising edge takes its reset at once, with no clock edge
-  (`Design.asyncReset`).
+  method's enable and argument, each value method's argument) and the
+  levels of `c`'s resets (`Design.sampledLevels`): a synchronous one's port
+  to whether the tick asserts it, an asynchronous one's low unless the tick
+  asserts it; the ports of the other clocks' resets stay as they are. Then
+  it evaluates the model: the circuits of the cycle are combinational in
+  the state it started in and those inputs, and the harness reads them
+  there, which rules fired (each rule's `<rule>_fired`) and what the
+  outputs of `c`'s schedule returned (`<m>_ret`, `<m>_ok`). Then the edge,
+  and after it, in an evaluation of their own, the asynchronous resets the
+  tick asserts rise and stay high (`Design.raisedLevels`), so that a
+  register or a module with `posedge clk or posedge arst` takes its reset
+  after the cycle's writes, which it wins over, as at the commit, and
+  neither before the cycle's circuits are read nor at the edge, where a
+  register that the cycle's circuits give the reset's port would take its
+  risen value; then the clock falls. One tick is one rising edge, as the
+  emitter says.
+- **An asynchronous reset** `async rs` asserts the reset's port (raises
+  it, or lowers an active-low one) and evaluates: every register and module
+  sensitive to that edge takes its reset at once, with no clock edge
+  (`Design.asyncReset`). The port stays asserted until the next tick of the
+  reset's clock sets it.
 - **The state** after each event is a line per register (one of 0 bits
   has no signal and prints `0x0#0`) and per memory (its entries copied
   into a `std::array` of the C++ simulator's type, printed by `entries`),
@@ -131,13 +144,18 @@ def harness (D : Design) (E : Emitted) : List String :=
   let clockPort (c : String) : String := port ((E.clocks.lookup c).getD (Verilog.sanitize c))
   let resetPort (rs : String) : String := port ((E.resets.lookup rs).getD (Verilog.sanitize rs))
   let resetClock (rs : String) : String := ((Stimulus.resetDecl? D rs).map (·.clock)).getD ""
+  -- The value of a reset's port when the reset is asserted is `1` for an
+  -- active-high one and `0` for an active-low one; `level rs e` is the
+  -- port's value for the C++ Boolean `e`, whether the reset is asserted.
+  let isLow (rs : String) : Bool := ((Stimulus.resetDecl? D rs).map (·.polarity == .low)).getD false
+  let level (rs e : String) : String := if isLow rs then s!"!{e}" else e
+  let assertedValue (rs : String) : String := if isLow rs then "0" else "1"
+  let deassertedValue (rs : String) : String := if isLow rs then "1" else "0"
   let indexed (xs : List String) : List (Nat × String) := (List.range xs.length).zip xs
   -- The inputs of a tick: the value methods' arguments, the action
-  -- methods' enables and arguments, and the synchronous resets, every
-  -- asynchronous one low until the edge.
+  -- methods' enables and arguments.
   let drive :=
-    ["  // Sets the inputs of a tick and its synchronous resets; the asynchronous",
-     "  // ones are low until the edge.",
+    ["  // Sets the inputs of a tick.",
      "  void drive(const stim_event& e) {"] ++
     ((List.finRange I.values.length).filterMap fun m =>
       (E.values[m.val]?.bind (·.1)).map fun a =>
@@ -149,10 +167,27 @@ def harness (D : Design) (E : Emitted) : List String :=
           (arg.map fun a =>
             ["    " ++ write I.actions[m].arg.width (port a) s!"e.in_args[{m.val}]"]).getD []
       | none => []) ++
-    (indexed resets |>.map fun (k, rs) =>
-      if D.isAsync rs then s!"    {resetPort rs} = 0;"
-      else s!"    {resetPort rs} = e.asserted[{k}];") ++
     ["  }"]
+  -- The levels of the resets of a tick's clock, before its circuits are
+  -- read (`Design.sampledLevels`): a synchronous reset's port whether the
+  -- tick asserts it, an asynchronous one's low unless it does, which then
+  -- rises at the edge. The other clocks' resets keep their levels.
+  let levels :=
+    let branches := (indexed clocks).filterMap fun (ci, c) =>
+      let sets := indexed resets |>.filterMap fun (k, rs) =>
+        if resetClock rs != c then none
+        else if D.isAsync rs then
+          some s!"      if (!e.asserted[{k}]) {resetPort rs} = {deassertedValue rs};"
+        else some s!"      {resetPort rs} = {level rs s!"e.asserted[{k}]"};"
+      if sets.isEmpty then none else some (ci, sets)
+    ["", "  // Sets the levels of the resets of the tick's clock: a synchronous reset's",
+     "  // port to whether the tick asserts it, an asynchronous one's deasserted",
+     "  // unless the tick asserts it, in which case it is asserted at the edge;",
+     "  // each in its port's polarity.",
+     "  void levels(const stim_event& e) {"] ++
+    ((List.range branches.length).zip branches |>.flatMap fun (i, (ci, sets)) =>
+      [s!"    {if i = 0 then "if" else "} else if"} (e.index == {ci}) \{"] ++ sets) ++
+    (if branches.isEmpty then [] else ["    }"]) ++ ["  }"]
   -- A tick of each clock: the line, then the edge.
   let tickOf (ci : Nat) (c : String) : List String :=
     let sched : ClockNames := (E.schedules.find? (·.clock == c)).getD ⟨c, [], [], []⟩
@@ -179,34 +214,47 @@ def harness (D : Design) (E : Emitted) : List String :=
             s!"std::printf({port ok} ? \"; %s ok\" : \"; %s failed\", {Cpp.cstr sig.name});"]
         | none => []
     let asyncs := indexed resets |>.filterMap fun (k, rs) =>
-      if D.isAsync rs && resetClock rs == c then some s!"      {resetPort rs} = e.asserted[{k}];"
+      if D.isAsync rs && resetClock rs == c then
+        some s!"      {resetPort rs} = {level rs s!"e.asserted[{k}]"};"
       else none
     [s!"    {if ci = 0 then "if" else "} else if"} (e.index == {ci}) \{"] ++
       (if sched.fired.isEmpty then [] else ["      std::string failed;"] ++ fired ++
         ["      if (!failed.empty()) std::printf(\"; failed%s\", failed.c_str());"]) ++
       values ++ actions ++
-      ["      std::printf(\"\\n\");",
-       "      // The edge, with the asynchronous resets the tick asserts."] ++ asyncs ++
-      [s!"      {clockPort c} = 1;", "      top.eval();", s!"      {clockPort c} = 0;",
-       "      top.eval();"]
+      ["      std::printf(\"\\n\");", "      // The edge.",
+       s!"      {clockPort c} = 1;", "      top.eval();"] ++
+      (if asyncs.isEmpty then []
+       else ["      // The asynchronous resets the tick asserts, after the edge, which",
+             "      // stay high until the next tick of the clock."] ++ asyncs ++
+         ["      top.eval();"]) ++
+      [s!"      {clockPort c} = 0;", "      top.eval();"]
   let tick :=
-    ["", "  // A tick of a clock (`stim_event`): its inputs and synchronous resets, the",
-     "  // cycle's circuits read before the edge, the line of the trace, then the",
-     "  // rising edge of the clock, with the asynchronous resets the tick asserts.",
+    ["", "  // A tick of a clock (`stim_event`): its inputs and the levels of its resets,",
+     "  // the cycle's circuits read before the edge, the line of the trace, then the",
+     "  // rising edge of the clock and, after it, the asynchronous resets the tick",
+     "  // asserts.",
      "  void tick(const stim_event& e, unsigned long k, const char* clk, " ++
        "const std::string& args) {",
-     "    drive(e);", "    top.eval();",
+     "    drive(e);", "    levels(e);", "    top.eval();",
      "    std::printf(\"tick %lu %s%s: fired\", k, clk, args.c_str());"] ++
     (indexed clocks |>.flatMap fun (ci, c) => tickOf ci c) ++
     (if clocks.isEmpty then [] else ["    }"]) ++ ["  }"]
   let asyncReset :=
-    ["", "  // An asynchronous reset between ticks: its port rises and falls, with no",
-     "  // clock edge.", "  void async_reset(std::size_t i) {"] ++
+    ["", "  // An asynchronous reset between ticks: its port is asserted, with no clock",
+     "  // edge, and stays asserted until the next tick of its clock.",
+     "  void async_reset(std::size_t i) {"] ++
     (indexed resets |>.filterMap fun (k, rs) =>
       if D.isAsync rs then
-        some (s!"    if (i == {k}) \{ {resetPort rs} = 1; top.eval(); " ++
-          s!"{resetPort rs} = 0; top.eval(); }")
+        some s!"    if (i == {k}) \{ {resetPort rs} = {assertedValue rs}; top.eval(); }"
       else none) ++ ["  }"]
+  -- Before the first evaluation, every reset deasserted: an active-low
+  -- port at 1, which Verilator would otherwise start at 0, asserted. A
+  -- design without one starts with the model's first evaluation.
+  let lows := resets.filter isLow
+  let start := if lows.isEmpty then []
+    else ["", "  // The ports before the first evaluation: every reset deasserted.",
+      "  void start() {"] ++ lows.map (fun rs => s!"    {resetPort rs} = 1;") ++
+      ["    top.eval();", "  }"]
   let printState :=
     ["", "  // The state as the trace prints it: a line per register and memory, by path.",
      "  void print_state() {"] ++
@@ -226,13 +274,14 @@ def harness (D : Design) (E : Emitted) : List String :=
   ["", "// Verilator's model of the design, driven and read as the trace says.",
    "struct testbench {", "  VerilatedContext ctx;", s!"  {modelPrefix} top\{&ctx};",
    s!"  {modelPrefix}___024root& r = *top.rootp;", ""] ++
-    drive ++ tick ++ asyncReset ++ printState ++ ["};"] ++
+    drive ++ levels ++ tick ++ asyncReset ++ start ++ printState ++ ["};"] ++
   ["", "// The program: the run its arguments say, `[cycles] [--stimulus file]`",
    "// (`read_args`), printed as the plain trace of `tuna run --plain --rtl`.",
    "inline int run(int argc, char** argv) {",
    "  const design_desc d = describe();", "  run_events events;",
    "  if (int status = read_args(argc, argv, d, events)) return status;",
-   "  std::unique_ptr<testbench> t(new testbench());", "  t->top.eval();",
+   "  std::unique_ptr<testbench> t(new testbench());",
+   if lows.isEmpty then "  t->top.eval();" else "  t->start();",
    "  std::printf(\"initial\\n\");", "  t->print_state();",
    "  std::vector<unsigned long> ticks(d.clocks.size(), 0);",
    "  for (const stim_event& e : events) {",

@@ -10,16 +10,21 @@ public import Tuna.IR.Syntax
 
 What the semantics of later files share: the modes they run in, why a rule
 or a method call fails, the meaning of an instance as a state machine
-(`Denot`, Fjfj's ⟦·⟧), the meanings of a register and of a memory, the
-oracle that gives externs their meaning, and the state types of a module
-tree and a design.
+(`Denot`, Fjfj's ⟦·⟧), the meanings of a register, of a memory and of a
+reset's level, the oracle that gives externs their meaning, and the state
+types of a module tree and a design.
 
 The kernel (`Tuna.Semantics.Kernel`) builds a `Denot` for every module
 from these; the cycle semantics (`Tuna.Semantics.Cycle`) reuses
 `Module.State`, `Module.init`, `Module.reset` and `Design.State`, so both
 semantics talk about the same states, and reset them alike: a reset
-reaches the registers that name it and the externs with a method on one of
-the clocks it is declared on (`Design.resetClocks`). See "Semantics 1: the kernel" in `notes/design.md`.
+reaches the registers that name it and the externs that list it among
+their reset ports (`Module.reset`), and they set the levels of resets
+alike (`Design.level`, `Module.level`). Resets, ticks and levels walk the
+tree by a predicate over the names of the ports of the module they reach,
+which a node composes with each child's binding (`Body.binds`), so that it
+reaches each child in its own names and each leaf in its parent's. See
+"Semantics 1: the kernel" in `notes/design.md`.
 -/
 
 @[expose] public section
@@ -136,20 +141,31 @@ structure Denot (I : Interface) where
   /-- Action method `m` on a state and an argument: the state after it, or
   a failure. -/
   action : (m : Fin I.actions.length) → State → I.actions[m].arg.denote → Except Failure State
-  /-- The effect of the reset signal with the given name: registers with
-  that reset go back to their initial values. An extern's is the oracle's
-  business. A design presents a reset to an extern only if one of the
-  extern's methods is on the reset's clock (`Module.reset`): at every tick
-  of that clock in which the reset is asserted (`Module.commitExtern`), and
-  at once for an asynchronous reset (`Design.asyncReset`). -/
-  reset : String → State → State
-  /-- The effect of the end of a cycle of the given clock on the state an
-  extern keeps itself. The kernel has no cycles and never uses it; for a
-  register or a module body it is the identity at registers and pointwise
-  at bodies, since the cycle semantics commits registers itself. -/
-  tick : String → State → State
+  /-- The effect of asserting the resets whose names satisfy the given
+  predicate, the names of the instance's reset ports (or, at a leaf, of
+  its parent's, which the leaf names): registers with one of those resets
+  go back to their initial values. An extern's is the oracle's business. A
+  design presents a reset to an extern only if it is one of the extern's
+  reset ports (`Module.reset`): at every tick of the reset's clock in which
+  it is asserted (`Module.commitExtern`), and at once for an asynchronous
+  reset (`Design.asyncReset`). -/
+  reset : (String → Bool) → State → State
+  /-- The effect of the end of a cycle of the clocks whose names satisfy
+  the given predicate on the state an extern keeps itself. The kernel has
+  no cycles and never uses it; for a register or a module body it is the
+  identity at registers and, at bodies, each child's through its binding
+  (`Body.binds`), since the cycle semantics commits registers itself. -/
+  tick : (String → Bool) → State → State
   /-- Prints a state. -/
   format : State → Std.Format
+  /-- The effect of setting the levels of the resets whose names satisfy
+  the given predicate to the given value: the levels of those resets,
+  leaves of their own (`Module.rst`), take it, and nothing else sees it, so
+  it is the identity unless said otherwise, and at bodies each child's
+  through its binding (`Body.binds`). A tick
+  sets the levels of its clock's resets before its schedule, and an
+  asynchronous reset raises its own (`Design.tick`, `Design.asyncReset`). -/
+  level : (String → Bool) → Bool → State → State := fun _ _ s => s
 
 /-- A `Denot` whose state type is fixed in advance: every field of a
 `Denot` but `State`, which is the parameter `σ`. A recursion that has to
@@ -162,9 +178,10 @@ structure Denot.On (I : Interface) (σ : Type) where
   value : (m : Fin I.values.length) → σ → I.values[m].arg.denote →
     Except Failure I.values[m].ret.denote
   action : (m : Fin I.actions.length) → σ → I.actions[m].arg.denote → Except Failure σ
-  reset : String → σ → σ
-  tick : String → σ → σ
+  reset : (String → Bool) → σ → σ
+  tick : (String → Bool) → σ → σ
   format : σ → Std.Format
+  level : (String → Bool) → Bool → σ → σ := fun _ _ s => s
 
 namespace Denot
 
@@ -179,6 +196,7 @@ def toOn (d : Denot I) : Denot.On I d.State where
   reset := d.reset
   tick := d.tick
   format := d.format
+  level := d.level
 
 /-- A denotation at a fixed state type, as a `Denot` with that state type. -/
 def On.toDenot {σ : Type} (d : Denot.On I σ) : Denot I where
@@ -190,6 +208,7 @@ def On.toDenot {σ : Type} (d : Denot.On I σ) : Denot I where
   reset := d.reset
   tick := d.tick
   format := d.format
+  level := d.level
 
 /-- The denotation of an instance none of whose methods ever succeeds: no
 state worth the name (`Unit`), no rules, and every method call fails with
@@ -207,7 +226,8 @@ def stuck (I : Interface) : Denot I where
 /-- The denotation of a stateless combinational function `f`, such as the
 externs of the pipeline example: one value method that always succeeds
 with `f` of its argument, and nothing else. -/
-def ofFunction {sig : ValueSig} (f : sig.arg.denote → sig.ret.denote) : Denot ⟨[sig], []⟩ where
+def ofFunction {sig : ValueSig} (f : sig.arg.denote → sig.ret.denote) :
+    Denot ⟨[sig.clock], [], [sig], []⟩ where
   State := Unit
   init := ()
   rules := []
@@ -226,13 +246,13 @@ externs (`Design.oraat_externs`) needs of an extern beyond the cycle
 semantics' conflict rules (`Module.externInvoker`), which order a cycle's
 calls of an extern as its interface does: value calls first, then the
 action calls in method order. Its resets may do anything: a tick applies
-the asserted resets of its clock to every extern on that clock after its
-calls (`Module.commitExtern`), as the kernel's reset steps after the rules
-do. -/
+the asserted resets to every extern that lists one of them after its
+calls (`Module.commitExtern`), as the kernel's reset step after the rules
+does. -/
 structure CallDriven (d : Denot I) : Prop where
   /-- The end of a cycle changes nothing, at every clock: a kernel run has
   no cycles, so it has no step that such a change could stand for. -/
-  tick : ∀ (c : String) (s : d.State), d.tick c s = s
+  tick : ∀ (cs : String → Bool) (s : d.State), d.tick cs s = s
   /-- Ordered readiness: a call of action method `m` that the instance
   accepts on a state, it still accepts after a successful call of an
   action method `m'` declared before `m` on that state. A tick checks
@@ -252,7 +272,8 @@ end Denot
 it and `wr0` and `wr1` replace it, so in the kernel, where a rule's reads
 see the state the rule started in and its writes are applied when it
 ends, the two ports differ only in the cycle semantics. A reset puts
-`init` back if it is the register's reset. A register has no rules, and
+`init` back if the register's reset is among those asserted. A register
+has no rules, and
 its value at the end of a cycle is the cycle semantics' business, so
 `tick` changes nothing. -/
 def Reg.denot (r : Reg) : Denot r.iface where
@@ -267,9 +288,34 @@ def Reg.denot (r : Reg) : Denot r.iface where
     | ⟨0, _⟩, _, v => .ok v
     | ⟨1, _⟩, _, v => .ok v
     | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Reg.iface])
-  reset rs s := if r.reset = some rs then r.init else s
+  reset rs s :=
+    match r.reset with
+    | some x => if rs x then r.init else s
+    | none => s
   tick _ s := s
   format s := repr s
+
+/-! ## Reset levels -/
+
+/-- The meaning of the level of the reset `name` on `clock` (`Module.rst`):
+its state is the level, `false` at first; `asserted` returns it; it has no
+action methods and no rules. Setting the levels of resets among which is
+`name` replaces it, of others changes nothing; a reset does not
+change it, since what asserts a reset sets its level first
+(`Design.tick`, `Design.asyncReset`), and the end of a cycle does not
+either. -/
+def ResetLevel.denot (name clock : String) : Denot (Interface.resetLevel clock) where
+  State := Bool
+  init := false
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok (BitVec.ofBool s)
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [Interface.resetLevel])
+  action m := absurd m.isLt (by simp [Interface.resetLevel])
+  reset _ s := s
+  tick _ s := s
+  format s := repr s
+  level rs b s := if rs name then b else s
 
 /-! ## Memories -/
 
@@ -351,6 +397,17 @@ end Oracle
 
 /-! ## States of module trees -/
 
+/-- The state `s` of an extern with meaning `d` and interface `I` after the
+resets whose names satisfy `rs` are asserted: the oracle's `reset` of each
+of its reset ports that is one of them, alone, in port order. A reset
+reaches an extern only through its reset ports (`Interface.resets`), which
+an extern lists explicitly, and the extern sees each as the C++ simulator
+presents it, one at a time; every other reset leaves it as it is. -/
+def Denot.resetPorts {I : Interface} (d : Denot I) (rs : String → Bool) (s : d.State) :
+    d.State :=
+  I.resets.foldl (fun s r => if rs r.name then d.reset (· == r.name) s else s) s
+
+
 /-- Prints named fields as a record, `{ a := x, b := y }`, or `{}` when
 there are none. States of module bodies print this way. A record longer
 than the line fills each line with as many fields as fit, so a design with
@@ -371,6 +428,22 @@ def updateAt {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k) (j : F
     (k : Fin n) → β k :=
   fun k => if h : k = j then h ▸ v else f k
 
+/-- The resets asserted at a node whose body is `body`, over its reset
+namespace: `p` at its reset ports, and `ds` at its derived resets
+(`Body.derived`), which only the node itself asserts. A predicate given to
+a node from above never asserts one of its derived resets, whatever the
+binding that took it there would make of the name: a derived reset is not
+a port, and nothing outside the module names it. -/
+def Body.resetPred {S : Scope} (body : Body S) (p ds : String → Bool) : String → Bool :=
+  fun x => if body.isDerived x then ds x else p x
+
+/-- The levels set at a node whose body is `body`, over its reset
+namespace: `lv` at its reset ports, and `dv` at its derived resets, as
+`resetPred` takes the resets asserted. -/
+def Body.levelPred {S : Scope} (body : Body S) (lv : String → Option Bool) (dv : String → Bool) :
+    String → Option Bool :=
+  fun x => if body.isDerived x then some (dv x) else lv x
+
 namespace Module
 
 /-- The state of a module tree under the oracle `O`: a register's value, a
@@ -381,30 +454,63 @@ def State (O : Oracle) : {I : Interface} → Module I → Type
   | _, reg r => r.ty.denote
   | _, mem m => m.Contents
   | _, extern name I args => (O.denot name I args).State
+  | _, rst _ _ => Bool
   | _, @node S _ children => (j : Fin S.length) → (children j).State O
 
 /-- The state a module tree starts simulation in: every register and every
-memory at its `init`, every extern at the oracle's initial state. -/
+memory at its `init`, every extern at the oracle's initial state, every
+reset's level `false`. -/
 def init (O : Oracle) : {I : Interface} → (M : Module I) → M.State O
   | _, reg r => r.init
   | _, mem m => m.init
   | _, extern name I args => (O.denot name I args).init
+  | _, rst _ _ => false
   | _, node _ children => fun j => (children j).init O
 
-/-- The effect of the reset `rs`, declared on the clocks `cs`, on a module
-tree: every register with that reset goes back to `init`; every extern
-with a method on one of `cs` does what the oracle's `reset rs` says, and
-every other extern is untouched, since a reset reaches only the externs of
-its clock's domain; nothing else changes, and memories have no reset. A
-register's reset is declared on its clock (well-formedness), so a register
-needs no such test. -/
+/-- The effect of asserting the resets whose names satisfy `rs` on a
+module tree, the names being those of the tree's ports, and the derived
+resets whose names satisfy `ds`, named by their paths from the tree's root
+joined with dots (`q.srst`, as a flattening names them): at a node, its
+derived reset `d` is asserted if `ds` says so of `d` and its ports as `rs`
+says (`Body.resetPred`), and each child is given that through its binding,
+`resetPred rs ds ∘ (binds j).reset`, so that a child's reset port is
+asserted when the reset of its parent it is connected to is, and `ds`
+under the child's name; every register whose reset is one of them goes
+back to `init`; every extern does what the oracle's `reset` of each of its
+reset ports that is one of them says (`Denot.resetPorts`), and is untouched
+by every other reset, since a reset reaches only the externs it is
+connected to (`Interface.resets`); nothing else changes: memories have no
+reset, and a reset's level is set by what asserts it, not by the reset
+(`level`). A derived reset is asserted only by name here: what its
+condition says is the cycle semantics' (`Module.commit`, `Module.settle`),
+and a kernel event says which are asserted (`Design.Event.reset`). -/
 def reset (O : Oracle) :
-    {I : Interface} → (M : Module I) → List String → String → M.State O → M.State O
-  | _, reg r, _, rs, s => r.denot.reset rs s
-  | _, mem m, _, rs, s => m.denot.reset rs s
-  | _, extern name I args, cs, rs, s =>
-    if cs.any I.hasClock then (O.denot name I args).reset rs s else s
-  | _, node _ children, cs, rs, s => fun j => (children j).reset O cs rs (s j)
+    {I : Interface} → (M : Module I) → (rs ds : String → Bool) → M.State O → M.State O
+  | _, reg r, rs, _, s => r.denot.reset rs s
+  | _, mem m, rs, _, s => m.denot.reset rs s
+  | _, extern name I args, rs, _, s => (O.denot name I args).resetPorts rs s
+  | _, rst _ _, _, _, s => s
+  | _, @node S body children, rs, ds, s =>
+    fun j => (children j).reset O (fun x => body.resetPred rs ds ((body.binds j).reset x))
+      (fun y => ds (S[j].1 ++ "." ++ y)) (s j)
+
+/-- Sets the levels of the resets whose names satisfy `rs` to `b` in a
+module tree, the names being those of the tree's ports, given to each
+child of a node through its binding as `reset` does: every reset level of
+one of them (`rst`) takes `b`, and nothing else changes; an extern does not
+see levels. A level is of a reset port: a node's derived resets are not
+among those `rs` names (`Body.resetPred`), and the level of a child's port
+bound to one is set by what the derived reset's condition says
+(`Module.settle`). -/
+def level (O : Oracle) :
+    {I : Interface} → (M : Module I) → (String → Bool) → Bool → M.State O → M.State O
+  | _, reg _, _, _, s => s
+  | _, mem _, _, _, s => s
+  | _, extern _ _ _, _, _, s => s
+  | _, rst name clock, rs, b, s => (ResetLevel.denot name clock).level rs b s
+  | _, node body children, rs, b, s =>
+    fun j => (children j).level O (fun x => body.resetPred rs (fun _ => false)
+      ((body.binds j).reset x)) b (s j)
 
 /-- Prints a state of a module tree as nested records named by instance,
 `{ r := 0x1#8, q := { valid := 0x0#1, data := 0x0#8 } }`, a memory as its
@@ -413,6 +519,7 @@ def format (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → S
   | _, reg r, s => r.denot.format s
   | _, mem m, s => m.denot.format s
   | _, extern name I args, s => (O.denot name I args).format s
+  | _, rst name clock, s => (ResetLevel.denot name clock).format s
   | _, @node S _ children, s =>
     formatRecord ((List.finRange S.length).map fun j => (S[j].1, (children j).format O (s j)))
 
@@ -428,22 +535,69 @@ def State (O : Oracle) (D : Design) : Type := D.top.State O
 /-- The state a design starts simulation in. -/
 def init (O : Oracle) (D : Design) : D.State O := D.top.init O
 
-/-- The clocks on which the design declares the reset `rs`, in
-declaration order: one, in a design that declares each reset once. -/
-def resetClocks (D : Design) (rs : String) : List String :=
-  (D.resets.filter (·.name == rs)).map (·.clock)
-
-/-- Whether the design declares the reset `rs` asynchronous, on some
-clock: whether `rs` also takes effect between ticks
-(`Design.asyncReset`). -/
+/-- Whether the reset port `rs` of the design is asynchronous: whether
+`rs` also takes effect between ticks (`Design.asyncReset`). -/
 def isAsync (D : Design) (rs : String) : Bool :=
   D.resets.any fun d => d.name == rs && d.kind == .async
 
-/-- Applies the reset `rs` (`Module.reset`, with the clocks the design
-declares it on): the registers with that reset, and the externs with a
-method on its clock. A reset cannot fail. -/
-def reset (O : Oracle) (D : Design) (rs : String) (s : D.State O) : D.State O :=
-  D.top.reset O (D.resetClocks rs) rs s
+/-- The resets a tick of the clock `c` asserting `resets` samples, by
+name: the design's reset ports on `c` for which `resets` holds, in port
+order. Only a port can be asserted, and a tick samples the resets of its
+own clock: a reset of another clock is sampled at the ticks of that
+clock. -/
+def sampledResets (D : Design) (c : String) (resets : String → Bool) : List String :=
+  (D.resets.filter fun d => d.clock == c && resets d.name).map (·.name)
+
+/-- Whether `x` is one of the resets a tick of `c` asserting `resets`
+samples (`sampledResets`): the predicate the tick's commit presents to the
+tree (`Design.tickCore`). -/
+def sampledPred (D : Design) (c : String) (resets : String → Bool) (x : String) : Bool :=
+  (D.sampledResets c resets).contains x
+
+/-- Asserts the reset ports whose names satisfy `rs` and the derived
+resets whose names, their paths joined with dots, satisfy `ds`, none by
+default (`Module.reset`): the registers with one of them, and the externs
+connected to one of them. A reset cannot fail. -/
+def reset (O : Oracle) (D : Design) (rs : String → Bool) (s : D.State O)
+    (ds : String → Bool := fun _ => false) : D.State O :=
+  D.top.reset O rs ds s
+
+/-- Sets the level of the reset `rs` to `b` (`Module.level`): every reset
+level of that name in the design takes it. -/
+def level (O : Oracle) (D : Design) (rs : String) (b : Bool) (s : D.State O) : D.State O :=
+  D.top.level O (· == rs) b s
+
+/-- Sets the levels `ls`, (reset, level), in order (`level`). -/
+def setLevels (O : Oracle) (D : Design) (ls : List (String × Bool)) (s : D.State O) :
+    D.State O :=
+  ls.foldl (fun s l => D.level O l.1 l.2 s) s
+
+/-- The levels a tick of the clock `c` asserting the resets `resets` sets
+before its schedule, as (reset, level), in port order: a synchronous
+reset port on `c` is asserted in the tick exactly when the tick asserts
+it, and an asynchronous one on `c` that the tick does
+not assert is released. An asynchronous reset the tick asserts keeps its
+level: it takes effect at the tick's edge, after the schedule
+(`raisedLevels`), and until then the state the schedule reads is the one it
+would already have reset; if it was asserted before, by an asynchronous
+reset or the tick before, it still is. The resets of other clocks keep
+theirs. -/
+def sampledLevels (D : Design) (c : String) (resets : String → Bool) : List (String × Bool) :=
+  D.resets.filterMap fun (d : ResetPort) =>
+    if d.clock = c then
+      match d.kind with
+      | .sync => some (d.name, resets d.name)
+      | .async => if resets d.name then none else some (d.name, false)
+    else none
+
+/-- The levels a tick of the clock `c` asserting the resets `resets` raises
+at its commit: those of the asynchronous reset ports on `c` that it
+asserts, in port order, which are asserted from the tick's edge on,
+as after an asynchronous reset between ticks (`Design.asyncReset`), until
+the next tick of `c` sets them (`sampledLevels`). -/
+def raisedLevels (D : Design) (c : String) (resets : String → Bool) : List (String × Bool) :=
+  (D.resets.filter fun d => d.clock == c && d.kind == .async && resets d.name).map
+    (·.name, true)
 
 /-- Prints a state of the design as nested records named by instance. -/
 def formatState (O : Oracle) (D : Design) (s : D.State O) : Std.Format := D.top.format O s

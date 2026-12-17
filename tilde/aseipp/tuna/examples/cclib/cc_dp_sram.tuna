@@ -1,0 +1,27 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_dp_sram at WIDTH = 16, DEPTH = 16, NUM_BYTES = 2: a read port and a
+// write port, one memory per byte lane, since a memory's write is the whole
+// entry. `out` holds the word read until the next read, as the macro's
+// output register. `read` comes before `write` in the schedule, so a
+// collision reads the old word: the SV leaves it unspecified, so this is one
+// of the behaviours it allows.
+
+design cc_dp_sram
+type wreq = { be : bits 2; addr : bits 4; data : bits 16 }
+module top @(clk) : {
+    value rd_data : unit -> bits 16 @clk;
+    action read : bits 4 @clk;
+    action write : wreq @clk }
+  mem lo : [bits 4] bits 8 @clk
+  mem hi : [bits 4] bits 8 @clk
+  reg out : bits 16 @clk = 0
+  method rd_data(arg) =
+    out.rd0
+  method read(a) =
+    out.wr0(hi.rd0(a) ++ lo.rd0(a))
+  method write(w) =
+    if slice[0,1](w.be) == 1 then lo.wr0(w.addr, slice[0,8](w.data));
+    if slice[1,1](w.be) == 1 then hi.wr0(w.addr, slice[8,8](w.data))
+  schedule clk = [value rd_data; action read; action write]

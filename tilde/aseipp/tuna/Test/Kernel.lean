@@ -205,7 +205,7 @@ every read sees the state before the rule:
 
 -- `ofList` takes an entry only at the extern's interface.
 #guard after (.ofList [("input_stream", ⟨.empty, .stuck .empty⟩),
-      ("input_stream", ⟨byteFunction, .ofFunction (· + 7)⟩)]) pipeline.design
+      ("input_stream", ⟨byteFunction, .ofFunction (sig := byteApply) (· + 7)⟩)]) pipeline.design
     (pipeline.design.fire .fjfj _ "feed_pipeline" (pipeline.design.init _)) ==
   .ok [("clock", 1), ("input", 7), ("r", 0), ("empty", 1), ("out", 0)]
 
@@ -241,13 +241,13 @@ def childBody : Body childScope :=
     (Body.singleClock "clk" [.ruleAt 0])
 
 /-- A module without methods that runs its own rule. -/
-def child : Module .empty := .node' childBody (.cons "c" (.reg c) .nil)
+def child : Module (.onClocks ["clk"]) := .node' childBody (.cons "c" (.reg c) .nil)
 
 /-- The parent's register. -/
 def x : Reg := .mk' (.bits 8) 10
 
 /-- `child`, `x`. -/
-def scope : Scope := [("child", .empty), ("x", x.iface)]
+def scope : Scope := [("child", .onClocks ["clk"]), ("x", x.iface)]
 
 /-- `rule parent_rule = x.wr0(x.rd0 + 1)` -/
 def parentBody : Body scope :=
@@ -257,9 +257,7 @@ def parentBody : Body scope :=
 /-- The parent over the child and its register. -/
 def design : Design where
   name := "nested"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' parentBody (.cons "child" child (.cons "x" (.reg x) .nil))
 
 end nested
@@ -301,9 +299,7 @@ def rd0rd1 : Rule scope :=
 /-- The two rules over the registers. -/
 def design : Design where
   name := "twice"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods [rd0Twice, rd0rd1] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]))
     (.cons "r" (.reg r) (.cons "t" (.reg t) .nil))
 
@@ -350,6 +346,8 @@ def scope : Scope := [("v", v.iface)]
 
 /-- One value method, `peek`. -/
 def iface : Interface where
+  clocks := ["clk"]
+  resets := []
   values := [⟨"peek", .unit, .bits 8, "clk"⟩]
   actions := []
 
@@ -370,9 +368,7 @@ def inner : Module iface := .node' innerBody (.cons "v" (.reg v) .nil)
 /-- `rule look = out.wr0(w.peek())` -/
 def design : Design where
   name := "writer"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (S := [("w", iface), ("out", v.iface)])
     (.noMethods [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩]
       (Body.singleClock "clk" [.ruleAt 0]))
@@ -390,17 +386,54 @@ def synced : Except Failure (twoClocks.design.State O₀) :=
     (twoClocks.design.init O₀)
 
 #guard after O₀ twoClocks.design synced == .ok [("a", 2), ("s1", 2), ("s2", 2)]
--- Each reset puts back the registers on it only.
-#guard after O₀ twoClocks.design (synced.map (twoClocks.design.reset O₀ "rstA")) ==
+-- Each reset puts back the registers on it only; a name that is no reset
+-- port puts back none.
+#guard after O₀ twoClocks.design (synced.map (twoClocks.design.reset O₀ (· == "rstA"))) ==
   .ok [("a", 0), ("s1", 2), ("s2", 2)]
-#guard after O₀ twoClocks.design (synced.map (twoClocks.design.reset O₀ "rstB")) ==
+#guard after O₀ twoClocks.design (synced.map (twoClocks.design.reset O₀ (· == "rstB"))) ==
   .ok [("a", 2), ("s1", 0), ("s2", 0)]
-#guard after O₀ twoClocks.design (synced.map (twoClocks.design.reset O₀ "rstC")) ==
+#guard after O₀ twoClocks.design (synced.map (twoClocks.design.reset O₀ (· == "rstC"))) ==
   .ok [("a", 2), ("s1", 2), ("s2", 2)]
--- A reset is an event too.
+-- Resets are an event too, asserted together.
 #guard after O₀ twoClocks.design (synced.bind
-    (twoClocks.design.run .fjfj O₀ [.reset "rstA", .fire "sync1"])) ==
+    (twoClocks.design.run .fjfj O₀ [.reset ["rstA"], .fire "sync1"])) ==
   .ok [("a", 0), ("s1", 0), ("s2", 2)]
+#guard after O₀ twoClocks.design (synced.bind
+    (twoClocks.design.run .fjfj O₀ [.reset ["rstA", "rstB"]])) ==
+  .ok [("a", 0), ("s1", 0), ("s2", 0)]
+
+/-! ## Reset levels
+
+A reset's level is an event of its own (`Design.Event.level`): it sets
+every level of that name, the top's and its sub-module's in
+`resetLevels`, and nothing else, a reset changes no level, and a rule
+reads it (`record`) as a value method of the level. -/
+
+/-- `resetLevels`' registers and levels after the events `es` from its
+initial state. -/
+def levelRun (es : List resetLevels.design.Event) : Except Failure (List (String × Nat)) :=
+  after O₀ resetLevels.design (resetLevels.design.run .fjfj O₀ es (resetLevels.design.init O₀))
+
+#guard levelRun [.level "rst" true] ==
+  .ok [("count", 0), ("inReset", 0), ("inAsync", 0), ("held", 0), ("q.rst", 1), ("rst", 1),
+    ("arst", 0)]
+#guard levelRun [.level "rst" true, .fire "record", .level "rst" false, .level "arst" true,
+    .fire "hold", .fire "tally"] ==
+  .ok [("count", 1), ("inReset", 1), ("inAsync", 0), ("held", 1), ("q.rst", 0), ("rst", 0),
+    ("arst", 1)]
+-- A reset puts `count` back and leaves the levels alone.
+#guard levelRun [.level "rst" true, .fire "tally", .reset ["rst"]] ==
+  .ok [("count", 0), ("inReset", 0), ("inAsync", 0), ("held", 0), ("q.rst", 1), ("rst", 1),
+    ("arst", 0)]
+-- The output reads `q.busy ++ arst.asserted` in the kernel too.
+#guard (resetLevels.design.run .fjfj O₀ [.level "rst" true, .level "arst" true]
+    (resetLevels.design.init O₀)).toOption.map
+      (resetLevels.design.callValue .fjfj O₀ ⟨0, by decide⟩ 0 ·) ==
+  some (Except.ok (3#2 : BitVec 2))
+-- The kernel's denotation sets levels as `Module.level` does.
+example (mode : Mode) (O : Oracle) {I : Interface} (M : Module I) :
+    (M.denot mode O).level = M.level O :=
+  Module.denot_level M
 
 /-! ## Traces -/
 
@@ -420,10 +453,12 @@ def fifoTrace (rules : List String) : List (Except Failure (List (String × Nat)
 #guard fires O₀ fifoPipe.design ["consume", "produce"] (fifoPipe.design.init O₀) ==
   .error (.inMethod "q" "first" .abort)
 -- The trace names its events.
-#guard (fifoPipe.design.trace .fjfj O₀ [.fire "produce", .reset "r"]
+#guard (fifoPipe.design.trace .fjfj O₀ [.fire "produce", .reset ["r"]]
     (fifoPipe.design.init O₀)).map (fun
       | (.fire n, _) => n
-      | (.reset rs, _) => rs
+      | (.reset rs ds, _) => ", ".intercalate (rs ++ ds)
+      | (.level rs _, _) => rs
+      | (.settle, _) => "settle"
       | (.action _ _, _) => "action") == ["produce", "r"]
 
 /-! ## Printing -/
@@ -485,9 +520,7 @@ namespace twoWrites
 memory. -/
 def design : Design where
   name := "twoWrites"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (S := memConflict.scope)
     (.noMethods [⟨"both", "clk", .seq (.memWr .p0 0 (.const 0) (.const 1))
       (.memWr .p1 0 (.const 1) (.const 2))⟩] (Body.singleClock "clk" [.ruleAt 0]))
@@ -505,7 +538,7 @@ example (m : Mem) (s : m.Contents) (a : BitVec m.addr) (d : BitVec m.data) :
 example (m : Mem) (s : m.Contents) (a : BitVec m.addr) (d : BitVec m.data) :
     m.denot.value (m.rd .p1) (Mem.update s a d) a = .ok d :=
   congrArg Except.ok (Mem.update_same s a d)
-example (m : Mem) (s : m.Contents) (rs : String) : m.denot.reset rs s = s := rfl
+example (m : Mem) (s : m.Contents) (rs : String → Bool) : m.denot.reset rs s = s := rfl
 
 /--
 info: { rf := [0x00#8, 0x03#8, 0x06#8, 0x09#8], idx := 0x0#2, acc := 0x00#8 }
@@ -519,11 +552,10 @@ example (O : Oracle) (mode : Mode) {I : Interface} (M : Module I) :
     (M.denot mode O).init = M.init O :=
   Module.denot_init M
 
--- The kernel's denotation presents a reset to every leaf, which is
--- `Module.reset` when every extern is on one of the reset's clocks.
-example (O : Oracle) (mode : Mode) {I : Interface} (M : Module I) (cs : List String)
-    (h : ∀ x ∈ M.externs, cs.any x.2.2.1.hasClock = true) :
-    (M.denot mode O).reset = M.reset O cs :=
-  Module.denot_reset M cs h
+-- The kernel's denotation resets as `Module.reset` does, with no derived
+-- reset asserted: an extern only through its reset ports.
+example (O : Oracle) (mode : Mode) {I : Interface} (M : Module I) :
+    (M.denot mode O).reset = fun rs => M.reset O rs (fun _ => false) :=
+  Module.denot_reset M
 
 end

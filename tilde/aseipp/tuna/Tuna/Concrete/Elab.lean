@@ -38,15 +38,28 @@ parses and elaborates a text in one go.
 - **Calls.** `q.m` and `q.m()` pass unit's value; `q.m(a, d)` passes
   `a ++ d`, the two widths summing to the argument's, which is how a
   memory's write takes its address and data (`Mem.iface`).
-- **Modules.** Every method of the interface has one body and every body
-  a method; a schedule is per clock, one for a clock, on a clock the
-  design declares, and becomes `Body.perClock`. Names are unique where
-  they are looked up: the instances of a module, its rules, its
-  interface's methods. What is a well-formedness question rather than a
-  typing one (the design's clocks and resets, each declared once, which
-  the IR holds as written; clocks of rules and methods; what a schedule
-  leaves out) is left to `Design.problems`, which `tuna check` reports as
-  it does for a design written in Lean.
+- **Modules.** A module's ports are its interface's clock and reset
+  ports, in the order written; the top module's are the design's. Every
+  method of the interface has one body and every body a method; a
+  schedule is per clock, one for a clock, on a clock port of the module,
+  and becomes `Body.perClock`. Names are unique where they are looked up:
+  the instances of a module, its rules, its interface's methods. What is
+  a well-formedness question rather than a typing one (ports declared
+  twice, which the IR holds as written; clocks of registers, rules and
+  methods; whether a binding's resets agree in clock and kind; what a
+  schedule leaves out) is left to `Design.problems`, which `tuna check`
+  reports as it does for a design written in Lean.
+- **Bindings.** An instance's binding names a port of the enclosing module
+  for each of the instance's: an extern's lists its clocks, then its
+  resets, which become its interface's ports (an extern names its
+  parent's ports); a sub-module's, one for each of its ports, clocks then
+  resets, in the order its header lists them, a clock for a clock and a
+  reset for a reset. A name that is not a port of the right sort, and a
+  binding of the wrong length, are errors at the name or the binding.
+- **Reset levels.** A module reads a reset port only through a level it
+  declares, `reset lvl = rst` (`Module.rst`), as `lvl.asserted`; the
+  reset must be a reset port of the module. Nothing is added: a module has
+  the instances it declares, and `tuna print` writes every level.
 - **Memories.** The initial contents are one value for every entry, the
   entries from address 0, the rest holding 0, one value for every entry
   but those given by address, each given once, or the image of a file
@@ -237,7 +250,8 @@ structure Info where
 register's are its type. -/
 def surfaceRets : Surface.Module → List (String × SType)
   | .reg _ _ ty .. => [("rd0", ty), ("rd1", ty)]
-  | .extern _ _ _ si _ | .node _ _ si .. => si.values.map fun v => (v.name, v.ret)
+  | .extern _ _ _ si _ _ | .node _ _ _ si .. => si.values.map fun v => (v.name, v.ret)
+  | .rst .. => [("asserted", .bool)]
   | .mem .. => []
 
 /-- The result type of `inst.meth`, as written. -/
@@ -511,11 +525,88 @@ def litBits (what : String) (w : Nat) (l : Surface.Lit) : M (BitVec w) := do
   if l.value < 2 ^ w then return BitVec.ofNat w l.value
   else fail l.pos s!"{l.value} does not fit in {w} bits"
 
-/-- An interface, whose methods have distinct names. -/
-def elabIface (si : Surface.Iface) : M Interface := do
+/-- An interface on the ports `ps`, whose methods have distinct names: the
+clock ports and the reset ports in the order written. -/
+def elabIface (ps : List Surface.Port) (si : Surface.Iface) : M Interface := do
   noDups "method" (si.values.map (fun v => (v.pos, v.name)) ++ si.actions.map fun a => (a.pos, a.name))
-  return ⟨si.values.map fun v => ⟨v.name, .bits v.arg.width, .bits v.ret.width, v.clock⟩,
+  return ⟨ps.filterMap (fun | .clock _ c => some c | .reset .. => none),
+    ps.filterMap (fun | .reset _ r k p c => some ⟨r, c, k, p⟩ | .clock .. => none),
+    si.values.map fun v => ⟨v.name, .bits v.arg.width, .bits v.ret.width, v.clock⟩,
     si.actions.map fun a => ⟨a.name, .bits a.arg.width, a.clock⟩⟩
+
+/-- `the clocks of this module are …` or `this module has no clocks`, for
+messages; likewise for resets. -/
+def inScope (what : String) (names : List String) : String :=
+  match names with
+  | [] => s!"this module has no {what}s"
+  | _ => s!"the {what}s of this module are {listing names}"
+
+/-- The clock port `x` of the module whose ports are `P`, which a binding
+names at `pos`. -/
+def boundClock (P : Interface) (pos : Pos) (x : String) : M String :=
+  if P.clocks.contains x then .ok x
+  else
+    fail pos s!"{x} is not a clock of this module; {inScope "clock" P.clocks}"
+
+/-- The reset port `x` of the module whose ports are `P`, which a binding
+or a level names at `pos`. -/
+def boundReset (P : Interface) (pos : Pos) (x : String) : M ResetPort :=
+  match P.resetPort? x with
+  | some r => .ok r
+  | none => fail pos s!"{x} is not a reset of this module; {inScope "reset" (P.resets.map (·.name))}"
+
+/-- The ports of an extern connected as `b` says, in the module whose ports
+are `P`: the clocks it names, then the resets, each a port of `P` of its
+sort; a clock after a reset is an error. An extern's reset port is the
+module's of its name, clock and kind, and active high whatever the
+module's polarity: what the extern sees is whether the reset is asserted,
+which the backends' glue gives its `rst` and `arst` (`Polarity`). -/
+def externPorts (P : Interface) (name : String) (b : Surface.Binding) :
+    M (List String × List ResetPort) := do
+  let mut clocks : Array String := #[]
+  let mut resets : Array ResetPort := #[]
+  for (pos, x) in b do
+    if P.clocks.contains x then
+      if !resets.isEmpty then
+        fail pos (s!"{x} is a clock, after a reset; the binding of {name} lists its clocks, " ++
+          "then its resets")
+      clocks := clocks.push x
+    else
+      match P.resetPort? x with
+      | some r => resets := resets.push { r with polarity := .high }
+      | none =>
+        fail pos (s!"{x} is not a port of this module; {inScope "clock" P.clocks}, and " ++
+          s!"{(inScope "reset" (P.resets.map (·.name))).replace "this module has" "it has"}")
+  return (clocks.toList, resets.toList)
+
+/-- How a sub-module `name` whose ports are `ps` is connected, as `b`
+says, in the module whose ports are `P`, at `pos`: a name of `P`'s for
+each of its ports, clocks then resets in the order of its header, a clock
+for a clock and a reset for a reset, positionally (`Binding.ofLists`).
+Whether a reset is connected to one on the right clock and of the right
+kind is well-formedness's to say (`Problem.boundResetMismatch`), as the IR
+holds the design as written. -/
+def nodeBinding (P : Interface) (pos : Pos) (name : String) (ps : List Surface.Port)
+    (b : Surface.Binding) : M Tuna.Binding := do
+  let clocks := ps.filter fun | .clock .. => true | _ => false
+  let resets := ps.filter fun | .reset .. => true | _ => false
+  let order : List Surface.Port := clocks ++ resets
+  if order.length != b.length then
+    let given := if b.length == 1 then "1 is connected" else s!"{b.length} are connected"
+    let has := match order with
+      | [] => "no ports"
+      | [p] => s!"1 port, {p.name}"
+      | _ => s!"{order.length} ports, {listing (order.map Surface.Port.name)}"
+    -- At the binding, which is the instance's, where a named module's own
+    -- position is its definition's.
+    fail ((b.head?.map (·.1)).getD pos) s!"{name} has {has}, and {given}"
+  let mut clockPairs : Array (String × String) := #[]
+  let mut resetPairs : Array (String × String) := #[]
+  for (port, (bpos, x)) in order.zip b do
+    match port with
+    | .clock _ c => clockPairs := clockPairs.push (c, ← boundClock P bpos x)
+    | .reset _ r _ _ _ => resetPairs := resetPairs.push (r, (← boundReset P bpos x).name)
+  return Tuna.Binding.ofLists clockPairs.toList resetPairs.toList
 
 /-- The body of every value method of `vs`, from the method declarations
 `ms`; `pos` says where a method is declared, for one without a body, and
@@ -592,6 +683,23 @@ def elabImage (images : Images) (name : String) (a d : Nat) : Surface.MemInit �
     pure (MemFile.normalize (base ++ entries.toList))
   | .file pos path => readImage images pos path a d
 
+/-- The reset namespace of a module whose ports are `ps`, with interface
+`I`, and whose derived resets are `derived` (`Body.resetSpace`): `I` with
+the derived resets after its reset ports. A derived reset is named once
+among the ports and the derived resets, and is on one of the clock
+ports. -/
+def derivedSpace (ps : List Surface.Port) (I : Interface) (derived : List Surface.DerivedReset) :
+    M Interface := do
+  let mut seen : List String := []
+  for d in derived do
+    if ps.any (·.name == d.name) then
+      fail d.pos s!"the derived reset {d.name} is named as a port of this module"
+    if seen.contains d.name then fail d.pos s!"the derived reset {d.name} is declared twice"
+    seen := d.name :: seen
+    if !I.clocks.contains d.clock then
+      fail d.pos s!"{d.clock} is not a clock of this module; {inScope "clock" I.clocks}"
+  return { I with resets := I.resets ++ derived.map fun d => ⟨d.name, d.clock, d.kind, d.polarity⟩ }
+
 /-- The children of a node, from the list of them with their names. -/
 def toChildren : (l : List (String × Σ I, Tuna.Module I)) → Children (l.map fun c => (c.1, c.2.1))
   | [] => .nil
@@ -599,12 +707,20 @@ def toChildren : (l : List (String × Σ I, Tuna.Module I)) → Children (l.map 
 
 mutual
 
-/-- A module of a design whose clocks are `clocks` and bundle types
-`bundles`. -/
-def elabModule (clocks : List String) (bundles : List Surface.Bundle) (images : Images) :
-    Surface.Module → M (Σ I, Tuna.Module I)
-  | .reg _ name ty clk init rst => do
+/-- A module of a design with bundle types `bundles`, in a module whose
+ports and derived resets are `P` (its reset namespace, `Body.resetSpace`),
+the derived resets being those named `dnames` (the leaf convention: a
+register, a memory, an extern and a level name `P`'s ports; a sub-module
+is connected to them). A register's reset and an extern's are a reset port
+or a derived reset of the module; a level is of a reset port, but for a
+level named by a path, a flattening's, which may be of a derived reset. -/
+def elabModule (P : Interface) (dnames : List String) (bundles : List Surface.Bundle)
+    (images : Images) : Surface.Module → M (Σ I, Tuna.Module I)
+  | .reg pos name ty clk init rst => do
     let v ← litBits s!"the initial value of {name}" ty.width init
+    if let some x := rst then
+      if (P.resetPort? x).isNone then
+        fail pos s!"{x} is not a reset of this module; {inScope "reset" (P.resets.map (·.name))}"
     return ⟨_, .reg { ty := .bits ty.width, clock := clk, reset := rst, init := v }⟩
   | .mem pos name a d clk init => do
     -- Only memories that the backends and the printer support
@@ -640,8 +756,10 @@ def elabModule (clocks : List String) (bundles : List Surface.Bundle) (images : 
         let contents := arr
         pure fun (x : BitVec a) => contents.getD x.toNat 0
     return ⟨_, .mem { addr := a, data := d, clock := clk, init := f }⟩
-  | .extern _ name ext si args => do
-    let I ← elabIface si
+  | .extern _ name ext si b args => do
+    let (clocks, resets) ← externPorts P name b
+    let I0 ← elabIface [] si
+    let I : Interface := { I0 with clocks, resets }
     noDups "the argument" (args.map fun (p, k, _) => (p, k))
     let args ← args.mapM fun (_, k, a) => do
       match a with
@@ -654,59 +772,105 @@ def elabModule (clocks : List String) (bundles : List Surface.Bundle) (images : 
           fail p (s!"{name} = {ext} takes no image: the library has no extern {ext} " ++
             "with this interface that keeps a memory")
     return ⟨I, .extern ext I args⟩
-  | .node pos _ si children rules methods scheds => do
-    let kids ← elabChildren clocks bundles images children
-    noDups "instance" (children.map fun c => (c.pos, c.name))
-    let S : Scope := kids.map fun c => (c.1, c.2.1)
-    let info : Info :=
-      { mems := children.map fun
-          | .mem .. => true
-          | _ => false,
-        bundles, rets := children.map fun c => (c.name, surfaceRets c) }
-    let I ← elabIface si
-    noDups "rule" (rules.map fun r => (r.pos, r.name))
-    let rs ← rules.mapM fun r => do
-      let b ← elabExpr S info [] [] r.body (some .unit)
-      let b ← checkTy r.body.pos s!"the body of rule {r.name}" b .unit
-      pure ({ name := r.name, clock := r.clock, body := b } : Rule S)
-    noDups "method" (methods.map fun m => (m.pos, m.name))
-    for m in methods do
-      if !(methodNames I).contains m.name then
-        fail m.pos s!"method {m.name} is not in the module's interface"
-    let sigPos (n : String) : Pos :=
-      ((si.values.find? (·.name == n)).map (·.pos) <|>
-        (si.actions.find? (·.name == n)).map (·.pos)).getD pos
-    let argTy (n : String) : Option SType :=
-      ((si.values.find? (·.name == n)).map (·.arg)) <|> (si.actions.find? (·.name == n)).map (·.arg)
-    let vb ← elabValueBodies S info sigPos argTy methods I.values
-    let ab ← elabActionBodies S info sigPos argTy methods I.actions
-    noDups "the schedule of clock" (scheds.map fun s => (s.pos, s.clock))
-    let table ← scheds.mapM fun s => do
-      if !clocks.contains s.clock then
-        fail s.pos s!"a schedule for clock {s.clock}, which the design does not declare"
-      pure (s.clock, ← s.items.mapM (elabSchedItem (I := I) rs))
-    let body : Body S :=
-      { iface := I, rules := rs, values := vb.get, actions := ab.get,
-        schedule := Body.perClock table }
-    return ⟨body.iface, .node body (toChildren kids).get⟩
+  | .rst pos name rs => do
+    -- A level named by a path is a flattening's (`Design.flatten`): a
+    -- sub-module's level of a port bound to a derived reset, which is the
+    -- derived reset's, hoisted. One a module writes of its own is of a port.
+    let flattened := name.contains '.'
+    if dnames.contains rs && !flattened then
+      fail pos (s!"{rs} is a derived reset of this module; a level is of a reset port; " ++
+        "read its condition")
+    let ports := if flattened then P.resets else P.resets.filter fun r => !dnames.contains r.name
+    let r ← match ports.find? (·.name == rs) with
+      | some r => pure r
+      | none => fail pos s!"unknown reset {rs}; {inScope "reset" (ports.map (·.name))}"
+    return ⟨_, .rst rs r.clock⟩
+  | .node pos _ ps si _ children rules methods scheds ds =>
+    elabNode bundles images pos ps si children rules methods scheds ds
+termination_by m => (sizeOf m, 1)
 
-/-- The children of a node, in order, with their names. -/
-def elabChildren (clocks : List String) (bundles : List Surface.Bundle) (images : Images) :
-    List Surface.Module → M (List (String × Σ I, Tuna.Module I))
+/-- A module with its ports `ps` and interface `si`, its instances
+connected to its ports and its derived resets. A derived reset is named
+once among the module's ports and derived resets and is on one of its
+clock ports; its condition is a method body without an argument, of type
+`bool`, over the module's instances. -/
+def elabNode (bundles : List Surface.Bundle) (images : Images) (pos : Pos)
+    (ps : List Surface.Port) (si : Surface.Iface) (children : List Surface.Module)
+    (rules : List Surface.Rule) (methods : List Surface.Method) (scheds : List Surface.Schedule)
+    (derived : List Surface.DerivedReset) :
+    M (Σ I, Tuna.Module I) := do
+  let I ← elabIface ps si
+  -- The derived resets' names and clocks, before the instances, which may
+  -- name them, and their conditions after, which read the instances.
+  let P ← derivedSpace ps I derived
+  let kids ← elabChildren P (derived.map (·.name)) bundles images children
+  noDups "instance" (children.map fun c => (c.pos, c.name))
+  let S : Scope := (kids.map fun c => (c.1, c.2.2)).map fun c => (c.1, c.2.1)
+  let info : Info :=
+    { mems := children.map fun
+        | .mem .. => true
+        | _ => false,
+      bundles,
+      rets := children.map fun c => (c.name, surfaceRets c) }
+  noDups "rule" (rules.map fun r => (r.pos, r.name))
+  let rs ← rules.mapM fun r => do
+    let b ← elabExpr S info [] [] r.body (some .unit)
+    let b ← checkTy r.body.pos s!"the body of rule {r.name}" b .unit
+    pure ({ name := r.name, clock := r.clock, body := b } : Rule S)
+  noDups "method" (methods.map fun m => (m.pos, m.name))
+  for m in methods do
+    if !(methodNames I).contains m.name then
+      fail m.pos s!"method {m.name} is not in the module's interface"
+  let sigPos (n : String) : Pos :=
+    ((si.values.find? (·.name == n)).map (·.pos) <|>
+      (si.actions.find? (·.name == n)).map (·.pos)).getD pos
+  let argTy (n : String) : Option SType :=
+    ((si.values.find? (·.name == n)).map (·.arg)) <|> (si.actions.find? (·.name == n)).map (·.arg)
+  let vb ← elabValueBodies S info sigPos argTy methods I.values
+  let ab ← elabActionBodies S info sigPos argTy methods I.actions
+  noDups "the schedule of clock" (scheds.map fun s => (s.pos, s.clock))
+  let table ← scheds.mapM fun s => do
+    if !I.clocks.contains s.clock then
+      fail s.pos s!"a schedule for clock {s.clock}, which is not a clock of this module"
+    pure (s.clock, ← s.items.mapM (elabSchedItem (I := I) rs))
+  let ds ← derived.mapM fun d => do
+    let b ← elabExpr S info [] [] d.body (some .bool)
+    let b ← checkTy d.body.pos s!"the condition of the derived reset {d.name}" b .bool
+    pure ({ name := d.name, clock := d.clock, kind := d.kind, polarity := d.polarity, cond := b } :
+      DerivedReset S)
+  let binds := kids.map (·.2.1)
+  let body : Body S :=
+    { iface := I, rules := rs, values := vb.get, actions := ab.get,
+      schedule := Body.perClock table, binds := fun j => binds.getD j.val .id, derived := ds }
+  return ⟨body.iface, .node body (toChildren (kids.map fun c => (c.1, c.2.2))).get⟩
+termination_by (sizeOf children, 2)
+
+/-- The children of a node whose reset namespace is `P`, its derived
+resets those named `dnames`, in order, with their names and bindings: a
+sub-module's as its binding says (`nodeBinding`), a leaf's `Binding.id`,
+since a leaf names `P`'s ports. -/
+def elabChildren (P : Interface) (dnames : List String) (bundles : List Surface.Bundle)
+    (images : Images) :
+    List Surface.Module → M (List (String × Tuna.Binding × Σ I, Tuna.Module I))
   | [] => .ok []
   | m :: ms => do
-    let k ← elabModule clocks bundles images m
-    return (m.name, k) :: (← elabChildren clocks bundles images ms)
+    let σ ← match m with
+      | .node pos name ps _ b .. => nodeBinding P pos name ps b
+      | _ => pure .id
+    let k ← elabModule P dnames bundles images m
+    return (m.name, σ, k) :: (← elabChildren P dnames bundles images ms)
+termination_by ms => (sizeOf ms, 0)
 
 end
 
 /-- A design, with the image files it names. Its top module is a module,
-as the parser makes sure. -/
+as the parser makes sure, whose ports are the design's. -/
 def elabDesign (d : Surface.Design) (images : Images := []) : M Design := do
-  let clocks := d.clocks.map (·.name)
-  let ⟨I, top⟩ ← elabModule clocks d.bundles images d.top
-  return { name := d.name, clocks, resets := d.resets.map fun r => ⟨r.name, r.clock, r.kind⟩,
-           iface := I, top }
+  match d.top with
+  | .node pos _ ps si _ children rules methods scheds derived =>
+    let ⟨I, top⟩ ← elabNode d.bundles images pos ps si children rules methods scheds derived
+    return { name := d.name, iface := I, top }
+  | m => fail m.pos "the top module is a module"
 
 end Elab
 

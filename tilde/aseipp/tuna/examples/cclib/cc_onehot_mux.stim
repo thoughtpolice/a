@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# inputs d0 = 0x10, d1 = 0x21, d2 = 0x32, d3 = 0x43; one select bit, none, and two (which or them)
+tick clk dout=0x110213243#36
+tick clk dout=0x210213243#36
+tick clk dout=0x410213243#36
+tick clk dout=0x810213243#36
+tick clk dout=0x010213243#36
+tick clk dout=0x310213243#36

@@ -14,9 +14,10 @@ meta import Test.Common
 /-!
 # The netlist of the SystemVerilog emitter
 
-The theorems of `Tuna.Proofs.NetlistBuild` (`build_step`,
-`build_outputs`, `build_fired`: the netlist the emitter prints computes
-what the circuits do), checked on instances: for every example design of
+The theorems of `Tuna.Proofs.NetlistBuild` (`Built.step_of_extending`,
+`Built.outputs_of_extending`, `Built.fired_of_extending`: a netlist that
+extends `build`'s, as the one the emitter prints does, computes what the
+circuits do), checked on `build`'s instances: for every example design of
 the registry that compiles, and for every one flattened, a dozen ticks
 from its initial state, cycling through its clocks, with the environment
 silent or calling every input with `0`, and every reset asserted at every
@@ -143,9 +144,7 @@ def rules : List (Rule scope) := [tick, s0, s1, s2, stall]
 /-- The state machine. -/
 def design : Design where
   name := "fsm"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top :=
     .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
       (.cons "state" (.reg state) (.cons "out" (.reg out) (.cons "count" (.reg count) .nil)))

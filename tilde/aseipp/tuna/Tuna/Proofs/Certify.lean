@@ -67,6 +67,7 @@ theorem toModule_toLeaf?_isSome {J : Interface} : (l : Leaf J) → l.toModule.to
   | reg _ => rfl
   | mem _ => rfl
   | extern _ _ _ => rfl
+  | rst _ _ => rfl
   | childless _ h => by simp [Leaf.toModule, Module.toLeaf?, h]
 
 /-- A value call of a leaf that succeeds returns what the circuits read of
@@ -97,6 +98,11 @@ theorem relaxed_of_value (name : String) {J : Interface} (l : Leaf J) (R : l.Sta
     rename_i hv
     cases h
     simp only [Leaf.relaxed, Leaf.value, hv]
+  | rst rs clock =>
+    -- the level, which the read returns whatever the logs
+    simp only [Leaf.toModule, Module.invoker, Leaf.rstInvoker_value] at h
+    cases h
+    rfl
   | childless body hb =>
     -- the method's body, whose logs over the empty scope are all the same
     obtain rfl : L = Module.Log.empty _ := funext fun j => j.elim0
@@ -359,13 +365,15 @@ end Action
 namespace Module
 
 /-- The log's write through port 0 alone: a register's or a memory's
-`wr0`, and nothing at an extern or a node, which have no port 0. What a
+`wr0`, and nothing at an extern, a reset level or a node, which have no
+port 0. What a
 port-1 read returns depends on the earlier rules' log through it only
 (`Leaf.relaxed_port0`). -/
 def Log.port0 : {I : Interface} → {M : Module I} → M.Log → M.Log
   | _, reg _, l => (⟨false, false, RegLog.wr0 l, none⟩ : RegLog _)
   | _, mem _, l => (⟨false, false, MemLog.wr0 l, none⟩ : MemLog _)
   | _, extern _ _ _, _ => ExternLog.empty
+  | _, rst _ _, _ => ()
   | _, node _ children, _ => Log.empty (node _ children)
 
 /-- Logs with the same writes have the same port-0 write. -/
@@ -374,7 +382,7 @@ theorem Log.port0_eq_of_dropReads {I : Interface} {M : Module I} {l l' : M.Log}
   cases M with
   | reg _ => simp only [Log.port0]; rw [(RegLog.dropReads_eq_iff.mp h).1]
   | mem _ => simp only [Log.port0]; rw [(MemLog.dropReads_eq_iff.mp h).1]
-  | extern _ _ _ | node _ _ => rfl
+  | extern _ _ _ | rst _ _ | node _ _ => rfl
 
 /-- Appending a log without a port-0 write keeps the port-0 write. -/
 theorem Log.port0_append {I : Interface} {M : Module I} {L ℓ : M.Log}
@@ -390,7 +398,7 @@ theorem Log.port0_append {I : Interface} {M : Module I} {L ℓ : M.Log}
     simp only [Log.port0, Log.append, MemLog.append]
     rw [h0]
     rfl
-  | extern _ _ _ | node _ _ => rfl
+  | extern _ _ _ | rst _ _ | node _ _ => rfl
 
 variable {O : Oracle}
 
@@ -405,7 +413,7 @@ theorem value_port0 {I : Interface} (M : Module I) (name : String) (m : Fin I.va
   | mem _ =>
     exact Log.port0_eq_of_dropReads
       ((memInvoker_readsOnly O name _).value_dropReads _ _ _ _ _ _ _ h)
-  | extern _ _ _ | node _ _ => rfl
+  | extern _ _ _ | rst _ _ | node _ _ => rfl
 
 /-- An action call of a method other than 0 keeps the port-0 write of the
 rule's log: a register's or a memory's `wr1` sets `wr1` only. -/
@@ -428,7 +436,7 @@ theorem action_port0 {I : Interface} (M : Module I) (name : String) (m : Fin I.a
       split_ok h
       cases h
       rfl
-  | extern _ _ _ | node _ _ => rfl
+  | extern _ _ _ | rst _ _ | node _ _ => rfl
 
 end Module
 
@@ -457,7 +465,7 @@ theorem relaxed_port0 {J : Interface} (l : Leaf J) (R : l.State O) (L L' : l.Log
         (show (Module.Log.port0 (M := .mem mm) L : MemLog mm) = Module.Log.port0 L' from h rfl)
       change MemLog.wr0 L = MemLog.wr0 L' at h0
       simp only [Leaf.relaxed, MemLog.forward, h0]
-  | extern _ _ _ | childless _ _ => rfl
+  | extern _ _ _ | rst _ _ | childless _ _ => rfl
 
 end Leaf
 

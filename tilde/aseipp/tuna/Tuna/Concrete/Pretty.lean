@@ -36,9 +36,13 @@ in parentheses only where the precedence the parser reads by
 (`Surface.precedence`) needs them, and a statement where an expression is
 expected always is.
 
-A module lists its instances in the order of its scope, which is what
-positions refer to, then its rules, its methods and a schedule per clock;
-a sub-module is printed in full where it is instantiated. A memory's
+A module is `module name @(ports) : iface`, its clock and reset ports
+then its methods, and lists its instances in the order of its scope,
+which is what positions refer to, then its rules, its methods and a
+schedule per clock port; a sub-module is printed in full where it is
+instantiated, its header followed by how its ports are connected to its
+parent's, `@(clk, rst)`, as an extern's is. Every level of a reset is
+declared, `reset lvl = rst`. A memory's
 initial contents are one value when every entry holds it, and otherwise
 its entries, or its most common value and the entries that differ,
 whichever is shorter (`Mem.prettyInit`).
@@ -364,6 +368,14 @@ def Rule.pretty {S : Scope} (r : Rule S) : Format :=
   Format.text ("rule " ++ r.name ++ " @" ++ r.clock ++ " =") ++
     Format.nest 2 (Format.line ++ r.body.pretty)
 
+/-- `reset name : kind [low] @clock =` and the condition below it, as a
+method's body: a derived reset, its polarity written when it is `low`. -/
+def DerivedReset.pretty {S : Scope} (d : DerivedReset S) : Format :=
+  let kind := match d.kind with | .sync => "sync" | .async => "async"
+  let polarity := match d.polarity with | .high => "" | .low => " low"
+  Format.text ("reset " ++ d.name ++ " : " ++ kind ++ polarity ++ " @" ++ d.clock ++ " =") ++
+    Format.nest 2 (Format.line ++ d.cond.pretty)
+
 /-- `value name : arg -> ret @clock`. -/
 def ValueSig.pretty (v : ValueSig) : Format :=
   Format.text ("value " ++ v.name ++ " : ") ++ v.arg.pretty ++ " -> " ++ v.ret.pretty ++
@@ -372,6 +384,26 @@ def ValueSig.pretty (v : ValueSig) : Format :=
 /-- `action name : arg @clock`. -/
 def ActionSig.pretty (a : ActionSig) : Format :=
   Format.text ("action " ++ a.name ++ " : ") ++ a.arg.pretty ++ Format.text (" @" ++ a.clock)
+
+/-- A module's ports, `@(clk, rst : sync @clk, rst_n : async low @clk)`,
+its clock ports then its reset ports, or `@()`: a reset port's polarity
+written when it is `low`, `high` being the default. -/
+def Interface.prettyPorts (I : Interface) : Format :=
+  let kind : ResetKind → String
+    | .sync => "sync"
+    | .async => "async"
+  let polarity : Polarity → String
+    | .high => ""
+    | .low => " low"
+  "@(" ++ Format.joinSep (I.clocks.map Format.text ++
+    I.resets.map fun r =>
+      Format.text (r.name ++ " : " ++ kind r.kind ++ polarity r.polarity ++ " @" ++ r.clock)) ", " ++
+    ")"
+
+/-- How an instance is connected, `@(clk, rst)`: the names of its parent's
+ports, positionally, or `@()`. -/
+def prettyBinding (names : List String) : Format :=
+  "@(" ++ Format.joinSep (names.map Format.text) ", " ++ ")"
 
 /-- `{ value get : unit -> bits 8 @clk; action put : bits 8 @clk }`, or
 `{}`. An interface longer than the line has one method per line, indented
@@ -497,34 +529,21 @@ def externArgItems (args : ExternArgs) : List Format :=
 
 namespace Module
 
-/-- Every clock the tree names, in a register, a memory, an extern's or a
-node's interface or a rule, in order of first appearance and without
-repeats:
-the schedules `Module.pretty` prints when it is not told the design's
-clocks. -/
-def clocks {I : Interface} (M : Module I) : List String :=
-  (go M).eraseDups
-where
-  /-- The clocks, with repeats. -/
-  go : {I : Interface} → Module I → List String
-    | _, reg r => [r.clock]
-    | _, mem m => [m.clock]
-    | _, extern _ I _ => I.clocks
-    | _, @node S body children =>
-      body.iface.clocks ++ body.rules.map (·.clock) ++
-        (List.finRange S.length).flatMap fun j => go (children j)
-
 /-- Whether the module is a node, which is printed as a sub-module. -/
 def isNode {I : Interface} : Module I → Bool
   | node _ _ => true
   | _ => false
 
-/-- `extern name : iface`, or `extern name = ext : iface` when the extern
-the oracle knows as `ext` is instantiated under another name, followed by
-its arguments (`externArgItems`), if it has any. -/
-def externLine (inst ext : String) (I : Interface) (args : ExternArgs := []) : Format :=
+/-- `extern name : iface @(ports)`, or `extern name = ext : iface @(ports)`
+when the extern the oracle knows as `ext` is instantiated under another
+name, its clock ports then its reset ports, which are its parent's
+(`binding := false` leaves them out, for a comment that names the
+instance), followed by its arguments (`externArgItems`), if it has any. -/
+def externLine (inst ext : String) (I : Interface) (args : ExternArgs := [])
+    (binding : Bool := true) : Format :=
   let head := Format.text ("extern " ++ inst ++ (if ext = inst then "" else " = " ++ ext) ++
-    " : ") ++ I.pretty
+    " : ") ++ I.pretty ++
+    (if binding then " " ++ prettyBinding (I.clocks ++ I.resets.map (·.name)) else Format.nil)
   match externArgItems args with
   | [] => head
   | items =>
@@ -533,36 +552,47 @@ def externLine (inst ext : String) (I : Interface) (args : ExternArgs := []) : F
     Format.group (head ++
       Format.nest 4 (Format.line ++ Format.fill (Format.joinSep items Format.line)))
 
-/-- `Module.pretty`, with the clocks whose schedules are printed. -/
-def prettyWith (clocks : List String) : {I : Interface} → String → Module I → Format
-  | _, name, reg r => r.pretty name
-  | _, name, mem m => m.pretty name
-  | _, name, extern e I args => externLine name e I args
-  | _, name, @node S body children =>
+/-- Prints a module tree as the instance `name`, its ports connected to
+its parent's by `σ` (`none` for the top module, which has no parent). A
+register, a memory, an extern or a reset level is one line, in its
+parent's names: a leaf of the IR names its own ports, which its binding
+connects to its parent's (`Binding.id` but in a flattening, whose leaves
+are bound through the bindings along their former path), and the concrete
+syntax has a leaf name its parent's, so it is printed through `σ`
+(`Reg.through`, `Mem.through`, `Interface.through`). A node is `module
+name @(ports) : iface` followed, below the top, by how its ports are
+connected, `@(…)`, the parent's port each of its own is connected to in
+port order, and, indented, by its instances in scope order, registers,
+memories, externs and reset levels on a line each, and sub-modules as
+`inst q =` and the module below it, then its derived resets in
+declaration order, its rules, its methods, and its schedule for each of
+its clock ports on which it has one. -/
+def pretty (name : String) : {I : Interface} → Module I → (σ : Option Binding := none) → Format
+  | _, reg r, σ => (r.through (σ.getD .id)).pretty name
+  | _, mem m, σ => (m.through (σ.getD .id)).pretty name
+  | _, extern e I args, σ => externLine name e (I.through (σ.getD .id)) args
+  | _, rst rs _, σ => Format.text ("reset " ++ name ++ " = " ++ (σ.getD .id).reset rs)
+  | _, @node S body children, σ =>
     let kids := (List.finRange S.length).map fun j =>
-      let f := prettyWith clocks S[j].1 (children j)
+      let f := pretty S[j].1 (children j) (some (body.binds j))
       if (children j).isNode then
         Format.text ("inst " ++ S[j].1 ++ " =") ++ Format.nest 2 (Format.line ++ f)
       else f
     let items : List Format :=
-      kids ++ body.rules.map Rule.pretty ++
+      kids ++ body.derived.map DerivedReset.pretty ++ body.rules.map Rule.pretty ++
         (List.finRange body.iface.values.length).map (fun m =>
           Body.prettyMethod body.iface.values[m].name (body.values m).pretty) ++
         (List.finRange body.iface.actions.length).map (fun m =>
           Body.prettyMethod body.iface.actions[m].name (body.actions m).pretty) ++
-        clocks.filterMap body.prettySchedule
-    Format.text ("module " ++ name ++ " : ") ++ body.iface.pretty ++
+        body.iface.clocks.eraseDups.filterMap body.prettySchedule
+    Format.text ("module " ++ name ++ " ") ++ body.iface.prettyPorts ++ " : " ++
+      body.iface.pretty ++
+      (match σ with
+       | some σ =>
+         " " ++ prettyBinding (body.iface.clocks.map σ.clock ++
+           body.iface.resets.map fun r => σ.reset r.name)
+       | none => Format.nil) ++
       Format.nest 2 (Format.join (items.map (Format.line ++ ·)))
-
-/-- Prints a module tree as the instance `name`. A register, a memory or an
-extern is one line. A node is `module name : iface` followed, indented, by
-its instances in scope order, registers, memories and externs on a line
-each and sub-modules as `inst q =` and the module below it, then its
-rules, its methods, and its schedule for each of `clocks` on which it has
-one. -/
-def pretty (name : String) {I : Interface} (M : Module I) (clocks : List String := M.clocks) :
-    Format :=
-  prettyWith clocks name M
 
 end Module
 
@@ -573,15 +603,10 @@ def ResetKind.pretty : ResetKind → String
 
 namespace Design
 
-/-- Prints a design: `design name`, a line `clock c` for each clock, a
-line `reset rs : sync @c` for each reset, then the top module as `top`,
-with a schedule for each of the design's clocks. -/
+/-- Prints a design: `design name`, then the top module as `top`, whose
+ports are the design's clocks and resets. -/
 def pretty (D : Design) : Format :=
-  let header : List Format :=
-    [Format.text ("design " ++ D.name)] ++ D.clocks.map (fun c => Format.text ("clock " ++ c)) ++
-      D.resets.map fun r =>
-        Format.text ("reset " ++ r.name ++ " : " ++ r.kind.pretty ++ " @" ++ r.clock)
-  Format.joinSep (header ++ [D.top.pretty "top" D.clocks]) Format.line
+  Format.joinSep [Format.text ("design " ++ D.name), D.top.pretty "top"] Format.line
 
 /-- `Design.pretty` rendered at `width` columns. -/
 def toString (D : Design) (width : Nat := 80) : String := D.pretty.pretty width

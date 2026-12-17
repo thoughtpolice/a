@@ -87,10 +87,11 @@ def silent (D : Design) (n : Nat) : List (String × TickEnv D.iface × (String �
 example (D : Design) : D.flatten.top.IsFlat := D.top.flatten_isFlat
 #guard all.all fun e => e.design.flatten.wf
 
--- Only `fifoPipe`, `fifoPipe2` and `fjfjViolation` have a sub-module;
--- flattening every other example changes nothing, not even how it prints.
+-- Only `fifoPipe`, `fifoPipe2`, `fjfjViolation` and `resetLevels` have a
+-- sub-module; flattening every other example changes nothing, not even how
+-- it prints.
 #guard (all.filter fun e => !e.design.top.isFlat).map (·.name) ==
-  ["fifoPipe", "fifoPipe2", "fjfjViolation"]
+  ["fifoPipe", "fifoPipe2", "fjfjViolation", "resetLevels"]
 #guard (all.filter (·.design.top.isFlat)).all fun e =>
   e.design.flatten.toString == e.design.toString
 
@@ -113,12 +114,13 @@ and `consume`'s `q.first` is read-only. -/
 #guard fifoPipe2.design.flatten.ruleNames == ["produce", "consume", "q.move"]
 
 #guard fifoPipe.design.flatten.toString == r#"design fifoPipe
-clock clk
-module top : {}
+module top @(clk) : {}
   reg q.valid : bits 1 @clk = 0x0#1
   reg q.data : bits 8 @clk = 0x00#8
   inst q.tok =
-    module q.tok : { action deq : unit @clk; action enq : unit @clk }
+    module q.tok @(clk) : {
+        action deq : unit @clk;
+        action enq : unit @clk } @(clk)
       method deq(arg) =
         skip
       method enq(arg) =
@@ -181,7 +183,7 @@ def c : Reg := .mk' (.bits 8) 1
 def pScope : Scope := [("c", c.iface)]
 
 /-- `p`'s interface: read the counter, bump it. -/
-def pIface : Interface := ⟨[⟨"get", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
+def pIface : Interface := ⟨["clk"], [], [⟨"get", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
 
 /-- `get() = c.rd0`, `bump() = c.wr0(c.rd0 + 1)`, and `rule double =
 c.wr1(c.rd1 + c.rd1)`, which sees `bump`'s write through port 1. -/
@@ -203,7 +205,7 @@ def x : Reg := .mk' (.bits 8) 0
 def qScope : Scope := [("p", pIface), ("x", x.iface)]
 
 /-- `q`'s interface: peek at `p` and `x`, push a value. -/
-def qIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"push", .bits 8, "clk"⟩]⟩
+def qIface : Interface := ⟨["clk"], [], [⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"push", .bits 8, "clk"⟩]⟩
 
 /-- `peek() = p.get() + x.rd0`, `push(v) = x.wr0(v); p.bump()`, and `rule
 step = x.wr1(x.rd1 + 1)`; `p`'s schedule after `step`. -/
@@ -233,9 +235,7 @@ def body : Body scope :=
 /-- The design. -/
 def design : Design where
   name := "twoLevel"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' body (.cons "q" q (.cons "out" (.reg out) .nil))
 
 end twoLevel
@@ -286,6 +286,33 @@ def twoEvents : List (String × TickEnv twoClocks.design.iface × (String → Bo
 -- Every example, five cycles.
 #guard all.all fun e => agreeRun e.oracle e.design (List.replicate 5 (e.design.clocks.headD "clk",
   TickEnv.silent _, fun _ => false))
+
+/-! ## Reset levels
+
+A reset level is a leaf of the flattening at its path, `q.rst` for the one
+of `resetLevels`' sub-module, beside the top's own; the tick sets the
+levels of every leaf of a name in both, so the flattening ticks as the
+design does through resets of both kinds, and setting a level and an
+asynchronous reset commute with the flattening (`Design.flatten_level`). -/
+
+#guard scopeNames resetLevels.design.flatten.top ==
+  ["count", "inReset", "inAsync", "held", "q.rst", "q.tok", "rst", "arst"]
+-- The parser would not give the flattening `q.rst`, so its levels print as
+-- declared, where they are.
+#guard (resetLevels.design.flatten.toString.splitOn "\n").filter (·.startsWith "  reset") ==
+  ["  reset q.rst = rst", "  reset rst = rst", "  reset arst = arst"]
+#guard agreeRun O₀ resetLevels.design
+  [("clk", .silent _, fun _ => false), ("clk", .silent _, fun r => r == "rst"),
+   ("clk", .silent _, fun _ => false), ("clk", .silent _, fun r => r == "arst"),
+   ("slow", .silent _, fun _ => false), ("clk", .silent _, fun r => r == "arst"),
+   ("clk", .silent _, fun r => r == "rst" || r == "arst"), ("slow", .silent _, fun _ => false)]
+#guard [("rst", true), ("arst", true), ("rst", false), ("other", true)].all fun (rs, b) =>
+  let D := resetLevels.design
+  flatRegs O₀ D (D.flatten.level O₀ rs b (D.flatState O₀ (D.init O₀))) ==
+    regs O₀ D (D.level O₀ rs b (D.init O₀))
+#guard let D := resetLevels.design
+  flatRegs O₀ D (D.flatten.asyncReset O₀ "arst" (D.flatState O₀ (D.init O₀))) ==
+    regs O₀ D (D.asyncReset O₀ "arst" (D.init O₀))
 
 /-! ## The kernel
 

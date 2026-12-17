@@ -1,0 +1,49 @@
+cc_sync: 12 events of a stimulus on src, dst, mode fjfj
+initial: { d_in := 0x0#2, s1 := 0x0#2, s2 := 0x0#2 }
+cycle 1 @src [d=0x3#2]
+  fired: nothing
+  outputs: d ok
+  state: { d_in := 0x3#2, s1 := 0x0#2, s2 := 0x0#2 }
+cycle 1 @dst
+  fired: shift
+  outputs: q = 0x0#2
+  state: { d_in := 0x3#2, s1 := 0x3#2, s2 := 0x0#2 }
+cycle 2 @dst
+  fired: shift
+  outputs: q = 0x0#2
+  state: { d_in := 0x3#2, s1 := 0x3#2, s2 := 0x3#2 }
+cycle 3 @dst
+  fired: shift
+  outputs: q = 0x3#2
+  state: { d_in := 0x3#2, s1 := 0x3#2, s2 := 0x3#2 }
+cycle 2 @src [d=0x1#2]
+  fired: nothing
+  outputs: d ok
+  state: { d_in := 0x1#2, s1 := 0x3#2, s2 := 0x3#2 }
+cycle 4 @dst
+  fired: shift
+  outputs: q = 0x3#2
+  state: { d_in := 0x1#2, s1 := 0x1#2, s2 := 0x3#2 }
+cycle 5 @dst
+  fired: shift
+  outputs: q = 0x3#2
+  state: { d_in := 0x1#2, s1 := 0x1#2, s2 := 0x1#2 }
+cycle 6 @dst
+  fired: shift
+  outputs: q = 0x1#2
+  state: { d_in := 0x1#2, s1 := 0x1#2, s2 := 0x1#2 }
+async dst_rst
+  state: { d_in := 0x1#2, s1 := 0x0#2, s2 := 0x0#2 }
+cycle 7 @dst
+  fired: shift
+  outputs: q = 0x0#2
+  state: { d_in := 0x1#2, s1 := 0x1#2, s2 := 0x0#2 }
+cycle 8 @dst
+  fired: shift
+  outputs: q = 0x0#2
+  state: { d_in := 0x1#2, s1 := 0x1#2, s2 := 0x1#2 }
+cycle 9 @dst
+  fired: shift
+  outputs: q = 0x1#2
+  state: { d_in := 0x1#2, s1 := 0x1#2, s2 := 0x1#2 }
+final: { d_in := 0x1#2, s1 := 0x1#2, s2 := 0x1#2 }

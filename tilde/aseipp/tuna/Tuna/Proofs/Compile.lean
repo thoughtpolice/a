@@ -143,6 +143,7 @@ def Leaf.ValueTotal (O : Oracle) : {J : Interface} → Leaf J → Prop
       (a : J.values[m].arg.denote), ∃ v, (O.denot e J args).value m s a = .ok v
   | _, .reg _ => True
   | _, .mem _ => True
+  | _, .rst _ _ => True
   | _, .childless _ _ => True
 
 namespace RegLog
@@ -241,12 +242,13 @@ end LeafLog
 
 namespace Leaf
 
-/-- The leaf's log `b` has every flag of `a`; a childless node's log has
-none. -/
+/-- The leaf's log `b` has every flag of `a`; a reset level's and a
+childless node's logs have none. -/
 def Rises : {J : Interface} → (l : Leaf J) → l.Log → l.Log → Prop
   | _, reg r, a, b => RegLog.Rises (τ := r.ty) a b
   | _, mem m, a, b => MemLog.Rises (m := m) a b
   | _, extern _ J _, a, b => ExternLog.Rises (I := J) a b
+  | _, rst _ _, _, _ => True
   | _, childless _ _, _, _ => True
 
 /-- The current rule's log `ℓ` of the leaf may follow the earlier rules'
@@ -255,6 +257,7 @@ def Wf : {J : Interface} → (l : Leaf J) → l.Log → l.Log → Prop
   | _, reg r, L, ℓ => RegLog.Wf (τ := r.ty) L ℓ
   | _, mem m, L, ℓ => MemLog.Wf (m := m) L ℓ
   | _, extern _ J _, L, ℓ => ExternLog.Wf (I := J) L ℓ
+  | _, rst _ _, _, _ => True
   | _, childless _ _, _, _ => True
 
 /-- The log of the cycle semantics that the hardware log `ℓ` of the leaf
@@ -262,8 +265,8 @@ evaluates to, its circuits evaluated with the oracle `O`, the scope's
 leaves `leaves`, their state `R`, the environment `env` and the resets
 `resets` (`LeafLog.rdVal`, `LeafLog.wrVal`): a flag is set when its circuit
 is `1`, a write is the data circuit's value when its enable is `1`, a
-memory's data is its address and data (`Mem.splitWrite`), and a childless
-node's log is empty. -/
+memory's data is its address and data (`Mem.splitWrite`), and a reset
+level's and a childless node's logs are empty. -/
 def evalLog (O : Oracle) {S : Scope} {I : Interface} (leaves : (j : Fin S.length) → Leaf S[j].2)
     (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
     (vals : LogVals S) :
@@ -272,6 +275,7 @@ def evalLog (O : Oracle) {S : Scope} {I : Interface} (leaves : (j : Fin S.length
   | _, mem _, ℓ => ℓ.memLog O leaves R env resets vals
   | _, extern _ _ _, ℓ =>
     ExternLog.mk (ℓ.rdVal O leaves R env resets vals) (ℓ.wrVal O leaves R env resets vals)
+  | _, rst _ _, _ => ()
   | _, childless _ _, _ => fun j => j.elim0
 
 end Leaf
@@ -769,6 +773,7 @@ theorem evalLog_empty {J : Interface} (l : Leaf J) :
   | extern e J args =>
     exact ExternLog.ext (funext fun m => LeafLog.rdVal_empty m)
       (funext fun k => LeafLog.wrVal_empty k)
+  | rst _ _ => rfl
   | childless body h => funext j; exact j.elim0
 
 theorem evalLog_merge {J : Interface} (l : Leaf J) (A B : LeafLog S I J) :
@@ -795,6 +800,7 @@ theorem evalLog_merge {J : Interface} (l : Leaf J) (A B : LeafLog S I J) :
   | extern e J args =>
     exact ExternLog.ext (funext fun m => LeafLog.rdVal_merge A B m)
       (funext fun k => LeafLog.wrVal_merge A B k)
+  | rst _ _ => rfl
   | childless body h => funext j; exact j.elim0
 
 /-- The one-hot merge evaluates to `A ++ B` if `f` holds and to `A`
@@ -854,6 +860,7 @@ theorem evalLog_mergeGated {J : Interface} (l : Leaf J) (f : Circuit S I .bool)
           (LeafLog.rdVal_mergeGated f A B m).trans (by simp only [hf, ↓reduceIte]; rfl))
         (funext fun k => (LeafLog.wrVal_mergeGated f A B k (hz k) (hd k)).trans
           (by simp only [hf, ↓reduceIte]; rfl))
+  | rst _ _ => split <;> rfl
   | childless body h => split <;> (funext j; exact j.elim0)
 
 theorem evalLog_mux {J : Interface} (l : Leaf J) (c : Circuit S I .bool) (A B : LeafLog S I J) :
@@ -870,6 +877,7 @@ theorem evalLog_mux {J : Interface} (l : Leaf J) (c : Circuit S I .bool) (A B : 
     | extern e J args =>
       exact ExternLog.ext (funext fun m => (LeafLog.rdVal_mux c A B m).trans (ite_eq_left hc))
         (funext fun k => (LeafLog.wrVal_mux c A B k).trans (ite_eq_left hc))
+    | rst _ _ => rfl
     | childless body h => funext j; exact j.elim0
   · rw [ite_eq_right hc]
     cases l with
@@ -882,6 +890,7 @@ theorem evalLog_mux {J : Interface} (l : Leaf J) (c : Circuit S I .bool) (A B : 
     | extern e J args =>
       exact ExternLog.ext (funext fun m => (LeafLog.rdVal_mux c A B m).trans (ite_eq_right hc))
         (funext fun k => (LeafLog.wrVal_mux c A B k).trans (ite_eq_right hc))
+    | rst _ _ => rfl
     | childless body h => funext j; exact j.elim0
 
 theorem rises_refl {J : Interface} (l : Leaf J) (a : l.Log) : l.Rises a a := by
@@ -930,6 +939,7 @@ theorem wf_of_readOnly {J : Interface} (l : Leaf J) {L ℓ : l.Log}
     have hL' : ∀ k, L.wr k = none := congrFun (ExternLog.dropReads_eq_iff.mp hL)
     have hℓ' : ∀ k, ℓ.wr k = none := congrFun (ExternLog.dropReads_eq_iff.mp hℓ)
     simp_all [Wf, ExternLog.Wf]
+  | rst _ _ => trivial
   | childless body h => trivial
 
 /-- `Leaf.wf` computes `Wf`. -/
@@ -958,6 +968,7 @@ theorem eval_wf {J : Interface} (l : Leaf J) (L ℓ : LeafLog S I J) :
       Circuit.eval_impliesS_eq_one, Circuit.eval_notS_eq_one, List.mem_finRange, List.mem_filter,
       true_and, decide_eq_true_eq, true_implies, LeafLog.rdVal_eq_true, LeafLog.wrVal_isSome,
       LeafLog.wrVal_eq_none]
+  | rst _ _ => simp [wf, Wf]
   | childless body h => simp [wf, Wf]
 
 end Leaf
@@ -1487,6 +1498,16 @@ end Leaf
 
 namespace Leaf
 
+/-- A reset level's read is its level (`Leaf.value`), whatever the logs,
+which it leaves as they are. -/
+theorem rstInvoker_value (rs clock : String) (m : Fin (Interface.resetLevel clock).values.length)
+    (v : (Interface.resetLevel clock).values[m].arg.denote) (Rl : (Leaf.rst rs clock).State O)
+    (L ℓ : (Leaf.rst rs clock).Log) :
+    (Module.rstInvoker O rs clock).value m v Rl L ℓ = .ok (ℓ, (Leaf.rst rs clock).value O Rl m v) := by
+  obtain ⟨_ | k, hk⟩ := m
+  · rfl
+  · exact absurd hk (by simp [Interface.resetLevel])
+
 /-- One value call of a leaf (`Leaf.callValue`) against its invoker: if the
 call succeeds, the circuits give its result and log, the call's own
 condition holds, and the log may follow `L` as before; if it fails, the
@@ -1551,6 +1572,8 @@ theorem callValue_correct (name : String) {J : Interface} (l : Leaf J) (hO : l.V
       grind [extern_markRead, ExternLog.not_wf_markRead, Leaf.Wf]
     · have hidle := (ExternLog.anyAction_eq_false _).mp (Bool.eq_false_iff.mpr hL)
       grind [extern_markRead, ExternLog.wf_of_idle, Leaf.value, Leaf.Wf, Circuit.eval_one_eq_one]
+  · -- a reset level's read: its level, which records nothing
+    simp [Leaf.toModule, Module.invoker, Leaf.rstInvoker_value, hraw]
   · -- a childless node's value method: its body, compiled by `compileClosed`
     rename_i body hb ℓc m a r ok hcc Lc raw
     simp only [hcc, Leaf.toModule, Module.invoker, Body.cycleValue]
@@ -1704,6 +1727,7 @@ theorem callValue_relaxed {J : Interface} (l : Leaf J) (Rl : l.State O) (Lc ℓc
     rename_i mm Lc ℓc hm a raw
     exact congrArg some (mem_forward Lc Rl a raw hraw).symm
   · exact congrArg some hraw.symm -- an extern's value method: the oracle's
+  · exact congrArg some hraw.symm -- a reset level's read: its level
   · -- a childless node's value method: its body, which does not abort since `ok` holds
     rename_i body hb ℓc m a r ok hcc Lc raw
     simp only [hcc] at hok ⊢
@@ -2394,6 +2418,7 @@ theorem Leaf.runSchedule_toModule (mode : Mode) (O : Oracle) (c : String) {J : I
   | reg r => exact ⟨rfl, rfl⟩
   | mem m => exact ⟨rfl, rfl⟩
   | extern e J args => exact ⟨rfl, rfl⟩
+  | rst rs clock => exact ⟨rfl, rfl⟩
   | childless body hb =>
     simp only [Leaf.toModule, Module.runSchedule]
     refine List.foldlRecOn (motive := fun acc => acc.1 = Ll ∧ acc.2.2 = Fired.empty) _ _
@@ -2448,45 +2473,27 @@ theorem Leaf.mem_port1 {m : Mem} (Lc : LeafLog S I m.iface) :
   · simp only [h, ↓reduceIte]; rfl
   · simp only [h, ↓reduceIte]; rfl
 
-/-- An extern's resets, evaluated one after the other: if one of its
-methods is on `c`, the oracle's `reset` of each declared reset of `c`
-whose `inputReset` is `1`, and otherwise none, which is each reset the
-tick presents to it (`Module.externResets`). -/
-theorem Leaf.extern_resets {J : Interface} (d : Denot J) (c : String) (rdecls : List ResetDecl)
-    (s : d.State) :
-    ((if J.hasClock c then
-        (rdecls.filter fun dc => dc.clock == c).map fun dc =>
-          (dc.name, (Circuit.inputReset dc.name : Circuit S I .bool))
-      else []).foldl
-      (fun s rs => if ⟪rs.2⟫ = 1#1 then d.reset rs.1 s else s) s) =
-      (Module.externResets J rdecls c resets).foldl (fun s rs => d.reset rs s) s := by
-  unfold Module.externResets
-  split
-  · simp only [Module.sampledResets, List.foldl_map, List.foldl_filter]
-    congr 1
-    funext s dc
-    by_cases hc : (dc.clock == c) = true <;> by_cases hr : resets dc.name = true <;> simp [hc, hr]
-  · rfl
-
 /-- The commit, leaf by leaf (§6.3, end): evaluating a leaf's next-state
-circuits from the final hardware log is `Module.commit` of the log it
-evaluates to, in a design whose reset declarations are `rdecls`. `rd`
-reads the leaf's value methods on the beginning-of-cycle state, as
-`leafValue` does. -/
-theorem Leaf.step_correct (c : String) (rdecls : List ResetDecl) {J : Interface} (l : Leaf J)
+circuits from the final hardware log, with the resets the circuits read,
+is `Module.commit` of the log it evaluates to, for the tick's clock, the
+leaf's ports connected to the flat module's by `σ`. `rd` reads the leaf's
+value methods on the beginning-of-cycle state, as `leafValue` does. -/
+theorem Leaf.step_correct (c : String) (σ : Binding) {J : Interface} (l : Leaf J)
     (Rl : l.State O) (Lc : LeafLog S I J)
     (rd : (m : Fin J.values.length) → Circuit S I J.values[m].arg → Circuit S I J.values[m].ret)
     (hrd : ∀ m a, ⟪rd m a⟫ = l.value O Rl m ⟪a⟫) :
-    l.step O c (fun x => ⟪x⟫) (l.next c rdecls Lc rd) Rl =
-      Module.commit O c rdecls resets l.toModule Rl (ev[l] Lc) := by
+    l.step O c σ resets (fun x => ⟪x⟫) (l.next c σ Lc rd) Rl =
+      Module.commit O (fun x => σ.clock x == c) (fun x => resets (σ.reset x)) l.toModule Rl
+        (ev[l] Lc) := by
   cases l with
   | reg r =>
     have hold : ⟪rd (r.rd .p0) (.const 0)⟫ = Rl := hrd _ _
     have hlatest := Leaf.reg_latest Lc Rl _ hold
-    show ⟪(reg r).next c rdecls Lc rd⟫ =
-      Module.commitReg r c resets (Lc.regLog O leaves R env resets vals) Rl
+    show ⟪(reg r).next c σ Lc rd⟫ =
+      Module.commitReg r (fun x => σ.clock x == c) (fun x => resets (σ.reset x))
+        (Lc.regLog O leaves R env resets vals) Rl
     unfold Leaf.next Module.commitReg
-    by_cases hc : r.clock = c <;> simp only [hc, ↓reduceIte]
+    by_cases hc : σ.clock r.clock = c <;> simp only [hc, ↓reduceIte, beq_self_eq_true, beq_iff_eq]
     · -- on the tick's clock: its reset's initial value, or its latest write
       cases r.reset
       · exact hlatest
@@ -2494,13 +2501,14 @@ theorem Leaf.step_correct (c : String) (rdecls : List ResetDecl) {J : Interface}
         split <;> simp_all
     · exact hold
   | mem m =>
-    show MemLog.apply ⟨false, false, ((mem m).next c rdecls Lc rd).1.eval (fun x => ⟪x⟫),
-        ((mem m).next c rdecls Lc rd).2.eval (fun x => ⟪x⟫)⟩ Rl =
-      Module.commitMem m c (Lc.memLog O leaves R env resets vals) Rl
+    show MemLog.apply ⟨false, false, ((mem m).next c σ Lc rd).1.eval (fun x => ⟪x⟫),
+        ((mem m).next c σ Lc rd).2.eval (fun x => ⟪x⟫)⟩ Rl =
+      Module.commitMem m (fun x => σ.clock x == c) (Lc.memLog O leaves R env resets vals) Rl
     unfold Leaf.next Module.commitMem
-    by_cases hc : m.clock = c <;> simp only [hc, ↓reduceIte, Leaf.mem_port0, Leaf.mem_port1] <;> rfl
-  | extern e J args =>
-    exact Leaf.extern_resets (O.denot e J args) c rdecls _
+    by_cases hc : σ.clock m.clock = c <;>
+      simp only [hc, ↓reduceIte, beq_self_eq_true, beq_iff_eq, Leaf.mem_port0, Leaf.mem_port1] <;> rfl
+  | extern e J args => rfl
+  | rst rs clock => rfl
   | childless body hb => funext j; exact j.elim0
 
 end Commit
@@ -2514,7 +2522,7 @@ theorem step_mk (O : Oracle) (c : String) {S : Scope} (body : Body S)
     (env : TickEnv body.iface) (resets : String → Bool)
     (R : (j : Fin S.length) → (leaves j).State O) :
     (mk body leaves).step O c cc env resets R =
-      stepFrom O c leaves cc.next R env resets (cc.run O R env resets).vals := rfl
+      stepFrom O c body.binds leaves cc.next R env resets (cc.run O R env resets).vals := rfl
 
 end FlatModule
 
@@ -2570,27 +2578,31 @@ theorem ClockCircuits.run_stages {I : Interface} (env : TickEnv I) (st : SchedSt
   simp only [SchedState.run, List.foldl_reverse]
 
 /-- `FlatModule.compile_correct` with the semantics' schedule run with any
-`sub` that does what a leaf's schedule does: nothing. -/
+`sub` that does what a leaf's schedule does: nothing. The circuits read
+the resets `resets` over the node's reset namespace, and each leaf
+commits with them through its binding, as the node's commit presents them
+(`Module.commit`, `Module.commitResets`). -/
 theorem compileFlat_correct (hO : ∀ j, (leaves j).ValueTotal O) {f : Flags}
     (hcert : f.cert.Sound) (body : Body S)
-    (rdecls : List ResetDecl) (c : String) (env : TickEnv body.iface)
+    (c : String) (env : TickEnv body.iface)
     (sub : (j : Fin S.length) → (leaves j).State O → (leaves j).Log → (leaves j).Log × Fired)
     (hsub : ∀ j Rj Lj, sub j Rj Lj = (Lj, Fired.empty)) :
     FlatModule.step O c (FlatModule.mk body leaves)
-        ((FlatModule.mk body leaves).compile f rdecls c) env resets R =
-        Module.commit O c rdecls resets (Module.node body fun j => (leaves j).toModule) R
-          ((body.schedule c).foldl (fun acc item => body.runItem .fjfj
+        ((FlatModule.mk body leaves).compile f c) env resets R =
+        (fun j => (leaves j).toModule.commit O (fun x => (body.binds j).clock x == c)
+          (fun x => resets ((body.binds j).reset x)) (R j)
+          (((body.schedule c).foldl (fun acc item => body.runItem .fjfj
             (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule) sub (some env) [] R item acc)
             (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
-              Fired.empty)).1 ∧
+              Fired.empty)).1 j)) ∧
       FlatModule.outputs O (FlatModule.mk body leaves)
-          ((FlatModule.mk body leaves).compile f rdecls c) env resets R =
+          ((FlatModule.mk body leaves).compile f c) env resets R =
         ((body.schedule c).foldl (fun acc item => body.runItem .fjfj
             (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule) sub (some env) [] R item acc)
             (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
               Fired.empty)).2.1.observe ∧
       splitFired (FlatModule.fired O (FlatModule.mk body leaves)
-          ((FlatModule.mk body leaves).compile f rdecls c) env resets R) =
+          ((FlatModule.mk body leaves).compile f c) env resets R) =
         (((body.schedule c).foldl (fun acc item => body.runItem .fjfj
             (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule) sub (some env) [] R item acc)
             (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
@@ -2618,7 +2630,7 @@ theorem compileFlat_correct (hO : ∀ j, (leaves j).ValueTotal O) {f : Flags}
   refine ⟨?_, ?_, hf⟩
   · funext j
     simp only [FlatModule.stepFrom]
-    rw [Leaf.step_correct (vals := sv.vals) c rdecls (leaves j) (R j) (st.log j)
+    rw [Leaf.step_correct (vals := sv.vals) c (body.binds j) (leaves j) (R j) (st.log j)
       (fun m a => .leafValue j m a) (fun _ _ => rfl)]
     rw [← hL]
     rfl
@@ -2626,6 +2638,37 @@ theorem compileFlat_correct (hO : ∀ j, (leaves j).ValueTotal O) {f : Flags}
     congr 1
     · funext m; exact hv m
     · funext m; exact ha m
+
+/-- The log the circuits of a clock leave, evaluated with any resets, is
+the schedule's: a flat module's circuits of clock `c` give each leaf its
+next state from one hardware log `L` (`Leaf.next`), which evaluates, in
+the values of its stages with the resets `resets`, to one log `Lsem`
+whatever `resets` are: the semantics' log of the schedule
+(`compileItems_correct`), which reads no reset. So the circuits of a
+tick depend on the resets only through what the leaves' next states make
+of them, a register's reset. -/
+theorem FlatModule.compile_log {I : Interface} (F : FlatModule I) {O : Oracle}
+    (hO : ∀ j, (F.leaves j).ValueTotal O) {f : Flags} (hcert : f.cert.Sound) (c : String)
+    (env : TickEnv I) (R : (j : Fin F.S.length) → (F.leaves j).State O) :
+    ∃ (L : HwLog F.S I) (Lsem : Body.ChildLog (fun j => (F.leaves j).toModule)),
+      (∀ j, (F.compile f c).next j =
+        (F.leaves j).next c (F.body.binds j) (L j) (fun m a => .leafValue j m a)) ∧
+      ∀ resets, HwLog.eval O F.leaves R env resets ((F.compile f c).run O R env resets).vals L =
+        Lsem := by
+  cases F with
+  | @mk S body leaves =>
+    refine ⟨(compileItems body leaves f [] (body.schedule c) SchedState.empty).log,
+      ((body.schedule c).foldl (fun acc item => body.runItem .fjfj
+        (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
+        (fun _ Rj Lj => (Lj, Fired.empty)) (some env) [] R item acc)
+        (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
+          Fired.empty)).1, fun j => rfl, fun resets => ?_⟩
+    have hrel := compileItems_correct (R := R) (resets := resets) hO body hcert
+      (fun _ Rj Lj => (Lj, Fired.empty)) (fun _ _ _ => rfl) (body.schedule c) [] SchedState.empty
+      (compileSchedRel_empty body env)
+    have h := hrel.1
+    rw [← ClockCircuits.run_stages] at h
+    exact h
 
 end Flat
 
@@ -2649,6 +2692,7 @@ theorem Leaf.valueTotal_of {O : Oracle} {J : Interface} (l : Leaf J)
   | extern e J args => exact h [] e J args (by simp [Leaf.toModule, Module.externs])
   | reg r => trivial
   | mem m => trivial
+  | rst rs clock => trivial
   | childless b hb => trivial
 
 theorem FlatModule.externs_mem {I : Interface} (F : FlatModule I) (j : Fin F.S.length)
@@ -2671,64 +2715,76 @@ theorem Compiled.valueTotal {D : Design} (C : Compiled D) {O : Oracle} (hO : O.T
     exact hO _ name J' args this
 
 /-- A compiled design's circuits are its flat module's (`FlatModule.compile`)
-under the flags, with the design's reset declarations. -/
+under the flags. -/
 theorem Compiled.clock_of_compileWith {D : Design} {f : Flags} {C : Compiled D}
-    (h : D.compileWith f = some C) (c : String) : C.clock c = C.flat.compile f D.resets c := by
+    (h : D.compileWith f = some C) (c : String) : C.clock c = C.flat.compile f c := by
   unfold Design.compileWith at h
   split at h
   · cases h; rfl
   · cases h
 
-/-- A tick of a design: the schedule from the empty log, then the
-commit. -/
-theorem Design.tick_eq_commit (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
-    (s : D.State O) (resets : String → Bool) :
-    D.tick mode O c env s resets =
-      (D.top.commit O c D.resets resets s
+/-- A tick's schedule and commit (`Design.tickCore`): the schedule from
+the empty log, then the commit of the clock and of the resets the tick
+samples. -/
+theorem Design.tickCore_eq_commit (mode : Mode) (O : Oracle) (D : Design) (c : String)
+    (env : TickEnv D.iface) (s : D.State O) (resets : String → Bool) :
+    D.tickCore mode O c env s resets =
+      (D.top.commit O (· == c) (D.sampledPred c resets) s
           (D.top.runSchedule mode O c (some env) [] s (Module.Log.empty D.top)).1,
         ⟨(D.top.runSchedule mode O c (some env) [] s (Module.Log.empty D.top)).1,
           (D.top.runSchedule mode O c (some env) [] s (Module.Log.empty D.top)).2.1,
           (D.top.runSchedule mode O c (some env) [] s (Module.Log.empty D.top)).2.2⟩) := by
-  unfold Design.tick
+  unfold Design.tickCore
   rcases D.top.runSchedule mode O c (some env) [] s (Module.Log.empty D.top) with ⟨L, out, fired⟩
   rfl
 
 /-- The compiler is correct for a flat module, total externs and flags
-with a sound certificate: the circuits of clock `c` for the reset declarations
-`rdecls`, evaluated on
-the state `R` the tick starts in, give the state `Module.commit` leaves
-after the schedule (`Module.runSchedule` in `Mode.fjfj`), what the
-environment sees of the tick, and the rules that fire and fail, in
-order. -/
+with a sound certificate: the circuits of clock `c`, evaluated on the
+state `R` the tick starts in with the resets the commit of `resets`
+presents to the leaves (`Module.commitPred`: the derived resets on `c`
+whose conditions hold on `R` joining), give the state `Module.commit` of
+`c` and `resets` leaves after the schedule (`Module.runSchedule` in
+`Mode.fjfj`), what the environment sees of the tick, and the rules that
+fire and fail, in order. -/
 theorem FlatModule.compile_correct {O : Oracle} {I : Interface} (F : FlatModule I)
-    (hO : ∀ j, (F.leaves j).ValueTotal O) {f : Flags} (hcert : f.cert.Sound)
-    (rdecls : List ResetDecl) (c : String)
-    (env : TickEnv I) (resets : String → Bool) (R : F.State O) :
-    F.step O c (F.compile f rdecls c) env resets R =
-        F.toModule.commit O c rdecls resets R
+    (hO : ∀ j, (F.leaves j).ValueTotal O) {f : Flags} (hcert : f.cert.Sound) (c : String)
+    (env : TickEnv I) (resets rs : String → Bool) (R : F.State O) :
+    F.step O c (F.compile f c) env (F.toModule.commitPred O (· == c) resets R) R =
+        F.toModule.commit O (· == c) resets R
           (F.toModule.runSchedule .fjfj O c (some env) [] R (Module.Log.empty F.toModule)).1 ∧
-      F.outputs O (F.compile f rdecls c) env resets R =
+      F.outputs O (F.compile f c) env rs R =
         (F.toModule.runSchedule .fjfj O c (some env) [] R (Module.Log.empty F.toModule)).2.1.observe ∧
-      splitFired (F.fired O (F.compile f rdecls c) env resets R) =
+      splitFired (F.fired O (F.compile f c) env rs R) =
         ((F.toModule.runSchedule .fjfj O c (some env) [] R (Module.Log.empty F.toModule)).2.2.fired,
           (F.toModule.runSchedule .fjfj O c (some env) [] R
             (Module.Log.empty F.toModule)).2.2.failed.map (·.1)) := by
   cases F with
   | @mk S body leaves =>
     have hO' : ∀ j, (leaves j).ValueTotal O := hO
-    simp only [FlatModule.toModule, Module.runSchedule]
-    refine compileFlat_correct hO' hcert body rdecls c env _ ?_
-    intro j Rj Lj
-    obtain ⟨h1, h2⟩ := Leaf.runSchedule_toModule .fjfj O c (leaves j) ([] ++ [S[j].1]) Rj Lj
-    rw [h1, h2]
+    simp only [FlatModule.toModule]
+    erw [Module.runSchedule_node]
+    have hsub : ∀ j Rj Lj, Module.childRun .fjfj O c body.binds (fun j => (leaves j).toModule) [] j
+        Rj Lj = (Lj, Fired.empty) := fun j Rj Lj =>
+      Module.runTicking_idle .fjfj O _ _ _ Rj Lj fun c' L' =>
+        Leaf.runSchedule_toModule .fjfj O c' (leaves j) ([] ++ [S[j].1]) Rj L'
+    exact ⟨(compileFlat_correct (resets := (Module.node body fun j => (leaves j).toModule).commitPred
+        O (· == c) resets R) hO' hcert body c env _ hsub).1,
+      (compileFlat_correct (resets := rs) hO' hcert body c env _ hsub).2⟩
 
 theorem commit_transport {I : Interface} {M M' : Module I} (h : M' = M) (O : Oracle) (c : String)
-    (rdecls : List ResetDecl) (env : TickEnv I) (resets : String → Bool) (R : M.State O) :
-    M.commit O c rdecls resets R (M.runSchedule .fjfj O c (some env) [] R (Module.Log.empty M)).1 =
+    (env : TickEnv I) (resets : String → Bool) (R : M.State O) :
+    M.commit O (· == c) resets R
+        (M.runSchedule .fjfj O c (some env) [] R (Module.Log.empty M)).1 =
       cast (congrArg (Module.State O) h)
-        (M'.commit O c rdecls resets (cast (congrArg (Module.State O) h).symm R)
+        (M'.commit O (· == c) resets (cast (congrArg (Module.State O) h).symm R)
           (M'.runSchedule .fjfj O c (some env) [] (cast (congrArg (Module.State O) h).symm R)
             (Module.Log.empty M')).1) := by
+  subst h; rfl
+
+theorem commitPred_transport {I : Interface} {M M' : Module I} (h : M' = M) (O : Oracle)
+    (c : String) (resets : String → Bool) (R : M.State O) :
+    M.commitPred O (· == c) resets R =
+      M'.commitPred O (· == c) resets (cast (congrArg (Module.State O) h).symm R) := by
   subst h; rfl
 
 theorem runSchedule_transport {I : Interface} {M M' : Module I} (h : M' = M) (O : Oracle)
@@ -2738,6 +2794,62 @@ theorem runSchedule_transport {I : Interface} {M M' : Module I} (h : M' = M) (O 
         (Module.Log.empty M')).2 := by
   subst h; rfl
 
+/-- The circuits of clock `c` evaluated from the state `R` they read with
+the resets the tick's commit presents (`Compiled.stepCore`,
+`Compiled.resetsAt`: the reset ports of `c` the tick samples and the
+derived resets of `c` whose conditions hold on `R`) give the state the
+schedule and the commit of a tick leave (`Design.tickCore`), under the
+hypotheses of `Design.compileWith_step`. -/
+theorem Design.compileWith_stepCore {D : Design} {f : Flags} (hcert : f.cert.Sound)
+    {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    C.stepCore O c env (C.resetsAt O c resets R) R = (D.tickCore .fjfj O c env R resets).1 := by
+  rw [Design.tickCore_eq_commit,
+    commit_transport C.flat_eq O c env (D.sampledPred c resets) R]
+  show cast _ (C.flat.step O c (C.clock c) env (D.top.commitPred O (· == c)
+    (D.sampledPred c resets) R) (cast _ R)) = _
+  rw [commitPred_transport C.flat_eq O c (D.sampledPred c resets) R,
+    Compiled.clock_of_compileWith hC]
+  erw [(FlatModule.compile_correct C.flat (C.valueTotal hO) hcert c env
+      (D.sampledPred c resets) (D.sampledPred c resets) _).1]
+  rfl
+
+/-- What the environment sees of the circuits evaluated from the state
+they read is what the schedule of a tick gives (`Design.tickCore`), under
+the hypotheses of `Design.compileWith_step`. -/
+theorem Design.compileWith_outputsCore {D : Design} {f : Flags} (hcert : f.cert.Sound)
+    {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
+    (env : TickEnv D.iface) (rs resets : String → Bool) (R : D.State O) :
+    C.outputsCore O c env rs R = (D.tickCore .fjfj O c env R resets).2.out.observe := by
+  rw [Design.tickCore_eq_commit]
+  show C.flat.outputs O (C.clock c) env rs (cast _ R) =
+    (D.top.runSchedule .fjfj O c (some env) [] R (Module.Log.empty D.top)).2.1.observe
+  rw [runSchedule_transport C.flat_eq O c env R, Compiled.clock_of_compileWith hC,
+    (FlatModule.compile_correct C.flat (C.valueTotal hO) hcert c env rs rs _).2.1]
+  rfl
+
+/-- The rules whose `fire` wires are `1`, the circuits evaluated from the
+state they read, are the rules that fire in the schedule of a tick
+(`Design.tickCore`), and the others those that fail, under the hypotheses
+of `Design.compileWith_step`. -/
+theorem Design.compileWith_firedCore {D : Design} {f : Flags} (hcert : f.cert.Sound)
+    {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
+    (env : TickEnv D.iface) (rs resets : String → Bool) (R : D.State O) :
+    ((C.firedCore O c env rs R).filter (·.2)).map (·.1) =
+        (D.tickCore .fjfj O c env R resets).2.fired.fired ∧
+      ((C.firedCore O c env rs R).filter (!·.2)).map (·.1) =
+        (D.tickCore .fjfj O c env R resets).2.fired.failed.map (·.1) := by
+  rw [Design.tickCore_eq_commit]
+  show ((C.flat.fired O (C.clock c) env rs (cast _ R)).filter (·.2)).map (·.1) =
+      (D.top.runSchedule .fjfj O c (some env) [] R (Module.Log.empty D.top)).2.2.fired ∧
+    ((C.flat.fired O (C.clock c) env rs (cast _ R)).filter (!·.2)).map (·.1) =
+      (D.top.runSchedule .fjfj O c (some env) [] R (Module.Log.empty D.top)).2.2.failed.map (·.1)
+  rw [runSchedule_transport C.flat_eq O c env R, Compiled.clock_of_compileWith hC]
+  have h := (FlatModule.compile_correct C.flat (C.valueTotal hO) hcert c env rs rs
+    (cast (congrArg (Module.State O) C.flat_eq).symm R)).2.2
+  simp only [splitFired, Prod.mk.injEq] at h
+  exact h
+
 /-- **The compiler is correct under any flags with a sound certificate**
 (Kôika's Theorem 2): for a design `D` that compiles to `C` under flags
 whose certificate is sound (`Design.compileWith`, `Flags`,
@@ -2745,16 +2857,14 @@ whose certificate is sound (`Design.compileWith`, `Flags`,
 whose externs are total (`Oracle.TotalOn`), evaluating the circuits of
 clock `c` from the state `R` with the environment `env` and the resets
 `resets` gives the state that a tick of the cycle semantics in
-`Mode.fjfj` commits. -/
+`Mode.fjfj` commits: both set the levels of the tick's resets around the
+same schedule and commit (`Design.compileWith_stepCore`). -/
 theorem Design.compileWith_step {D : Design} {f : Flags} (hcert : f.cert.Sound)
     {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    C.step O c env resets R = (D.tick .fjfj O c env R resets).1 := by
-  rw [Design.tick_eq_commit, commit_transport C.flat_eq O c D.resets env resets R]
-  show cast _ (C.flat.step O c (C.clock c) env resets (cast _ R)) = _
-  rw [Compiled.clock_of_compileWith hC,
-    (FlatModule.compile_correct C.flat (C.valueTotal hO) hcert D.resets c env resets _).1]
-  rfl
+    C.step O c env resets R = (D.tick .fjfj O c env R resets).1 :=
+  congrArg (fun s => D.settleAll O (D.setLevels O (D.raisedLevels c resets) s))
+    (Design.compileWith_stepCore hcert hC hO c env resets _)
 
 /-- What the environment sees of a tick (`TickOut.observe`: the outputs'
 results and whether the inputs' calls succeed, without the reasons of
@@ -2763,13 +2873,8 @@ failures) is what the circuits compute, under the hypotheses of
 theorem Design.compileWith_outputs {D : Design} {f : Flags} (hcert : f.cert.Sound)
     {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    C.outputs O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe := by
-  rw [Design.tick_eq_commit]
-  show C.flat.outputs O (C.clock c) env resets (cast _ R) =
-    (D.top.runSchedule .fjfj O c (some env) [] R (Module.Log.empty D.top)).2.1.observe
-  rw [runSchedule_transport C.flat_eq O c env R, Compiled.clock_of_compileWith hC,
-    (FlatModule.compile_correct C.flat (C.valueTotal hO) hcert D.resets c env resets _).2.1]
-  rfl
+    C.outputs O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
+  Design.compileWith_outputsCore hcert hC hO c env _ resets _
 
 /-- The rules whose `fire` wires are `1` are the rules that fire in the
 tick, and the others are those that fail, each in schedule order, under
@@ -2779,17 +2884,8 @@ theorem Design.compileWith_fired {D : Design} {f : Flags} (hcert : f.cert.Sound)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     ((C.fired O c env resets R).filter (·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.fired ∧
       ((C.fired O c env resets R).filter (!·.2)).map (·.1) =
-        (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) := by
-  rw [Design.tick_eq_commit]
-  show ((C.flat.fired O (C.clock c) env resets (cast _ R)).filter (·.2)).map (·.1) =
-      (D.top.runSchedule .fjfj O c (some env) [] R (Module.Log.empty D.top)).2.2.fired ∧
-    ((C.flat.fired O (C.clock c) env resets (cast _ R)).filter (!·.2)).map (·.1) =
-      (D.top.runSchedule .fjfj O c (some env) [] R (Module.Log.empty D.top)).2.2.failed.map (·.1)
-  rw [runSchedule_transport C.flat_eq O c env R, Compiled.clock_of_compileWith hC]
-  have h := (FlatModule.compile_correct C.flat (C.valueTotal hO) hcert D.resets c env resets
-    (cast (congrArg (Module.State O) C.flat_eq).symm R)).2.2
-  simp only [splitFired, Prod.mk.injEq] at h
-  exact h
+        (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
+  Design.compileWith_firedCore hcert hC hO c env _ resets _
 
 /-- **Kôika's compiler is correct** (its Theorem 2): for a design `D` that
 compiles to `C` with none of the optimizations (`Design.compilePlain`:

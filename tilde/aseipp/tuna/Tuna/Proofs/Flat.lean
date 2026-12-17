@@ -87,6 +87,7 @@ theorem flatten_isFlat {I : Interface} (M : Module I) : M.flatten.IsFlat := by
   | reg r => rfl
   | mem m => rfl
   | extern e I args => rfl
+  | rst rs clock => rfl
   | node body children =>
     simp only [IsFlat, flatten, isFlat, List.all_eq_true, List.mem_finRange, true_implies]
     intro k
@@ -380,6 +381,7 @@ theorem flatten_toFlat? {I : Interface} (M : Module I) :
   | reg r => rfl
   | mem m => rfl
   | extern e I args => rfl
+  | rst rs clock => rfl
   | node body children =>
     exact (isSome_map_mk _ _).trans (allSome?_isSome (flatChildren_leafChildren children))
 
@@ -390,6 +392,130 @@ theorem applyTop_toFlat? (o : BodyOpt) {I : Interface} (M : Module I) :
   cases M <;> first | rfl | exact (isSome_map_mk _ _).trans (isSome_map_mk _ _).symm
 
 end Module
+
+/-! ### The leaves' bindings -/
+
+section Binds
+
+variable {T : Scope} (bs : Fin T.length → Binding)
+
+/-- `BindsAt bs M o σ path`: the leaves of `M`, at `path`, whose own ports
+the flat module sees through `σ`, are bound in the flat module, from
+position `o` on, as the bindings along their paths say: a leaf by `σ`, the
+leaves of a node's child `j` through `binds j` and then `σ` extended by
+the node's derived resets, which the flattening names by their paths
+(`Binding.withDerived`), and the node's token by `σ`
+(`Module.leafBinds`). -/
+def BindsAt : {I : Interface} → Module I → Nat → Binding → List String → Prop
+  | _, .reg _, o, σ, _ => ∀ h : o < T.length, bs ⟨o, h⟩ = σ
+  | _, .mem _, o, σ, _ => ∀ h : o < T.length, bs ⟨o, h⟩ = σ
+  | _, .extern _ _ _, o, σ, _ => ∀ h : o < T.length, bs ⟨o, h⟩ = σ
+  | _, .rst _ _, o, σ, _ => ∀ h : o < T.length, bs ⟨o, h⟩ = σ
+  | _, @Module.node S body children, o, σ, path =>
+    (∀ j, BindsAt (children j) (o + Module.childStart children j)
+      ((σ.withDerived path body.derivedNames).comp (body.binds j)) (path ++ [S[j].1])) ∧
+      ∀ h : o + Module.childTotal children < T.length, bs ⟨_, h⟩ = σ
+
+theorem Module.length_leafBinds (σ : Binding) (path : List String) {I : Interface}
+    (M : Module I) : (M.leafBinds σ path).length = M.size := by
+  induction M generalizing σ path with
+  | node body children ih =>
+    simp only [Module.leafBinds, Module.size, List.length_append, length_flatMap_finRange, ih,
+      sum_map_finRange, List.length_singleton]
+  | _ => rfl
+
+/-- A tree is bound where `leafBinds` says. -/
+theorem bindsAt_of_leafBinds {I : Interface} (M : Module I) (o : Nat) (σ : Binding)
+    (path : List String)
+    (h : ∀ k, k < M.size → ∀ hp : o + k < T.length,
+      some (bs ⟨o + k, hp⟩) = (M.leafBinds σ path)[k]?) :
+    BindsAt bs M o σ path := by
+  induction M generalizing o σ path with
+  | @node S body children ih =>
+    have hsize := Module.size_node body children
+    refine ⟨fun j => ih j _ _ _ fun k hk hp => ?_, fun hp => ?_⟩
+    · have hb := Module.childStart_add_le children j
+      have he := h (Module.childStart children j + k) (by omega) (by omega)
+      simp only [Module.leafBinds] at he
+      rw [List.getElem?_append_left (by
+        rw [length_flatMap_finRange]
+        simp only [Module.length_leafBinds, Module.childTotal] at hb ⊢; omega)] at he
+      have := getElem?_flatMap_finRange (fun i => (children i).leafBinds
+          ((σ.withDerived path body.derivedNames).comp (body.binds i)) (path ++ [S[i].1])) j k
+        (by rw [Module.length_leafBinds]; exact hk)
+      simp only [Module.length_leafBinds] at this
+      rw [this] at he
+      rw [← he]
+      exact congrArg some (congrArg bs (Fin.ext (by simp [Nat.add_assoc])))
+    · have he := h (Module.childTotal children) (by omega) hp
+      simp only [Module.leafBinds] at he
+      rw [List.getElem?_append_right (by
+        rw [length_flatMap_finRange]; simp only [Module.length_leafBinds, Module.childTotal]; omega)]
+        at he
+      simp only [length_flatMap_finRange, Module.length_leafBinds, Module.childTotal, Nat.sub_self,
+        List.getElem?_cons_zero] at he
+      exact Option.some.inj he
+  | _ =>
+    intro hp
+    have := h 0 (by simp [Module.size]) hp
+    exact Option.some.inj this
+
+end Binds
+
+/-- The children of a node are bound among its flat leaves as their
+bindings in the node say (`flatBinds`). -/
+theorem bindsAt_children {S : Scope} (body : Body S)
+    (children : (j : Fin S.length) → Module S[j].2) (j : Fin S.length) :
+    BindsAt (flatBody body children).binds (children j) (Module.childStart children j)
+      (body.binds j) [S[j].1] := by
+  apply bindsAt_of_leafBinds
+  intro k hk hp
+  have hb := Module.childStart_add_le children j
+  show some ((flatBinds body children).getD _ _) = _
+  have h1 := getElem?_flatMap_finRange (fun i => (children i).leafBinds (body.binds i) [S[i].1]) j k
+    (by rw [Module.length_leafBinds]; exact hk)
+  simp only [Module.length_leafBinds] at h1
+  rw [List.getD_eq_getElem?_getD, show (flatBinds body children)[Module.childStart children j + k]? =
+    ((children j).leafBinds (body.binds j) [S[j].1])[k]? from h1]
+  have hk' : k < ((children j).leafBinds (body.binds j) [S[j].1]).length := by
+    rw [Module.length_leafBinds]; exact hk
+  rw [List.getElem?_eq_getElem hk']
+  rfl
+
+/-- Two lists made block by block, zipped, are the blocks zipped, when
+each pair of blocks has one length. -/
+theorem zip_flatMap {α β γ : Type _} (l : List γ) (f : γ → List α) (g : γ → List β)
+    (h : ∀ x, (f x).length = (g x).length) :
+    (l.flatMap f).zip (l.flatMap g) = l.flatMap fun x => (f x).zip (g x) := by
+  induction l with
+  | nil => rfl
+  | cons x l ih => simp only [List.flatMap_cons]; rw [List.zip_append (h x), ih]
+
+/-- Each child of a node's flattening, with its binding, is a leaf of one
+of the node's children with the binding along its path. -/
+theorem flatLeaf_binds {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2)
+    (k : Fin (flatScope children).length) :
+    ((⟨_, flatChildren children k⟩ : SomeModule), (flatBody body children).binds k) ∈
+      (List.finRange S.length).flatMap fun j =>
+        (children j).leaves.zip ((children j).leafBinds (body.binds j) [S[j].1]) := by
+  rw [← zip_flatMap _ _ _ fun j => by
+    rw [Module.length_leaves, Module.length_leafBinds]]
+  have hk : k.val < (flatLeaves children).length := by simpa [leafScope] using k.isLt
+  have hlen : (flatBinds body children).length = (flatLeaves children).length := by
+    rw [length_flatLeaves]
+    simp only [flatBinds, length_flatMap_finRange, Module.length_leafBinds, Module.childTotal]
+  rw [← flatLeaves_snd]
+  have hk' : k.val < (((flatLeaves children).map Prod.snd).zip (flatBinds body children)).length := by
+    simp [hlen, hk]
+  have hmem := List.getElem_mem hk'
+  rw [List.getElem_zip, List.getElem_map] at hmem
+  rw [show (⟨_, flatChildren children k⟩ : SomeModule) = _ from leafChildren_get _ k]
+  have hb : (flatBody body children).binds k = (flatBinds body children)[k.val]'(by omega) := by
+    show (flatBinds body children).getD k.val .id = _
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
+    rfl
+  rw [hb]
+  exact hmem
 
 /-! ### Designs -/
 

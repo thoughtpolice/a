@@ -1,0 +1,85 @@
+cc_pulse_sync: 16 events of a stimulus on src, dst, mode fjfj
+initial: { toggle := 0x0#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1,
+  d_q := 0x0#1, pulse := 0x0#1 }
+cycle 1 @src [src_pulse=0x0#0]
+  fired: echo
+  outputs: src_busy = 0x0#1, src_pulse ok
+  state: { toggle := 0x1#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1,
+    d_q := 0x0#1, pulse := 0x0#1 }
+cycle 2 @src [src_pulse=0x0#0]
+  fired: echo
+  outputs: src_busy = 0x1#1, src_pulse failed: abort
+  state: { toggle := 0x1#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1,
+    d_q := 0x0#1, pulse := 0x0#1 }
+cycle 1 @dst
+  fired: edge, sync
+  outputs: dst_pulse = 0x0#1
+  state: { toggle := 0x1#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x1#1, s2 := 0x0#1,
+    d_q := 0x0#1, pulse := 0x0#1 }
+cycle 2 @dst
+  fired: edge, sync
+  outputs: dst_pulse = 0x0#1
+  state: { toggle := 0x1#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x1#1, s2 := 0x1#1,
+    d_q := 0x0#1, pulse := 0x0#1 }
+cycle 3 @dst
+  fired: edge, sync
+  outputs: dst_pulse = 0x0#1
+  state: { toggle := 0x1#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x1#1, s2 := 0x1#1,
+    d_q := 0x1#1, pulse := 0x1#1 }
+cycle 3 @src
+  fired: echo
+  outputs: src_busy = 0x1#1
+  state: { toggle := 0x1#1, e1 := 0x1#1, e2 := 0x0#1, s1 := 0x1#1, s2 := 0x1#1,
+    d_q := 0x1#1, pulse := 0x1#1 }
+cycle 4 @src
+  fired: echo
+  outputs: src_busy = 0x1#1
+  state: { toggle := 0x1#1, e1 := 0x1#1, e2 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1,
+    d_q := 0x1#1, pulse := 0x1#1 }
+cycle 5 @src
+  fired: echo
+  outputs: src_busy = 0x0#1
+  state: { toggle := 0x1#1, e1 := 0x1#1, e2 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1,
+    d_q := 0x1#1, pulse := 0x1#1 }
+cycle 6 @src [src_pulse=0x0#0]
+  fired: echo
+  outputs: src_busy = 0x0#1, src_pulse ok
+  state: { toggle := 0x0#1, e1 := 0x1#1, e2 := 0x1#1, s1 := 0x1#1, s2 := 0x1#1,
+    d_q := 0x1#1, pulse := 0x1#1 }
+cycle 4 @dst
+  fired: edge, sync
+  outputs: dst_pulse = 0x1#1
+  state: { toggle := 0x0#1, e1 := 0x1#1, e2 := 0x1#1, s1 := 0x0#1, s2 := 0x1#1,
+    d_q := 0x1#1, pulse := 0x0#1 }
+cycle 5 @dst
+  fired: edge, sync
+  outputs: dst_pulse = 0x0#1
+  state: { toggle := 0x0#1, e1 := 0x1#1, e2 := 0x1#1, s1 := 0x0#1, s2 := 0x0#1,
+    d_q := 0x1#1, pulse := 0x0#1 }
+cycle 6 @dst
+  fired: edge, sync
+  outputs: dst_pulse = 0x0#1
+  state: { toggle := 0x0#1, e1 := 0x1#1, e2 := 0x1#1, s1 := 0x0#1, s2 := 0x0#1,
+    d_q := 0x0#1, pulse := 0x1#1 }
+cycle 7 @dst
+  fired: edge, sync
+  outputs: dst_pulse = 0x1#1
+  state: { toggle := 0x0#1, e1 := 0x1#1, e2 := 0x1#1, s1 := 0x0#1, s2 := 0x0#1,
+    d_q := 0x0#1, pulse := 0x0#1 }
+cycle 7 @src
+  fired: echo
+  outputs: src_busy = 0x1#1
+  state: { toggle := 0x0#1, e1 := 0x0#1, e2 := 0x1#1, s1 := 0x0#1, s2 := 0x0#1,
+    d_q := 0x0#1, pulse := 0x0#1 }
+cycle 8 @src
+  fired: echo
+  outputs: src_busy = 0x1#1
+  state: { toggle := 0x0#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1,
+    d_q := 0x0#1, pulse := 0x0#1 }
+cycle 9 @src
+  fired: echo
+  outputs: src_busy = 0x0#1
+  state: { toggle := 0x0#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1,
+    d_q := 0x0#1, pulse := 0x0#1 }
+final: { toggle := 0x0#1, e1 := 0x0#1, e2 := 0x0#1, s1 := 0x0#1, s2 := 0x0#1,
+  d_q := 0x0#1, pulse := 0x0#1 }

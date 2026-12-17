@@ -7,8 +7,7 @@
 // fifoPipe.tuna writes it.
 
 design fifoPipe
-clock clk
-module fifo(t) : {
+module fifo(t) @(clk) : {
     value first : unit -> t @clk;
     value canEnq : unit -> bool @clk;
     value canDeq : unit -> bool @clk;
@@ -29,8 +28,8 @@ module fifo(t) : {
     else
       data.wr0(x);
       valid.wr1(1)
-module top : {}
-  inst q = fifo(bits 8)
+module top @(clk) : {}
+  inst q = fifo(bits 8) @(clk)
   reg counter : bits 8 @clk = 0
   reg sink : bits 8 @clk = 0
   rule produce @clk =

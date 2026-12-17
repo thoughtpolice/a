@@ -69,14 +69,49 @@ Binop σ₁ σ₂ τ  : and | or | xor | add | sub | mul | shl | lshr | ashr
 
 ### Interfaces, scopes, registers, memories
 
-An **interface** is what a rule may call on an instance: *value* methods
-observe state, *action* methods change it. Every method has a clock.
+An **interface** is what an instance is connected to and what a rule may
+call on it: its *clock ports* and *reset ports*, in port order, then its
+*value* methods, which observe state, and its *action* methods, which
+change it. Every method is on one of its clock ports, and every reset port
+on one of them, of a kind. Clocks and resets are ports of a module, as in
+Verilog and Bluespec, not global names: a module names its own ports in
+its registers, rules, methods and schedules, and how they are connected to
+its parent's is its parent's to say (*Modules*).
 
 ```
 structure ValueSig  where name : String; arg : Ty; ret : Ty; clock : String
 structure ActionSig where name : String; arg : Ty;          clock : String
-structure Interface where values : List ValueSig; actions : List ActionSig
+inductive ResetKind | sync | async
+inductive Polarity  | high | low       -- the wire's level at which the reset is asserted
+structure ResetPort where name : String; clock : String; kind : ResetKind; polarity : Polarity := .high
+structure Interface where
+  clocks  : List String         -- the clock ports
+  resets  : List ResetPort      -- the reset ports, each on one of `clocks`
+  values  : List ValueSig       -- each on one of `clocks`
+  actions : List ActionSig
+Interface.empty := ⟨[], [], [], []⟩
+Interface.onClocks cs (rs := []) := ⟨cs, rs, [], []⟩   -- ports and no methods
+Interface.methodClocks I        -- the clocks of its methods, each once
 ```
+
+The ports of an interface share one namespace: a name is a clock or a
+reset, never both, and once (*Well-formedness*).
+
+**Polarity.** A reset port has a polarity, the level of its wire at which
+the reset is asserted: `high`, the default, or `low`, as an `rst_n` is.
+Polarity is a property of the signal's representation, not of its
+meaning. The semantics speaks only of a reset being asserted, a level
+reads `true` while its reset is asserted whatever the polarity, a
+stimulus asserts a reset by name (`tick clk rst_n`), and the trace of a
+design is the trace of its twin with every reset active high
+(`Test/LowReset.lean`). Polarity matters where a wire exists: the
+design's ports in the SystemVerilog, which keep their names and their
+polarity (*SystemVerilog*), the testbench that drives them, and the glue
+the emitter builds for an extern's `rst` and `arst`, which are active
+high. An extern's reset ports are therefore always `high`, whatever the
+polarity of the reset of its module they are connected to: what an
+extern sees is whether the reset is asserted (`Polarity.assertedLevel`
+gives the wire's value at which a port is asserted).
 
 A **scope** is the list of instances a module body can see, with their
 names and interfaces: `Scope := List (String × Interface)`. Instances are
@@ -84,14 +119,17 @@ referred to by position (`Fin S.length`), like variables.
 
 A **register** is one of the two built-in modules. It has Kôika's four
 methods; `rd0`/`rd1` are value methods, `wr0`/`wr1` action methods, all
-on the register's clock.
+on the register's clock, its interface's one clock port. Its reset is a
+field of its own, not a port of its interface: what a register's reset
+does is the semantics', not a method's.
 
 ```
 structure Reg where
   ty    : Ty
   clock : String
-  reset : Option String      -- name of a reset signal, if the register has one
+  reset : Option String      -- a reset of its module, a port or a derived reset, if any
   init  : ty.denote          -- simulation initial value, and the reset value
+Reg.iface r := { clocks := [r.clock], resets := [], values := [rd0, rd1], actions := [wr0, wr1] }
 ```
 
 A **memory** is the other: `2 ^ addr` entries of `data` bits. It is
@@ -120,6 +158,20 @@ Mem.splitWrite : BitVec (addr + data) → BitVec addr × BitVec data
 A write takes one argument because a method takes one; the address is
 in the high bits. A memory has no reset: block RAMs have none, and a
 design that needs its memory cleared writes a rule that clears it.
+
+A **reset level** is the last leaf: the level of a reset port of its
+module, whether the reset is asserted, which code reads as a value. It
+has one value method and no action method, since nothing in a design
+writes a level; the environment sets it, or for a sub-module's port bound
+to a derived reset the settle that evaluates the derived reset
+(*Semantics 2*, resets; in a flattening such a level is the hoisted
+derived reset's, *Flattening*):
+
+```
+Interface.resetLevel clock:
+  clocks [clock]; resets []
+  values asserted : unit → bool    -- on the reset's clock
+```
 
 ### Actions
 
@@ -155,14 +207,15 @@ arguments before the call, as in Kôika; there is no other order.
 
 ### Modules
 
-A module body is rules, method bodies and a schedule, over a scope:
+A module body is rules, method bodies, a schedule and the bindings of its
+sub-instances, over a scope:
 
 ```
 structure Rule (S) where name : String; clock : String; body : Action S [] unit
 
 inductive SchedItem (S : Scope) (I : Interface) (n : Nat)   -- n: the module's number of rules
   | rule   (i : Fin n)                -- one of this module's rules
-  | inst   (j : Fin S.length)         -- the whole schedule of sub-instance j, for this clock
+  | inst   (j : Fin S.length)         -- sub-instance j's schedules of its ports bound to this clock
   | value  (m : Fin I.values.length)  -- the environment reads value method m here (top module only)
   | action (m : Fin I.actions.length) -- the environment may call action method m here (top module only)
 
@@ -173,7 +226,25 @@ structure Body (S : Scope) where
                Action S [("arg", iface.values[m].arg)] iface.values[m].ret
   actions  : (m : Fin iface.actions.length) →
                Action S [("arg", iface.actions[m].arg)] unit
-  schedule : String → List (SchedItem S iface rules.length)   -- per clock
+  schedule : String → List (SchedItem S iface rules.length)   -- per clock port
+  binds    : (j : Fin S.length) → Binding := fun _ => .id     -- how sub-instance j is connected
+  derived  : List (DerivedReset S) := []                      -- the module's derived resets
+
+structure DerivedReset (S : Scope) where   -- a reset of the module, from an expression
+  name     : String
+  clock    : String                  -- a clock port of the module: the reset's domain
+  kind     : ResetKind
+  polarity : Polarity                -- how its wire carries it, as a port's
+  cond     : Action S [] .bool       -- the wire: a value method's body without an argument
+
+structure Binding where              -- a sub-instance's port ↦ its parent's
+  clock : String → String
+  reset : String → String
+Binding.id                           -- every port to the parent's of its name
+Binding.comp σ τ                     -- τ, then σ: a grandchild's port to the grandparent's
+Binding.ofLists clocks resets        -- from pairs; a name not listed maps to itself
+Binding.ticking σ J c                -- J's clock ports σ connects to c, in port order
+Binding.withDerived σ path names     -- σ, the names a node derives renamed by their paths
 ```
 
 Modules form a tree indexed by interface, so a child's interface matches
@@ -184,9 +255,87 @@ inductive Module : Interface → Type
   | reg    (r : Reg)                                             : Module r.iface
   | mem    (m : Mem)                                             : Module m.iface
   | extern (name : String) (I : Interface) (args : ExternArgs)  : Module I
+  | rst    (name clock : String)       : Module (Interface.resetLevel clock)
   | node   (body : Body S) (children : (j : Fin S.length) → Module (S[j].2))
                                                                  : Module body.iface
 ```
+
+`rst name clock` is the level of the reset port `name` of its module, on
+the clock port `clock`, as a leaf of the module that reads it: a module
+reads a reset only through a level it has among its instances,
+`lvl.asserted` being a value call of it, and a level is read like a
+register, by a value call, so that nothing of the actions, their semantics
+or their compilation knows of resets.
+
+**Ports.** This is the one principle of clocks and resets, which the rest
+of this note refers to. Every module has its clocks and resets as ports,
+those of its interface. A node names its own ports in its rules, its
+method signatures and its schedules, which are keyed by its clock ports. A
+leaf names the ports of the node it is in (the *leaf convention*): a
+register's clock and reset, a memory's clock, an extern's clock and reset
+ports (`I.clocks`, `I.resets`) and a level's reset and clock are its
+parent's names, so a leaf's interface in its parent's scope is in its
+parent's names, and an extern is connected to exactly the resets it
+lists; a leaf's binding is `Binding.id`. A sub-module names its own
+ports, and its parent connects them to its own by its binding
+(`Body.binds j`): its clock port `x` is the parent's `σ.clock x`, its
+reset port `x` the parent's `σ.reset x`, positionally as the concrete
+syntax writes it (`inst q = fifo(bits 8) @(fast, rstA)`), which
+well-formedness checks (`Problem.unboundPort`, `boundResetMismatch`). The
+scope's entry `S[j].2` is the child's interface as the child declares it,
+in its own names, so no type is ever renamed. The design's clocks and
+resets are its top module's ports (`Design.clocks`, `Design.resets`), and
+nothing is implicit: a design says which port everything is on and which
+reset reaches it, and nothing is elaborated. Everything that walks the
+tree for clocks or resets (a reset, a tick of an extern, a commit, the
+setting of a level) is keyed by a *predicate over the names of the ports
+of the module it reaches*, the clocks that tick or the resets asserted,
+which a node composes with each child's binding, `p ∘ (binds j).reset`
+or `p ∘ (binds j).clock`, and a leaf applies to the names it holds; at
+the top a tick of `c` is the predicate `(· == c)`. A predicate composes
+exactly and needs no list of the child's ports, so that two ports of a
+child bound to one clock of its parent both tick when it does. A tick
+runs a node's `schedule c` and, at an `inst j` item, the schedules of
+child `j`'s clock ports that its binding connects to `c`, in the child's
+port order (`Binding.ticking`, `Module.runTicking`).
+
+**Derived resets.** A derived reset is a reset of a module computed from
+a boolean expression of the module (`Body.derived`): a power-on reset
+from an external reset and a PLL's lock output, the synchronous reset a
+synchronizer's output gives. Its condition is its wire, evaluated as a
+value method's body without an argument is, from the empty log
+(`DerivedReset.asserted`), and the reset is asserted while the wire is at
+its polarity's asserted level: `reset srst : sync low @clk = s.out_n` is
+asserted while `out_n` is 0, `reset por : async @clk = ext.asserted ||
+lock_lost` while the expression holds, and a condition that fails, or
+calls an action method, reads as not asserted. A module's **reset
+namespace** is its reset ports and its derived resets, one namespace
+(`Body.resetSpace`: its interface with the derived resets among the
+reset ports, each with its clock, kind and polarity), in which a derived
+reset is named once and on a clock port. A register's reset, an extern's
+reset ports and a sub-module's reset ports through its binding name a
+reset of the namespace, a derived reset as a port, with its clock, kind
+and polarity. A level is of a reset port: a module reads its own derived
+reset by restating its condition, and a sub-module whose port is bound to
+a derived reset reads it, as always, through a level of its port, which
+the semantics keeps current (*Semantics 2*, settle). A condition reads no
+level of a reset bound, through any number of bindings, to a derived
+reset (`derivedResetReadsDerived`) and makes no action call
+(`derivedResetWrites`), so that the conditions read only what no
+condition decides: one pass over a fixed state evaluates them all, with
+no order among them, and the tree, its flattening and the RTL agree
+(*Why no wires*). What an asynchronous derived reset resets, a register or
+an extern, another's condition may read, a *cascade*, as a power-on reset
+turned into the design's reset through the IPs it resets: a settle makes
+as many passes as a cascade can be long, one more than the design has
+asynchronous derived resets (`Design.settleAll`), and a loop of them, each
+resetting what the next one's condition reads, is a problem
+(`derivedResetLoop`). `Module.derived` lists a tree's derived
+resets with their paths, their clocks as the root sees them and their
+kinds, and `Design.derivedNames` names them by their paths joined with
+dots, as a flattening does (`q.srst`); `Module.resetNamesUp` lists the
+reset names a tree uses and does not resolve itself, its own derived
+resets left out.
 
 `extern` is an instance whose meaning comes from the environment: an
 external combinational function (one value method, no state), a vendor
@@ -207,22 +356,24 @@ oracle gives an instance can depend on them (`Oracle.denot name I args`).
 An extern says which arguments it takes (`Extern.checkArgs`); one given
 arguments it does not take is unbound, as one of an unknown name or
 interface is, and `tuna check` says so (*Externs*). `Module.regs`,
-`Module.mems`, `Module.externs` (with each instance's arguments) and
-`Module.rules` list the tree's leaves and rules with their paths.
+`Module.mems`, `Module.externs` (with each instance's arguments),
+`Module.rsts` (with each level's reset and clock) and `Module.rules` list
+the tree's leaves and rules with their paths.
 
-A **design** is the global clock and reset declarations plus the top
-module. The top module's interface is the design's I/O: value methods
-are outputs, action methods inputs.
+A **design** is a name and the top module. The top module's interface is
+the design's ports and I/O: its clock and reset ports are the design's
+clocks and resets, its value methods are outputs and its action methods
+inputs.
 
 ```
-inductive ResetKind | sync | async
-structure ResetDecl where name : String; clock : String; kind : ResetKind
 structure Design where
-  name   : String
-  clocks : List String
-  resets : List ResetDecl
-  iface  : Interface
-  top    : Module iface
+  name  : String
+  iface : Interface
+  top   : Module iface
+Design.clocks D := D.iface.clocks
+Design.resets D := D.iface.resets
+Design.derived D := D.top.derived                -- (path, name, clock, kind), in pre-order
+Design.derivedNames D                            -- their paths joined with dots
 ```
 
 ## Concrete syntax
@@ -235,11 +386,16 @@ line and column errors are reported at. In brief, braces and brackets
 for the optional and repeated, `--` for remarks:
 
 ```
-design   ::= 'design' name { 'clock' name | 'reset' name ':' ('sync' | 'async') clock | const
-                           | bundle }
-             { named } 'module' name ':' iface decls
-named    ::= 'module' ident '(' [ ident { ',' ident } ] ')' ':' iface decls
-                                        -- a named module and its type parameters
+design   ::= 'design' name { const | bundle } { named } top
+top      ::= 'module' name ports ':' iface decls    -- the top: its ports are the design's
+named    ::= 'module' ident '(' [ ident { ',' ident } ] ')' ports ':' iface decls
+                                        -- a named module, its type parameters and its ports
+ports    ::= '@' '(' [ port { ',' port } ] ')'
+port     ::= ident                      -- a clock port
+           | ident ':' ('sync' | 'async') [ 'low' | 'high' ] '@' ident
+                                        -- a reset port, of a polarity, `high` unless
+                                        -- written, on a clock port of the list
+binding  ::= '@' '(' [ name { ',' name } ] ')'     -- ports of the enclosing module, positionally
 const    ::= 'const' ident '=' lit      -- a named constant, in scope after it
 bundle   ::= 'type' ident '=' '{' field { ';' field } '}'   -- a bundle type, in scope after it
 field    ::= ident ':' type             -- bits n, bool or a bundle
@@ -250,10 +406,16 @@ clock    ::= '@' name
 decls    ::= { const } { decl }         -- one per line, at one column
 decl     ::= 'reg' name ':' type clock '=' ( lit | ctorlit ) [ 'reset' name ]
            | 'mem' name ':' '[' type ']' type clock [ '=' contents ]
-           | 'extern' name [ '=' name ] ':' iface [ '=' contents ] { 'with' ident '=' arg }
-                                        -- instance name = oracle's name; its arguments
-           | 'inst' name '=' 'module' name ':' iface decls   -- the two names agree
-           | 'inst' name '=' ident '(' [ type { ',' type } ] ')'  -- a named module
+           | 'extern' name [ '=' name ] ':' iface binding [ '=' contents ] { 'with' ident '=' arg }
+                                        -- instance name = oracle's name; its clocks then its
+                                        -- resets, the module's; its arguments
+           | 'inst' name '=' 'module' name ports ':' iface binding decls
+                                        -- an inline module, the two names agreeing, and how
+                                        -- its ports are connected, clocks then resets
+           | 'inst' name '=' ident '(' [ type { ',' type } ] ')' binding  -- a named module
+           | 'reset' name '=' name      -- the level of a reset port, read as `name.asserted`
+           | 'reset' name ':' ('sync' | 'async') [ 'low' | 'high' ] '@' name '=' block
+                                        -- a derived reset, its condition a method's body
            | 'rule' name clock [ guard ] '=' block
            | 'method' name '(' ident ')' [ guard ] '=' block
 guard    ::= 'when' expr                -- if expr then block else abort
@@ -295,7 +457,7 @@ name     ::= ident { '.' ident }        -- q.valid, as flattening names things
 
 Comments run from `//` to the end of the line. `let in if then else
 abort skip tt not zext sext slice repeat match with end` are reserved; the other
-keywords (`reg`, `rule`, `clock`, `type`, ...) only start declarations, and are
+keywords (`reg`, `rule`, `reset`, `type`, `sync`, `low`, ...) only start declarations or ports, and are
 names everywhere else. Tabs are an error.
 
 **Operators.** Infix operators bind by precedence, all of them
@@ -354,7 +516,7 @@ of others (`Surface.Expr.unmatched`). A `match` is an expression, ended by
 `end`, wherever one may be.
 
 A named constant, `const NAME = lit`, is declared at the design's level
-(among its clocks and resets) or first in a module, before its other
+(among its bundles) or first in a module, before its other
 declarations, and is in scope from there on: in the design, in a module
 and the modules inside it, a module's constants hiding the design's and
 any variable (a `let`'s, a method's argument) hiding a constant of its
@@ -369,7 +531,7 @@ level, a module's after its other declarations, and a value where a
 number is needed are errors.
 
 A *bundle* is a type with named fields, declared at the design's level
-among its clocks, resets and constants: `type decoded = { pc : bits 16;
+among its constants: `type decoded = { pc : bits 16;
 opg : bits 4; …; epoch : bool }`. It erases to `bits` of the sum of its
 fields' widths, the first field the most significant, so the IR never sees
 it: a field is `bits n`, `bool` or another bundle (erased in turn), not
@@ -398,22 +560,23 @@ errors at the field or the constructor; `tuna print` writes the core,
 slices and concatenations, as for the other sugar.
 
 A *named module* is defined once at the design's level, after its
-clocks, resets, constants and bundles and before the top module, with
-type parameters: `module fifo(t) : { value first : unit -> t @clk; action
+constants and bundles and before the top module, with type parameters and
+its ports: `module fifo(t) @(clk) : { value first : unit -> t @clk; action
 enq : t @clk; … }` and then its declarations, as an inline module's,
 where `t` is a type (a register's, a method's argument or result, an
-ascription's). `inst q = fifo(bits 17)` instantiates it, and `inst d =
-fifo(decoded)` again; a module without parameters is `module tick() :`
-and `inst c = tick()`, the parentheses always written, which is how the
-top module, `module top :`, the last, is told from the others. A
+ascription's). `inst q = fifo(bits 17) @(clk)` instantiates it, connecting
+its ports, and `inst d = fifo(decoded) @(clk)` again; a module without
+parameters is `module tick() @(clk) :` and `inst c = tick() @(clk)`, the
+parentheses always written, which is how the top module, `module top
+@(clk, rst : sync @clk) :`, the last, is told from the others. A
 parameter stands for a whole type, `bits n`, `bool`, `unit` or a bundle,
 and is not a width: `bits t` is an error, as widths are numbers and not
 expressions over parameters. The parser reads the named module again for
 each instance, in the scope of its definition (the design's constants and
 bundles, the named modules defined before it, which it may instantiate),
 its parameters standing for the types given, so each instance is a module
-of its own, named as the instance, exactly the inline `inst q = module q :
-{…}` it stands for, which is what `tuna print` writes; the IR shares
+of its own, named as the instance, exactly the inline `inst q = module q
+@(clk) : {…} @(clk)` it stands for, which is what `tuna print` writes; the IR shares
 nothing between instances. A named module is read once where it is
 defined too, to report what is wrong with its text whether or not it is
 instantiated. Errors: an unknown module (or one defined after the module
@@ -475,13 +638,13 @@ and the printer does so (`Action.synth`). Errors say where, and what: an
 unknown name with what is in scope, a mismatch with both types, a missing
 or extra argument, method body or declaration. A name given twice is an
 error where it is looked up (an instance, a rule, a method, a clock's
-schedule); a clock or a reset declared twice is not, since the IR holds
-the design as written, and is a problem (*Well-formedness*) that `tuna
-check` reports, as for a design written in Lean.
+schedule); a port declared twice is not, since the IR holds the design as
+written, and is a problem (*Well-formedness*) that `tuna check` reports,
+as for a design written in Lean.
 
 **Extern arguments.** An extern instance's arguments follow its
-interface: `= contents`, written as a memory's contents, is its argument
-`image` (`extern rom = bram : {…} = file "cpu.mif"`), and `with name =
+binding: `= contents`, written as a memory's contents, is its argument
+`image` (`extern rom = bram : {…} @(clk) = file "cpu.mif"`), and `with name =
 value` each other, a number or contents, in the order of the IR's list. An
 image is read for the widths of the memory the extern keeps, which the
 library's extern says (`Externs.imageWidths?`): a value wider than a word,
@@ -495,6 +658,111 @@ with values without a width, which the extern's words give: `= [default 0;
 as before. The arguments print on the line of the interface if they fit
 and otherwise on lines of their own below it, indented, which the parser
 reads as the same declaration.
+
+**Reset levels.** A module reads one of its reset ports as a value through
+a level it declares, `reset lvl = rst`, an instance as any other
+(`Module.rst`, *Syntax*), of the reset port `rst` of the module, on the
+clock port the header puts it on, and read as `lvl.asserted`, a `bool`,
+wherever an expression is: in rules and in method bodies, in the top
+module and in sub-modules, inline or named. Nothing is implicit: a module
+that reads a reset declares its level, and the printer writes every level
+where it is in the scope, a flattening's of a former sub-module as `reset
+q.lvl = rst`, read as `q.lvl.asserted`, so that every design prints as it
+is. The reset named must be a reset port of the module (`unknown reset
+rs; the resets of this module are rst`, or `this module has no resets`),
+and a derived reset is none (`sys is a derived reset of this module; a
+level is of a reset port; read its condition`), but for a level named by
+a path, which is a flattening's: a sub-module's level of a port bound to
+a derived reset is the hoisted derived reset's (`reset s.held = por`),
+which reads back as it prints. A register's `reset rs` is on the
+register's line and names a reset of the module, a port or a derived
+reset (`x is not a reset of this module; the resets of this module are
+ext_n, por and srst`); a `reset` that starts a line declares a level, or
+with a kind after its name a derived reset.
+
+**Derived resets.** A module derives a reset from an expression with
+`reset name : kind [low | high] @clock = block`, the block a method's
+body without an argument, of type `bool`, over the module's instances
+(*Modules*, derived resets):
+
+```
+module top @(clk, ext_n : async low @clk) : { … }
+  extern ip = tick : { value count : unit -> bits 32 @clk } @(clk)
+  reset ext = ext_n                                    -- the level of the port
+  reset por : async @clk = ext.asserted || ip.count <u 3
+  inst s = sync() @(clk, por)                          -- bound to a child's port
+  reset srst : sync low @clk = s.out_n                 -- from a child's value, active low
+  reg n : bits 8 @clk = 0 reset srst
+  extern t = tick : { value count : unit -> bits 32 @clk } @(clk, srst)
+```
+
+A derived reset is named once among the module's ports and derived
+resets (`the derived reset ext_n is named as a port of this module`, `the
+derived reset por is declared twice`), on one of its clock ports (`clkx
+is not a clock of this module; the clocks of this module are clk`), and
+a register, an extern's binding and a sub-module's binding may name it
+as they name a port; it is no instance, so `por.asserted` is `unknown
+instance por`. The printer writes a module's derived resets after its
+instances, in declaration order, `reset name : kind [low] @clock =` and
+the condition below as a method's body; a flattening's are the top's,
+a sub-module's named by its path (`reset q.hit : sync @clk = q.k.rd0 ==
+0x03#8`), which reads back as a design that prints and runs the same.
+
+**Ports and bindings.** A module's header lists its ports after its name,
+`module top @(clk, sys, rst : sync @clk, arst : async @sys) :`, the clock
+ports as names and the reset ports as `name : sync @clock` or `name :
+async @clock`, on a clock port of the list, in any order, the printer
+writing the clocks first. A reset port active low says so after its kind,
+`rst_n : async low @clk`; `high` may be written and is the default, which
+the printer leaves out. A module's registers, memories, rules, method
+signatures, schedules and levels name its ports and nothing else: a
+binding or a level that names what is not a port of the module (`clk2 is
+not a clock of this module; the clocks of this module are clk`) and a
+schedule for a clock that is not one of its clock ports are errors where
+they are written; a register, a memory, a rule or a method on a clock
+that is not a port, and a register's reset on another clock than the
+register's, are problems (*Well-formedness*), as for a design written in
+Lean; a register's reset that is no reset of the module is an error at
+its line. An instance says how it is connected, by
+its *binding*, `@(…)`
+after its interface (an inline module, an extern) or after its types (a
+named module), a list of ports of the enclosing module: a sub-module's
+binding gives one port of the enclosing module for each of its ports,
+clocks then resets in the order of its header, a clock for a clock and a
+reset for a reset, positionally (`Body.binds`, `Binding.ofLists`): `inst
+a = counter() @(fast, rstF)` connects `counter`'s `c` to `fast` and its
+`r` to `rstF`, and two ports may be connected to one (`inst w = pair()
+@(fast, fast, rstF)`). A wrong number of names (`a has 2 ports, c and r,
+and 1 is connected`, at the binding), a reset where a clock is or a name
+that is no port of the enclosing module (`rstF is not a clock of this
+module; the clocks of this module are fast and slow`) are errors at the
+name; a reset connected to one on another clock than its own clock is
+connected to, of another kind or of another polarity, is a problem
+(`boundResetMismatch`), as the IR holds the design as written: a
+sub-module's reset port is the wire of the reset it is connected to. An extern's binding is its ports:
+the clocks it names, then the resets, each a port of the enclosing module
+(`extern t = tick : {…} @(sys, rst)`), which become the extern's
+interface's clock and reset ports, so that an extern is connected to
+exactly the resets its binding lists, and to none that it does not, each
+active high whatever the polarity of the port it names (*Interfaces*,
+polarity). The top module has ports and no binding: its ports are the design's clocks
+and resets, which the environment drives. The printer writes every header
+and binding, so a design file says where everything is: a sub-module's
+binding is the parent's port each of its own is connected to, in port
+order (`inst w = module w @(p, q, rp : sync @p) : {…} @(fast, fast,
+rstF)`), a module without ports `@()`. A leaf has no binding of its own
+in the concrete syntax, where it names its parent's ports, so the printer
+writes it through its binding (`Reg.through`, `Mem.through`,
+`Interface.through`): a flattening's leaves, whose bindings are those
+along their former paths, print in the top's names (`reg a.n : bits 8
+@fast = 0x00#8 reset rstF`, `extern a.ticks = tick : {…} @(fast, rstF)`,
+`reset a.busy = rstF`), and the text reads back as a design whose leaves
+are bound by the identity, which prints the same and, with the library's
+externs, runs the same. An extern's meaning is its oracle's on its own
+interface, so a reprinted flattening's extern is the oracle's on the
+interface in the top's names: the library's externs, generic in their
+ports' names, mean the same on both, and an oracle that tells port names
+apart may not (*Externs*).
 
 **Memories.** A memory's initial contents, a function in the IR, are
 written after `=`: one value when every entry holds it (`= 0x00#8`);
@@ -540,8 +808,11 @@ order written.
 
 **The round trip.** For every design whose names are identifiers and not
 reserved, unique where they are looked up (instances of a module, rules
-of a module, methods of an interface), and whose schedules are on its
-declared clocks, printing, parsing and elaborating gives a design that
+of a module, methods of an interface), whose ports have distinct names,
+whose leaves name ports of their module (or, a flattening's, are bound to
+them, and whose externs the oracle gives the same meaning in the top's
+names, as the library's), and whose schedules are on its modules' clock
+ports, printing, parsing and elaborating gives a design that
 prints the same and does the same (a memory of more than `2 ^ 20` entries
 does not print, *Agreement*). It is not always the same term: a sequence
 parses nested to the right, and a method's argument and shadowed
@@ -556,8 +827,9 @@ every entry included, are the same too.
 instead, `path.tuna` or any existing file not named like an example, and
 `tuna parse <file>` says whether it parses and elaborates. A file's
 externs are bound by name to the library's (`Externs.oracle`, *Externs*):
-`extern mem = ddr : {…}` is the library's `ddr` if the interface is the
-library's on one clock, any one, and the calls of any other extern abort,
+`extern mem = ddr : {…} @(sys, rst)` is the library's `ddr` if the
+interface is the library's on one clock port, any one, with the reset
+ports the binding gives it, and the calls of any other extern abort,
 which `tuna check` reports. The driver
 stays pure: `Driver.main` reads the files that `Driver.exec` will look up
 (`Driver.filesToRead`, from the arguments as `exec` splits them) and
@@ -581,9 +853,44 @@ stimulus too, and to the same simulator), and `bram.tuna`, `cpu.tuna`,
 `fsm.tuna` (a state machine of one rule per state, whose exclusive rules
 the compiler's certificate decouples, *Certificates*) and `decode.tuna`
 (a dispatch of sixteen exclusive rules on an opcode after one rule that
-conflicts with them all, where the certificate keeps some checks, *Cost*),
-designs that are files only, which it checks parse, check, flatten and
-print to a text that parses and prints the same.
+conflicts with them all, where the certificate keeps some checks, *Cost*)
+and `bound.tuna` (sub-modules with ports of their own names bound to the
+top's: two instances of one counter on two clocks and two resets, and a
+module with two clock ports bound to one clock, with
+`stimuli/bound.stim`) and `lowReset.tuna` (an asynchronous and a
+synchronous active-low reset, a register on each, a `tick` on the first
+and the levels of both, with `stimuli/lowReset.stim`) and `derived.tuna`
+(resets derived from expressions: an asynchronous power-on reset from an
+active-low port and an extern's count, bound to a synchronizer, and a
+synchronous active-low reset from its output, a counter and an extern on
+that, with `stimuli/derived.stim`), designs that are
+files only, which it checks parse,
+check, flatten and print to a text that parses and prints the same; and
+that the flattenings of `bound.tuna` and `derived.tuna`, printed in the
+top's names, read back as designs that print and run the same. `Test/Bound.lean` checks
+the bindings of `bound.tuna` (its text, which the test's program checks
+the file is): as elaborated, composed in the flattening, in the kernel's
+and the cycles' resets, levels and schedules, their errors and their
+printing. `Test/LowReset.lean` checks `lowReset.tuna` likewise: its ports'
+polarity as elaborated, printed and read back, the problem of a
+sub-module's reset bound to one of the other polarity, the trace equal to
+its active-high twin's (by the semantics and by what the RTL shows), the
+SystemVerilog and the testbench as goldens, and the C++ model, the
+twin's. `Test/Derived.lean` checks `derived.tuna`: its derived resets as
+elaborated, printed, flattened (and a sub-module's, hoisted by its path)
+and read back; its trace the same as written, flattened, reprinted,
+unoptimized and through the circuits; the kernel's `settle` and `reset`
+events on a small design; the steps of ticks with their settles, one a
+pass; the elaboration errors above; the problems and lints of derived
+resets, a cascade no lint and a loop a problem; and the SystemVerilog and
+the C++ model as goldens. `Test/Cascade.lean` checks `cascade.tuna`, a
+power-on reset made the design's resets through three stages, each
+resetting the next by the reset its output derives: well formed without
+a lint, four passes a settle, its trace the same every way, and the state
+right after `async ext_n` with every stage reset and every level asserted,
+where three passes would leave the last level stale and one only the
+first stage reset; `sim-cascade-*`, `rtl-cascade-*` and `synth-cascade`
+compare it on every backend.
 
 ## Agreement
 
@@ -633,7 +940,7 @@ What ties each pair of artifacts, and what enforces it:
 | a design ↔ its flattening | `flatten_tick`, `flatten_denot` (and `flatten_isFlat`), so every backend can take flat designs only |
 | cycle semantics ↔ circuits | the compiler's theorems (`compile_step`, `compile_outputs`, `compile_fired`, theorem 3) |
 | cycle semantics ↔ C++ simulator | the `sim-*-trace` and `sim-*-stim` targets: the plain trace of `tuna run --plain` against the program's, line for line (rules fired and failed with why, outputs, every register, every memory's first 256 entries and the FNV-1a digest of all of them, every extern's state), on every example flattened, the designs of `Test/Cpp.lean` and the stimuli; `sim-stim-errors` for the stimulus reader's errors |
-| circuits ↔ the emitter's netlist | the netlist's theorems (`netlist_build_step`, `netlist_build_outputs`, `netlist_build_fired`, and with the compiler's `netlist_step`, `netlist_outputs`, `netlist_fired`, theorem 6), for well-formed designs; `Test/Netlist.lean` evaluates both on every example |
+| circuits ↔ the emitter's netlist | the netlist's theorems (`netlist_build_step`, `netlist_build_outputs`, `netlist_build_fired`, and with the compiler's `netlist_step`, `netlist_outputs`, `netlist_fired`, theorem 6), for well-formed designs, of what is printed, `buildAll`, whose derived reset wires are their assertions on every clock (`netlist_derived`) and whose settles from them are the semantics' (`netlist_settle`), proved once for every netlist that extends `build`'s (`Built.Extending`); `Test/Netlist.lean` evaluates `build`'s on every example, `Test/Cascade.lean` the derived wires, the printed module's tick and its settles from the wires on a run of `cascade` |
 | netlist ↔ SystemVerilog (the printer's trees mean the netlist and its names are fresh, theorem 6; its text and scaffolding are unverified, as Kôika's emitter is), and so cycle semantics ↔ RTL | the `rtl-*-trace` and `rtl-*-stim` targets: the trace of `tuna run --plain --rtl` against Verilator's simulation of `tuna verilog --externs`, driven by the generated testbench, byte for byte (rules fired and failed, outputs, every register, every memory's first 256 entries and the digest of all of them), on every design the `sim-*` targets compare and every stimulus; the `synth-*` targets, Yosys synthesizing it for no device and checking the netlist, on all of them but four (*SystemVerilog*); Verilator's `-Wall`, every warning an error but four said spurious in `BUILD`; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
 | library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*`, `sim-clockDomains-*`, `sim-bramTest-*` and `sim-bram-trace` comparisons; modules: transcription, the `rtl-dma-*`, `rtl-clockDomains-*`, `rtl-bramTest-*` and `rtl-bram-trace` comparisons, cycle by cycle through the registers and outputs that read them, and the `verilog-externs` test of their ports and every instance's connections; `bram`'s three (`Bram.denot`, `tuna::ext::bram`, `tuna_bram`) compared on `bramTest`, its stimulus (a write that conflicts, a reset that reaches neither memory), `examples/bram.tuna` and the CPU of `examples/cpu.tuna` for 150 cycles, on all three sides |
 | a block RAM is a block RAM | `synth-bramTest-ice40` and `synth-cpu-ice40`: Yosys's `synth_ice40` maps `bram` to `SB_RAM40_4K` cells, with few flip-flops |
@@ -683,12 +990,71 @@ Known gaps, where agreement rests on reading rather than on a check:
   oracle that tells two resets of one kind on one clock apart by name has
   no module (none here does; `calls`' tells apart two of different
   clocks).
+- An extern of a former sub-module keeps, in a flattening, its interface
+  in the sub-module's names, which the oracle means, and is connected
+  through its binding; the C++ and the SystemVerilog name it, and the
+  printer writes it, in the top's names (`Interface.through`), so its
+  provider, its module and a reprinted flattening's oracle take the
+  interface in those names. The library's externs, generic in the names of
+  their ports, mean the same on both (`bound`); an oracle of a design's own
+  that tells port names apart would not, and nothing checks it.
 - A design's own externs (not the library's) have whatever C++ and
   Verilog their user supplies, which only the user can keep in step with
   the oracle that `tuna run` uses (the test designs' own, in
   `Test/*Externs.cpp` and `Test/*Externs.sv`, are compared by the `sim-*`
   and `rtl-*` targets); the generated stubs (value 0, every
   call accepted) agree with `Oracle.empty`, not with an example's oracle.
+- A derived reset is evaluated on a fixed state, the one a pass of a
+  settle or a commit starts from (*Semantics 2*, settle), where the RTL's
+  wire follows the state at once. A cascade, an asynchronous derived reset
+  whose condition reads a register or an extern that another resets,
+  which the RTL settles at once, the semantics settles in passes, one more
+  than the design has asynchronous derived resets (`Design.settleAll`),
+  which reach what the wires reach for every well-formed design: its
+  cascades are acyclic, a loop of them being a problem
+  (`derivedResetLoop`), which in the RTL is combinational feedback through
+  asynchronous reset inputs that no semantics of passes can match. The
+  graph that check walks is the design's (`Design.derivedLoops`): every
+  asynchronous derived reset of the tree, by its path, through what its
+  condition reads of registers and externs, its module's and its
+  sub-modules' through their value methods, each one's reset resolved
+  through the bindings to the derived reset it comes from at any level
+  (`Module.valueResets`, `Module.cascades`); so a loop that crosses
+  modules, through a sub-module's own derived reset or an ancestor's
+  bound to its port, is a problem of the tree as of its flattening, which
+  names it alike. `examples/cascade.tuna` is a cascade three
+  deep, every stage reset at once in the semantics, the C++ simulator and
+  the RTL alike (`sim-cascade-*`, `rtl-cascade-*`). The wire that computes
+  a derived reset in the printed module (`Verilog.buildAll`) is proved to
+  be its assertion on every state, whatever its clock (`netlist_derived`,
+  `printed_derived`, theorem 6), and the model of the printed module reads
+  it where the text does (`printed_step` and its kin): a register's reset
+  and an `inputReset`, which the printer writes as the wire's name
+  (`Expr.print` of `inputReset`, `env.reset`; `if (por)`), as the wire at
+  the reset's asserted level (`Plan.readAt`, `Built.readReset`), and the
+  settles before and after a tick and those of an asynchronous reset
+  between ticks from the wires (`Built.settle`, `Built.settleAll`,
+  `Built.start`, `Built.asyncReset`: the asynchronous derived resets the
+  wires assert applied, of every clock, and the levels bound to them set
+  from them), which are the semantics' (`netlist_settle`). A tick reads a
+  register's reset only for a register on its clock, whose reset a
+  well-formed design puts on that clock, where the wire is the commit's
+  input. Not proved, as the rest of the text is not: `Expr.print` itself,
+  the sensitivity lists (`posedge por`), and the externs' `rst` and `arst`
+  connections, which the model presents as the tick's commit does
+  (`Compiled.resetsAt`: the derived resets of the tick's clock asserted on
+  the state the circuits read, and the ports it samples), scaffolding as
+  for ports; a derived reset of another clock reaches an extern in the
+  model at the settles, as an asynchronous port between ticks does, and
+  the `rtl-*` traces check the rest.
+- A settle applies an asynchronous derived reset while it is asserted,
+  not when it rises (it is level-triggered, so no state is needed to see
+  an edge): a register takes `init` again, which changes nothing, and an
+  extern's `reset` is called again at every settle while the reset holds.
+  An extern's `reset` must be idempotent for its C++ and its Verilog to
+  agree with the semantics anyway, since they already present a reset
+  held over ticks once per tick; the library's put the extern back in its
+  initial state.
 - `Mode.strict` exists only in the semantics: the C++ simulator and the
   circuits are `Mode.fjfj`, so `tuna run --mode strict` has nothing to be
   compared with (its dynamic β is not preserved by flattening, which every
@@ -720,14 +1086,20 @@ structure Denot (I : Interface) where
   rules  : List (String × (State → Except Failure State))
   value  : (m : Fin I.values.length)  → State → arg.denote → Except Failure ret.denote
   action : (m : Fin I.actions.length) → State → arg.denote → Except Failure State
-  reset  : String → State → State
-  tick   : String → State → State     -- an extern's end of cycle; unused by the kernel
+  reset  : (String → Bool) → State → State    -- the resets asserted, by port name
+  tick   : (String → Bool) → State → State    -- the clocks that tick; an extern's end
+                                              -- of cycle, unused by the kernel
   format : State → Std.Format
+  level  : (String → Bool) → Bool → State → State := fun _ _ s => s   -- a reset level's
 ```
 
+`reset`, `tick` and `level` take a *predicate over port names*: the
+resets asserted, the clocks that tick, the resets whose level is set,
+named as the ports of the module the denotation is of (*Modules*, ports).
+
 - `Reg.denot`: `State := ty.denote`; `rd0`, `rd1` return the state;
-  `wr0`, `wr1` replace it; `reset rs` returns `init` if `rs` is the
-  register's reset; no rules; `tick` is the identity (the cycle
+  `wr0`, `wr1` replace it; `reset rs` returns `init` if the register's
+  reset is one of `rs`; no rules; `tick` is the identity (the cycle
   semantics commits registers itself).
 - `Mem.denot`: `State := BitVec addr → BitVec data` (`Mem.Contents`),
   `init := m.init`; `rd0 a`, `rd1 a` return `s a`; `wr0 v`, `wr1 v` with
@@ -741,7 +1113,17 @@ structure Denot (I : Interface) where
   of an instance by the extern's name, its interface and its arguments. `Oracle.empty` makes every
   extern call fail with `abort`; `Oracle.ofList` takes a table, and
   `Denot.ofFunction` is a stateless combinational function.
-  `Externs.oracle` is the library's (*Externs*).
+  `Externs.oracle` is the library's (*Externs*). An extern does not see
+  the levels of resets, and sees a reset only through its reset ports: in
+  a tree its denotation is the oracle's with `level` the identity and
+  `reset rs` the oracle's `reset (· == r)` of each of its reset ports `r`
+  that is one of `rs`, alone, in port order (`Denot.resetPorts`), the
+  extern's other resets leaving it as it is.
+- `ResetLevel.denot rs clock`: `State := Bool`, `init := false`;
+  `asserted` returns the state as a bit; no actions, no rules; `level p
+  b` replaces the state by `b` if `p rs`; `reset` and `tick` are the
+  identity, since what asserts a reset sets its level (*Semantics 2*).
+  Every other `Denot` here has the default `level`, the identity.
 - `node body children`: Fjfj's ⟦(S, R, V, A)⟧.
   - `State := (j : Fin S.length) → (children j).State`.
   - A rule or method body evaluates with the module's initial state `s`,
@@ -760,29 +1142,60 @@ structure Denot (I : Interface) where
     (well-formedness rejects this statically too).
   - `rules` are the body's own rules plus every child's rules lifted to
     the product state, named `child.rule`.
-  - `reset rs`, `tick c` and `format` are pointwise.
+  - `reset rs`, `tick cs`, `level rs b` and `format` are pointwise: each
+    child is given the node's predicate through its binding,
+    `fun x => rs ((binds j).reset x)` and `fun x => cs ((binds j).clock
+    x)`, which a leaf applies to the port names it holds, its parent's.
 
 The state type of `Module.denot mode O M` is `Module.State O M`, the
 state type the cycle semantics shares, by definition for every `M`: the
 recursion produces a `Denot.On I (M.State O)`, a `Denot` whose state type
 is a parameter.
 
-**Resets.** `Design.reset O D rs` is `Module.reset` with the clocks on
-which `D.resets` declares `rs` (`Design.resetClocks`): every register
-whose reset is `rs` goes back to `init` (well-formedness puts a register's
-reset on its clock), every extern with a method on one of those clocks
-takes the oracle's `reset rs`, every other extern is untouched, and
-memories have no reset. So **a reset reaches an extern exactly when it is
-declared on a clock that one of the extern's methods is on**, here and in
-the cycle semantics, whose commit and asynchronous reset follow the same
-rule (*Semantics 2*). A module's denotation does not know the design's
-reset declarations, so its `reset` presents a reset to every leaf: it is
-`Module.reset` when every extern of the tree has a method on one of the
-reset's clocks, for instance when the tree has no extern
-(`Module.denot_reset`); a design's `reset rs` event is `Design.reset`.
+**Resets.** `Design.reset O D rs` is `Module.reset` with the predicate
+`rs` over the design's reset ports: every register whose reset is one of
+them goes back to `init`, every extern takes the oracle's `reset` of each
+of its reset ports that is one of them (`Denot.resetPorts`), and nothing
+else changes; memories have no reset. So **a reset reaches an extern
+exactly when it is one of the extern's reset ports**, which are explicit
+(*Modules*, ports), here and in the cycle semantics, whose commit and
+asynchronous reset follow the same rule (*Semantics 2*): nothing about an
+extern's clocks or methods connects it to a reset. A module's denotation
+`reset` is `Module.reset` with no derived reset asserted from above
+(`Module.denot_reset`), with no condition: what reaches an extern is its
+own ports' business, which the denotation knows.
+
+**Levels.** `Design.level O D rs b` is `Module.level` with `(· == rs)`:
+every level of the reset port `rs` in the tree (`Module.rst`) takes `b`,
+and nothing else changes; it is the denotation's `level`
+(`Module.denot_level`). The cycle semantics sets levels with it
+(*Semantics 2*, resets); the kernel has it as an event of its own, since
+nothing in a design sets a level.
+
+**Derived resets.** `Module.reset O M rs ds` asserts the reset ports `rs`
+and the derived resets `ds`: a node presents a child its resets through
+the child's binding, a name the node derives as `ds` says (shifted by the
+child's name for the child's own, `q.d`) and another as `rs` says
+(`Body.resetPred`), so that a predicate from above never asserts a reset a
+node derives, as in the tree's semantics and its flattening alike. A
+settle's pass (`Design.settle`, *Semantics 2*) evaluates every derived
+reset on the state as it is, applies the asynchronous ones asserted and
+sets the levels bound to derived resets.
 
 A **design run** is a list of events, `fire rule | action m arg | reset
-rs`. `Design.run` stops at the first failure; `Design.trace` reports
+rs ds | level rs b | settle`, where `reset rs ds` asserts the list of
+reset ports `rs` and the derived resets named `ds` (by their paths)
+together, as a tick asserts every reset it samples at its commit (the
+kernel's `Design.reset` with `rs.contains` and `ds.contains`), so that the
+kernel can present an extern exactly what a tick presents it, and
+`settle` is `Design.settle`, one pass, so that a tick's settles, which
+make `Design.settlePasses` passes (`Design.settleAll`, *Semantics 2*),
+replay as that many events. The derived resets are named rather than
+evaluated by the event: the commit reads their conditions on the state
+the rules started from, which the events before the reset step have
+changed, so the replay of a tick names those the tick asserted
+(*Theorems*, ORAAT). `Design.run` stops at
+the first failure; `Design.trace` reports
 every event's outcome and continues, a failed event leaving the state
 unchanged.
 
@@ -795,8 +1208,9 @@ semantics take the mode, and it changes nothing else.
 **Relational children** (`Tuna/Semantics/Spec.lean`). A relational specification
 `Spec I` is an axiomatic, possibly nondeterministic instance: a state
 type, a set of initial states, and relations for its internal steps, its
-value methods' results, its action methods' successor states and its
-resets; a call with no related result fails. `Spec.ofDenot` is a
+value methods' results, its action methods' successor states, its resets
+and the levels of resets (by default the identity: a specification that
+does not say sees none); a call with no related result fails. `Spec.ofDenot` is a
 `Denot` as one. `Body.evalRel mode specs s a ρ α β o` is `Body.eval`
 over specifications, a relation to outcomes `o`: the same equations and
 failures, a value call returning any result `(specs j).value m (s j) v`
@@ -806,7 +1220,7 @@ allows, an action call recording in α any successor `(specs j).action m
 `Body.denot` with relations: it starts in any initial states of the
 children; a step is a rule run and committed (`runRuleRel`) or one
 child's step; `runValueRel` fails with `valueMethodWrites` as
-`runValue` does; resets are pointwise. Two calls of one nondeterministic
+`runValue` does; resets and levels are pointwise. Two calls of one nondeterministic
 value method in one invocation (well-formedness rejects them) choose
 independently. Over `Spec.ofDenot` children the outcomes of `evalRel`
 are exactly `eval`'s, up to why a child failed (`Body.evalRel_ofDenot`).
@@ -842,7 +1256,8 @@ and it is what the circuit needs, one `(en, addr, data)` slot per write
 port. A module's log follows its state, `Module.Log : Module I → Type`:
 `RegLog` at a register, `MemLog` at a memory, `ExternLog I` at an extern
 (`rd`, whether each value method was called, and `wr`, the argument of
-each action method called this cycle), one log per child at a node. Unlike the state it does not depend on the oracle.
+each action method called this cycle), nothing (`Unit`) at a reset level,
+whose reads conflict with nothing, one log per child at a node. Unlike the state it does not depend on the oracle.
 `empty` and `append` are pointwise, with `append_empty`, `empty_append`
 and `append_assoc`. `R` is the beginning-of-cycle state, `L` the log of
 the rules committed earlier in the cycle, `ℓ` the current rule's.
@@ -860,9 +1275,11 @@ Module.invoker mode O (name : String) : (M : Module I) → Invoker O M
 
 `name` is the instance's name in its parent's scope, for diagnostics. A
 register's invoker is Kôika's Figure 2, and a memory's Figure 2 with the
-memory for the register; an extern's comes from the oracle; a node's
-runs the method body with `Body.cycleEval` against its children's
-invokers.
+memory for the register; an extern's comes from the oracle; a reset
+level's returns its state, the level the tick set, and records nothing
+(`rstInvoker`): no rule writes a level, so no read of one conflicts with
+anything; a node's runs the method body with `Body.cycleEval` against its
+children's invokers.
 
 **Rule semantics** (`Body.cycleEval`), Kôika Figure 2 with the module
 structure. It mirrors the kernel's `Body.eval` case by case, with logs in
@@ -937,8 +1354,12 @@ log `L` (empty at the top) and returns the extended log, the
 environment's results (`TickOut`) and the rules that fired and failed
 (`Fired`, named with the instance path, `q.rule`). A `rule i` item runs
 the rule with `ℓ := ∅`; on success `L := L ⊎ ℓ`, on abort `L` is
-unchanged (Kôika's SeqLog/SeqFail). An `inst j` item runs child `j`'s
-`schedule c` against `(R j, L j)` and puts the returned log at `j`.
+unchanged (Kôika's SeqLog/SeqFail). An `inst j` item runs the schedules
+of child `j`'s clock ports that its binding connects to `c`, in its port
+order (`Binding.ticking`), one after the other, against `(R j, L j)`
+(`Module.runTicking`, `Module.childRun`), and puts the returned log at
+`j`: a child with two ports bound to `c` runs both, one with none runs
+nothing.
 `value m` and `action m` items are the environment's calls on the top
 module: a `TickEnv` gives an argument for every value method and an
 optional argument for every action method; each call runs like a rule
@@ -946,47 +1367,180 @@ optional argument for every action method; each call runs like a rule
 writes), and its result, or its failure unwrapped, is returned with the
 tick.
 
-**Commit** (`Module.commit O c rdecls resets`, with the design's reset
-declarations `rdecls` and the resets asserted in the tick). After the
-schedule, for every register on clock `c`: if its reset is asserted in
-this tick, `init`; otherwise `wr1`, else `wr0`, else the old value.
-Registers on other clocks are unchanged; a register samples its own
-reset only. A memory on `c` applies `wr0`, then `wr1` (`MemLog.apply`):
-both take effect at different addresses, and `wr1` wins at the same one;
-a memory samples no reset, and one on another clock is unchanged
-(`commitMem_empty`: an empty log changes nothing). An extern
-(`Module.commitExtern`) applies its recorded action calls in method
+**Commit** (`Module.commit O cs resets`, with the predicates `cs`, the
+clocks that tick, and `resets`, the resets the tick samples, both over
+the names of the ports of the module the commit reaches, which its leaves
+name, and which a node gives each child through its binding, as
+`Module.reset` does). After the schedule, for every register whose clock
+is one of `cs`:
+if its reset is one of `resets`, `init`; otherwise `wr1`, else `wr0`,
+else the old value. Registers on other clocks are unchanged; a register
+samples its own reset only. A memory on one of `cs` applies `wr0`, then
+`wr1` (`MemLog.apply`): both take effect at different addresses, and
+`wr1` wins at the same one; a memory samples no reset, and one on another
+clock is unchanged (`commitMem_empty`: an empty log changes nothing). An
+extern (`Module.commitExtern`) applies its recorded action calls in method
 order, the order the conflict rules made them in, each to the state the
 previous one left (skipping a call that fails there), then the oracle's
-`tick c`, at every tick of every clock: the oracle decides what a clock
-means to it. Then, if one of its methods is on `c`, it samples the
-resets: the oracle's `reset rs` for every reset `rs` that `rdecls`
-declares on `c` and that is asserted in the tick, in declaration order
-(`Module.sampledResets`), so that a reset wins over the cycle's calls, as
-a register's reset wins over its writes; an extern with no method on `c`
-samples none (`Module.externResets`, which is the same as presenting an
-extern the asserted resets of `c` among those declared on its methods'
-clocks, `externResets_eq`). This is the kernel's rule (*Semantics 1*,
-resets): a reset reaches an extern exactly when it is declared on a clock
-that one of the extern's methods is on, a synchronous one at the commit
-of a tick of its clock in which it is asserted, an asynchronous one there
-too and also at once, as an event (below). What a reset that reaches an
-extern does to it is the oracle's business.
+`tick cs`, at every tick of every clock: the oracle decides what a clock
+means to it. Then it samples its reset ports: the oracle's `reset (· ==
+r)` for each of its reset ports `r` that is one of `resets`, alone, in
+port order (`Denot.resetPorts`), so that a reset wins over the cycle's
+calls, as a register's reset wins over its writes. This is the kernel's
+rule (*Semantics 1*, resets): a reset reaches an extern exactly when it
+is one of the extern's reset ports, a synchronous one at the commit of a
+tick of its clock in which it is asserted, an asynchronous one there too
+and also at once, as an event (below). What a reset that reaches an
+extern does to it is the oracle's business. A reset level is left as it
+is: the tick sets the levels around its schedule and commit (below).
 
-`Design.tick mode O D c env s (resets := none asserted)` is the schedule
-from an empty log, then the commit with `D.resets`; it returns the new
-state and a `TickResult` (the cycle's log, `TickOut`, `Fired`).
+A node's commit asserts, besides the resets it is given, its derived
+resets on a clock that ticks whose conditions hold on the state the cycle
+started in (`Module.commitResets`): synchronous and asynchronous ones
+alike, this being where a synchronous derived reset acts, and the only
+place. `Module.commitPred` is the predicate a flat module's commit gives
+its leaves.
+
+`Design.tick mode O D c env s (resets := none asserted)` is
+
+```
+s₁ := setLevels (sampledLevels c resets) s     -- the levels of the ports of c, as before
+s₂ := settleAll s₁                             -- the derived resets' levels current, the
+                                               -- asynchronous ones asserted applied
+(s₃, r) := tickCore c env s₂ resets            -- schedule; commit joining the derived resets on c
+s₄ := setLevels (raisedLevels c resets) s₃     -- the asynchronous ports asserted rise
+s₅ := settleAll s₄                             -- the wires after the edge
+```
+
+`tickCore` runs the schedule from an empty log and commits with `(· ==
+c)` and the reset ports of `c` that the tick asserts (`Design.sampledPred`:
+a tick samples the resets of its own clock, and a reset port of another
+clock is sampled at a tick of that clock); the levels of the resets of
+`c` are set before (`Design.sampledLevels`, below) and those of the
+asynchronous ones it asserts raised after (`Design.raisedLevels`); it
+returns the new state and a `TickResult` (the cycle's log, `TickOut`,
+`Fired`). A design without derived resets settles in no passes
+(`Design.settlePasses`), where a pass would leave it anyway
+(`Design.settle_none`), so its tick is what it was.
+
+**Settle.** The one principle of derived resets: they are evaluated on a
+fixed state, never on a partially updated one, and they take effect at
+the settles and at the commit. `Module.settle O M p lv s₀ s` evaluates
+every condition on `s₀`, the state the settle starts from, and builds on
+`s`: at a node, its asynchronous derived resets asserted on `s₀` join the
+resets `p` it is given (`Body.resetPred`), and every derived reset's
+assertion is the level `lv` gives the levels bound to it
+(`Body.levelPred`); its registers and externs take the resets asserted
+as a reset does, its levels the level given, if any, and each child the
+node's predicates through its binding, with its own `s₀` and `s`.
+`Design.settle O D s` starts it from nothing asserted and no level, `s₀ =
+s`: one *pass*. Evaluation reads `s₀` throughout and application builds
+on `s`, so the tree and the flattening agree with no order of evaluation:
+no condition reads what another sets in the same pass, since none reads a
+level bound to a derived reset (*Well-formedness*).
+
+A pass is not all of a settle. An asynchronous derived reset may reset a
+register or an extern that another asynchronous derived reset's condition
+reads, a *cascade*: in the RTL the first one's wire rises, the register
+goes to `init` at once, and the second one's wire rises after it, all
+before anything else happens; in one pass the second condition reads the
+register as it was. So the design settles in passes, `Design.settleAll O D
+s`, `Design.settle` again and again, `Design.settlePasses D` times: one
+more than the design has asynchronous derived resets, one if all its
+derived resets are synchronous, and none if it has no derived resets,
+which a pass would leave where they are. Each pass reaches one
+asynchronous derived reset further along a cascade, the `i`-th pass applying those at depth `i - 1` (a reset that
+reads nothing another resets at depth 0, one that reads what one at depth
+`d` resets at depth `d + 1` or more); a well-formed design's cascades are
+acyclic (`derivedResetLoop`, *Well-formedness*), so with `k` asynchronous
+derived resets the deepest is at depth `k - 1`, and after `k` passes every
+register and extern is where the RTL's wires put it. The last pass, one
+more, sets every level from that state, a synchronous derived reset's
+level too, whose condition may read what the deepest asynchronous one
+resets: with `k` passes such a level would still read the state before
+the last stage was reset (`cascade`'s `srst`, `Test/Cascade.lean`). Passes
+after a fixpoint change nothing: a register reset again stays at `init`,
+an extern's `reset` presented again leaves it where the first left it
+(it must be idempotent, *Agreement*), and a level set again takes the
+same value. Releasing a reset never cascades: it changes no register.
+`tick`, `asyncReset` and `start` settle with `settleAll`, as do
+`Compiled.start` and `Compiled.step` and the netlist's `Built.step`, and
+the printed module from its wires (`Built.settleAll`, `Plan.step`), which
+is the same settle (`netlist_settle`); the
+kernel's `settle` event is one pass, a tick's replay one event per pass
+(*Theorems*, item 1). A settle is level-triggered: it applies an
+asynchronous derived reset whenever it is asserted, not only when it
+rises, so that no state is kept to see an edge (*Agreement*). The compiled
+code forces the state after every pass, and a settle of no passes forces
+it once (`Design.settleAllForced`, a `@[csimp]` right after `settleAll` in
+`Tuna.Semantics.Cycle`, so that `start`, `asyncReset`, `tick` and every
+later module compile against it): a pass
+reads the state the one before it left twice, as `s₀` and as `s`, and its
+conditions again at every read of a node's part, so that unforced a read
+of the last pass's state would go through the earlier passes' closures
+exponentially many times. The compiled code also evaluates each node's
+conditions once per pass and once per commit (`Module.settleFast` and
+`Module.commitFast`, `@[csimp]` right after `Module.settle`): as written,
+`settle` and `commit` work out what a node's conditions say before the
+function of the child they return, which the compiler takes an argument
+more, so that a settle would evaluate them again for every child, and a
+commit, through `commitResets`, itself a function of the reset's name, at
+every reset a child asks about; the copies take a node's as data that its
+parent computes when it builds the node's state (`settleAsserted`,
+`commitAsserted`), and they are `settle` and `commit` (`settleWith_eq`,
+`commitWith_eq`). A simulation (`Stimulus.run`, `tuna run`,
+the C++ program, the harness's reference) starts from `Design.start`, the
+initial state settled, so that the first line of a trace and the first
+tick agree with the RTL at time 0; `Design.init` itself is unchanged.
 `Design.formatLog` prints a log one line per register, memory or extern
 touched (`q.valid: rd0, wr0 := 0x0#1`, `rf: rd1, wr0[0x0#2] := 0x2a#8`,
 `acc: peek, add(0x01#8)`), the simulator's view of a cycle.
 
-**Resets.** A `ResetDecl` is synchronous or asynchronous. Both are
+**Resets.** A reset port is synchronous or asynchronous. Both are
 sampled at a tick of the reset's clock, by the registers with that reset
-and by the externs with a method on that clock (see the commit). An
-asynchronous reset is also an event of its own, `Design.asyncReset rs`,
-which is `Design.reset rs` without a tick: every register with that reset
-goes to `init`, and every extern with a method on the reset's clock takes
-the oracle's `reset rs`; for a synchronous reset it does nothing.
+and by the externs that have it among their reset ports (see the
+commit). An asynchronous reset is also an event of its own,
+`Design.asyncReset rs`, which raises the reset's level, is
+`Design.reset (· == rs)` without a tick (every register with that reset
+goes to `init`, and every extern with it among its reset ports takes the
+oracle's `reset`), and settles (`settleAll`), so that a derived reset it
+asserts takes effect at once, and every asynchronous one after it in a
+cascade; for a synchronous reset it does nothing. A derived reset
+is synchronous or asynchronous too: a synchronous one acts at the commit
+of a tick of its clock in which its condition held on the state the
+cycle started in, an asynchronous one there too and at every settle in
+which it holds, as an asynchronous port does at once.
+
+**Levels.** A reset has a level, whether it is asserted, which a design
+reads as a value through a leaf of its own (`Module.rst`, `rst.asserted`),
+so that a reset can do more than put registers and externs back: a reset
+synchronizer's test bypass, for instance, passes the reset itself to its
+output. The level is state, `false` at first, which the environment sets
+and nothing in the design does. A tick of `c` sets the level of every
+reset port on `c` before its schedule (`Design.sampledLevels`): a
+synchronous one's to whether the tick asserts it, so that the rules, the
+inputs and the outputs of the tick read the reset in the tick that asserts
+it and not in the tick after; an asynchronous one's to `false` if the tick
+does not assert it. An asynchronous reset that the tick asserts keeps its
+level through the schedule and rises at the commit
+(`Design.raisedLevels`): it takes effect at the tick's edge, after the
+schedule, which reads the state the cycle started in, and a reset high
+before the edge would already have put back the registers it resets,
+whose old values the schedule reads; hardware has no state in which the
+rules see an asynchronous reset asserted and the registers not yet reset.
+If it was asserted before, by an asynchronous reset between ticks or at
+the previous tick of `c`, it still is, and the registers it resets hold
+their initial values already. `Design.asyncReset rs` raises the level,
+which stays raised until the next tick of the reset's clock sets it. The
+levels of the resets of other clocks are kept: a rule or a method on
+another clock reads them across the domains, which the clock-crossing lint
+reports as for any other value call, and every level of one reset, the
+top's and a sub-module's, is set alike. A level of a sub-module's port
+bound to a derived reset is set by the settles, to whether the derived
+reset is asserted on the state the settle starts from: the rules of a
+tick read it as the settle before them left it. A level reads as the reset's port
+in the SystemVerilog, which the environment holds at the level
+(*SystemVerilog*), and as a flag in the C++ simulator.
 
 **Clocks.** A rule has a clock. Well-formedness requires an action
 method call to be on the rule's clock. A value method call across clocks
@@ -1008,16 +1562,21 @@ commit or an append is a function that calls the one before it, so a run
 that only applied them would walk every earlier tick, or every earlier
 rule, at each read. The compiled code does not: `Module.force` tabulates
 a state (`FinTable` at a node, `MemTable` for a memory of up to
-`Module.tickMems` address bits) and `Module.Log.force` a log, both proved
-to be the identity, and `Design.tickForced` forces the state after the
-commit while `Module.runScheduleForced` forces the log after every
-schedule item. The `@[csimp]` theorems `tick_eq_forced` and
+`Module.tickMems` address bits, in `Tuna.Semantics.ForceState`, which the
+cycle semantics imports) and `Module.Log.force` a log, both proved to be
+the identity. Every settle forces the state, after every pass or, with
+no passes, once (`Design.settleAllForced`, `settleAll_eq_forced`, in
+`Tuna.Semantics.Cycle` right after `settleAll`, so that `start`,
+`asyncReset` and `tick` are compiled against it), so the state a tick's
+schedule reads and the one it leaves are forced already, and
+`Module.runScheduleForced` forces the log after every schedule item
+(`Design.tickForced`). The `@[csimp]` theorems `tick_eq_forced` and
 `runSchedule_eq_forced` make those what runs, so a run of ticks is linear
 in its length and what runs is still the semantics the proofs are about.
 `Design.runCycles` and `Design.cycles` come after those theorems in their
 module (`Tuna.Semantics.Force`, which the code modules after the
-semantics import rather than `Tuna.Semantics.Cycle`) so that their compiled code
-takes the forced tick. `Stimulus.run`
+semantics import rather than `Tuna.Semantics.Cycle`) so that their
+compiled code takes the forced tick. `Stimulus.run`
 forces the state after every event as well, with memories up to the
 `mems` its caller gives: `Cpp.runEvents` gives `Mem.maxAddr`, so the
 plain trace lists and digests each memory from one table.
@@ -1029,22 +1588,82 @@ lists every violation as a `Problem` naming the path of its module and
 what is involved, in pre-order of the tree, so the same function is the
 decision procedure (`WF` is `problems = []`, decidable; `wf` is the
 `Bool`) and the diagnostic. Schedules are functions, so only the
-schedules of declared clocks are inspected.
+schedules of each node's own clock ports are inspected. A child is
+checked as its parent sees it, through its binding (`Body.binds`): a
+leaf's binding is the identity, so its names are its parent's, and a
+sub-module's ports are taken to its parent's.
 
-- the design declares each clock once and each reset name once
-  (`clockDeclaredTwice`, `resetDeclaredTwice`, one problem per name), so
-  that a reset name means one reset, of one kind, on one clock: two
-  declarations of `rst`, on two clocks or as two kinds, would leave open
-  which ticks sample it and which externs it reaches;
-- every clock named by a register, a memory, a rule, or a method
-  signature of a node's own interface or of an extern is declared; a
-  register's reset is declared and on the register's clock;
+- every interface, a node's and an extern's, names each port once, among
+  its clock and reset ports, which share one namespace
+  (`portDeclaredTwice`, one problem per name), and puts each reset port on
+  one of its clock ports (`resetOnUndeclaredClock`), so that a reset name
+  means one reset, of one kind, on one clock: two ports `rst`, on two
+  clocks or as two kinds, would leave open which ticks sample it and which
+  externs it reaches;
+- every clock named by a register, a memory, a reset level, a rule, or a
+  method signature of a node's own interface is a clock port of the
+  module, and a method signature of an extern names one of the extern's
+  clock ports, which are clock ports of its module (`undeclaredClock`); a
+  register's reset and a reset level's are resets of the module's reset
+  namespace, its ports and its derived resets (`Body.resetSpace`,
+  `undeclaredReset`), on the register's or the level's clock
+  (`resetOnOtherClock`); an extern's reset ports are resets of its
+  module's namespace, on the same clock and of the same kind
+  (`undeclaredReset`, `resetPortMismatch`), the extern's interface being
+  in its module's names (the leaf convention, *Modules*). Several levels
+  of one reset in one module are no problem: a flattening has one for each
+  module that read the reset, and the semantics sets them all alike. The
+  concrete syntax gives a level of a port only; a flattening's level of a
+  sub-module's port bound to a derived reset is of the derived reset;
+- a node's derived resets are in its interface's checks as reset ports
+  are (`Body.resetSpace`: `portDeclaredTwice`, `resetOnUndeclaredClock`);
+  a condition makes no action call (`derivedResetWrites`, with the
+  instance), passes the static β check, and reads no level of a reset
+  bound, through any number of bindings, to a derived reset, directly or
+  through the value methods it calls (`derivedResetReadsDerived`, with the
+  level's path; `Module.backedReads` walks the tree with which reset names
+  are backed by a derived reset, none of the top's ports, a node's own
+  derived resets, and a child's port as its binding says); and the
+  design's derived resets, by their paths joined with dots, are apart from
+  each other, from its reset ports and from the resets its modules name
+  without declaring them (`derivedResetNameClash`, `Design.DerivedApart`),
+  which the flattening's names need and a design written in the concrete
+  syntax, whose names are identifiers, always has; and the design's
+  asynchronous derived resets form no loop, each resetting a register or
+  an extern that the next one's condition reads, itself or through
+  sub-modules' value methods, and the last the first's
+  (`derivedResetLoop`, at the top with the loop's resets in order by
+  their paths joined with dots, `Design.derivedLoops`, from each one's
+  first reset in pre-order: the asynchronous derived resets that reset
+  what a condition reads are `Module.cascades`, from
+  `Module.valueResets`, which resolves a reset port through the bindings
+  to the derived reset it is bound to, at any level, and a node's own
+  derived reset to itself). In the RTL a loop is combinational feedback
+  through asynchronous reset inputs, which no number of passes of a
+  settle reaches; an acyclic cascade the passes settle exactly
+  (*Semantics 2*, settle). The graph is the design's, so a loop across
+  modules, through a sub-module's own derived reset or an ancestor's
+  bound to its port, is one, and the design and its flattening, one
+  module whose derived resets are named by those paths, report the same
+  loops alike (*Agreement*);
+- a sub-module's binding connects each of its clock ports to a clock port
+  of its parent and each of its reset ports to a reset of its parent's
+  namespace (`unboundPort`, with the port and what it is connected to),
+  the latter on the clock the reset's own clock is connected to, of its
+  kind and of its polarity (`boundResetMismatch`), a derived reset's as a
+  port's; two ports may be connected to one.
+  An extern's reset ports are not held to the polarity of the resets they
+  are connected to: they are active high, and the backends give an
+  extern's `rst` and `arst` each reset's asserted form;
 - a rule's action calls are on the rule's clock; an action method body's
-  action calls are on the method's clock;
+  action calls are on the method's clock; a callee's method clock is taken
+  through its binding (`actionOnOtherClock` names the clock as the caller
+  sees it);
 - a value method body makes no action calls;
-- in `schedule c`, for each declared clock `c`: every rule exactly once
-  if `c` is its clock and never otherwise; `inst j` exactly once if `j`
-  has a rule on `c` (its own or a descendant's) and at most once
+- in `schedule c`, for each clock port `c` of the node: every rule exactly
+  once if `c` is its clock and never otherwise; `inst j` exactly once if
+  `j` has a rule (its own or a descendant's) on a clock its binding
+  connects to `c` (`Module.rules` lists them so) and at most once
   otherwise; a `value m` or `action m` item at most once, and only if `c`
   is the method's clock;
 - the **static β check**: along any control-flow path a rule or method
@@ -1055,7 +1674,9 @@ schedules of declared clocks are inspected.
   address, so a rule reads one address per port: reading two entries
   through port 1 takes two rules, as in the `memFwd` example.
 
-Lints (`Design.lints`, never required): value calls across clock domains;
+Lints (`Design.lints`, never required): value calls across clock domains,
+the callee's clock taken through its binding, a reset's level read on
+another clock among them;
 rules that make no action call; registers that nothing in their parent
 writes, or reads (a register's value is observable only through a read,
 so a design's result register with no method reading it is reported);
@@ -1063,22 +1684,37 @@ the same for memories (`memoryNeverWritten`, `memoryNeverRead`: lints of
 their own rather than a register lint with a kind, so each says what it
 is about; a ROM is a memory never written); `value`/`action` items in the
 schedule of a module other than the top, which the semantics ignores;
-externs without methods.
+externs without methods; and a derived reset whose condition may fail
+(`derivedResetMayFail`: it has an `abort`, or calls a value method of a
+sub-module that may), which then reads as not asserted. A condition's
+value calls on another clock than its reset's are clock crossings, as a
+rule's are. A cascade of asynchronous derived resets is no lint: the
+settle's passes make it exact (`Design.settlePasses`).
 
 ## Flattening
 
 `Module.flatten : Module I → Module I` (`Tuna/Flat/Flatten.lean`) does once,
 syntactically, what both semantics do when a node calls a sub-module's
 method: run the method's body in the sub-module's place. A register, a
-memory or an extern is already flat. A node becomes one node with the same
-interface whose children are leaves:
+memory, an extern or a reset level is already flat. A node becomes one
+node with the same interface whose children are leaves:
 
-- **Instances.** The children's leaves, in scope order: a register, memory
-  or extern child is itself; a node child is replaced by its own leaves,
+- **Instances.** The children's leaves, in scope order: a register,
+  memory, extern or reset level child is itself (a sub-module's level
+  `lvl` is the flat module's `q.lvl`, beside the top's own levels); a node
+  child is replaced by its own leaves,
   named with its name as a prefix (`q.valid`, `q.p.c`), then its **token**
-  `q.tok`, a node without children whose interface has, for each of the
-  child's action methods, an action method of the same name and clock
-  taking `unit`, whose body is `skip`.
+  `q.tok`, a node without children whose interface has the child's clock
+  ports and, for each of the child's action methods, an action method of
+  the same name and clock taking `unit`, whose body is `skip`.
+- **Bindings.** Every leaf keeps its interface, in its own names, so no
+  type of the scope is renamed (`leafScope`), and is bound to the top's
+  ports by the bindings along its path, composed (`Module.leafBinds`,
+  `flatBinds`, `Binding.comp`): a leaf of child `j` of the top by `binds
+  j`, a leaf of its child `k` by `(binds j).comp (binds' k)`, and so on; a
+  token by its node's binding. The flat module's leaves are thus where
+  the tree's commit, reset and level reach them, by the same predicates
+  (`BindsAt`, `bindsAt_children`).
 - **Code.** `Action.inline` translates every call of a child (`CallTr`,
   `Module.callTr`): a call of a leaf child is the same call of the leaf at
   its new place; a value call of a node child is `let arg = <arg> in
@@ -1088,15 +1724,31 @@ interface whose children are leaves:
   child is `let arg = <arg> in q.tok.m(); <body>`. `Action.weakenTail`
   moves a method body, whose only variable is `arg`, under the caller's
   variables.
+- **Derived resets.** The node's own, then each node child's,
+  recursively, in pre-order, hoisted to the top like its rules
+  (`DerivedReset.hoist`, `Module.flatDerived`): named with their path
+  (`q.srst`), on the top's clock their own clock is connected to, their
+  conditions inlined as rule bodies are. A node's binding is extended by
+  its derived names when its children's leaves are bound
+  (`Binding.withDerived σ path names`: a name the node derives is its
+  path's, `q.d`, any other `σ`'s), so that a grandchild's level of a port
+  bound to `q`'s `d` is `rst … q.d`, its register `reset q.d` and its
+  extern's reset port `q.d`, all of them the hoisted `reset q.d`. The
+  flattening's theorems need the hoisted names apart
+  (`Module.DerivedApart`, which `Design.DerivedApart` gives): none named
+  twice, and none named as a reset the tree names and does not resolve
+  itself, which the flattening would take for it.
 - **Rules.** The node's own, then each node child's, recursively, in order,
-  named with their path (`q.rule`, `q.p.rule`): `Design.ruleNames` is
-  unchanged.
+  named with their path (`q.rule`, `q.p.rule`), each on the top's clock
+  its own clock is connected to (`flatRules`, through the composed
+  binding): `Design.ruleNames` is unchanged.
 - **Schedules.** The node's, with `rule i` kept, every `inst j` replaced by
-  the items standing for child `j`'s schedule (its rules at their new
-  positions, its own `inst` items replaced in turn), and the environment's
-  `value` and `action` items kept at the top and dropped below it, where
-  the semantics ignores them. An `inst` item of a leaf is dropped: a leaf
-  has no schedule.
+  the items standing for the schedules of child `j`'s clock ports bound to
+  the clock, in its port order (`Binding.ticking`; its rules at their new
+  positions, its own `inst` items replaced in turn), as the cycle
+  semantics runs them, and the environment's `value` and `action` items
+  kept at the top and dropped below it, where the semantics ignores them.
+  An `inst` item of a leaf is dropped: a leaf has no schedule.
 
 The token keeps Fjfj's α, one action call per instance per invocation:
 both semantics check it by instance, and a second action call on a former
@@ -1113,6 +1765,15 @@ them back (`unflatState_flatState`, so `flatState` is injective), and
 `Design.flatState` and `Design.flatLog` are the same for designs. `tuna
 flatten <example>` prints a flattened example.
 
+The compiled code flattens with the flat module's children tabulated
+(`FinTable`) and its bindings in an array (`Module.flattenFast`, which
+`@[csimp]` `Module.flatten_eq_fast` makes what runs), both built once.
+As `flatten` writes them they are functions, `(leafChildren …).get` and
+`(flatBinds …).getD`, which the compiler takes an argument more, so that
+every read of a child or a binding would build the leaves, or the
+bindings, again from the tree, at every child of every settle, commit,
+force and call of every tick (*Cost*).
+
 ## Circuits and compilation
 
 The RTL backend is Kôika's §6 for a *flat* module, with the cycle
@@ -1126,6 +1787,7 @@ semantics in `Mode.fjfj` as its specification: `Tuna.Flat.Basic`,
 inductive Leaf : Interface → Type
   | reg (r : Reg) : Leaf r.iface | mem (m : Mem) : Leaf m.iface
   | extern (name : String) (I : Interface) : Leaf I
+  | rst (name clock : String) : Leaf (Interface.resetLevel clock)
   | childless (body : Body []) (h : body.rules = []) : Leaf body.iface
 inductive FlatModule : Interface → Type
   | mk (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2) : FlatModule body.iface
@@ -1136,12 +1798,17 @@ Design.toFlat? : (D : Design) → Option (FlatModule D.iface)
 
 `FlatModule` is indexed like `Module.node`, so `toModule` needs no cast
 and its state is one leaf state per position by definition. Its `State`,
-`Log` and `tick` are those of `toModule`. Every example but `fifoPipe`,
+`Log` and `tick` are those of `toModule`. Its leaves are in their own
+names, bound to the module's ports by its body's bindings (`Body.binds`),
+which the compiler and the backends resolve: a leaf `j`'s clock `x` is
+the module's `(binds j).clock x`, its reset `x` the module's `(binds
+j).reset x` (`Leaf.next c σ`, `Leaf.step c σ`, `Netlist.buildLeaf`,
+`Verilog.planLeaf`, `Leaf.Kind.through` for the simulator). Every example but `fifoPipe`,
 `fifoPipe2` and `fjfjViolation` is flat, and **every design whose top
 module is a node compiles after flattening** (`Design.flatten_compile`;
 a register, a memory or an extern at the top is its own flattening and
 has no schedule to compile): `Module.flatten`'s children are registers, memories,
-externs and tokens, and a token is a childless node (`Leaf.childless`, a
+externs, reset levels and tokens, and a token is a childless node (`Leaf.childless`, a
 node over the empty scope without rules, so its schedule does nothing
 below the top). A childless node has no state and its log records
 nothing; its methods can only compute from `arg` and abort. A value call
@@ -1149,8 +1816,12 @@ of one compiles to its method's body (`compileClosed`, `compileAction`
 without instances), whose `ok` the caller's `ok` takes; an action call
 to the α check and the body's `ok` (a token's body is `skip`, so it is the
 α check alone). Its next state is nothing, and the emitter prints
-nothing for it. `tuna <command> --flatten` flattens the example first,
-so `tuna verilog --flatten fifoPipe` prints a design with a sub-module.
+nothing for it. A reset level's value call is `leafValue`, its state,
+with no check and no mark in the log (its `wf` is `1`); it has no action
+method and no next state, the tick setting the levels around the circuits
+(`Compiled.step`, below). `tuna <command> --flatten` flattens the example
+first, so `tuna verilog --flatten fifoPipe` prints a design with a
+sub-module.
 
 ### Circuits
 
@@ -1272,14 +1943,16 @@ name too. Evaluating them (`ClockCircuits.run`) evaluates each stage's
 log wires once, in the values of the log before it, to the values after
 it (`HwLog.vals`), and records the stage's output there.
 
-At the end, a register on the tick's clock takes `Mux(reset, init,
-Mux(L.wr1, L.data1, Mux(L.wr0, L.data0, R[r])))`, one on another clock
-`R[r]`; a memory on the clock gets two write ports `(en, addr, data)`; an
-extern gets `(en, arg)` per action method and, if one of its methods is
-on the clock, for each reset the design declares on the clock, its name
-and `inputReset` (`ExternNext`, none for an extern of another clock
-domain), so the compiler takes the design's reset declarations
-(`FlatModule.compile f rdecls`, `D.resets` in `Design.compileWith`).
+At the end, a register on the tick's clock (its clock through its
+binding) takes `Mux(reset, init, Mux(L.wr1, L.data1, Mux(L.wr0, L.data0,
+R[r])))`, `reset` the input of the design's reset its reset is connected
+to, one on another clock `R[r]`; a memory on the clock gets two write
+ports `(en, addr, data)`; an
+extern gets `(en, arg)` per action method (`ExternNext`), and which of its
+reset ports are asserted is the tick's, presented as the commit presents
+them (`Leaf.step`, `Module.commitExtern`): the compiler does not need the
+design's reset ports, which a tick's sampled predicate carries
+(`Design.sampledPred`, given to `Compiled.stepCore`).
 
 ```
 structure Compiled (D : Design) where
@@ -1295,7 +1968,10 @@ Flags.plain := ⟨.dynamic, false, false⟩   -- Kôika's compiler as it was
 Design.compileWith : Flags → (D : Design) → Option (Compiled D)
 Design.compile D := D.compileWith .optimized   -- every optimization
 Design.compilePlain D := D.compileWith .plain  -- none
-Compiled.step C O c env resets R : D.State O    -- evaluate the stages, then every leaf's next state
+Compiled.stepCore C O c env resets R : D.State O    -- evaluate the stages, then every leaf's next state
+Compiled.start C O c resets R : D.State O       -- the levels set, then settleAll
+Compiled.resetsAt C O c resets R : String → Bool -- the ports sampled and the derived resets on c
+Compiled.step C O c env resets R : D.State O    -- start, stepCore, the raised levels, settleAll
 Compiled.outputs C O c env resets R : TickObs D.iface
 ```
 
@@ -1305,8 +1981,21 @@ circuit's value, a memory applies port 0 then port 1 (`MemLog.apply`),
 an extern applies its enabled calls in method order (`ExternLog.apply`),
 then `tick c`, then the `reset` of each of its resets whose circuit is
 `1`, in order, as `Module.commitExtern` (`Leaf.extern_resets`).
-`outputs` is what the environment sees, a `TickOut` without the reasons
-of failures (`TickOut.observe`).
+`step` is `stepCore` between the levels the tick sets
+(`Design.sampledLevels`) and the settle's passes (`Compiled.start`,
+`Design.settleAll`), and those it raises (`Design.raisedLevels`) and the
+passes again, as `Design.tick` is
+`tickCore` between them, and `outputs` and `fired` evaluate the stages on
+the state the start gives: a circuit reads a level as it reads a
+register, from the state it is given, and nothing in the circuits sets
+one. A register's or an extern's reset is an input of the circuits
+(`Circuit.inputReset`), which `Compiled.resetsAt` gives: the reset ports
+of `c` the tick asserts and the derived resets of `c` whose conditions
+hold on the state the circuits read, as the commit asserts them
+(`Module.commitPred`). The settles and the conditions are the semantics',
+outside the circuits, as the levels are; the SystemVerilog computes the
+conditions as wires (below). `outputs` is what the environment sees, a `TickOut`
+without the reasons of failures (`TickOut.observe`).
 `Test/Compile.lean` checks `C.step … R` against `(D.tick .fjfj …).1`,
 `outputs` against `observe`, and the rules that fire against `Fired`, at
 every tick of runs of every flat example (the runs of `Test/Cycle.lean`,
@@ -1382,23 +2071,31 @@ design as written under `Flags.plain`.
 ### SystemVerilog
 
 `Design.toVerilog` (and `tuna verilog <example>`) prints one module per
-design: a port per clock and reset, `<m>_arg`, `<m>_ret`, `<m>_ok` per
+design: a port per clock and reset, named as the design names it and in
+its polarity (a reset's level is its port: a read of a reset level,
+`rst.asserted`, is the port, `~rst_n` for an active-low one, with no
+storage and no name of its own, which the environment holds at the
+level), `<m>_arg`,
+`<m>_ret`, `<m>_ok` per
 value method, `<m>_en`, `<m>_arg`, `<m>_ok` per action method (ports of
 width 0 left out); registers as `logic` with their initial value and an
 `always_ff` per clock and reset (an asynchronous reset in the
-sensitivity list); a memory as an unpacked array initialized in its
+sensitivity list, `posedge rst` and `if (rst)`, or for an active-low one
+`negedge rst_n` and `if (!rst_n)`); a memory as an unpacked array initialized in its
 declaration or an `initial` block, read combinationally, written by its
 two ports in an `always` (port 1 last, so it wins; not an `always_ff`,
 below); an extern as an instance of a
 module of its name, with `<m>_arg`/`<m>_ret` per value call (numbered
 when one method is called with several arguments), `<m>_rdy_arg`/
 `<m>_rdy` per readiness query, `<m>_en`/`<m>_arg` per action method,
-and per clock of its methods `clk`, the design's port of the clock, `rst`,
-the OR of the design's synchronous resets declared on that clock, and
-`arst`, the OR of its asynchronous ones (`1'b0` if none), numbered
-`clk_0`, `rst_0`, `arst_0`, `clk_1`, … by the clock's position among
-the instance's clocks when it has several: the resets that reach it in
-the semantics, and no other (an extern does not see the ticks of other
+and per clock port `clk`, the design's port of the clock its binding
+connects it to, `rst`, the OR of the design's resets its synchronous
+reset ports on that clock are connected to, and `arst`, the
+OR of its asynchronous ones (`1'b0` if none), each in its asserted form,
+since `rst` and `arst` are active high (`~rst_n` for an active-low one), numbered `clk_0`, `rst_0`,
+`arst_0`, `clk_1`, … by the clock's position among the instance's clock
+ports when it has several: the resets that reach it in the semantics, its
+reset ports, and no other (an extern does not see the ticks of other
 clocks either, which the semantics presents to it and the library's
 specifications ignore). The ports are named by what they carry, never
 after the design's clocks and resets, so that two instances of one
@@ -1407,7 +2104,32 @@ simulated, `resetDomains` instantiated `accum` once with ports `clkA`,
 `rstA`, `arstA` and once with `clkB`, `rstB`, `arstB`, which no one
 module can have. A reset is presented by its kind, not its name: an
 oracle that tells apart two resets of one kind on one clock has no
-module. An instance of a library extern is an instance of the library's
+module. A derived reset of the flat module is a wire of its signal, its
+condition compiled as a value method's body without an argument from the
+empty log, asserted when it succeeds at the polarity's asserted level,
+and carried as a port of its polarity would carry it (`derivedSignal`):
+`wire por = ~ext_n | (ip_count_ret < 32'h00000003);`, `wire srst =
+s_s2;`. The netlist the emitter prints (`Verilog.buildAll`) is `build`,
+then the signals appended (`buildDerivedM`, each converted in the context
+of the first stage, which reads the empty log, as a signal does), so that
+`build`'s nodes are its prefix and `build`'s roots its own: every theorem
+of `build`'s netlist holds of it (`Verilog.Built.Extending`,
+`buildAll_extending`), and each signal's node is proved to be its reset's
+assertion at its asserted level, on every state and whatever its clock
+(`buildAll_derived`, `netlist_derived`, *Theorems*, item 6), which the
+proofs read where the text reads the wire: a register's reset and an
+`inputReset`, and the settles, which apply the asynchronous derived
+resets the wires assert at all times (`Plan.step`, `Built.settleAll`).
+The printer declares the wires of the signals and of the nodes they read
+first, in netlist order, then the others (`emitBuilt`'s `wires`), so that
+each wire comes before every expression that reads it by its name: a
+signal reads no reset, so no wire it reads reads a derived reset's wire.
+Until the theorem, the signals were built first, which gave the same
+text; registers on a derived reset take its wire as they take a port,
+`posedge por` and `if (por)`, `if (!srst)` for an active-low one, an
+extern on one is given its asserted form (`.rst(~srst)`), and a level of
+a sub-module's port bound to one reads the wire. The testbench drives the
+ports only: a derived reset is the design's own. An instance of a library extern is an instance of the library's
 module, every port of it connected (*Externs*); a childless node (a
 token) is nothing at all. The emitter knows an
 instance's port by what it carries (`Verilog.ExtPort`), which names it,
@@ -1450,8 +2172,8 @@ one hash-consed netlist with its roots and no names (`Verilog.Built`:
 what each leaf takes, a register's reset already peeled off its next
 value, the outputs, each rule's `fire`), and has a semantics,
 `Node.value` (`Tuna.Proofs.Netlist`): the conversion is proved in
-`Tuna.Proofs.NetlistBuild` (`build_step`, `build_outputs`,
-`build_fired`), the peepholes in `Tuna.Proofs.NetlistRules`
+`Tuna.Proofs.NetlistBuild` (`Built.step_of_extending`,
+`Built.outputs_of_extending`, `Built.fired_of_extending`), the peepholes in `Tuna.Proofs.NetlistRules`
 (`mkNode_sound`), and the conditions of the conversion of a well-formed
 design in `Tuna.Proofs.NetlistWF` (`Design.netlist_step_wf`, theorem 6).
 The second, `Verilog.emitBuilt`, prints
@@ -1518,18 +2240,37 @@ and the methods of its schedule), as Verilator writes them in C++ (`__`
 becomes `___05F`, `Testbench.verilatorName`). A signal of up to 64 bits is
 an integer and a wider one a `VlWide` of 32-bit words, which `vl_u128`
 and `vl_wide` read into the prelude's types, so `wideOps` and
-`wideState` print with the same `hex`. A tick of a clock `c` sets the
-tick's inputs (enables and arguments of the action methods, arguments of
-the value methods) and synchronous resets, every asynchronous reset low,
-and evaluates: the cycle's circuits are combinational in the state the
-cycle started in and those inputs, and the harness reads there which
-rules fired (`<rule>_fired`) and what the outputs of `c`'s schedule
-returned (`<m>_ret`, `<m>_ok`). Then the rising edge of `c`, in one
-evaluation with the asynchronous resets the tick asserts, so that a
-register or module sensitive to `posedge c or posedge arst` takes the
-reset at the edge, as the commit does, and not before the circuits are
-read; then `c` falls. An `async rs` event raises the reset's port,
-evaluates, lowers it and evaluates, with no clock edge. The state after
+`wideState` print with the same `hex`. A reset's port is its level in
+the port's polarity, which the harness holds between events as the
+semantics keeps it in the state: an active-high port is 1 while its reset
+is asserted, an active-low one 0, and the harness sets every active-low
+port to 1 before the model's first evaluation, which Verilator would
+otherwise start at 0, asserted.
+A tick of a clock `c` sets the tick's inputs (enables and arguments of the
+action methods, arguments of the value methods) and the levels of `c`'s
+resets (`Design.sampledLevels`: a synchronous reset's port to whether the
+tick asserts it, an asynchronous one's deasserted unless the tick asserts
+it, each in its polarity),
+the other clocks' resets keeping theirs, and evaluates: the cycle's
+circuits are combinational in the state the cycle started in and those
+inputs, and the harness reads there which rules fired (`<rule>_fired`)
+and what the outputs of `c`'s schedule returned (`<m>_ret`, `<m>_ok`).
+Then the rising edge of `c`, and after it, in an evaluation of their own,
+the asynchronous resets the tick asserts rise and stay high
+(`Design.raisedLevels`), so that a register or module sensitive to
+`posedge c or posedge arst` takes the reset after the cycle's writes,
+which it wins over, as at the commit, and not before the circuits are
+read; then `c` falls. Until the levels were read, the asynchronous resets
+rose with the clock, in one evaluation, which gives a register whose next
+value is the reset's port (`inAsync <= arst`) the risen value at the edge
+where the semantics gives it the level before. An `async rs` event asserts
+the reset's port (raises it, or lowers an active-low one) and evaluates,
+with no clock edge, and the port stays asserted until the next tick of
+the reset's clock. `calls`' `acc`
+(`Test/CallsExterns.sv`), whose `ticks` counts the edges of both its
+clocks, resets them at `arst_1` only away from an edge of `clk_0`, since
+the reset reaches the count at once and at the ticks of `clk_1`, not at
+those of `clk_0` while its port stays high. The state after
 each event is a line per register (one of 0 bits has no signal) and per
 memory (its entries copied into the simulator's `std::array` and printed
 by `entries`). What the RTL cannot show, the Lean side leaves out, in one
@@ -1555,10 +2296,11 @@ run --plain --rtl` for the row's cycles, byte for byte (`cmp`), and
 cut to 3 cycles and padded to 12, as the `sim-*` targets do. Every
 example and every design of `Test/Cpp.lean` is simulated, none left out,
 and the design files of `SIM_FILES` (`examples/bram.tuna`,
-`examples/cpu.tuna`, `examples/fsm.tuna` and `examples/decode.tuna`): a row names its design by a name of its program's
+`examples/cpu.tuna`, `examples/fsm.tuna`, `examples/decode.tuna`, `examples/bound.tuna`,
+`examples/lowReset.tuna`, `examples/derived.tuna`, `examples/cascade.tuna`, the eGPU and the cclib cells): a row names its design by a name of its program's
 registry or by a file (`$(location :example-files)/examples/bram.tuna`, the
 filegroup having the images the file names), with the cycles it is compared
-for, 35 traces and 12 stimuli. Before each run the test
+for, 56 traces and 17 stimuli. Before each run the test
 writes the design's images (`<program> images <design> <dir>`) into a
 directory and runs the testbench there, where its library instances'
 `$readmemh` finds them when the model starts; Verilator reads them at run
@@ -1662,6 +2404,24 @@ worst; and `beq`, the specification of equality, walks circuits as trees,
 which only proofs and tests of small circuits use. Equality also walks two
 equal circuits built apart, as far as their copies go.
 
+A flattened design once ran far slower than the tree it came from: 400
+ticks of `examples/cascade.tuna` took 5.1 s flattened and 0.27 s as
+written, `cpu.tuna` 2.0 s and 0.057 s, and `egpu.tuna`'s `mini` program
+40 s and 0.33 s. Both causes were functions that the compiler takes an
+argument more, which recompute at every application what was meant to be
+computed once: the flat module's children and bindings, rebuilt from the
+tree at every read (*Flattening*, `Module.flattenFast`), and a node's
+derived reset conditions, evaluated for every child at a settle and for
+every reset query at a commit, which is every leaf in a flattening
+(*Semantics 2*, settle, `Module.settleFast`). The same 400 ticks now take
+0.047 s flattened and 0.048 s as written for `cascade`, 0.055 s and
+0.057 s for `cpu`, and 0.37 s and 0.33 s for `mini`, the traces
+unchanged. `Module.commitPred`, a function of the reset's name too, still
+evaluates the top's conditions at every reset it is asked about; only
+`Compiled.resetsAt`, the Lean evaluation of the circuits in the tests and
+theorems, uses it, and the C++ simulator and the SystemVerilog compute
+each condition once per settle and tick.
+
 Of the hardware, the `synth-*` targets check that Yosys synthesizes each
 design for no device, not its size or speed. What the certificate
 (*Certificates*) buys was measured on an iCE40 HX8K: Yosys's `synth_ice40`,
@@ -1735,8 +2495,8 @@ their simulator calls. A token compiles to nothing but its α. The mapping:
   left out: `wide<200>{0x1ull, 0x2ull}` is `2 ^ 65 + 1`. Values are held
   by value, a rule's on the stack (*Agreement*, known gaps).
 - **State.** `struct state_t`: a field per register, of its value's
-  type, and a `std::array` per memory (of `wide` entries above 128
-  bits), at the design's initial values: a memory's constructor fills it
+  type, a `std::array` per memory (of `wide` entries above 128
+  bits) and a `bool` per reset level, at the design's initial values: a memory's constructor fills it
   with one value, copies every entry from a table, or, when fewer, fills
   it with the most common value and writes the entries that differ from
   a table of addresses and values (`Mem.image`, as the SystemVerilog
@@ -1767,18 +2527,39 @@ their simulator calls. A token compiles to nothing but its α. The mapping:
   method in the top module's schedule is a function like a rule's that
   returns the value, and fails with `valueMethodWrites` after an action
   call; an action method likewise.
+- **Derived resets.** A derived reset's condition is a function, as a
+  value method's body is, `derived_<d>(ret&)`, and its assertion another,
+  `asserted_<d>()`, its value at the polarity's asserted level; a
+  derived reset is a `reset_id` after the ports. `settle()` is
+  `Design.settleAll`: a `for` of `settlePasses` passes, the count a
+  literal, each pass `Design.settle`, which evaluates the derived resets
+  its effects need on the state as it is, from the empty log, then applies
+  the asynchronous ones asserted to their registers and externs and sets
+  the levels bound to derived resets, a flag each. The program starts
+  with a settle, so that it and `tuna run` agree line for line on a
+  cascade (`sim-cascade-*`). A design without derived resets settles in
+  no passes, so its model has no `settle()` and nothing calls one.
 - **Ticks.** `cycle_<c>(inputs, resets, report*)` is `Design.tick` of `c`:
-  it empties the logs, runs the items of `c`'s schedule in order (`inst`
+  it sets the levels of the resets of `c` (`Design.sampledLevels`),
+  settles, evaluates the derived resets of `c` that the commit asserts, on
+  the state the cycle starts in, empties
+  the logs, runs the items of `c`'s schedule in order (`inst`
   does nothing in a flat design, `value` reads the method with the
   argument in `inputs`, `action` calls it if `inputs` drives it), then
   commits: a register on `c` takes `init` if its reset is asserted, else
   its `wr1`, else its `wr0`; a memory on `c` applies port 0, then port 1;
   every extern applies its action calls in method order, then `tick c`,
-  then, if one of its methods is on `c`, the asserted resets of `c`
-  (`Module.externResets`). `report` has the rules that fired and failed,
-  and what the environment got. `async_reset` is `Design.asyncReset`: the
-  registers with the reset, and the externs with a method on a clock it
-  is declared on.
+  then `e_reset` of each of its reset ports on `c` that the tick asserts,
+  one call per reset, in port order (`Denot.resetPorts`), a derived reset
+  among them as it was evaluated before the schedule; then the levels of
+  the asynchronous resets of `c` it asserts rise (`Design.raisedLevels`),
+  and it settles again. A read of a level is its flag. `report` has the
+  rules that fired and failed, and what the environment got.
+  `async_reset` is `Design.asyncReset`: the levels of the reset, the
+  registers with the reset, and the externs that have it among their reset
+  ports, then a settle. Every leaf is named in the design's ports, through its binding
+  (`Leaf.Kind.through`): a former sub-module's register, extern and level
+  are on the design's clock and reset their ports are connected to.
 - **Externs.** `struct externs` has, per extern instance, a virtual method
   per value method (`bool e_m(arg, ret&)`, the argument and the result of
   `w` bits each in `w`'s type, a `uint64_t`, a `u128` or a `wide<w>`),
@@ -1792,7 +2573,7 @@ their simulator calls. A token compiles to nothing but its α. The mapping:
   `externs` holds a member of the provider's class, and the instance's
   methods call it, `e_tick(c)` only when `c` is the instance's clock, and
   `e_reset` whenever the commit or `async_reset` presents it a reset,
-  which is only one of the instance's clock. A program supplies
+  which is only one of the instance's reset ports. A program supplies
   its own externs, or overrides a provider's, by defining `TUNA_NO_MAIN`,
   including the model and calling `tuna::run`. An extern's failure is
   reported as `in e.m: abort`.
@@ -1800,7 +2581,10 @@ their simulator calls. A token compiles to nothing but its α. The mapping:
 **The trace.** `tuna run --plain` (`Cpp.runEvents`) and the generated
 program print the same trace: `initial` and the state, then per event a
 line and the state after it, a line per register, memory and extern by
-path, values in Lean's `BitVec` notation (`0x2a#8`), a memory as its first
+path (none per reset level, which the RTL keeps in no storage of its own
+and which shows in the registers and outputs that read it; the formatted
+trace of `tuna run` prints it with the state), values in Lean's `BitVec`
+notation (`0x2a#8`), a memory as its first
 256 entries and the digest of all of them, an extern as it prints itself.
 The digest (`Cpp.memDigest`, and the program's `entries`) is 64-bit
 FNV-1a over every entry in address order, each as the `(w + 7) / 8` bytes
@@ -1925,8 +2709,12 @@ and the design files of `SIM_FILES`: for 40 cycles `examples/bram.tuna`, a
 ROM booted from `fixtures/cpu.mif` copied into a RAM, and for 150
 `examples/cpu.tuna`, the CPU that runs that image to its `HLT` (*A larger
 example: the CPU*), for 40 `examples/fsm.tuna`, the state machine of
-*Certificates*, and for 40 `examples/decode.tuna`, the dispatch of
-*Cost*. The `sim-*-stim`
+*Certificates*, for 40 `examples/decode.tuna`, the dispatch of
+*Cost*, for 12 `examples/bound.tuna`, sub-modules bound to the top's
+clocks and resets (*Concrete syntax*, ports and bindings), for 8
+`examples/lowReset.tuna`, active-low resets, and for 16
+`examples/derived.tuna` and `examples/cascade.tuna`, derived resets, the
+second a cascade of them. The `sim-*-stim`
 targets run the stimuli of `stimuli/` on both sides, as they are, cut to
 3 cycles and padded to 12, and compare the traces: `io` (its input, and
 `get` forwarding the value put), `twoClocks` (interleaved clocks, a
@@ -1949,7 +2737,16 @@ the design's registers back and reaches neither memory) and `fsm` (its
 counter loaded, through state 3 and `stall`, and a reset that wins over a
 load) and `decode` (its operand fed, `clear` firing while it is `0xff` and
 the opcode's rule failing at `acc`, and a reset that wins over the rules
-and over the input). `sim-stim-errors` checks that both report
+and over the input) and `resetLevels` (resets read as values: a
+synchronous one read in the tick that asserts it and not in the next, an
+asynchronous one read low in the first tick that asserts it and high from
+its edge on, raised by an event between ticks until the next tick of its
+clock, and read on another clock while it is raised) and `bound` (a
+reset of each domain reaching the sub-modules bound to it, their
+registers, externs and levels, and not those bound to the other) and
+`lowReset` (each active-low reset asserted at a tick, the asynchronous one
+as an event too and both at once, read through their levels).
+`sim-stim-errors` checks that both report
 every error alike, `cli-stimulus` runs `tuna run --stimulus`, and
 `Test/Stimulus.lean` checks the reader, `fit` and the driver. The
 simulator is not verified, as the SystemVerilog printer is not (the
@@ -1959,12 +2756,13 @@ netlist it prints is, theorem 6).
 
 An extern is bound by name. A design, written in Lean or in a `.tuna`
 file, declares an instance of the extern it means and the interface it
-expects (`Module.extern name I`, `extern mem = ddr : {…}`), and the
+expects, its ports among them (`Module.extern name I`, `extern mem = ddr
+: {…} @(sys, rst)`), and the
 environment supplies a meaning for that name. As in the Kôika prototype
 (`Koika.Std.Extern`), an extern has three targets:
 
 - a **Lean specification**, a hand-written `Denot` (its state, its
-  methods, `tick c`, `reset rs`, `format`), which the oracle gives the
+  methods, `tick cs`, `reset rs`, `format`), which the oracle gives the
   semantics, so that `tuna run` and `tuna fire` interpret it;
 - a **C++ provider**, a class of `cpp/tuna_externs.hpp` in namespace
   `tuna::ext` with the same state and the same results, which the
@@ -1982,42 +2780,53 @@ environment supplies a meaning for that name. As in the Kôika prototype
 be generic in its widths: its `fit : Interface → Option Params` says
 whether a declared interface has its shape and with which parameters
 (`Params := List (String × Nat)`, by name), and its `iface : Params →
-String → Interface` and `denot : (p : Params) → (c : String) → ExternArgs
-→ Denot (iface p c)` are those of an instance with those parameters, on
-that clock, with that instance's arguments. A design declares a library
-extern with concrete widths, as it chooses the clock: `extern dmem = bram :
-{ value read_resp : unit -> bits 8 @clk; action read_req : bits 9 @clk;
-action write : bits 17 @clk }` is `bram` with `A = 9` and `D = 8`
-(`Extern.clockOf?` finds the clock, then `fit` the parameters, and the
-interface must be `iface` of them on that clock exactly). `tick`, `random`
-and `ddr` are the case of no parameters: their `fit` accepts every
-interface with `[]`, and the interface must be the one of fixed widths. A
-library extern is generic in its clock: `Extern.iface c` has every method on the clock `c`, and
-`Extern.denot c` counts the ticks of `c` and ignores those of every other
-clock (its `tick c'` changes nothing unless `c'` is `c`). A design picks
-the clock by the interface it declares, which must have all its methods
-on one clock, any one: `extern t = tick : { value count : unit -> bits 32
-@sys }` is the library's `tick` on `sys` (`Externs.soleClock?`,
-`Extern.clockOf?`, `Externs.findIn`). `Externs.oracleWith own` is the
-oracle of a table `own` of externs of fixed interfaces (an example's
-own), then of the library on the clock of an instance's methods
-(`Externs.table c`, as `Oracle.ofList` takes it), and `Externs.oracle` is
-it with no table of its own. Every reset presented to a library extern
-puts it back in its initial state, whatever the reset's name; which
-resets are presented to it is the design's to say, by the rule of the
-semantics: those declared on the instance's clock, and no other
-(`Module.reset`), synchronous ones at the commit of a tick of that clock
-in which they are asserted and asynchronous ones there and at once. So in
-`clockDomains` the reset of `slow` resets `mem` and `st` and not `ft` and
-`rng`, on `fast`, and the reset of `fast` the other way round, in `tuna
-run`, in the simulator and in the SystemVerilog alike. Value methods
+String → List ResetPort → Interface` and `denot : (p : Params) → (c :
+String) → (rs : List ResetPort) → ExternArgs → Denot (iface p c rs)` are
+those of an instance with those parameters, on that clock port, with
+those reset ports and that instance's arguments. A design declares a
+library extern with concrete widths, as it chooses the clock: `extern dmem
+= bram : { value read_resp : unit -> bits 8 @clk; action read_req : bits
+9 @clk; action write : bits 17 @clk } @(clk, rst)` is `bram` with `A = 9`
+and `D = 8` (`Extern.clockOf?` finds the clock, then `fit` the
+parameters, and the interface must be `iface` of them on that clock with
+its reset ports exactly). `tick`, `random` and `ddr` are the case of no
+parameters: their `fit` accepts every interface with `[]`, and the
+interface must be the one of fixed widths. A library extern is generic in
+its clock and its resets: `Extern.iface c rs` has one clock port `c`,
+every method on it, and the reset ports `rs`, any number, each on `c`;
+`Extern.denot c rs` counts the ticks of `c` and ignores those of every
+other clock (its `tick cs` changes nothing unless `cs c`). A design picks
+the clock by the interface it declares, which must have one clock port,
+any one, and all its methods on it, and the resets by the reset ports it
+binds: `extern t = tick : { value count : unit -> bits 32 @sys } @(sys,
+rst)` is the library's `tick` on `sys`, reset by `rst`
+(`Externs.soleClock?`, `Extern.clockOf?`, `Externs.findIn`), and `extern
+t = tick : {…} @(sys)` one that nothing resets. `Externs.oracleWith own`
+is the oracle of a table `own` of externs of fixed interfaces (an
+example's own), then of the library on the clock port and the reset ports
+of an instance (`Externs.table c rs`, as `Oracle.ofList` takes it), and
+`Externs.oracle` is it with no table of its own. Every reset presented to
+a library extern puts it back in its initial state, whatever the reset's
+name; which resets are presented to it is the design's to say, by the
+rule of the semantics: its reset ports, and no other (`Module.reset`,
+`Denot.resetPorts`), synchronous ones at the commit of a tick of their
+clock in which they are asserted and asynchronous ones there and at once,
+a derived reset as a port (an asynchronous one at every settle in which
+it holds, so a `reset` is presented again while one holds, which every
+extern's must take as it takes one again at each tick a reset is held:
+idempotent, as the library's are, *Agreement*).
+So in `clockDomains` the reset of `slow` resets `mem` and `st` and not
+`ft` and `rng`, on `fast`, and the reset of `fast` the other way round,
+as their bindings say, in `tuna run`, in the simulator and in the
+SystemVerilog alike. Value methods
 never fail, so `Oracle.TotalOn` holds and the compiler's theorem applies;
 an action method may refuse, which aborts the rule that calls it. The
 externs have state that `tick` changes, so they are not
 `Denot.CallDriven` and one rule at a time does not explain their cycles.
 `tuna externs` prints each with the declaration a design file makes to
-use it, on the placeholder clock `@c` (`Externs.placeholder`), and says
-that the clock is the design's to choose; for one generic in its widths,
+use it, on the placeholder clock `@c` (`Externs.placeholder`) and bound
+`@(c)`, and says that the clock and the resets are the design's to
+choose; for one generic in its widths,
 its shape (`Extern.shape`) and the declaration of one instance
 (`Extern.sample`, `bram` with `A = 8` and `D = 32`):
 
@@ -2097,18 +2906,19 @@ under its own oracle, the library's after its own externs
 `Externs.oracleWith`). `Entry.externs` lists the names and interfaces the
 oracle covers besides the library, and `tuna check` holds the design to
 them and to the library (`Externs.unbound`): every extern instance that
-is neither one of them nor a library extern on one clock is an error,
+is neither one of them nor a library extern on one clock port is an error,
 `unbound extern: path = name: …`, counted in the summary line and making
 the exit code 1 like a problem, since such a design cannot run or
 simulate (its calls abort in `tuna run`, and the simulator's stubs do
 nothing). The message says that there is no extern of that name, with the
 library's names, or how the interface differs from that of the extern of
-that name: for a library extern, that its methods are on more than one
-clock (`methods on more than one clock, clk, sys, where random's are on
-one`), then, on the clock of its first method, the methods missing or
-extra, their order, and per method its argument or result (`value data
-must return bits 32, not bits 16`); for an example's own, the same and
-per method its clock. An instance with arguments its extern does not take
+that name: for a library extern, that it has no clock port, if it has
+none, and otherwise against the library's on its first clock port with
+its reset ports, its clock ports (`its clock ports must be clk, not clk,
+sys`), the methods missing or extra, their order, and per method its
+argument, its result (`value data must return bits 32, not bits 16`) or
+its clock (`action seed must be on clock clk, not sys`); for an example's
+own, the same, its reset ports among them. An instance with arguments its extern does not take
 (`Extern.checkArgs`; an example's own take none) is unbound too, with
 why: `t = tick: takes no arguments, and is given depth`. The oracle and
 the backends bind an instance by its name and interface, whatever its
@@ -2120,8 +2930,9 @@ library's and whose interface is the library's on its clock
 generated `externs` holds a `::tuna::ext::ddr mem_impl`, and its methods
 call `mem_impl.valid(arg, ret)`, `mem_impl.read_ready(arg)`,
 `mem_impl.read(arg)`, …, `on_reset()` at every reset presented to the
-instance (by the commit of a tick of its clock and by `async_reset`, as
-`Module.externResets` and `Module.reset` say) and `show()`
+instance, one of its reset ports (by the commit of a tick of its clock and
+by `async_reset`, as `Module.commitExtern` and `Module.reset` say, one call
+per reset, `Denot.resetPorts`) and `show()`
 (`Cpp.providerNames`), and `on_tick()` at the ticks of the instance's
 clock: a provider knows no clock, and the generated `e_tick(clock_id c)`
 calls `on_tick()` only if `c` is the instance's clock, so two instances
@@ -2145,7 +2956,10 @@ above the length 0), the same results, the same update order. The port
 convention (`Verilog.libraryPorts`), in this order:
 
 - `clk`, the instance's clock; `rst`, a synchronous active-high reset;
-  `arst`, an asynchronous active-high reset;
+  `arst`, an asynchronous active-high reset, which the emitter gives the
+  OR of the asserted forms of the instance's resets of that kind, an
+  active-low one complemented (`~rst_n`), so that the library's modules
+  and a user's are written once for either polarity;
 - per value method `m`: `m_arg` (left out when `m` takes unit) and
   `m_ret`;
 - per action method `m`: `m_rdy_arg` (left out for unit) and `m_rdy`,
@@ -2751,6 +3565,124 @@ instances runs at a tenth of a second a tick in the cycle semantics,
 almost all of it the digests of the block RAMs' 40K words printed in every
 tick's trace.
 
+## The cclib cells
+
+`examples/cclib/` writes the cells of cclib, a library of 21
+parameterized SystemVerilog cells (combinational, clocking, reset and
+clock-domain crossing, sequential, streaming, arbitration and memory
+cells, each with a testbench, a configuration matrix and mutations), in
+the concrete syntax, one file a cell at one parameterization, with a
+stimulus (`<cell>.stim`) that exercises the cell's contract and the trace
+of `tuna run` on it (`<cell>.expected`), checked against the
+SystemVerilog by hand when it was written. The `cclib-<cell>-trace` tests
+compare the trace with the golden, `cclib-<cell>-sim` and
+`cclib-<cell>-rtl` run the stimulus on the C++ simulator and on the
+Verilator model against the cycle semantics, and the designs are among
+the simulators' (`sim-cc_*`, `rtl-cc_*`, `synth-cc_*`) and the files
+`cli-files` round-trips.
+
+**What ports.** Fourteen cells, as they are: `cc_mux` (8 bits, five
+inputs, a select with no input giving 0), `cc_onehot_mux` (four inputs,
+the and-or form), `cc_lzc` (both modes, the loop a chain of
+conditionals), `cc_gray_codec` (encode and decode, the decoder's loop
+unrolled), `cc_counter` (saturating, from 200), `cc_edge_detect` (the
+three modes over one delayed copy, the pulses registered), `cc_fifo`
+(depth 3, the pointers wrapping by comparison, and `cc_fifo_ft`, depth 4
+with fall-through), `cc_rr_arbiter` (eight requesters, its two
+`cc_lzc` inline), `cc_sync` (two bits, two stages, the input a register
+on the other clock), `cc_pulse_sync` (the toggle, two stages each way,
+the edge detector), `cc_rst_sync` (three stages, with the test bypass), `cc_cdc_fifo` (depth
+16, Cummings's gray pointers, the memory on the write clock read into an
+output register on the read clock, the capacity depth plus one as in the
+SV) and `cc_sram` and `cc_dp_sram` (16 words of two byte lanes). The
+testbenches' assertions are the methods' guards: a push when full, a pop
+when empty, a pulse while busy abort, where the SV fires an assertion and
+does the wrong thing. The two clock cells, `cc_clk_gate` and
+`cc_clk_buf`, have no port: a clock is not a value, and the gate is a
+latch. The five streaming cells are not here either. `cc_stream_fifo`
+and `cc_stream_skid` carry their beats in registers and port as the
+FIFO does; `cc_stream_fork`, `cc_stream_join` and `cc_stream_arb` are
+handshakes without storage, where a producer's acceptance depends on the
+sinks' in the same cycle, and a rule's call completes before the rules
+after it run, so a port keeps the beat in a register and shows it to the
+sinks a cycle later than the SV, at the same throughput. That is the
+model, not the syntax (*Why no wires*): the fixpoint of a combinational
+handshake has no one-rule-at-a-time meaning.
+
+**What shaped them.** An input of the SV is an argument of a method; the
+controls of the counter, which have a fixed priority, come in one bundle,
+so that the priority is the method's chain of conditionals. A valid/ready
+pair is a call and its failure: `push` aborts when full, and the
+environment's `push_ok` is `in_ready`. Values come before actions in a
+schedule, since a port-0 read after a write of the cycle aborts; where an
+output must see the cycle's input (`rdata` of the fall-through FIFO, after
+`push`) it reads port 1, and the memory's forwarding of the port-0 write
+at the same address is the SV's bypass, free, since an empty FIFO's
+pointers agree. A flag that lives one cycle, "a push happened", is a
+register written at port 0 by the method, read at port 1 by a rule last
+in the schedule and cleared by that rule at port 1: Kôika's wire. When
+the clearing rule always fires the register's next value is a constant,
+and Yosys removes the flip-flop; the FIFO synthesizes to the SV's 19
+flip-flops exactly. When it is guarded, as a first draft of the skid
+buffer's flush was, the flip-flop stays, constant, one more than the SV.
+The clock crossings are reads of a register on another clock, legal and
+listed by `tuna check`, three in the CDC FIFO. What the syntax lacks is
+parameters by width: a named module takes types, and there is no loop,
+so a cell at another width is another file, and the priority chains of
+`cc_lzc` and the arbiter are written out (a front end's job, as the
+design says of generics). The test bypass of `cc_rst_sync` reads its
+reset as a value through the level it declares, `reset rst = rst`
+(*Concrete syntax*, reset levels): `rst_sync_n`
+takes `test_en` as its argument and returns `not(rst.asserted)` when it
+is set, the SV's `rst_n` being active low, and the chain's last stage
+otherwise, as the SV's `(TEST_BYPASS && test_en) ? rst_n : sync_n` does;
+its stimulus reads it with `test_en` set while the reset is asserted
+(`0`) and after it is released (`1`), and a reset asserted at a tick reads
+as released before that tick's edge, where the SV's `rst_n` falls. Its
+output is what a parent derives a reset from: `reset srst : sync low @clk
+= s.rst_sync_n(0)` is the synchronous reset of the parent's domain, as
+`derived.tuna`'s synchronizer gives its `srst` (*Modules*, derived
+resets). A
+memory's write is a whole entry, so
+the byte lanes of the SRAMs are two memories, and a collision reads the
+old word, one of the behaviours the SV's unspecified read allows.
+
+**Synthesis.** Measured on the cells at cclib's own synthesis points
+(the counter at 16 bits, the FIFO at 16×64 against `cc_stream_fifo`,
+which gates its push as the methods do, the fall-through FIFO at 8×4,
+the skid buffer at 16 bits, the CDC FIFO at 16×512, the SRAMs at
+16×1024 with two lanes, the arbiter at eight requesters inside a
+registered wrapper so that place and route sees its loop), with Yosys
+0.69's `synth_ecp5 -flatten` on both, then nextpnr on an ECP5-85K, seed
+1, no pins. The flip-flop counts are the SV's, cell for cell. The LUT4
+counts are not, under the default flow:
+
+| LUT4 | counter | fifo 16×64 | fifo 8×4 ft | skid | cdc_fifo | arbiter |
+| --- | --- | --- | --- | --- | --- | --- |
+| Tuna, default | 128 | 111 | 114 | 138 | 60 | 47 |
+| cclib, default | 57 | 85 | 60 | 31 | 78 | 110 |
+| Tuna, `-nowidelut` | 44 | 89 | 42 | 24 | 47 | 37 |
+| cclib, `-nowidelut` | 50 | 82 | 30 | 27 | 50 | 40 |
+
+The default flow packs LUTs into the wide-LUT structures of the part
+(`PFUMX`, `L6MUX21`), and the shape the compiler emits invites it: a
+register's next value is a multiplexer over the log, and the value a
+branch wrote is itself a multiplexer with a constant default, `n9 ? (n10
+? x : 0) : …`, where `n10` implies `n9` by construction, which the mapper
+does not see. Without wide LUTs the cells are the SV's size or smaller.
+The frequencies are within a tenth of each other either way, the
+critical paths pads and wire. The memories are the real gap: the two
+lanes are two block RAMs where the SV has one, and the defined collision
+costs what cclib's README measured, a hazard bypass of 46 flip-flops and
+31 LUTs beside 3 for the SV's `(* no_rw_check *)`; the library's `bram`
+module pays the same 44, so the eGPU's twenty instances carry 660
+flip-flops of it (its frequency moved with the placement, not with
+them, the loop stack being the path either way). A memory with a write
+mask, a peephole for a multiplexer whose select is implied by the one
+above it, and a block RAM whose collision is unspecified, a
+nondeterministic `Spec` (*Semantics 1*), are what the gap asks of the
+language.
+
 ## Theorems
 
 `Tuna/Theorems.lean` is the index: every theorem below restated with its
@@ -2773,16 +3705,33 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    theorem's hypothesis do not keep apart from a top rule named `q.r` (the
    `shadow` test). For such a design that is well formed, whose rules have
    distinct names, whose externs are call-driven under the oracle (below;
-   nothing without externs), and a tick of a declared clock `c` in which
-   every asserted reset is a reset of `c`, in either mode, from every state
-   and with every environment:
+   nothing without externs), and a tick of a declared clock `c`, whatever
+   resets the environment asserts (the tick samples those of `c` only,
+   `Design.sampledPred`), in either mode, from every state and with every
+   environment:
    `D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick ...).1`.
-   `tickSteps` is read off the tick, item by item of the top module's
-   schedule (`Body.itemSteps`): `fire` for every rule that fired while the
-   item ran (a rule item's, or a sub-module's wherever an `inst` item runs
-   its schedule, named with its path), `action` for an input the
-   environment drove successfully, a read with its result for an output
-   read successfully; then `reset` for every asserted reset. `Replays` says
+   `tickSteps` is `level` for every level the tick sets before its
+   schedule (`Design.sampledLevels`) and a `settle` for each pass of the
+   tick's settle (`Design.settleSteps`, `Design.settlePasses` of them,
+   none for a design without derived resets, which replay
+   `Design.settleAll`, `Replays.settleSteps`, `settle_replays` in the
+   index), then the steps read off the tick,
+   item by item of the top module's schedule (`Body.itemSteps`): `fire`
+   for every rule that fired while the item ran (a rule item's, or a
+   sub-module's wherever an `inst` item runs its schedule, named with its
+   path), `action` for an input the environment drove successfully, a read
+   with its result for an output read successfully; then one `reset` of
+   the resets the tick samples, together, if there are any
+   (`Design.resetSteps`: the reset ports of `c` it asserts,
+   `Design.sampledResets`, and the derived resets of `c` whose conditions
+   hold on the state the schedule started from, by their paths,
+   `Module.derivedAssertedNames`, named because the events before the step
+   have changed that state), then `level` for every level the tick raises
+   (`Design.raisedLevels`) and the settles again. A level is a kernel event of its own
+   (`Design.Event.level`), which no rule could stand for since none writes
+   a level; between the levels, the schedule and the commit replay from the
+   state with the levels set (`Design.oraat_core`, on `tickCore`, whatever
+   the levels are). `Replays` says
    the kernel runs the events in order to the state the tick commits,
    every read returning in the kernel what it returned in the tick, in the
    state the events before it reach. Corollaries: `oraat_run` (`D.run` of
@@ -2790,17 +3739,24 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    (`oraat_externs_run`, `oraat_externs_value`) and for trees
    (`oraat_tree_run`, …), and `tickSteps_fired`/`_value`/`_action` (the
    steps are the rules, outputs and inputs the tick reports, for every flat
-   design and every oracle; `tickSteps_fired_tree`, …, for every design).
+   design and every oracle; `tickSteps_fired_tree`, …, for every design
+   whose derived resets are apart, `Design.DerivedApart`).
    The hypotheses are what is true: well-formedness makes the rules and
    inputs of `c`'s schedule write only registers and memories on `c`, the
-   ones `c`'s commit changes; the tick resets registers and externs of
-   `c` only, the kernel's `reset` every register with that reset and every
-   extern of the clocks it is declared on; kernel events name rules.
+   ones `c`'s commit changes; the tick presents the resets it samples,
+   those of `c`, and the kernel's `reset` of the same list presents them
+   alike, to every register with one of them and every extern with one of
+   them among its reset ports; kernel events name rules.
    `Design.oraat_of` states the flat theorem under exactly the
    consequences of well-formedness it uses (`Module.FlatOK`: flat, with
    call-driven externs; `Module.ActsOnClock`: the rules and inputs of
-   `c`'s schedule act on `c`; `Module.ResetsDeclared`: a register's reset
-   is declared on its clock).
+   `c`'s schedule act on `c`, each callee's method clock taken through
+   its leaf's binding, `Body.ActsOn`; `Module.ResetsDeclared`: a
+   register's reset, through its binding, is a reset of the design's reset
+   namespace, its ports and the top's derived resets, `Design.resetSpace`,
+   on the clock its clock is connected to). An earlier statement also asked
+   that every asserted reset be one of `c`; the tick samples those of `c`
+   only, so the theorems hold without it.
 
    Externs. The cycle semantics has the conflict rules that make the two
    semantics agree on them (an extern's ports, in Semantics 2): a value
@@ -2810,14 +3766,12 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    (`ExternLog.apply_of_none`); and a cycle's action calls are made in
    method order, the order the commit applies them in, so a call applied
    last by the commit is the kernel's last (`ExternLog.foldl_applyStep_last`).
-   The commit then applies the oracle's `reset` of the asserted resets of
-   `c` to every extern with a method on `c`, in declaration order, after
-   its calls; since every asserted reset is of `c`, these are all the
-   asserted resets (`Module.sampledResets_eq`), the kernel's reset steps,
-   which come after the rules, and they reach the same externs in the
-   kernel: an asserted reset is declared on `c` and no other clock, so it
-   reaches an extern there exactly when one of the extern's methods is on
-   `c` (`Module.resetClocks_any`). So an extern's resets may do anything.
+   The commit then applies the oracle's `reset` of each of its reset ports
+   that the tick samples, in port order, after its calls
+   (`Denot.resetPorts`); the kernel's reset step, which comes after the
+   rules, presents the same sampled resets (`Design.sampledPred`) and so
+   reaches the same externs with the same ports in the same order. So an
+   extern's resets may do anything.
    What the oracle must
    add is `Oracle.CallDrivenOn` (`Denot.CallDriven` for each of the
    design's externs): `tick c` is the identity, since a kernel run has no
@@ -2838,11 +3792,16 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    externs are the tree's, call-driven when the tree's are
    (`Module.flatten_flatOK`); it satisfies `oraat_of`'s hypotheses when the
    design is well formed, without its own well-formedness being proved (an
-   inlined body acts on the clock its source acts on: a token's methods
-   are on the clocks of the methods they stand for, an inlined value
-   method makes no action call; the registers are the tree's; the rules
-   are the tree's, named with their paths, so the hypothesis is
-   `D.ruleNames.Nodup`, the names the kernel fires by). A tick of the
+   inlined body acts on the clock its source's clock is connected to, the
+   leaves bound by the composed bindings, `BindsAt`, `CallTr.ClockOK`: a
+   token's methods are on the clocks of the methods they stand for, an
+   inlined value method makes no action call; the rules standing for a
+   child's schedules are those of its clock ports bound to the tick's
+   clock, `Module.TreeWF`, the code of every node on its clocks,
+   `Module.MethodsOK`; the registers are the tree's, bound to the same
+   resets, `Module.flatten_resetsDeclared`; the rules are the tree's,
+   named with their paths, so the hypothesis is `D.ruleNames.Nodup`, the
+   names the kernel fires by). A tick of the
    flattening stands for the same steps as the tree's
    (`Module.flatten_tickSteps`: both runs are related item by item); the
    kernel of the flattening replays them, so does the tree's kernel
@@ -2859,8 +3818,22 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
      (`TickOut.forget`);
    - `Design.flatten_denot`: in the kernel, `D.flatten` starts in the
      flattened initial state, has the same rules by name and in order, and
-     firing a rule, calling a method and resetting commute with
-     `Design.flatState`, success and failure agreeing (`Agree`); the
+     firing a rule, calling a method, resetting reset ports and derived
+     resets and settling commute with `Design.flatState`, success and
+     failure agreeing (`Agree`), and so does setting a level
+     (`Design.flatten_level`, a level being a leaf at its path); a hoisted
+     condition evaluates in the flattening as in its node
+     (`asserted_hoist`), so the flattening asserts a derived reset at its
+     path exactly where the tree asserts it (`derivedAsserted_agree`), and
+     a settle of the flattening, every hoisted condition on the flattened
+     state it starts from, is the tree's, node by node
+     (`Module.flatten_settle`), and so are its passes, as many as the
+     design's since the flattening has the design's derived resets of the
+     same kinds (`Design.flatten_settlePasses`,
+     `Module.flatten_derived_kinds`; `Design.flatten_settleAll`,
+     `flatten_settleAll` in the index), which `flatten_tick` uses. Both ask that the design's derived resets
+     be apart (`Design.DerivedApart`, which well-formedness gives and a
+     design without derived resets has); the
      design's own externs are assumed to have no rules of their own under
      the oracle, which would otherwise come last in the flattening, so
      nothing is assumed of a design without externs.
@@ -2893,7 +3866,12 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    every oracle when `D.externs = []`), every clock, environment, resets
    and state:
    - `Design.compile_step`: `C.step O c env resets R = (D.tick .fjfj O c
-     env R resets).1`;
+     env R resets).1`, `C.step` setting the levels and settling around the
+     circuits (`Compiled.stepCore`) as `D.tick` does around `D.tickCore`,
+     the circuits reading the resets the commit asserts as their inputs
+     (`Compiled.resetsAt`), so that the theorem is proved for the cores
+     from every state with every resets (`Design.compileWith_stepCore`,
+     with `Module.commitPred` for the flat module) and holds of every tick;
    - `Design.compile_outputs`: `C.outputs O c env resets R = (D.tick …).2
      .out.observe`;
    - `Design.compile_fired`: the rules of `C.fired` whose `fire` wire is
@@ -2964,7 +3942,9 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    value method; every rule step of `impl` is matched by zero or more rule
    steps of `spec` (`Denot.Steps`, stuttering); every action method that
    succeeds in `impl` succeeds in `spec`, followed by rule steps of `spec`
-   that re-establish `φ`; and a reset of both preserves `φ`. It is a
+   that re-establish `φ`; and a reset of both preserves `φ`, and so does
+   setting a level (`Denot.Interaction.level` is an interaction of a
+   behavior). It is a
    preorder (`Refines.refl`, `Refines.trans`) and a congruence for
    bodies, `Body.denot_refines mode body subs₁ subs₂ : (∀ j, (subs₁
    j).Refines (subs₂ j)) → (body.denot mode subs₁).Refines (body.denot
@@ -3097,8 +4077,10 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
      failures by name, as a rule failing after one whose guard excludes
      its own may fail for another reason than before it.
 6. **The emitter's netlist**, proved in `Tuna/Proofs/NetlistBuild.lean`,
-   `Tuna/Proofs/NetlistRules.lean` and `Tuna/Proofs/NetlistWF.lean`: the
-   netlist that the SystemVerilog emitter prints (`Verilog.build`,
+   `Tuna/Proofs/NetlistRules.lean`, `Tuna/Proofs/NetlistWF.lean` and, for
+   the derived resets' wires, `Tuna/Proofs/NetlistDerived.lean`: the
+   netlist that the SystemVerilog emitter prints (`Verilog.buildAll`,
+   `Verilog.build` with the derived resets' wires appended, below;
    *SystemVerilog*) computes what the circuits do, so that what is left
    unverified is the printer's text and scaffolding. A node's value
    (`Node.value`, `Netlist.values`) is computed from the widths and values
@@ -3126,9 +4108,15 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    that compute what they stand for (`buildM_correct`). Then, for a
    compiled design and a declared clock `c`, the netlist's tick of `c`
    (`Built.step`, `Built.outputs`, `Built.fired`, a register's reset
-   peeled off and taken where asserted) is the circuits' (`build_step`,
-   `build_outputs`, `build_fired`, for circuits compiled under any flags,
-   `D.compileWith f`, the default's and `--no-opt`'s alike), under two
+   peeled off and taken where asserted, the levels set and the settles
+   around the netlist's evaluation, `Built.stepCore`, as around the
+   circuits', with the resets the commit asserts, `Compiled.resetsAt`, the
+   printed module reading a level as its reset's port) is the circuits',
+   for every netlist that extends `buildM`'s (`Built.step_of_extending`,
+   `Built.outputs_of_extending`, `Built.fired_of_extending`;
+   `netlist_build_step` and its kin in the index, of `buildAll`), for
+   circuits compiled under any flags, `D.compileWith f`, the default's and
+   `--no-opt`'s alike, under two
    conditions the emitter
    relies on: the externs' action ports of `c`'s tick are enabled only for
    methods on `c` (`Compiled.ExternsIdle`; the netlist drives a port from
@@ -3148,7 +4136,8 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    comes from its item (`compileItems_stages`), which is in its clock's
    schedule only. With the compiler's theorems, for a well-formed design
    that compiles and an oracle total on its externs:
-   `Design.netlist_step_wf`: `(build D C).step C O c env resets R =
+   `Design.netlist_step_wf`: for a netlist `B` that extends `buildM`'s
+   (`B.Extending D C`), `B.step C O c env resets R =
    (D.tick .fjfj O c env R resets).1`; `Design.netlist_outputs_wf`: its
    `outputs` are `(D.tick …).2.out.observe`; and `Design.netlist_fired`,
    which needs no well-formedness: the rules whose `fire` node is `1` are
@@ -3180,26 +4169,104 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    strong induction on the node a solution reads each wire as the
    netlist does. In the plan of the
    module (`Verilog.plan`) every tree has fuel for the whole netlist
-   (`Expr.eval_ofNode_all`), and the netlist of `build` is well formed
-   (`build_wf`), so every root evaluates to its node's value
+   (`Expr.eval_ofNode_all`), and in a well-formed netlist, as `build`'s
+   and `buildAll`'s are (`build_wf`, `buildAll_wf`), every root evaluates
+   to its node's value
    (`Plan.eval_unfold`), every wire's definition to its node's
    (`Plan.wires_sound`) and every extern call's argument to its operand's
-   (`Plan.calls_sound`). Read from the plan's expressions as `Built.step`,
-   `Built.outputs` and `Built.fired` read the nodes (`Plan.step`,
-   `Plan.outputs`, `Plan.fired`), the printed module's tick is the
-   netlist's (`Plan.step_eq`, `Plan.outputs_eq`, `Plan.fired_eq`), and
-   so, for a well-formed design, the cycle semantics'
-   (`Design.printed_step_wf`, `Design.printed_outputs_wf`,
-   `Design.printed_fired_wf`; `printed_wires`, `printed_step`,
-   `printed_outputs`, `printed_fired` in the index), whichever solution
-   of its equations the module's names are read by (`Plan.stepWith`,
+   (`Plan.calls_sound`). Read from the plan's expressions as
+   `Built.stepCore`, `Built.outputsCore` and `Built.firedCore` read the
+   nodes, under any reading of the resets (`Plan.stepCore_eq` and its
+   kin), and with the resets read as the text reads them and the settles
+   made from the wires (`Plan.step`, `Plan.outputs`, `Plan.fired`, below),
+   the printed module's tick is, for a well-formed design, the cycle
+   semantics' (`Design.printed_step_wf`, `Design.printed_outputs_wf`,
+   `Design.printed_fired`, for every well-formed netlist that extends
+   `buildM`'s whose derived roots are the wires, `Built.DerivedWires`;
+   `printed_wires`, `printed_step`, `printed_outputs`, `printed_fired` in
+   the index) and the netlist's (`Plan.step_eq`, `Plan.outputs_eq`),
+   whichever solution of its equations as its text reads them the
+   module's names are read by (`Plan.SolutionAt`, `Plan.stepWith`,
    `Design.printed_step_any` and its kin; `printed_step_any`,
-   `printed_outputs_any`, `printed_fired_any`). The names the printer
+   `printed_outputs_any`, `printed_fired_any`), a solution taken on the
+   state the netlist's start leaves, with the tick's levels set, which the
+   module reads as its reset ports. The names the printer
    invents are pairwise distinct and no reserved words (`names_fresh`,
    `Tuna/Proofs/NetlistNames.lean`: `fresh` never returns a taken name,
    by counting, and `sanitize` never a keyword). What is left unverified
    is the text: `Expr.print`, SystemVerilog's reading of it, and the
    scaffolding of registers, memories and instances.
+
+   **What is printed, derived resets included.** The emitter prints
+   `Verilog.buildAll`: `build`, then each derived reset's signal appended
+   (`buildDerivedM`). Each theorem of the netlist above is stated once,
+   for any netlist with `buildM`'s roots whose nodes extend `buildM`'s
+   (`Built.Extending`; `Built.stepCore_of_extending`,
+   `Built.outputsCore_of_extending`, `Built.firedCore_of_extending`, from
+   `Netlist.values_extends`), and each of the printed module for one that
+   is also well formed as a builder, as `build` and `buildAll` are
+   (`build_extending`, `buildAll_extending`, `build_wf`, `buildAll_wf`),
+   and whose derived roots are the derived resets' wires
+   (`Built.DerivedWires`, `buildAll_derivedWires`); the index states them
+   of what is printed, `buildAll` and its plan (`netlist_step` and the
+   rest above). The signal of a derived reset is its assertion
+   (`Verilog.derivedSignal_correct`): on every state of leaves whose
+   externs' value methods are total, whatever the environment, the resets
+   and the previous log, which it reads none of, it is `1` exactly when
+   `DerivedReset.asserted` is the polarity's asserted level, from
+   `compileAction_correct` with an empty log and α, the `ok`, `wf` and
+   no-action-call gate being exactly the semantics' success with no call.
+   Each signal's node computes it (`buildAll_derived`, through
+   `addCircuitWith_correct` in the first context, whose `prev*` wires read
+   the empty log, `ctxValsC_zero`), and at a commit of a tick of `c` the
+   circuits' input of a derived reset on `c` is that assertion when the
+   flat module's derived resets are named apart
+   (`Compiled.resetsAt_derived`, `FlatModule.commitPred_derived`), as
+   well-formedness gives (`Design.derived_nodup_of_wf`). So
+   `Design.netlist_derived` (`netlist_derived` in the index): for a
+   well-formed design compiled to `C`, total externs and every state `R`,
+   `(buildAll D C).derived` names `C.flat`'s derived resets in order, and
+   for each `d`, whatever its clock, with root `(d.name, i)`, `(decide
+   (val i % 2 = 1) == d.polarity.assertedLevel) = d.asserted O _ R`, the
+   node read with any environment and resets, and for `d` on `c`,
+   `C.resetsAt O c resets R d.name` is that wire; and in any solution of
+   the printed module's equations the expression of the wire evaluates to
+   the node (`Design.printed_derived`, `printed_derived`).
+
+   The model of the printed module reads a derived reset where its text
+   reads the wire. A register's reset and an `inputReset`, which the
+   printer writes as the wire's name (`Expr.print`, `env.reset`; `if
+   (por)`), read a derived reset as its wire at the reset's asserted level
+   and a port as the tick samples it (`Built.readReset`; `Plan.readAt`,
+   from the netlist's values, and in a solution of the equations from the
+   solution's, `Plan.SolutionAt`, which reads each derived wire as its
+   expression's value, `wire por = …;`, and has the netlist's values as
+   its only solution, `Plan.solutionAt_unique`, `printed_solution_unique`).
+   An extern's reset ports are read as the tick's commit presents them
+   (`Compiled.resetsAt`, the instances' `rst` and `arst`, scaffolding).
+   The settles around a tick, and those of an asynchronous reset between
+   ticks, are the netlist's own (`Built.settle`: the wires evaluated on
+   the state the pass starts from, the asynchronous derived resets they
+   assert applied, of every clock, and every level bound to a derived
+   reset set from its wire, through `Module.settleWith`; `Built.settleAll`,
+   `Built.start`, `Built.asyncReset`), which are the semantics'
+   (`Built.DerivedWires.settle_eq` and its kin; `netlist_settle` in the
+   index), the wires asserting what the conditions do, by position
+   (`Built.DerivedWires.settleAsserted_eq`). That the tick so read is the
+   semantics' rests on two facts. The circuits of a tick read a reset
+   only as a register's: the log of the rules evaluates alike whatever
+   the resets (`FlatModule.compile_log`, from `compileItems_correct`), so
+   two readings that agree at the reset of every register on the tick's
+   clock step every leaf alike (`Leaf.step_congr`,
+   `Built.stepCore_congr`). And a well-formed design's register on `c`
+   has its reset on `c` (`Design.resetOnClock_of_wf`, from
+   `Module.resetsDeclared_reg` and the reset namespace's names being
+   apart), where the wire and the commit's input are the same assertion
+   (`Built.DerivedWires.readReset_eq`, `Plan.readAt_eq`). What is not
+   proved: `Expr.print`, the registers' sensitivity lists (`posedge
+   por`, `negedge sys`), and the externs' `rst`/`arst` connections, all
+   text and scaffolding; the `rtl-*` traces check them, on `derived` and
+   `cascade`.
 
 ## Optimizations
 
@@ -3285,9 +4352,13 @@ contexts above it (`Tuna/Proofs/Equiv.lean`):
    node is sound when `Action.rewrite` applies it at every node, children
    first;
 2. bodies over the same children: `Body.TickEquiv O cs p p'` says the
-   methods of the two parts run the same within a cycle and their
-   schedules, run as the top module's or as an `inst` item at any path,
-   leave the same log and results; `Body.KernelEquiv subs p p'`;
+   two parts bind the children alike (`binds`, which every optimization
+   keeps, so that a commit, a reset and a level reach the children alike),
+   their methods run the same within a cycle and their schedules, run as
+   the top module's or as an `inst` item at any path, leave the same log
+   and results (`Body.SameFired` too binds the children alike, as the
+   levels a tick sets before its schedule reach them through the
+   bindings); `Body.KernelEquiv subs p p'`;
    `Body.Equiv` is both. Rules whose bodies are equivalent and methods
    whose bodies are make the parts tick-equivalent
    (`Body.Parts.mapActions`), and a body's kernel denotation is a
@@ -3383,7 +4454,7 @@ compiler*), so that the analysis has a second client besides
 optimized by flattening first; an optimization of a child in place would
 need the cycle-level analogue of the refinement congruence (`Body.denot_refines`),
 relating the states of two trees. Well-formedness of the optimized design
-is checked by `tuna check` rather than proved preserved, and ORAAT for the
+is checked by `tuna check` (when the design as written is well formed) rather than proved preserved, and ORAAT for the
 optimized design assumes it. The conflict analysis holds over leaf
 children only, which is where optimizations run; within a tree it would
 need the same facts of a node's methods, which a childless node's have
@@ -3418,6 +4489,23 @@ has the same forwarding and a sane kernel meaning (a plain register). A
 with two ports costs a rule; a front end can emit that, and a later
 clocked `wire` primitive with an explicit cycle-local meaning is possible
 if the pattern matters. We keep the core honest about ORAAT first.
+
+A derived reset is no wire either, though the SystemVerilog prints one:
+its condition is read as a value on a state the semantics fixes, the one
+a settle or a commit starts from, and takes effect at those points
+(*Semantics 2*, settle). That is why a condition may not read the level
+of a reset bound to a derived reset (`derivedResetReadsDerived`): with it,
+the conditions of a pass would read what other conditions of the pass
+decide, and a pass would need an order; without it they read only what
+no condition of the pass decides, so one pass evaluates them all, and the
+tree, its flattening and the RTL agree. What a pass cannot see at once is
+a cascade, a condition reading a register or an extern another
+asynchronous derived reset resets, and that is what the passes of a
+settle are for: as many as a cascade can be long and one more, a bounded
+iteration to the fixpoint the RTL's wires reach, which exists because a
+loop of them is a problem (`derivedResetLoop`). A module that wants its own derived reset's value restates its
+condition; a sub-module bound to one reads it through a level, which the
+settle sets.
 
 ## Conventions
 
@@ -3472,7 +4560,17 @@ if the pattern matters. We keep the core honest about ORAAT first.
   folding), as they do in mode `strict`, since the optimizations are
   proved for `fjfj` only (`Driver.prepare` makes the design a command
   takes, `Options.optimizes` says whether), `--plain`, `--rtl` and
-  `--stimulus <file>`, for `run`, and `--externs`, for `verilog`) is
+  `--stimulus <file>`, for `run`, and `--externs`, for `verilog`; `check`
+  reports each problem and lint once: the problems of the design as
+  written, which its check sees all of (a sub-module's binding that does
+  not match, which the flattening resolves away, and a loop of derived
+  resets across modules too), or, if it has none, those of the design the
+  command takes, and the lints of the design as written, then those of
+  the design it takes about something none of them is about (`Lint.key`,
+  the kind and the item named as the flattening names it, `k` and `y`
+  making `k.y`; a flattening's clock crossing is always one the tree
+  reports at some link of its chain of calls, so crossings share one
+  key), as a register that only a method no one calls reads) is
   `Driver.exec`, a pure function from arguments to output, files to write
   (`Output.files`, which `main` writes) and exit code,
   tested with `#guard`s; `Driver.main`, which `Main` runs, reads the design
@@ -3499,7 +4597,9 @@ if the pattern matters. We keep the core honest about ORAAT first.
   module never imports a proof module. It keeps a theorem only when code
   needs it: a cast, a bound or a termination proof of one of its
   definitions, a `Decidable` instance, a `@[csimp]` theorem and what its
-  proof uses (all of `Tuna.Semantics.Force`), each marked with the
+  proof uses (all of `Tuna.Semantics.ForceState` and
+  `Tuna.Semantics.Force`, and `settleAll_eq_forced` in
+  `Tuna.Semantics.Cycle`), each marked with the
   definition that needs it, and those that later modules' code needs in
   a last section, *Lemmas the definitions need*. `Tuna/Theorems.lean`
   restates every theorem, and states the ones still to prove.
@@ -3555,11 +4655,25 @@ earlier rule aborts, and so does an action call after one of a later
 method), compiled; ORAAT with externs, for flat designs and through
 flatten for trees, for oracles with `Oracle.CallDrivenOn`; externs
 sampling the resets of a tick's clock after their calls, compiled and
-emitted, so that ORAAT with externs holds whatever their resets do; a
-reset reaching an extern only if it is declared on a clock of one of the
-extern's methods, in the kernel, the cycles, the circuits, the simulator
-and the SystemVerilog alike, the library's modules with a synchronous
-and an asynchronous reset port;
+emitted, so that ORAAT with externs holds whatever their resets do;
+clocks and resets as ports of every module's interface, a design's the
+top module's, nothing implicit, a sub-module's ports bound positionally to
+its parent's (`inst q = fifo(bits 8) @(fast, rstA)`), the bindings
+composed through the semantics, the flattening, the compiler and every
+backend; a reset reaching an extern only if it is
+one of the extern's reset ports, in the kernel, the cycles, the circuits,
+the simulator and the SystemVerilog alike, the library's modules with a
+synchronous and an asynchronous reset port; resets read as values through
+levels each module declares (a leaf of the module that reads it, the
+reset's port in the SystemVerilog, a flag in the simulator); a reset
+port's polarity, active low emitted and driven as such, the trace that of
+its active-high twin; derived resets, a reset of a module from any of its
+expressions, evaluated on a fixed state, settled in passes, cascades of
+them exact and loops of them a problem, before and after each
+tick and joined at the commit, hoisted by the flattening, a wire in the
+SystemVerilog, proved to be the reset's assertion and the netlist with it
+to be the semantics, and a function in the simulator, checked against the
+semantics by the traces of both;
 relational specifications and the congruence with relational children
 (`Body.denotRel`, `Body.denotRel_refines`); a parser and
 elaborator for the concrete syntax, so the driver reads `.tuna` files;
@@ -3574,7 +4688,7 @@ externs to it; library externs generic in their clock; SystemVerilog
 modules for the library's externs, which the emitter instantiates and
 appends; memories written down exactly by the printer, the C++ and the
 SystemVerilog up to one limit that all of them refuse alike above, the
-plain trace digesting every entry, and a clock or reset declared twice
+plain trace digesting every entry, and a port declared twice
 made a problem (*Agreement*); the SystemVerilog simulated with Verilator
 by a generated testbench (`tuna testbench`) that runs the simulator's
 stimuli and prints the plain trace the RTL can show, compared byte for
@@ -3631,4 +4745,10 @@ wire) if evaluation within a rule ever matters; a clocked wire primitive
 if needed; for the concrete syntax, what the CPU's port still writes at
 length (*A larger example: the CPU*, what remains verbose): functions of
 actions, a static bit select, width parameters of named modules, a
-functional update of bundles.
+functional update of bundles; clocks as values a module can pass on (a
+clock divider's output), as derived resets are for resets, which ports
+and bindings now make room for; the externs' reset ports read from the
+derived wires in the model of the printed module, as their `rst` and
+`arst` connections do (the model presents them as the tick's commit does,
+`Compiled.resetsAt`), and a front end that elaborates the bindings a
+design file leaves out, which the IR never does.

@@ -1,0 +1,24 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_gray_codec at WIDTH = 8: `encode` is the binary value xor itself
+// shifted down; `decode` the running xor down from the top bit, the SV's
+// loop unrolled, each bit the one above it xor the gray bit.
+
+design cc_gray_codec
+module top @(clk) : {
+    value encode : bits 8 -> bits 8 @clk;
+    value decode : bits 8 -> bits 8 @clk }
+  method encode(b) =
+    b ^ (b >> 1#1)
+  method decode(g) =
+    let b7 = slice[7,1](g) in
+    let b6 = b7 ^ slice[6,1](g) in
+    let b5 = b6 ^ slice[5,1](g) in
+    let b4 = b5 ^ slice[4,1](g) in
+    let b3 = b4 ^ slice[3,1](g) in
+    let b2 = b3 ^ slice[2,1](g) in
+    let b1 = b2 ^ slice[1,1](g) in
+    let b0 = b1 ^ slice[0,1](g) in
+    b7 ++ b6 ++ b5 ++ b4 ++ b3 ++ b2 ++ b1 ++ b0
+  schedule clk = [value encode; value decode]

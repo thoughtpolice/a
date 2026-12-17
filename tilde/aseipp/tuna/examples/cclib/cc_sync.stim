@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# a value set on src appears on q two ticks of dst later; the reset of dst clears the stages
+tick src d=0b11
+tick dst
+tick dst
+tick dst
+tick src d=0b01
+tick dst
+tick dst
+tick dst
+async dst_rst
+tick dst
+tick dst
+tick dst

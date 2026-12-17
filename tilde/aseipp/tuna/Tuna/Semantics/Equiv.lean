@@ -100,15 +100,15 @@ def childInvokers (mode : Mode) (O : Oracle) (cs : (j : Fin S.length) → Module
     (j : Fin S.length) → Invoker O (cs j) :=
   fun j => invoker mode O S[j].1 (cs j)
 
-/-- What running child `j`'s schedule for clock `c` does, as an `inst`
-item of its parent at `path` runs it: the child's log afterwards and the
+/-- What running child `j`'s schedules for clock `c` does, as an `inst`
+item of its parent at `path` runs it, the parent's bindings being
+`binds`: the schedules of the child's clock ports bound to `c`
+(`Binding.ticking`, `runTicking`), the child's log afterwards and the
 rules it ran. -/
-def childRun (mode : Mode) (O : Oracle) (c : String) (cs : (j : Fin S.length) → Module S[j].2)
-    (path : List String) : (j : Fin S.length) → (cs j).State O → (cs j).Log →
-      (cs j).Log × Fired :=
-  fun j Rj Lj =>
-    match runSchedule mode O c (cs j) none (path ++ [S[j].1]) Rj Lj with
-    | (Lj, _, fj) => (Lj, fj)
+def childRun (mode : Mode) (O : Oracle) (c : String) (binds : Fin S.length → Binding)
+    (cs : (j : Fin S.length) → Module S[j].2) (path : List String) :
+    (j : Fin S.length) → (cs j).State O → (cs j).Log → (cs j).Log × Fired :=
+  fun j Rj Lj => (cs j).runTicking mode O ((binds j).ticking S[j].2 c) (path ++ [S[j].1]) Rj Lj
 
 end Module
 
@@ -119,14 +119,17 @@ namespace Body
 variable {S : Scope} {I : Interface}
 
 /-- Over the children `cs`, the parts `p'` tick as `p` does
-(`Mode.fjfj`): their value and action methods run the same within a cycle
-(both fail, or both succeed with the same log and result), and their
-schedule of every clock, run as the top module's or as an `inst` item at
-any path, leaves the same log and the same results for the environment,
-failures told apart only up to their reasons. The rules run are not
-compared (`SameFired`). -/
+(`Mode.fjfj`): they connect the children's ports alike and have the same
+derived resets, so that a commit, a settle and a reset reach the children
+alike; their value and action methods run
+the same within a cycle (both fail, or both succeed with the same log and
+result), and their schedule of every clock, run as the top module's or as
+an `inst` item at any path, leaves the same log and the same results for
+the environment, failures told apart only up to their reasons. The rules
+run are not compared (`SameFired`). -/
 structure TickEquiv (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
     (p p' : Parts S I) : Prop where
+  binds : p'.binds = p.binds
   value : ∀ (m : Fin I.values.length) (arg : I.values[m].arg.denote) (R : ChildState O cs)
       (L ℓ : ChildLog cs),
     Agree Eq ((ofParts I p).cycleValue .fjfj (Module.childInvokers .fjfj O cs) m arg R L ℓ)
@@ -141,13 +144,17 @@ structure TickEquiv (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
         ((Module.node (ofParts I p') cs).runSchedule .fjfj O c env path R L).1 ∧
       ((Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L).2.1.forget =
         ((Module.node (ofParts I p') cs).runSchedule .fjfj O c env path R L).2.1.forget
+  derived : p'.derived = p.derived
 
-/-- Over the children `cs`, the schedules of `p` and `p'` run the same
-rules, in the same order, the failures told apart only up to their
-reasons: what `TickEquiv` leaves out, for an optimization that keeps
-every rule under its name. -/
+/-- Over the children `cs`, `p` and `p'` connect the children's ports
+alike and have the same derived resets, so that the levels a tick sets
+reach the children alike, and their
+schedules run the same rules, in the same order, the failures told apart
+only up to their reasons: what `TickEquiv` leaves out, for an
+optimization that keeps every rule under its name. -/
 def SameFired (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (p p' : Parts S I) :
     Prop :=
+  (p'.binds = p.binds ∧ p'.derived = p.derived) ∧
   ∀ (c : String) (env : Option (TickEnv I)) (path : List String) (R : ChildState O cs)
     (L : ChildLog cs),
     ((Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L).2.2.forget =
@@ -185,8 +192,8 @@ def ItemsCommute (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (b : B
     (c : String) (x y : SchedItem S b.iface b.rules.length) : Prop :=
   ∀ (env : Option (TickEnv b.iface)) (path : List String) (R : ChildState O cs)
     (acc : ChildLog cs × TickOut b.iface × Fired),
-    let run := b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path)
-      env path R
+    let run := b.runItem .fjfj (Module.childInvokers .fjfj O cs)
+      (Module.childRun .fjfj O c b.binds cs path) env path R
     (run y (run x acc)).1 = (run x (run y acc)).1 ∧
       (run y (run x acc)).2.1 = (run x (run y acc)).2.1 ∧
       (run y (run x acc)).2.2.Perm (run x (run y acc)).2.2

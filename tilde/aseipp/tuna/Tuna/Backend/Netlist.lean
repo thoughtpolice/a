@@ -480,8 +480,9 @@ def withSeen {τ : Ty} (ctx : Nat) (c : Circuit S I τ) (build : StateM (Conv S 
 /-- Adds a circuit to the netlist, in the context `ctx`, reading each of
 its `prev*` wires as `prev` converts it; the position of its node. A
 register's read ignores its argument (unit), a register's or memory's
-`leafReady` is `1`. The compiler reads nothing of a childless node, whose
-`Leaf.value` is `0`. -/
+`leafReady` is `1`. A reset level's read is a read of the leaf's state, as
+a register's, which the printer names by the reset's port. The compiler
+reads nothing of a childless node, whose `Leaf.value` is `0`. -/
 def addCircuitWith (leaves : (j : Fin S.length) → Leaf S[j].2) (ctx : Nat) (prev : {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat) :
     {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat
   | τ, c =>
@@ -506,6 +507,7 @@ def addCircuitWith (leaves : (j : Fin S.length) → Leaf S[j].2) (ctx : Nat) (pr
         | .reg _ => node (.reg j w)
         | .mem _ => node (.memRead j w (← addCircuitWith leaves ctx prev arg))
         | .extern _ _ _ => node (.extValue j m w (← addCircuitWith leaves ctx prev arg))
+        | .rst _ _ => node (.reg j w)
         | .childless => node (.const w 0)
       | _, .leafReady j m arg => do
         match (leaves j).kind with
@@ -581,8 +583,9 @@ structure ExternRoot where
   actions : List (Nat × Nat)
   deriving Repr, Inhabited
 
-/-- What a leaf takes at the end of a tick in the netlist. A childless
-node takes nothing. -/
+/-- What a leaf takes at the end of a tick in the netlist. A reset level,
+which the tick sets around its circuits, and a childless node take
+nothing (`childless`). -/
 inductive LeafRoot where
   | reg (r : RegRoot)
   | mem (m : MemRoot)
@@ -605,15 +608,19 @@ nodes, each after its operands; what each leaf takes, in scope order
 (`LeafRoot`); per value method, in the interface's order, the `ret` and
 `ok` nodes of the last stage of any clock that reads it, if one does; per
 action method, the `ok` node of the last stage that calls it, if one
-does; and each clock's schedule, in the order the design declares the
-clocks. Everything the printer prints of the design's logic is a node
-reachable from these roots. -/
+does; each clock's schedule, in the order the design declares the
+clocks; and per derived reset of the flat module, in its order, its name
+and the node of its signal (`derivedSignal`), none for `build`, all of
+them for `buildAll`, whose nodes after `build`'s are the signals'.
+Everything the printer prints of the design's logic is a node reachable
+from these roots. -/
 structure Built where
   nodes : Array Node
   leaves : List LeafRoot
   values : List (Option (Nat × Nat))
   actions : List (Option Nat)
   clocks : List ClockRoots
+  derived : List (String × Nat) := []
   deriving Inhabited
 
 /-- The circuits of each clock of a compiled design, in the order the
@@ -639,25 +646,28 @@ def lastOut {S : Scope} {I : Interface} {α : Type} (stages : List (Stage S I))
     ((f s.out).map (acc.2, ·) |>.orElse fun _ => acc.1, acc.2 + 1)) (none, 0)).1
 
 /-- Adds what leaf `j`, `l`, takes at the end of a tick to the netlist,
-given its next-state circuits on each clock of the design (`none` for
-another clock) with how to convert them (`addNext` of the clock). A
-register's next value is peeled of a reset it starts with, `Mux(rs, init,
-e)` with `rs` its reset (`Circuit.asMux?`, `asReset?`, `isConst?`), and
-only `e` converted; one on another clock is its own read. A memory's
-ports are converted port 0 first, each enable, address, data; an
-extern's enable and argument per action method, in order, the constant
-nodes for a method on another clock. -/
-def buildLeaf {S : Scope} {I : Interface} (j : Nat) :
+its ports connected to the design's by `σ` (`Body.binds`), given its
+next-state circuits on each clock of the design (`none` for another
+clock) with how to convert them (`addNext` of the clock). A register's
+next value is peeled of a reset it starts with, `Mux(rs, init, e)` with
+`rs` the design's reset its reset is connected to (`Circuit.asMux?`,
+`asReset?`, `isConst?`), and only `e` converted; one on another clock is
+its own read. A memory's ports are converted port 0 first, each enable,
+address, data; an extern's enable and argument per action method, in
+order, the constant nodes for a method on another clock. -/
+def buildLeaf {S : Scope} {I : Interface} (j : Nat) (σ : Binding) :
     {J : Interface} → (l : Leaf J) →
       (String → Option (l.Next S I × ({τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat))) →
       StateM (Conv S I) LeafRoot
   | _, .reg r, nextOf =>
-    match nextOf r.clock with
+    match nextOf (σ.clock r.clock) with
     | none => do return .reg ⟨none, ← node (.reg j r.ty.width), false⟩
     | some (next, add) => do
       let (reset, next) := match r.reset, next.asMux? with
         | some rs, some (c, t, e) =>
-          if c.asReset? = some rs ∧ t.isConst? = some r.init then (some rs, e) else (none, next)
+          if c.asReset? = some (σ.reset rs) ∧ t.isConst? = some r.init then
+            (some (σ.reset rs), e)
+          else (none, next)
         | _, _ => (none, next)
       let n ← add next
       let b := (← get).1
@@ -669,16 +679,17 @@ def buildLeaf {S : Scope} {I : Interface} (j : Nat) :
     let port (add : {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat) (p : WritePort S I m) :
         StateM (Conv S I) (Nat × Nat × Nat) := do
       return (← add p.en, ← add p.addr, ← add p.data)
-    let ports ← match nextOf m.clock with
+    let ports ← match nextOf (σ.clock m.clock) with
       | some ((p0, p1), add) => do pure [← port add p0, ← port add p1]
       | none => pure []
     return .mem ⟨ports⟩
   | _, .extern _ J _, nextOf => do
     let actions ← (List.finRange J.actions.length).mapM fun k => do
-      match nextOf J.actions[k].clock with
+      match nextOf (σ.clock J.actions[k].clock) with
       | some (next, add) => return (← add (next.ports k).en, ← add (next.ports k).arg)
       | none => return (← node (.const 1 0), ← node (.const 0 0))
     return .extern ⟨actions⟩
+  | _, .rst _ _, _ => return .childless
   | _, .childless _ _, _ => return .childless
 
 /-- The construction of the netlist of a compiled design (`build`), from
@@ -695,7 +706,7 @@ def buildM (D : Design) (C : Compiled D) :
   let n := F.S.length
   let circuits := clockConvs D C
   let leaves ← (List.finRange n).mapM fun (j : Fin n) =>
-    buildLeaf j.val (F.leaves j) fun c =>
+    buildLeaf j.val (F.body.binds j) (F.leaves j) fun c =>
       (circuits.lookup c).map fun (cc, cv) => (cc.next j, addNext F.leaves cv)
   let values ← (List.finRange I.values.length).mapM fun m => do
     let found := circuits.findSome? fun (_, cc, cv) =>
@@ -728,9 +739,56 @@ def buildM (D : Design) (C : Compiled D) :
   return (leaves, values, actions, clocks)
 
 /-- The netlist of a compiled design and its roots (`Built`, `buildM`):
-what the SystemVerilog emitter prints, with the names it chooses. -/
+what the SystemVerilog emitter prints, with the names it chooses, for a
+design without derived resets, and the prefix of what it prints for one
+with (`buildAll`). -/
 def build (D : Design) (C : Compiled D) : Built :=
   let ((leaves, values, actions, clocks), (b, _)) := (buildM D C).run ({}, {})
   { nodes := b.nodes, leaves, values, actions, clocks }
+
+/-- The signal of a derived reset of a flat module, a circuit over its
+leaves: its condition compiled as a value method's body without an
+argument, from the empty log (`compileAction`), asserted when the
+condition succeeds, calls no action method and is the polarity's asserted
+level (`DerivedReset.asserted`), and the signal what a port of that
+polarity carries: the assertion itself for an active-high reset, its
+complement for an active-low one. It reads the state the circuits read,
+as a continuous wire of the printed module does at every edge and between
+edges. -/
+def derivedSignal {I : Interface} (F : FlatModule I) (d : DerivedReset F.S) :
+    Circuit F.S I .bool :=
+  match compileAction F.leaves HwLog.empty d.cond .nil HwLog.empty (.ofFn fun _ => .zero) .one with
+  | (v, ℓ, α, ok) =>
+    let ok := Circuit.andS (Circuit.andS ok (HwLog.wf F.leaves HwLog.empty ℓ))
+      (Circuit.allS (List.finRange F.S.length) fun j => Circuit.notS (α j))
+    match d.polarity with
+    | .high => Circuit.andS ok v
+    | .low => Circuit.notS (Circuit.andS ok (Circuit.notS v))
+
+/-- The signals of the derived resets of a compiled design's flat module,
+in its order, with their names (`derivedSignal`), each converted in the
+context of the first stage of the first clock, whose `prev*` wires read
+the empty log (`ClockConv.vals`), as the signals do: they read no log. -/
+def buildDerivedM (D : Design) (C : Compiled D) :
+    StateM (Conv C.flat.S D.iface) (List (String × Nat)) :=
+  C.flat.body.derived.mapM fun d => do
+    return (d.name, ← addCircuitWith C.flat.leaves 0 (fun {τ} _ => node (.const τ.width 0))
+      (derivedSignal C.flat d))
+
+/-- The netlist the SystemVerilog emitter prints: `build`, then the derived
+resets' signals appended (`buildDerivedM`, from where `buildM` ends, so
+that `build`'s nodes are a prefix of `buildAll`'s), with the signals as
+roots (`Built.derived`); `build` itself for a design without derived
+resets.
+The printer declares the wires of the signals, and the wires they read,
+before every other wire (`Verilog.emitBuilt`), so that a wire that reads a
+derived reset by its name comes after the wire that defines it. The
+appended nodes change none of `build`'s (`Verilog.buildAll_step` and its
+kin), and each signal's node is its derived reset's assertion at the
+reset's asserted level (`Verilog.buildAll_derived`). -/
+def buildAll (D : Design) (C : Compiled D) : Built :=
+  let ((leaves, values, actions, clocks), s) := (buildM D C).run ({}, {})
+  let (ders, (b, _)) := (buildDerivedM D C).run s
+  { nodes := b.nodes, leaves, values, actions, clocks, derived := ders }
 
 end Tuna.Verilog

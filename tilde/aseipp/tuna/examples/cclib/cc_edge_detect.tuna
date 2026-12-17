@@ -1,0 +1,36 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_edge_detect at WIDTH = 4, RESET_LEVEL = 0, the three modes as three
+// outputs over one delayed copy of the input: a pulse a cycle after the
+// input moves, registered, so that it is one cycle wide however the input
+// moved, as the SV's. The input is driven as an action; a cycle without it
+// holds the last value.
+
+design cc_edge_detect
+module top @(clk, rst : async @clk) : {
+    value rising : unit -> bits 4 @clk;
+    value falling : unit -> bits 4 @clk;
+    value any : unit -> bits 4 @clk;
+    action d : bits 4 @clk }
+  reg d_in : bits 4 @clk = 0 reset rst
+  reg d_q : bits 4 @clk = 0 reset rst
+  reg rise : bits 4 @clk = 0 reset rst
+  reg fall : bits 4 @clk = 0 reset rst
+  reg change : bits 4 @clk = 0 reset rst
+  method rising(arg) =
+    rise.rd0
+  method falling(arg) =
+    fall.rd0
+  method any(arg) =
+    change.rd0
+  method d(x) =
+    d_in.wr0(x)
+  rule detect @clk =
+    let d = d_in.rd1 in
+    let q = d_q.rd0 in
+    d_q.wr0(d);
+    rise.wr0(d & not(q));
+    fall.wr0(not(d) & q);
+    change.wr0(d ^ q)
+  schedule clk = [value rising; value falling; value any; action d; detect]

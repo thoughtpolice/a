@@ -7,6 +7,7 @@ public import Tuna.IR.Types
 public import Tuna.IR.Prims
 public import Tuna.IR.Syntax
 public import Tuna.Semantics.State
+public import Tuna.Semantics.ForceState
 public import Tuna.Semantics.Kernel
 public import Tuna.Semantics.Cycle
 public import Tuna.Semantics.Force
@@ -53,6 +54,7 @@ public import Tuna.Proofs.NetlistRules
 public import Tuna.Proofs.NetlistBuild
 public import Tuna.Proofs.NetlistWF
 public import Tuna.Proofs.NetlistExpr
+public import Tuna.Proofs.NetlistDerived
 public import Tuna.Proofs.NetlistNames
 public import Tuna.Proofs.Certify
 public import Tuna.Proofs.Equiv

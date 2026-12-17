@@ -31,14 +31,19 @@ Then the plan of the module (`plan`, `Tuna.Backend.Verilog`): every
 unfolding in it has fuel for the whole netlist, so that every root
 evaluates to its node's value (`Plan.eval_unfold`), every wire's
 definition to its node's (`Plan.wires_sound`) and every extern call's
-argument to the call node's operand (`Plan.calls_sound`), in the netlist
-of `build`, which is well formed (`build_wf`). What the printed module
-computes in a tick, read from the plan's expressions (`Plan.step`,
-`Plan.outputs`, `Plan.fired`, as `Built.step` and its kin read the
-nodes), is then the netlist's (`Plan.step_eq`, `Plan.outputs_eq`,
-`Plan.fired_eq`), and so for a well-formed design the cycle semantics'
-(`Design.printed_step_wf`, `Design.printed_outputs_wf`,
-`Design.printed_fired_wf`).
+argument to the call node's operand (`Plan.calls_sound`), in every
+well-formed netlist: `build`'s (`build_wf`) and the printed `buildAll`'s
+(`buildAll_wf`, `Tuna.Proofs.NetlistDerived`). What the printed module
+computes from the state it reads, read from the plan's expressions
+(`Plan.stepCore`, `Plan.outputsCore`, `Plan.firedCore`, as
+`Built.stepCore` and its kin read the nodes, under any reading of the
+resets), is then the netlist's (`Plan.stepCore_eq`, `Plan.outputsCore_eq`,
+`Plan.firedCore_eq`). Its tick (`Plan.step`, `Plan.outputs`, `Plan.fired`)
+sets the tick's levels and settles around that, from the netlist's wires
+(`Built.start`, `Built.settleAll`), reading a derived reset as its wire
+(`Plan.readAt`, `Built.readReset`) and a port as the tick samples it;
+that it is the cycle semantics is `Tuna.Proofs.NetlistDerived`'s
+(`Design.printed_step_wf` and its kin).
 
 Those values are the only reading of the printed module's names that
 solves its equations (`Plan.Solution`: every wire is its definition's
@@ -49,12 +54,14 @@ the names it reads (`Expr.refs`, `Expr.eval_congr`), a wire's definition
 reads only nodes before it (`Expr.refs_define_lt`), and with the plan's
 fuel every unfolding reads only nodes with names and extern calls
 (`Expr.refs_ofNode_named`), so by strong induction on the node a solution
-reads each wire as the netlist does. So the module's tick under any
-solution (`Plan.stepWith`, `Plan.outputsWith`, `Plan.firedWith`) is
-`Plan.step`'s and the cycle semantics' (`Design.printed_step_any`,
-`Design.printed_outputs_any`, `Design.printed_fired_any`). The text
-itself (`Expr.print`, the names, the scaffolding of registers, memories
-and instances) is not proved.
+reads each wire as the netlist does. So what the module computes from
+the state it reads under any solution (`Plan.stepWithCore` and its kin)
+is what it computes from the netlist's values (`Plan.stepWithCore_eq` and
+its kin); the module's tick under any solution of its equations as its
+text reads the resets (`Plan.SolutionAt`, `Plan.stepWith` and its kin) is
+`Tuna.Proofs.NetlistDerived`'s (`Design.printed_step_any` and its kin).
+The text itself (`Expr.print`, the names, the scaffolding of registers,
+memories and instances) is not proved.
 -/
 
 @[expose] public section
@@ -278,36 +285,34 @@ namespace Plan
 
 /-- What leaf `l` takes at the end of a tick of clock `c` in the printed
 module, given its root (for a register's reset) and the expressions of
-its root's nodes, each evaluated by `ev`: as `Built.stepLeaf` does with
-the nodes' values. -/
-def stepLeaf (ev : Expr → Nat) (O : Oracle) (c : String) (rdecls : List ResetDecl)
-    (resets : String → Bool) :
+its root's nodes, each evaluated by `ev`, a register reading its reset in
+`resets` and an extern its reset ports in `ext`: as `Built.stepLeaf` does
+with the nodes' values. -/
+def stepLeaf (ev : Expr → Nat) (O : Oracle) (c : String) (σ : Binding)
+    (resets ext : String → Bool) :
     {J : Interface} → (l : Leaf J) → LeafRoot → LeafExpr → l.State O → l.State O
   | _, .reg r, .reg rr, .reg next, st =>
-    if r.clock = c then
+    if σ.clock r.clock = c then
       match rr.reset with
       | some rs => if resets rs then r.init else BitVec.ofNat _ (ev next)
       | none => BitVec.ofNat _ (ev next)
     else st
   | _, .mem m, _, .mem ports, st =>
-    if m.clock = c then
+    if σ.clock m.clock = c then
       let port : Expr × Expr × Expr → Option (BitVec m.addr × BitVec m.data) := fun p =>
         if ev p.1 % 2 = 1 then some (BitVec.ofNat _ (ev p.2.1), BitVec.ofNat _ (ev p.2.2))
         else none
       MemLog.apply ⟨false, false, ports[0]?.bind port, ports[1]?.bind port⟩ st
     else st
   | _, .extern e J args, _, .extern acts, st =>
-    (if J.hasClock c then rdecls.filter fun d => d.clock == c else []).foldl
-      (fun s d => if resets d.name then (O.denot e J args).reset d.name s else s)
-      ((O.denot e J args).tick c
-        (ExternLog.apply (O.denot e J args)
-          ⟨fun _ => false, fun k =>
-            match acts[k.val]? with
-            | some p =>
-              if J.actions[k].clock = c ∧ ev p.1 % 2 = 1 then some (BitVec.ofNat _ (ev p.2))
-              else none
-            | none => none⟩
-          st))
+    Module.commitExtern (O.denot e J args) (fun x => σ.clock x == c) (fun x => ext (σ.reset x))
+      ⟨fun _ => false, fun k =>
+        match acts[k.val]? with
+        | some p =>
+          if σ.clock J.actions[k].clock = c ∧ ev p.1 % 2 = 1 then some (BitVec.ofNat _ (ev p.2))
+          else none
+        | none => none⟩
+      st
   | _, _, _, _, st => st
 
 /-- The value of an expression of the printed module for the netlist `B`
@@ -321,22 +326,23 @@ def eval (B : Built) {D : Design} (C : Compiled D) (O : Oracle)
     (resets : String → Bool) (e : Expr) : Nat :=
   e.eval O C.flat.leaves R env resets (B.val C O R env resets)
 
-/-- The state after a tick of clock `c` from `R` that the printed module
-of the plan `P` of the netlist `B` computes: every leaf as its root's
-expressions say (`Plan.stepLeaf`). -/
-def step (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : D.State O :=
+/-- The state that the printed module of the plan `P` of the netlist `B`
+computes for a tick of clock `c` from the state `R` it reads: every leaf
+as its root's expressions say (`Plan.stepLeaf`), the expressions and the
+registers reading the resets `resets`, the externs' reset ports `ext`. -/
+def stepCore (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets ext : String → Bool) (R : D.State O) : D.State O :=
   let R' := cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)
   cast (C.state_eq O).symm (cast (C.flat.state_eq_leaves O).symm fun j =>
-    Plan.stepLeaf (Plan.eval B C O R' env resets) O c D.resets resets (C.flat.leaves j)
-      (B.leaves.getD j.val .childless) (P.leaves.getD j.val .childless) (R' j))
+    Plan.stepLeaf (Plan.eval B C O R' env resets) O c (C.flat.body.binds j) resets ext
+      (C.flat.leaves j) (B.leaves.getD j.val .childless) (P.leaves.getD j.val .childless) (R' j))
 
-/-- What the environment sees of a tick of clock `c` from `R` in the
-printed module of the plan `P` of `B`: a value method that `c`'s schedule
-reads returns its `ret` expression if its `ok` expression is `1`, and an
-action method that the environment calls and `c`'s schedule calls
-succeeds if its `ok` expression is `1`. -/
-def outputs (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+/-- What the environment sees of a tick of clock `c` in the printed
+module of the plan `P` of `B` from the state `R` it reads: a value method
+that `c`'s schedule reads returns its `ret` expression if its `ok`
+expression is `1`, and an action method that the environment calls and
+`c`'s schedule calls succeeds if its `ok` expression is `1`. -/
+def outputsCore (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : TickObs D.iface :=
   let ev := Plan.eval B C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets
   { values := fun m =>
@@ -350,13 +356,58 @@ def outputs (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c
       else none }
 
 /-- The rules of clock `c`'s schedule with whether each fires in a tick
-from `R` in the printed module of the plan `P` of `B`: whether its
-`fire` expression is `1`. -/
-def fired (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+in the printed module of the plan `P` of `B` from the state `R` it reads:
+whether its `fire` expression is `1`. -/
+def firedCore (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : List (String × Bool) :=
   let ev := Plan.eval B C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets
   (((B.clocks.zip P.fires).find? (·.1.clock == c)).map fun p =>
     p.2.map fun (rule, e) => (rule, decide (ev e % 2 = 1))).getD []
+
+/-- The resets the printed module of a tick of clock `c` reads where the
+circuits read them as inputs, on the state `R` the tick's circuits read,
+with the resets `resets` asserted: a derived reset as its wire says
+(`Built.readReset`, the netlist's value of its signal's node), and any
+other as the tick's commit presents it (`Compiled.resetsAt`), a port as
+the tick samples it. -/
+def readAt (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : String → Bool :=
+  B.readReset C (B.val C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env
+    (C.resetsAt O c resets R)) (C.resetsAt O c resets R)
+
+/-- The state after a tick of clock `c` from `R` in the printed module of
+the plan `P` of `B`: the levels of the tick's resets set and the netlist
+settled (`Built.start`: the derived wires apply the asynchronous derived
+resets they assert, of every clock, and set the levels bound to them),
+the module's expressions evaluated (`Plan.stepCore`), reading a register's
+reset and an `inputReset` as the printed text does, a derived reset as
+its wire (`Plan.readAt`) and a port as the tick samples it, and the
+externs' reset ports as the tick's commit presents them
+(`Compiled.resetsAt`: the instances' `rst` and `arst`, scaffolding), then
+the levels the tick raises and the netlist settled again (`Built.settleAll`).
+The module reads a reset's level as the reset's port, which the
+environment holds at the level, and keeps no state for it. -/
+def step (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : D.State O :=
+  let R₁ := B.start C O c resets R
+  B.settleAll C O (D.setLevels O (D.raisedLevels c resets)
+    (P.stepCore B C O c env (readAt B C O c env resets R₁) (C.resetsAt O c resets R₁) R₁))
+
+/-- What the environment sees of a tick of clock `c` from `R` in the
+printed module of `P`: `Plan.outputsCore` on the state the netlist's
+start leaves, reading the resets as `Plan.step` does. -/
+def outputs (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : TickObs D.iface :=
+  let R₁ := B.start C O c resets R
+  P.outputsCore B C O c env (readAt B C O c env resets R₁) R₁
+
+/-- The rules of clock `c`'s schedule with whether each fires in a tick
+from `R` in the printed module of `P`: `Plan.firedCore` on the state the
+netlist's start leaves, reading the resets as `Plan.step` does. -/
+def fired (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) : List (String × Bool) :=
+  let R₁ := B.start C O c resets R
+  P.firedCore B C O c env (readAt B C O c env resets R₁) R₁
 
 end Plan
 
@@ -470,41 +521,39 @@ theorem Plan.calls_sound {S : Scope} {I : Interface} {O : Oracle}
 /-- A leaf steps in the printed module as in the netlist when each of
 its root's expressions evaluates to its node's value. -/
 theorem Plan.stepLeaf_ofRoot {ev : Expr → Nat} {f : Nat → Expr} {val : Nat → Nat}
-    (h : ∀ k, ev (f k) = val k) (O : Oracle) (c : String) (rdecls : List ResetDecl)
-    (resets : String → Bool) {J : Interface} (l : Leaf J) (root : LeafRoot) (st : l.State O) :
-    Plan.stepLeaf ev O c rdecls resets l root (LeafExpr.ofRoot f root) st =
-      Built.stepLeaf val O c rdecls resets l root st := by
+    (h : ∀ k, ev (f k) = val k) (O : Oracle) (c : String) (σ : Binding)
+    (resets ext : String → Bool) {J : Interface} (l : Leaf J) (root : LeafRoot) (st : l.State O) :
+    Plan.stepLeaf ev O c σ resets ext l root (LeafExpr.ofRoot f root) st =
+      Built.stepLeaf val O c σ resets ext l root st := by
   cases l <;> cases root <;>
     simp only [Plan.stepLeaf, Built.stepLeaf, LeafExpr.ofRoot, h, List.getElem?_map,
       Option.bind_map, Function.comp_def]
   all_goals try rfl
-  refine congrArg (List.foldl _ · _) ?_
-  congr 1
-  congr 1
-  congr 1
+  congr 2
   funext k
   cases ‹ExternRoot›.actions[k.val]? <;> simp only [Option.map_some, Option.map_none, h]
 
-/-- The printed module's tick is the netlist's (`Built.step`). -/
-theorem Plan.step_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle)
-    (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (plan B).step B C O c env resets R = B.step C O c env resets R := by
-  simp only [Plan.step, Built.step, plan_leaves]
+/-- The printed module's tick from the state it reads is the netlist's
+(`Built.stepCore`). -/
+theorem Plan.stepCore_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle)
+    (c : String) (env : TickEnv D.iface) (resets ext : String → Bool) (R : D.State O) :
+    (plan B).stepCore B C O c env resets ext R = B.stepCore C O c env resets ext R := by
+  simp only [Plan.stepCore, Built.stepCore, plan_leaves]
   congr 2
   funext j
   rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
   have h := Plan.eval_unfold hwf C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R))
     env resets
   cases B.leaves[j.val]? with
-  | none => exact Plan.stepLeaf_ofRoot h _ _ _ _ _ .childless _
-  | some root => exact Plan.stepLeaf_ofRoot h _ _ _ _ _ root _
+  | none => exact Plan.stepLeaf_ofRoot h _ _ _ _ _ _ .childless _
+  | some root => exact Plan.stepLeaf_ofRoot h _ _ _ _ _ _ root _
 
-/-- What the environment sees of the printed module's tick is the
-netlist's (`Built.outputs`). -/
-theorem Plan.outputs_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle)
+/-- What the environment sees of the printed module's tick from the state
+it reads is the netlist's (`Built.outputsCore`). -/
+theorem Plan.outputsCore_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle)
     (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (plan B).outputs B C O c env resets R = B.outputs C O c env resets R := by
-  simp only [Plan.outputs, Built.outputs, plan_values, plan_actions, List.getElem?_map]
+    (plan B).outputsCore B C O c env resets R = B.outputsCore C O c env resets R := by
+  simp only [Plan.outputsCore, Built.outputsCore, plan_values, plan_actions, List.getElem?_map]
   congr 1
   · funext m
     split
@@ -534,12 +583,12 @@ theorem Plan.find?_zip {α : Type} (g : ClockRoots → α) (c : String) :
     · exact Plan.find?_zip g c l
     · rfl
 
-/-- The rules the printed module fires are the netlist's
-(`Built.fired`). -/
-theorem Plan.fired_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle)
+/-- The rules the printed module fires from the state it reads are the
+netlist's (`Built.firedCore`). -/
+theorem Plan.firedCore_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle)
     (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (plan B).fired B C O c env resets R = B.fired C O c env resets R := by
-  simp only [Plan.fired, Built.fired, Built.clockRoots, plan_fires, Plan.find?_zip,
+    (plan B).firedCore B C O c env resets R = B.firedCore C O c env resets R := by
+  simp only [Plan.firedCore, Built.firedCore, Built.clockRoots, plan_fires, Plan.find?_zip,
     Option.map_map, Function.comp_def, List.map_map, Plan.eval_unfold hwf]
 
 end Sound
@@ -843,64 +892,26 @@ theorem eval_wire_solution (hwf : B.builder.Wf) {D : Design} {C : Compiled D} {O
 
 end Plan
 
-/-! ## The printed module is the cycle semantics -/
-
-/-- The printed module's next state is the cycle semantics': for a
-well-formed design that compiles, an oracle total on its externs and a
-declared clock `c`, the tick of `c` that the expressions of `plan` compute
-(`Plan.step`) is the netlist's (`Plan.step_eq`, the netlist of `build`
-being well formed, `build_wf`), hence the tick's
-(`Design.netlist_step_wf`). -/
-theorem _root_.Tuna.Design.printed_step_wf {D : Design} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (plan (build D C)).step (build D C) C O c env resets R = (D.tick .fjfj O c env R resets).1 := by
-  rw [Plan.step_eq (build_wf D C)]
-  exact Design.netlist_step_wf hwf hC hO hc env resets R
-
-/-- What the environment sees of the printed module's tick is what it
-sees of the cycle semantics' (`Plan.outputs_eq`, `Design.netlist_outputs_wf`). -/
-theorem _root_.Tuna.Design.printed_outputs_wf {D : Design} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (plan (build D C)).outputs (build D C) C O c env resets R =
-      (D.tick .fjfj O c env R resets).2.out.observe := by
-  rw [Plan.outputs_eq (build_wf D C)]
-  exact Design.netlist_outputs_wf hwf hC hO hc env resets R
-
-/-- The rules whose `fire` expressions are `1` in the printed module are
-the rules the tick fires, the others those that fail, in schedule order
-(`Plan.fired_eq`, `Design.netlist_fired_wf`). -/
-theorem _root_.Tuna.Design.printed_fired_wf {D : Design} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (((plan (build D C)).fired (build D C) C O c env resets R).filter (·.2)).map (·.1) =
-        (D.tick .fjfj O c env R resets).2.fired.fired ∧
-      (((plan (build D C)).fired (build D C) C O c env resets R).filter (!·.2)).map (·.1) =
-        (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) := by
-  rw [Plan.fired_eq (build_wf D C)]
-  exact Design.netlist_fired_wf hwf hC hO hc env resets R
-
-
 /-! ## The printed module's tick under any solution -/
 
 namespace Plan
 
 /-- What the printed module of the plan `P` of `B` computes in a tick of
-clock `c` from `R` (`Plan.step`), with its names read by `wire`, on the
-state of the leaves: `Plan.step` is the reading of the netlist's values
-(`Plan.step_eq_stepWith`). -/
-def stepWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) (wire : Nat → Nat) :
+clock `c` from the state `R` it reads (`Plan.stepCore`), with its names
+read by `wire`, on the state of the leaves: `Plan.stepCore` is the
+reading of the netlist's values (`Plan.stepCore_eq_stepWithCore`). -/
+def stepWithCore (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets ext : String → Bool) (R : D.State O) (wire : Nat → Nat) :
     D.State O :=
   let R' := cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)
   cast (C.state_eq O).symm (cast (C.flat.state_eq_leaves O).symm fun j =>
-    Plan.stepLeaf (fun e => e.eval O C.flat.leaves R' env resets wire) O c D.resets resets
-      (C.flat.leaves j) (B.leaves.getD j.val .childless) (P.leaves.getD j.val .childless) (R' j))
+    Plan.stepLeaf (fun e => e.eval O C.flat.leaves R' env resets wire) O c (C.flat.body.binds j)
+      resets ext (C.flat.leaves j) (B.leaves.getD j.val .childless) (P.leaves.getD j.val .childless)
+      (R' j))
 
-/-- What the environment sees of the printed module's tick
-(`Plan.outputs`), with its names read by `wire`. -/
-def outputsWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+/-- What the environment sees of the printed module's tick from the state
+it reads (`Plan.outputsCore`), with its names read by `wire`. -/
+def outputsWithCore (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) (wire : Nat → Nat) :
     TickObs D.iface :=
   let ev := fun (e : Expr) =>
@@ -916,8 +927,9 @@ def outputsWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle
       else none }
 
 /-- The rules of clock `c`'s schedule with whether each fires in the
-printed module's tick (`Plan.fired`), with its names read by `wire`. -/
-def firedWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+printed module's tick from the state it reads (`Plan.firedCore`), with
+its names read by `wire`. -/
+def firedWithCore (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) (wire : Nat → Nat) :
     List (String × Bool) :=
   let ev := fun (e : Expr) =>
@@ -925,42 +937,89 @@ def firedWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) 
   (((B.clocks.zip P.fires).find? (·.1.clock == c)).map fun p =>
     p.2.map fun (rule, e) => (rule, decide (ev e % 2 = 1))).getD []
 
+/-- A reading `wire` of the names of the printed module of the plan `P`
+of `B` on the state `R` of its leaves solves its equations as the text
+reads them, a derived reset by its wire and any other reset as `ports`
+says (`Built.readReset` of `wire`): it is a solution (`Plan.Solution`)
+for that reading of the resets, and each derived reset's wire, which
+`wire` reads at its signal's node, is the value of the expression the
+printer gives it (`wire por = …;`, the plan's derived root). -/
+def SolutionAt (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle)
+    (R : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O) (env : TickEnv D.iface)
+    (ports : String → Bool) (wire : Nat → Nat) : Prop :=
+  P.Solution B C O R env (B.readReset C wire ports) wire ∧
+    ∀ p ∈ B.derived.zip P.derived,
+      wire p.1.2 = p.2.2.eval O C.flat.leaves R env (B.readReset C wire ports) wire
+
+/-- What the printed module of `P` computes in a tick of clock `c` from
+`R` (`Plan.step`), with its names read by `wire` on the state the
+netlist's start leaves: the expressions and the registers reading a
+derived reset as its wire in `wire` (`Built.readReset`) and a port as the
+tick samples it, the externs' reset ports as the commit presents them. -/
+def stepWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) (wire : Nat → Nat) :
+    D.State O :=
+  let R₁ := B.start C O c resets R
+  B.settleAll C O (D.setLevels O (D.raisedLevels c resets)
+    (P.stepWithCore B C O c env (B.readReset C wire (C.resetsAt O c resets R₁))
+      (C.resetsAt O c resets R₁) R₁ wire))
+
+/-- What the environment sees of the printed module's tick
+(`Plan.outputs`), with its names read by `wire`. -/
+def outputsWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) (wire : Nat → Nat) :
+    TickObs D.iface :=
+  let R₁ := B.start C O c resets R
+  P.outputsWithCore B C O c env (B.readReset C wire (C.resetsAt O c resets R₁)) R₁ wire
+
+/-- The rules of clock `c`'s schedule with whether each fires in the
+printed module's tick (`Plan.fired`), with its names read by `wire`. -/
+def firedWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) (wire : Nat → Nat) :
+    List (String × Bool) :=
+  let R₁ := B.start C O c resets R
+  P.firedWithCore B C O c env (B.readReset C wire (C.resetsAt O c resets R₁)) R₁ wire
+
 variable {B : Built}
 
-/-- `Plan.step` reads every name as its node's value. -/
-theorem step_eq_stepWith (P : Plan) (B : Built) {D : Design} (C : Compiled D) (O : Oracle)
-    (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    P.step B C O c env resets R = P.stepWith B C O c env resets R
+/-- `Plan.stepCore` reads every name as its node's value. -/
+theorem stepCore_eq_stepWithCore (P : Plan) (B : Built) {D : Design} (C : Compiled D)
+    (O : Oracle) (c : String) (env : TickEnv D.iface) (resets ext : String → Bool)
+    (R : D.State O) :
+    P.stepCore B C O c env resets ext R = P.stepWithCore B C O c env resets ext R
       (B.val C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets) := rfl
 
-/-- Under any solution of its equations, the printed module's tick is
-the one with every name read as its node's value (`Plan.step`), hence
-the netlist's (`Plan.step_eq`). -/
-theorem stepWith_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
+/-- Under any solution of its equations, the printed module's tick from
+the state it reads is the one with every name read as its node's value
+(`Plan.stepCore`), hence the netlist's (`Plan.stepCore_eq`). -/
+theorem stepWithCore_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+    (env : TickEnv D.iface) (resets ext : String → Bool) (R : D.State O) {wire : Nat → Nat}
     (hsol : (plan B).Solution B C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env
       resets wire) :
-    (plan B).stepWith B C O c env resets R wire = (plan B).step B C O c env resets R := by
-  rw [Plan.step_eq hwf]
-  simp only [Plan.stepWith, Built.step, plan_leaves]
+    (plan B).stepWithCore B C O c env resets ext R wire =
+      (plan B).stepCore B C O c env resets ext R := by
+  rw [Plan.stepCore_eq hwf]
+  simp only [Plan.stepWithCore, Built.stepCore, plan_leaves]
   congr 2
   funext j
   rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
   have h := Plan.eval_unfold_solution hwf hsol
   cases B.leaves[j.val]? with
-  | none => exact Plan.stepLeaf_ofRoot h _ _ _ _ _ .childless _
-  | some root => exact Plan.stepLeaf_ofRoot h _ _ _ _ _ root _
+  | none => exact Plan.stepLeaf_ofRoot h _ _ _ _ _ _ .childless _
+  | some root => exact Plan.stepLeaf_ofRoot h _ _ _ _ _ _ root _
 
 /-- Under any solution of its equations, what the environment sees of
-the printed module's tick is `Plan.outputs`. -/
-theorem outputsWith_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle)
+the printed module's tick from the state it reads is
+`Plan.outputsCore`. -/
+theorem outputsWithCore_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle)
     (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O)
     {wire : Nat → Nat}
     (hsol : (plan B).Solution B C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env
       resets wire) :
-    (plan B).outputsWith B C O c env resets R wire = (plan B).outputs B C O c env resets R := by
-  rw [Plan.outputs_eq hwf]
-  simp only [Plan.outputsWith, Built.outputs, plan_values, plan_actions, List.getElem?_map]
+    (plan B).outputsWithCore B C O c env resets R wire =
+      (plan B).outputsCore B C O c env resets R := by
+  rw [Plan.outputsCore_eq hwf]
+  simp only [Plan.outputsWithCore, Built.outputsCore, plan_values, plan_actions, List.getElem?_map]
   congr 1
   · funext m
     split
@@ -980,56 +1039,16 @@ theorem outputsWith_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : O
     · rfl
 
 /-- Under any solution of its equations, the rules the printed module
-fires are `Plan.fired`'s. -/
-theorem firedWith_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
+fires from the state it reads are `Plan.firedCore`'s. -/
+theorem firedWithCore_eq (hwf : B.builder.Wf) {D : Design} (C : Compiled D) (O : Oracle) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
     (hsol : (plan B).Solution B C O (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env
       resets wire) :
-    (plan B).firedWith B C O c env resets R wire = (plan B).fired B C O c env resets R := by
-  rw [Plan.fired_eq hwf]
-  simp only [Plan.firedWith, Built.fired, Built.clockRoots, plan_fires, Plan.find?_zip,
+    (plan B).firedWithCore B C O c env resets R wire = (plan B).firedCore B C O c env resets R := by
+  rw [Plan.firedCore_eq hwf]
+  simp only [Plan.firedWithCore, Built.firedCore, Built.clockRoots, plan_fires, Plan.find?_zip,
     Option.map_map, Function.comp_def, List.map_map, Plan.eval_unfold_solution hwf hsol]
 
 end Plan
-
-/-- The printed module's next state, under any solution of its wire
-equations, is the cycle semantics' (`Plan.stepWith_eq`,
-`Design.printed_step_wf`). -/
-theorem _root_.Tuna.Design.printed_step_any {D : Design} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
-    (hsol : (plan (build D C)).Solution (build D C) C O
-      (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets wire) :
-    (plan (build D C)).stepWith (build D C) C O c env resets R wire =
-      (D.tick .fjfj O c env R resets).1 := by
-  rw [Plan.stepWith_eq (build_wf D C) C O c env resets R hsol]
-  exact Design.printed_step_wf hwf hC hO hc env resets R
-
-/-- What the environment sees of the printed module's tick, under any
-solution of its wire equations, is what it sees of the cycle semantics'. -/
-theorem _root_.Tuna.Design.printed_outputs_any {D : Design} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
-    (hsol : (plan (build D C)).Solution (build D C) C O
-      (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets wire) :
-    (plan (build D C)).outputsWith (build D C) C O c env resets R wire =
-      (D.tick .fjfj O c env R resets).2.out.observe := by
-  rw [Plan.outputsWith_eq (build_wf D C) C O c env resets R hsol]
-  exact Design.printed_outputs_wf hwf hC hO hc env resets R
-
-/-- The rules whose `fire` expressions are `1` in the printed module,
-under any solution of its wire equations, are the rules the tick fires,
-the others those that fail, in schedule order. -/
-theorem _root_.Tuna.Design.printed_fired_any {D : Design} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
-    (hsol : (plan (build D C)).Solution (build D C) C O
-      (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env resets wire) :
-    (((plan (build D C)).firedWith (build D C) C O c env resets R wire).filter (·.2)).map (·.1) =
-        (D.tick .fjfj O c env R resets).2.fired.fired ∧
-      (((plan (build D C)).firedWith (build D C) C O c env resets R wire).filter (!·.2)).map
-          (·.1) = (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) := by
-  rw [Plan.firedWith_eq (build_wf D C) C O c env resets R hsol]
-  exact Design.printed_fired_wf hwf hC hO hc env resets R
 
 end Tuna.Verilog

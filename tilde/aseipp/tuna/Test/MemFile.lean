@@ -159,8 +159,12 @@ def writesBack (addr data : Nat) (img : MemFile.Image) : Bool :=
 /-- A design whose memory holds the image of `rom.hex`, and whose rule
 copies its entry 3 to a register. -/
 def romDesign : String :=
-  "design rom\nclock clk\nmodule top : {}\n  reg r : bits 8 @clk = 0\n" ++
-  "  mem m : [bits 3] bits 8 @clk = file \"rom.hex\"\n  rule go @clk =\n    r.wr0(m.rd0(3))\n" ++
+  "design rom\n" ++
+  "module top @(clk) : {}\n" ++
+  "  reg r : bits 8 @clk = 0\n" ++
+  "  mem m : [bits 3] bits 8 @clk = file \"rom.hex\"\n" ++
+  "  rule go @clk =\n" ++
+  "    r.wr0(m.rd0(3))\n" ++
   "  schedule clk = [go]\n"
 
 /-- The design elaborated with `rom.hex`. -/
@@ -177,17 +181,17 @@ def romParsed : Except String Design :=
   | .error _ => false
 -- An image that does not fit, a file not given, one that could not be read.
 #guard errorOf (Design.parse romDesign [("rom.hex", .ok "1ff")]) ==
-  "5:39: rom.hex:1: the word 1ff does not fit in 8 bits"
-#guard errorOf (Design.parse romDesign) == "5:39: cannot read rom.hex"
+  "4:39: rom.hex:1: the word 1ff does not fit in 8 bits"
+#guard errorOf (Design.parse romDesign) == "4:39: cannot read rom.hex"
 #guard errorOf (Design.parse romDesign [("rom.hex", .error "no such file")]) ==
-  "5:39: cannot read rom.hex: no such file"
+  "4:39: cannot read rom.hex: no such file"
 -- The driver reads a design's images relative to its directory.
 #guard filesToRead ["run", "d/x.tuna"] Examples.all [("d/x.tuna", .ok romDesign)] ==
   [("d/x.tuna", false), ("d/rom.hex", false)]
 #guard (exec ["run", "d/x.tuna", "1"] [("d/x.tuna", .ok romDesign), ("d/rom.hex", .ok romHex)]).out.contains
   "r := 0xef#8"
 #guard (exec ["run", "d/x.tuna"] [("d/x.tuna", .ok romDesign)]).err ==
-  "tuna: d/x.tuna:5:39: cannot read rom.hex\n"
+  "tuna: d/x.tuna:4:39: cannot read rom.hex\n"
 
 end Tuna.MemFileTest
 

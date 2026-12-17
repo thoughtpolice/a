@@ -321,7 +321,7 @@ def skips (rules : List (Rule scope2)) (i k : Nat) : Bool :=
   | _, _ => false
 
 /-- `peek() = y.rd0`, a value method of `[fA; peek; fB]`. -/
-def peekIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], []⟩
+def peekIface : Interface := ⟨["clk"], [], [⟨"peek", .unit, .bits 8, "clk"⟩], []⟩
 
 /-- `[fA; value peek; fB]`. -/
 def peekBody : Body scope2 where
@@ -339,7 +339,7 @@ def readsY : Rule scope2 := ⟨"ry", "clk", .ifThen (.binop .eq (.rd .p0 1) (.co
 
 /-- A value method `peekY` and two action methods `setX` and `checkX`. -/
 def envIface : Interface :=
-  ⟨[⟨"peekY", .unit, .bits 8, "clk"⟩], [⟨"setX", .unit, "clk"⟩, ⟨"checkX", .unit, "clk"⟩]⟩
+  ⟨["clk"], [], [⟨"peekY", .unit, .bits 8, "clk"⟩], [⟨"setX", .unit, "clk"⟩, ⟨"checkX", .unit, "clk"⟩]⟩
 
 /-- `peekY() = y.rd0`, `setX() = x.wr0(1)`, `checkX() = if x.rd0 == 0 then
 skip else abort`, without rules; the schedule is what each test passes
@@ -463,7 +463,7 @@ their guards, so `reorder` swaps them, but after the first fires the
 second's `x.rd0` comes after a port-0 write of `x` and fails there,
 where before it it fails as its guard says. -/
 def reasonDesign : Design :=
-  ⟨"reason", ["clk"], [], .empty,
+  ⟨"reason", .onClocks ["clk"],
     .node (Body.noMethods [whenX "set" 0 (.wr .p0 0 (.const 1#8)), whenX "one" 1 .skip]
         (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]))
       fun | ⟨0, _⟩ => .reg (Reg.mk' (.bits 8) 0) | ⟨1, _⟩ => .reg (Reg.mk' (.bits 8) 0)⟩
@@ -580,6 +580,9 @@ def optTracesAgree (name : String) (n : Nat) (files : Driver.Files := []) : Bool
 -- A design whose rule `never` always aborts, and is dropped: the traces
 -- differ in its failures only.
 #guard optTracesAgree "dead.tuna" 3 [("dead.tuna", .ok <|
-  "design dead\nclock clk\nmodule top : {}\n  reg r : bits 8 @clk = 0\n" ++
-  "  rule bump @clk = r.wr0(r.rd0 + 1)\n  rule never @clk = r.wr0(2); abort\n" ++
+  "design dead\n" ++
+  "module top @(clk) : {}\n" ++
+  "  reg r : bits 8 @clk = 0\n" ++
+  "  rule bump @clk = r.wr0(r.rd0 + 1)\n" ++
+  "  rule never @clk = r.wr0(2); abort\n" ++
   "  schedule clk = [bump; never]\n")]

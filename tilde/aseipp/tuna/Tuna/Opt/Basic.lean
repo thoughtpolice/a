@@ -421,11 +421,12 @@ definition. -/
 def Body.apply {S : Scope} (o : BodyOpt) (b : Body S) : Body S := Body.ofParts b.iface (o b.parts)
 
 /-- The module with the body of its top node optimized; a register, a
-memory or an extern is left alone. -/
+memory, an extern or a reset level is left alone. -/
 def Module.applyTop (o : BodyOpt) : {I : Interface} → Module I → Module I
   | _, .reg r => .reg r
   | _, .mem m => .mem m
   | _, .extern e I args => .extern e I args
+  | _, .rst rs clock => .rst rs clock
   | _, .node b cs => .node (b.apply o) cs
 
 /-- The design with the body of its top module optimized. Flatten first:

@@ -14,9 +14,11 @@ constructor at a time and α only filling empty slots (`Body.Grows`) from
 token; the simulation of a node's code (`knodeSim`), kept by `KStep`,
 which relates the states the node and the flat module would commit; the
 rules of a subtree (`krulesSim`); and the flattening's methods, rules,
-initial state and resets (`Module.flatten_denot_value`,
+initial state, resets and levels (`Module.flatten_denot_value`,
 `Module.flatten_denot_action`, `Module.flatten_denot_rules`,
-`Module.flatten_denot_init`, `Module.flatten_reset`).
+`Module.flatten_denot_init`, `Module.flatten_reset`,
+`Module.flatten_level`: a reset level is a leaf of the flattening at its
+place).
 -/
 
 @[expose] public section
@@ -434,6 +436,7 @@ def KNodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle
   | _, .reg _ => True
   | _, .mem _ => True
   | _, .extern _ _ _ => True
+  | _, .rst _ _ => True
   | _, @Module.node S body children =>
     ∀ (o : Nat), (∀ j, Placed ch (children j) (o + Module.childStart children j)) →
       ∀ (s : Body.State (childDen O children)),
@@ -683,6 +686,7 @@ theorem knodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
   | reg r => trivial
   | mem m => trivial
   | extern e I args => trivial
+  | rst rs clock => trivial
   | @node S body children ih =>
     intro o hpl s hs Γ τ a
     induction a with
@@ -865,6 +869,7 @@ def KidsPlaced {T : Scope} (ch : (p : Fin T.length) → Module T[p].2) :
   | _, .reg _, _ => True
   | _, .mem _, _ => True
   | _, .extern _ _ _, _ => True
+  | _, .rst _ _, _ => True
   | _, .node _ children, o => ∀ j, Placed ch (children j) (o + Module.childStart children j)
 
 theorem kidsPlaced_of_placed {T : Scope} {ch : (p : Fin T.length) → Module T[p].2}
@@ -897,6 +902,7 @@ theorem Module.flatten_denot_value {I : Interface} (M : Module I) (O : Oracle)
   | reg r => exact Agree.refl _
   | mem mm => exact Agree.refl _
   | extern e I args => exact Agree.refl _
+  | rst rs clock => exact Agree.refl _
   | @node S body children =>
     have hsim := knodeSim ((Module.node body children).flatState O s) (.node body children) 0
       (placed_children₀ children) s (stateAt_flatState₀ O body children s) (body.values m)
@@ -930,6 +936,7 @@ theorem Module.flatten_denot_action {I : Interface} (M : Module I) (O : Oracle)
   | reg r => exact Agree.mono (Agree.refl _) fun _ _ h => h
   | mem mm => exact Agree.mono (Agree.refl _) fun _ _ h => h
   | extern e I args => exact Agree.mono (Agree.refl _) fun _ _ h => h
+  | rst rs clock => exact absurd m.isLt (by simp [Interface.resetLevel])
   | @node S body children =>
     have hsim := knodeSim ((Module.node body children).flatState O s) (.node body children) 0
       (placed_children₀ children) s (stateAt_flatState₀ O body children s) (body.actions m)
@@ -949,22 +956,13 @@ theorem Module.flatten_denot_init {I : Interface} (M : Module I) (O : Oracle) :
   | reg r => rfl
   | mem m => rfl
   | extern e I args => rfl
+  | rst rs clock => rfl
   | node body children =>
     exact eq_flatState O body children _ _ fun j =>
       StateAt.init (children j) _ (placed_children children j)
 
-/-- A reset of the flattening is the module's, declared on whatever
-clocks: the flattening has the module's registers and externs. -/
-theorem Module.flatten_reset {I : Interface} (M : Module I) (O : Oracle) (cs : List String)
-    (rs : String) (s : M.State O) :
-    M.flatten.reset O cs rs (M.flatState O s) = M.flatState O (M.reset O cs rs s) := by
-  cases M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e I args => rfl
-  | node body children =>
-    exact eq_flatState O body children _ _ fun j => StateAt.reset cs rs (children j) _
-      (placed_children children j) _ (s j) (stateAt_flatState O body children s j)
+-- `Module.flatten_reset`, `Module.flatten_level` and `Module.flatten_settle`
+-- are in `Tuna.Proofs.FlattenCycle`, with the derived resets they need.
 
 /-! ## Externs of the design only
 
@@ -984,11 +982,12 @@ theorem Module.mem_externs_child {S : Scope} {body : Body S}
 theorem krulesSim_of {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     {I : Interface} (M : Module I)
     (hO : ∀ q e J args, (q, e, J, args) ∈ M.externs → (O.denot e J args).rules = []) (o : Nat)
-    (p : List String) (hpl : KidsPlaced ch M o) :
-    Forall₂ (KRuleRel (ch := ch) M o p) (M.flatRules T p o) (M.denot .fjfj O).rules := by
-  induction M generalizing o p with
+    (p : List String) (σ : Binding) (hpl : KidsPlaced ch M o) :
+    Forall₂ (KRuleRel (ch := ch) M o p) (M.flatRules T p o σ) (M.denot .fjfj O).rules := by
+  induction M generalizing o p σ with
   | reg r => exact .nil
   | mem m => exact .nil
+  | rst rs clock => exact .nil
   | extern e I args =>
     show Forall₂ _ [] (O.denot e I args).rules
     rw [hO [] e I args (by simp [Module.externs])]; exact .nil
@@ -1008,7 +1007,7 @@ theorem krulesSim_of {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O 
       rfl
     · -- the children's rules, lifted
       refine Forall₂.flatMap_of _ fun j _ => Forall₂.map_right ((ih j
-        (fun q e J args h => hO _ e J args (Module.mem_externs_child j h)) _ (p ++ [S[j].1])
+        (fun q e J args h => hO _ e J args (Module.mem_externs_child j h)) _ (p ++ [S[j].1]) _
         (kidsPlaced_of_placed _ _ (hpl j))).mono fun rT r ⟨hn, hr⟩ =>
           ⟨hn.trans (intercalate_dot p _ _).symm, fun RT s hs => ?_⟩)
       refine Agree.congr rfl (Body.liftRule_eq (childDen O children) j r.2 s) ?_
@@ -1076,6 +1075,7 @@ theorem Module.flatten_denot_rules_of {O : Oracle} {I : Interface} (M : Module I
   cases M with
   | reg r => exact .nil
   | mem m => exact .nil
+  | rst rs clock => exact .nil
   | extern e I args =>
     show Forall₂ _ (O.denot e I args).rules (O.denot e I args).rules
     rw [hO [] e I args (by simp [Module.externs])]; exact .nil
@@ -1085,7 +1085,7 @@ theorem Module.flatten_denot_rules_of {O : Oracle} {I : Interface} (M : Module I
         Body.liftedRules (leafDen O (flatChildren children))) _
     rw [flat_liftedRules_nil_of hO, List.append_nil]
     refine Forall₂.map_left ((krulesSim_of (ch := flatChildren children) (.node body children) hO
-      0 [] (placed_children₀ children)).mono ?_)
+      0 [] .id (placed_children₀ children)).mono ?_)
     rintro rT r ⟨hn, hr⟩
     refine ⟨by rw [hn, List.nil_append, String.intercalate_singleton], fun s => ?_⟩
     refine Agree.mono (hr _ s fun j => stateAt_flatState₀ O body children s j) ?_
@@ -1098,9 +1098,9 @@ theorem Module.flatten_denot_rules_of {O : Oracle} {I : Interface} (M : Module I
 /-- The rules of a subtree, in the flat module and in the kernel. -/
 theorem krulesSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (hO : ∀ e I args, (O.denot e I args).rules = []) {I : Interface} (M : Module I) (o : Nat)
-    (p : List String) (hpl : KidsPlaced ch M o) :
-    Forall₂ (KRuleRel (ch := ch) M o p) (M.flatRules T p o) (M.denot .fjfj O).rules :=
-  krulesSim_of M (fun _ e J args _ => hO e J args) o p hpl
+    (p : List String) (σ : Binding) (hpl : KidsPlaced ch M o) :
+    Forall₂ (KRuleRel (ch := ch) M o p) (M.flatRules T p o σ) (M.denot .fjfj O).rules :=
+  krulesSim_of M (fun _ e J args _ => hO e J args) o p σ hpl
 
 theorem Module.leaves_rules_nil {O : Oracle} (hO : ∀ e I args, (O.denot e I args).rules = [])
     {I : Interface} (M : Module I) : ∀ x ∈ M.leaves, (x.2.denot .fjfj O).rules = [] :=

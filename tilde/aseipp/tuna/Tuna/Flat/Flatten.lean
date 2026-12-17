@@ -38,9 +38,13 @@ writes conflict across the rules of a cycle, and two rules of one cycle
 may well call one instance's actions.
 
 The flat module's rules are the node's own, then each node child's, in
-order, recursively, named with their path (`q.rule`); its schedule is the
-node's with every `inst` item replaced by the items of the child's
-schedule.
+order, recursively, named with their path (`q.rule`), each on the top's
+clock its own is connected to; its schedule is the node's with every
+`inst` item replaced by the items of the child's schedules of the clock
+ports its binding connects to the clock (`Binding.ticking`). Every leaf
+keeps its interface, in its own names, and is bound to the node's ports by
+the bindings along its path, composed (`Module.leafBinds`, `flatBinds`):
+the flat body's `binds`.
 
 `Module.flatState` and `Module.flatLog` give the flat module's state and
 log for the tree's, leaf by leaf (a token's are empty), and
@@ -147,10 +151,12 @@ theorem getElem?_flatMap_finRange {α : Type _} {n : Nat} (f : Fin n → List α
 
 /-! ## Tokens -/
 
-/-- The interface of the token of an instance with interface `I`: no value
-methods, and an action method of type `unit` for each of `I`'s action
-methods, with its name and clock. -/
+/-- The interface of the token of an instance with interface `I`: `I`'s
+clock ports, no reset port, no value methods, and an action method of type
+`unit` for each of `I`'s action methods, with its name and clock. -/
 def tokenIface (I : Interface) : Interface where
+  clocks := I.clocks
+  resets := []
   values := []
   actions := I.actions.map fun a => { a with arg := .unit }
 
@@ -178,13 +184,14 @@ abbrev SomeModule : Type := Σ I : Interface, Module I
 namespace Module
 
 /-- The leaves of a tree as instances of a flat module, named after
-`name`, the tree's own name, in order: a register, a memory or an extern
-is itself; a node is its children's leaves, named `name.child...`, then
+`name`, the tree's own name, in order: a register, a memory, an extern or
+a reset level is itself; a node is its children's leaves, named `name.child...`, then
 its token, `name.tok`. -/
 def leafOf (name : String) : {I : Interface} → Module I → List (String × SomeModule)
   | _, reg r => [(name, ⟨_, reg r⟩)]
   | _, mem m => [(name, ⟨_, mem m⟩)]
   | _, extern e I args => [(name, ⟨_, extern e I args⟩)]
+  | _, rst rs clock => [(name, ⟨_, rst rs clock⟩)]
   | _, @node S body children =>
     (List.finRange S.length).flatMap (fun j => (children j).leafOf (name ++ "." ++ S[j].1)) ++
       [(name ++ ".tok", ⟨_, token body.iface⟩)]
@@ -195,8 +202,28 @@ def leaves : {I : Interface} → Module I → List SomeModule
   | _, reg r => [⟨_, reg r⟩]
   | _, mem m => [⟨_, mem m⟩]
   | _, extern e I args => [⟨_, extern e I args⟩]
+  | _, rst rs clock => [⟨_, rst rs clock⟩]
   | _, @node S body children =>
     (List.finRange S.length).flatMap (fun j => (children j).leaves) ++ [⟨_, token body.iface⟩]
+
+/-- The bindings of the leaves of a tree (`leaves`) at `path` to the ports
+of the module the flat module stands for, in order, when the tree's own
+ports are connected to them by `σ`: a register, a memory, an extern or a
+reset level names the ports of the node it is in, which `σ` connects; the
+leaves of a node's child `j` are connected through the child's binding
+first, then `σ` extended by the node's derived resets
+(`Binding.withDerived`: the node's derived reset `d` is the flattening's
+`path.d`), and the node's token, in the node's own names, by `σ`. -/
+def leafBinds (σ : Binding) (path : List String) : {I : Interface} → Module I → List Binding
+  | _, reg _ => [σ]
+  | _, mem _ => [σ]
+  | _, extern _ _ _ => [σ]
+  | _, rst _ _ => [σ]
+  | _, @node S body children =>
+    (List.finRange S.length).flatMap (fun j =>
+        (children j).leafBinds ((σ.withDerived path body.derivedNames).comp (body.binds j))
+          (path ++ [S[j].1])) ++
+      [σ]
 
 /-- The number of rules of the nodes of a tree, the length of its rules in
 the flat module (`Module.flatRules`). -/
@@ -204,6 +231,7 @@ def ruleCount : {I : Interface} → Module I → Nat
   | _, reg _ => 0
   | _, mem _ => 0
   | _, extern _ _ _ => 0
+  | _, rst _ _ => 0
   | _, @node S body children =>
     body.rules.length + ((List.finRange S.length).map fun j => (children j).ruleCount).sum
 
@@ -395,10 +423,23 @@ def callTr (T : Scope) : {I : Interface} → Module I → Nat → CallTr T I
   | _, reg r, o => .leafAt T r.iface o
   | _, mem m, o => .leafAt T m.iface o
   | _, extern _ I _, o => .leafAt T I o
+  | _, rst _ clock, o => .leafAt T (Interface.resetLevel clock) o
   | _, @node S body children, o =>
     .inlined T body.iface (o + childTotal children)
       (fun m => (body.values m).inline fun j => (children j).callTr T (o + childStart children j))
       (fun m => (body.actions m).inline fun j => (children j).callTr T (o + childStart children j))
+
+/-- A derived reset of a node at `path`, its ports connected to the flat
+module's by `σ`, as a derived reset of the flat module: named with its
+path (`q.srst`), on the clock its own is connected to, its condition
+translated by `tr` as a rule's body is. -/
+def _root_.Tuna.DerivedReset.hoist {S T : Scope} (tr : (j : Fin S.length) → CallTr T S[j].2)
+    (σ : Binding) (path : List String) (d : DerivedReset S) : DerivedReset T where
+  name := String.intercalate "." (path ++ [d.name])
+  clock := σ.clock d.clock
+  kind := d.kind
+  polarity := d.polarity
+  cond := d.cond.inline tr
 
 /-- The call translations of the children of a node at `o`. -/
 abbrev childTr (T : Scope) {S : Scope} (children : (j : Fin S.length) → Module S[j].2) (o : Nat) :
@@ -406,18 +447,56 @@ abbrev childTr (T : Scope) {S : Scope} (children : (j : Fin S.length) → Module
   fun j => (children j).callTr T (o + childStart children j)
 
 /-- The rules of the nodes of a tree at path `path` whose leaves start at
-`o` in `T`, as rules of the flat module: a node's own rules, named with
-their path (`q.rule`) and translated, then its children's, in order. -/
-def flatRules (T : Scope) : {I : Interface} → Module I → List String → Nat → List (Rule T)
-  | _, reg _, _, _ => []
-  | _, mem _, _, _ => []
-  | _, extern _ _ _, _, _ => []
-  | _, @node S body children, path, o =>
+`o` in `T`, as rules of the flat module, the tree's ports connected to the
+flat module's by `σ`: a node's own rules, named with their path
+(`q.rule`), on the clock of the flat module their clock is connected to,
+and translated, then its children's, in order. -/
+def flatRules (T : Scope) : {I : Interface} → Module I → List String → Nat → Binding →
+    List (Rule T)
+  | _, reg _, _, _, _ => []
+  | _, mem _, _, _, _ => []
+  | _, extern _ _ _, _, _, _ => []
+  | _, rst _ _, _, _, _ => []
+  | _, @node S body children, path, o, σ =>
     body.rules.map (fun r =>
-        { name := String.intercalate "." (path ++ [r.name]), clock := r.clock,
+        { name := String.intercalate "." (path ++ [r.name]), clock := σ.clock r.clock,
           body := r.body.inline fun j => (children j).callTr T (o + childStart children j) }) ++
       (List.finRange S.length).flatMap fun j =>
         (children j).flatRules T (path ++ [S[j].1]) (o + childStart children j)
+          (σ.comp (body.binds j))
+
+/-- The derived resets of the nodes of a tree at path `path` whose leaves
+start at `o` in `T`, as derived resets of the flat module, the tree's
+ports connected to the flat module's by `σ`: a node's own, named with their
+path (`q.srst`), on the clock of the flat module their clock is connected
+to, their conditions translated as a rule's body is (`DerivedReset.hoist`),
+then its children's, in order. -/
+def flatDerived (T : Scope) : {I : Interface} → Module I → List String → Nat → Binding →
+    List (DerivedReset T)
+  | _, reg _, _, _, _ => []
+  | _, mem _, _, _, _ => []
+  | _, extern _ _ _, _, _, _ => []
+  | _, rst _ _, _, _, _ => []
+  | _, @node S body children, path, o, σ =>
+    body.derived.map (DerivedReset.hoist (fun j => (children j).callTr T (o + childStart children j))
+        σ path) ++
+      (List.finRange S.length).flatMap fun j =>
+        (children j).flatDerived T (path ++ [S[j].1]) (o + childStart children j)
+          (σ.comp (body.binds j))
+
+/-- The names of a tree's derived resets as its flattening names them, by
+their paths joined with dots (`q.srst`), in pre-order (`Module.derived`). -/
+def derivedDotted {I : Interface} (M : Module I) : List String :=
+  M.derived.map fun (p, n, _, _) => String.intercalate "." (p ++ [n])
+
+/-- A tree's derived resets are apart, as its flattening names them: no two
+named alike (`derivedDotted`), and none named as a reset that the tree
+names and does not resolve itself (`resetNamesUp`), which the flattening
+would take for it. What the flattening theorems ask of a design with
+derived resets (`Design.DerivedApart` gives it); a tree without derived
+resets has them apart. -/
+def DerivedApart {I : Interface} (M : Module I) : Prop :=
+  M.derivedDotted.Nodup ∧ ∀ x ∈ M.resetNamesUp, x ∉ M.derivedDotted
 
 /-- The schedule item running rule `k`, if there is one. -/
 def ruleItem {T : Scope} {I : Interface} (n k : Nat) : List (SchedItem T I n) :=
@@ -442,17 +521,21 @@ def subItems {S T : Scope} {I₀ : Interface} {n : Nat} {body : Body S} (ro : Na
   | .value _ => []
   | .action _ => []
 
-/-- The schedule of a subtree for clock `c`, as items of the flat module
-whose rules are `n` and interface `I₀`, the subtree's rules starting at
-`ro`. -/
-def subSchedule (T : Scope) (I₀ : Interface) (n : Nat) (c : String) :
-    {I : Interface} → Module I → Nat → List (SchedItem T I₀ n)
-  | _, reg _, _ => []
-  | _, mem _, _ => []
-  | _, extern _ _ _, _ => []
-  | _, @node S body children, ro =>
+/-- The schedule of a subtree for its clock port `c`, as items of the flat
+module whose rules are `n` and interface `I₀`, the subtree's rules
+starting at `ro`: an `inst j` item is the schedules of child `j`'s clock
+ports bound to `c`, in its port order (`Binding.ticking`), as the cycle
+semantics runs them (`Module.runSchedule`). -/
+def subSchedule (T : Scope) (I₀ : Interface) (n : Nat) :
+    String → {I : Interface} → Module I → Nat → List (SchedItem T I₀ n)
+  | _, _, reg _, _ => []
+  | _, _, mem _, _ => []
+  | _, _, extern _ _ _, _ => []
+  | _, _, rst _ _, _ => []
+  | c, _, @node S body children, ro =>
     (body.schedule c).flatMap (subItems ro fun j =>
-      (children j).subSchedule T I₀ n c (ro + childRuleStart body children j))
+      ((body.binds j).ticking S[j].2 c).flatMap fun c' =>
+        (children j).subSchedule T I₀ n c' (ro + childRuleStart body children j))
 
 /-- The items of the flat module's schedule that stand for one item of the
 top node's: as `subItems` from rule 0, but the environment's `value` and
@@ -471,6 +554,13 @@ end Module
 with their names. -/
 def flatLeaves {S : Scope} (children : (j : Fin S.length) → Module S[j].2) : List (String × SomeModule) :=
   (List.finRange S.length).flatMap fun j => (children j).leafOf S[j].1
+
+/-- The bindings of the leaves of a node's children to the node's ports,
+in the order of `flatLeaves` (`Module.leafBinds`); the node's own derived
+resets keep their names. -/
+def flatBinds {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2) :
+    List Binding :=
+  (List.finRange S.length).flatMap fun j => (children j).leafBinds (body.binds j) [S[j].1]
 
 /-- The scope of a list of named leaves. -/
 def leafScope (ls : List (String × SomeModule)) : Scope := ls.map fun e => (e.1, e.2.1)
@@ -492,11 +582,14 @@ abbrev flatChildren {S : Scope} (children : (j : Fin S.length) → Module S[j].2
 /-- The rules of the flat module of a node. -/
 abbrev flatRulesOf {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2) :
     List (Rule (flatScope children)) :=
-  (Module.node body children).flatRules (flatScope children) [] 0
+  (Module.node body children).flatRules (flatScope children) [] 0 .id
 
 /-- The body of the flat module of a node: the node's interface, the
-rules of the tree, the method bodies inlined, and the schedules with the
-children's spliced in. The scope, the rules and their number are computed
+rules of the tree, the method bodies inlined, the schedules with the
+children's spliced in, each leaf bound to the node's ports through the
+bindings along its path (`flatBinds`), and the derived resets of the tree,
+hoisted with their paths as names and their conditions inlined
+(`Module.flatDerived`). The scope, the rules and their number are computed
 once, not again at every call of a method or a schedule. -/
 def flatBody {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2) :
     Body (flatScope children) :=
@@ -509,16 +602,54 @@ def flatBody {S : Scope} (body : Body S) (children : (j : Fin S.length) → Modu
     values m := (body.values m).inline tr
     actions m := (body.actions m).inline tr
     schedule c := (body.schedule c).flatMap (Module.topItems fun j =>
-      (children j).subSchedule T body.iface n c (Module.childRuleStart body children j)) }
+      ((body.binds j).ticking S[j].2 c).flatMap fun c' =>
+        (children j).subSchedule T body.iface n c' (Module.childRuleStart body children j))
+    binds k := (flatBinds body children).getD k.val .id
+    derived := (Module.node body children).flatDerived T [] 0 .id }
 
 /-- A module as one node whose children are leaves, with the same
 interface and meaning (`Design.flatten_tick`, `Design.flatten_denot`). A
-register, a memory or an extern is already flat. -/
+register, a memory, an extern or a reset level is already flat. -/
 def Module.flatten : {I : Interface} → Module I → Module I
   | _, reg r => reg r
   | _, mem m => mem m
   | _, extern e I args => extern e I args
+  | _, rst rs clock => rst rs clock
   | _, node body children => node (flatBody body children) (flatChildren children)
+
+/-- `Module.flatten` as the compiled code runs it (`Module.flatten_eq_fast`):
+the flat module's children tabulated (`FinTable`) and its bindings an
+array, both built once, when the module is flattened, so that reading a
+child or a binding is a lookup. As `Module.flatten` writes them, the
+children, `(leafChildren …).get`, and the bindings, `(flatBinds …).getD`,
+are functions, which the compiler takes an argument more: every read of a
+child or a binding would build the leaves, or the bindings, again from the
+tree, at every child of every settle, commit, force and call of every
+tick. -/
+def Module.flattenFast : {I : Interface} → Module I → Module I
+  | _, reg r => reg r
+  | _, mem m => mem m
+  | _, extern e I args => extern e I args
+  | _, rst rs clock => rst rs clock
+  | _, node body children =>
+    let b := flatBody body children
+    let t := FinTable.ofFn (leafChildren (flatLeaves children)).get
+    let bs := (flatBinds body children).toArray
+    node { b with binds := fun k => bs.getD k.val .id } t.get
+
+/-- The compiled code flattens with the children and the bindings
+tabulated. -/
+@[csimp] theorem Module.flatten_eq_fast : @Module.flatten = @Module.flattenFast := by
+  funext I M
+  cases M with
+  | node body children =>
+    have key : ∀ (b : Body (flatScope children))
+        (f : (k : Fin (flatScope children).length) → Binding), f = b.binds →
+        node b (flatChildren children) = node { b with binds := f } (flatChildren children) := by
+      intro b f h; subst h; rfl
+    simp only [Module.flatten, Module.flattenFast, FinTable.get_ofFn]
+    exact key _ _ (funext fun k => by simp [flatBody, List.getD_eq_getElem?_getD])
+  | _ => rfl
 
 /-- A design with its top module flattened. -/
 def Design.flatten (D : Design) : Design := { D with top := D.top.flatten }
@@ -554,11 +685,12 @@ theorem length_flatLeaves {S : Scope} (children : (j : Fin S.length) → Module 
 namespace Module
 
 /-- Whether a module has no sub-instances: a register, a memory, an extern,
-or a node over the empty scope, such as a token. -/
+a reset level, or a node over the empty scope, such as a token. -/
 def isAtom : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
   | _, extern _ _ _ => true
+  | _, rst _ _ => true
   | _, @node S _ _ => S.isEmpty
 
 /-- Whether a module is flat (`Module.IsFlat`). -/
@@ -566,6 +698,7 @@ def isFlat : {I : Interface} → Module I → Bool
   | _, reg _ => true
   | _, mem _ => true
   | _, extern _ _ _ => true
+  | _, rst _ _ => true
   | _, @node S _ children => (List.finRange S.length).all fun j => (children j).isAtom
 
 /-- A module is flat: a leaf, or a node whose children have no children
@@ -601,6 +734,8 @@ def Placed : {I : Interface} → Module I → Nat → Prop
   | _, .mem m, o => o < T.length ∧ ∀ h : o < T.length, (⟨_, ch ⟨o, h⟩⟩ : SomeModule) = ⟨_, .mem m⟩
   | _, .extern e I args, o =>
     o < T.length ∧ ∀ h : o < T.length, (⟨_, ch ⟨o, h⟩⟩ : SomeModule) = ⟨_, .extern e I args⟩
+  | _, .rst rs clock, o =>
+    o < T.length ∧ ∀ h : o < T.length, (⟨_, ch ⟨o, h⟩⟩ : SomeModule) = ⟨_, .rst rs clock⟩
   | _, @Module.node S body children, o =>
     (∀ j, Placed (children j) (o + Module.childStart children j)) ∧
       o + Module.childTotal children < T.length ∧
@@ -700,6 +835,7 @@ def ValAt (V : (p : Fin T.length) → F (ch p)) : {I : Interface} → (M : Modul
   | _, .reg _, o, s => ∀ p : Fin T.length, p.val = o → HEq (V p) s
   | _, .mem _, o, s => ∀ p : Fin T.length, p.val = o → HEq (V p) s
   | _, .extern _ _ _, o, s => ∀ p : Fin T.length, p.val = o → HEq (V p) s
+  | _, .rst _ _, o, s => ∀ p : Fin T.length, p.val = o → HEq (V p) s
   | _, @Module.node S _ children, o, s =>
     ∀ j, ValAt V (children j) (o + Module.childStart children j) (split s j)
 
@@ -709,6 +845,7 @@ def leafVals (tok : (I : Interface) → F (Module.token I)) :
   | _, .reg r, s => [⟨⟨_, .reg r⟩, s⟩]
   | _, .mem m, s => [⟨⟨_, .mem m⟩, s⟩]
   | _, .extern e I args, s => [⟨⟨_, .extern e I args⟩, s⟩]
+  | _, .rst rs clock, s => [⟨⟨_, .rst rs clock⟩, s⟩]
   | _, @Module.node S body children, s =>
     (List.finRange S.length).flatMap (fun j => leafVals tok (children j) (split s j)) ++
       [⟨⟨_, Module.token body.iface⟩, tok body.iface⟩]
@@ -798,6 +935,7 @@ def readVal
   | _, .reg _, o, h => leafCast (F := fun x => F x.2) (h.2 h.1) (V ⟨o, h.1⟩)
   | _, .mem _, o, h => leafCast (F := fun x => F x.2) (h.2 h.1) (V ⟨o, h.1⟩)
   | _, .extern _ _ _, o, h => leafCast (F := fun x => F x.2) (h.2 h.1) (V ⟨o, h.1⟩)
+  | _, .rst _ _, o, h => leafCast (F := fun x => F x.2) (h.2 h.1) (V ⟨o, h.1⟩)
   | _, .node _ children, o, h =>
     merge fun j => readVal merge V (children j) (o + Module.childStart children j) (h.1 j)
 
@@ -832,6 +970,7 @@ def flatState (O : Oracle) : {I : Interface} → (M : Module I) → M.State O �
   | _, reg _, s => s
   | _, mem _, s => s
   | _, extern _ _ _, s => s
+  | _, rst _ _, s => s
   | _, node _ children, R =>
     flatValOf children (@Module.State O) (fun s => s) (fun _ j => j.elim0) R
 
@@ -840,6 +979,7 @@ def flatLog : {I : Interface} → (M : Module I) → M.Log → M.flatten.Log
   | _, reg _, l => l
   | _, mem _, l => l
   | _, extern _ _ _, l => l
+  | _, rst _ _, l => l
   | _, node _ children, L => flatValOf children @Module.Log (fun s => s) (fun _ j => j.elim0) L
 
 /-- The state of `M` from one of `M.flatten`: every leaf's state read off
@@ -848,6 +988,7 @@ def unflatState (O : Oracle) : {I : Interface} → (M : Module I) → M.flatten.
   | _, reg _, s => s
   | _, mem _, s => s
   | _, extern _ _ _, s => s
+  | _, rst _ _, s => s
   | _, node _ children, RT => fun j =>
     readVal (leafChildren (flatLeaves children)).get (F := @Module.State O) (fun f => f) RT
       (children j) (childStart children j) (placed_children children j)
@@ -857,6 +998,7 @@ def unflatLog : {I : Interface} → (M : Module I) → M.flatten.Log → M.Log
   | _, reg _, l => l
   | _, mem _, l => l
   | _, extern _ _ _, l => l
+  | _, rst _ _, l => l
   | _, node _ children, LT => fun j =>
     readVal (leafChildren (flatLeaves children)).get (F := @Module.Log) (fun f => f) LT
       (children j) (childStart children j) (placed_children children j)

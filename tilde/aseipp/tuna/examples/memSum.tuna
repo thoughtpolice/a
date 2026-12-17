@@ -5,8 +5,7 @@
 // Tuna/Examples.lean written by hand: `tuna print` prints both alike.
 
 design memSum
-clock clk
-module top : {}
+module top @(clk) : {}
   // Four bytes, the entry at address a holding 3 * a; an entry not listed
   // would hold 0.
   mem rf : [bits 2] bits 8 @clk = [0, 3, 6, 9]

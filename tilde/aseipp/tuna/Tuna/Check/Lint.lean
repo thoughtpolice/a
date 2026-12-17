@@ -25,7 +25,13 @@ module tree, a module's own in the order things appear in it):
   sees a design only through its top module's methods;
 - `value` and `action` schedule items below the top module, which the
   cycle semantics ignores (`methodItemsIgnored`);
-- an extern without methods, which nothing can call (`externWithoutMethods`).
+- an extern without methods, which nothing can call (`externWithoutMethods`);
+- a derived reset whose condition may fail (`derivedResetMayFail`), which
+  then reads as not asserted. A condition's value calls on another clock
+  are clock crossings as a rule's are, the condition being on its reset's
+  clock. A cascade of asynchronous derived resets is exact
+  (`Design.settleAll`) and no lint; a loop of them is a problem
+  (`Problem.derivedResetLoop`).
 -/
 
 @[expose] public section
@@ -59,6 +65,10 @@ inductive Lint where
   | methodItemsIgnored (path : List String) (clock : String)
   /-- The extern `inst` offers no method, so nothing can use it. -/
   | externWithoutMethods (path : List String) (inst : String)
+  /-- The condition of the derived reset `reset` may fail (it has an
+  `abort`, or calls a value method of a sub-module that may): when it does,
+  the reset is not asserted. -/
+  | derivedResetMayFail (path : List String) (reset : String)
   deriving DecidableEq, Repr
 
 namespace Lint
@@ -81,8 +91,34 @@ def format : Lint → Std.Format
     s!"{formatPath p}: the schedule of {clock} has method items, which only the top runs"
   | externWithoutMethods p inst =>
     s!"{formatPath p}: extern {inst} has no methods"
+  | derivedResetMayFail p reset =>
+    s!"{formatPath p}: the condition of the derived reset {reset} may fail, and then reads " ++
+      "as not asserted"
 
 instance : Std.ToFormat Lint := ⟨format⟩
+
+/-- What the lint is about, as a flattening names it: its kind and the
+item it names, its path folded into the item's name by dots (`k` and `y`
+make `k.y`, the flattening's name of the register `y` of the instance
+`k`); the method items of a schedule are about the module. So a lint of a
+design and one of its flattening with the same key say the same thing of
+the same item. Clock crossings share one key: a crossing of a flattening,
+a caller on one clock reading through inlined value methods a leaf's on
+another, has a link along its chain of calls in the tree whose two ends
+are on different clocks (clocks equal in a module are equal through its
+bindings), and the tree reports that link, so a flattening has no
+crossing the tree has not reported, though it names it by another caller
+or callee. -/
+def key : Lint → String × String
+  | clockCrossing .. => ("clockCrossing", "")
+  | ruleWithoutEffect p rule => ("ruleWithoutEffect", ".".intercalate (p ++ [rule]))
+  | registerNeverWritten p reg => ("registerNeverWritten", ".".intercalate (p ++ [reg]))
+  | registerNeverRead p reg => ("registerNeverRead", ".".intercalate (p ++ [reg]))
+  | memoryNeverWritten p mem => ("memoryNeverWritten", ".".intercalate (p ++ [mem]))
+  | memoryNeverRead p mem => ("memoryNeverRead", ".".intercalate (p ++ [mem]))
+  | methodItemsIgnored p _ => ("methodItemsIgnored", ".".intercalate p)
+  | externWithoutMethods p inst => ("externWithoutMethods", ".".intercalate (p ++ [inst]))
+  | derivedResetMayFail p reset => ("derivedResetMayFail", ".".intercalate (p ++ [reset]))
 
 end Lint
 
@@ -91,24 +127,29 @@ namespace Lints
 variable {S : Scope}
 
 /-- The value calls of `a`, the body of the rule or method `caller` on
-`clock` in the module at `path`, that are on another clock, each distinct
-(instance, method) once. -/
-def crossings {Γ : Ctx} {τ : Ty} (path : List String) (caller clock : String)
-    (a : Action S Γ τ) : List Lint :=
+`clock` in the module at `path`, whose instances are connected by
+`binds`, that are on another clock as the module sees it (the callee's
+method clock through its binding), each distinct (instance, method)
+once. -/
+def crossings {Γ : Ctx} {τ : Ty} (path : List String) (binds : Fin S.length → Binding)
+    (caller clock : String) (a : Action S Γ τ) : List Lint :=
   a.valueCalls.eraseDups.flatMap fun (i, m) =>
     match S[i].2.values[m]? with
     | some sig =>
-      if sig.clock = clock then [] else [.clockCrossing path caller S[i].1 sig.name sig.clock clock]
+      let c := (binds i).clock sig.clock
+      if c = clock then [] else [.clockCrossing path caller S[i].1 sig.name c clock]
     | none => []
 
-/-- The lints of a rule of the module at `path`. -/
-def rule (path : List String) (r : Rule S) : List Lint :=
-  crossings path r.name r.clock r.body ++
+/-- The lints of a rule of the module at `path`, whose instances are
+connected by `binds`. -/
+def rule (path : List String) (binds : Fin S.length → Binding) (r : Rule S) : List Lint :=
+  crossings path binds r.name r.clock r.body ++
     if r.body.hasActionCall then [] else [.ruleWithoutEffect path r.name]
 
 /-- The lints of child `j` of a node at `path` as an instance, given the
 calls its parent's bodies make (`Body.calls`): a register's or a memory's
-reads and writes, an extern's methods. -/
+reads and writes, an extern's methods. A reset level has none: it is there
+because the module reads it. -/
 def child (path : List String) (name : String) (j : Fin S.length)
     (called : List (Fin S.length × Nat) × List (Fin S.length × Nat)) :
     {I : Interface} → Module I → List Lint
@@ -120,7 +161,20 @@ def child (path : List String) (name : String) (j : Fin S.length)
       (if called.1.any (·.1 == j) then [] else [.memoryNeverRead path name])
   | _, .extern _ I _ =>
     if I.values.isEmpty && I.actions.isEmpty then [.externWithoutMethods path name] else []
+  | _, .rst _ _ => []
   | _, .node _ _ => []
+
+/-- The lints of the derived reset `d` of a node over `children` at
+`path`, whose instances are connected by `binds`: its condition's clock
+crossings, and whether it may fail. A cascade, an asynchronous derived
+reset whose condition reads what another one resets, is no lint: a settle
+makes as many passes as it takes (`Design.settleAll`), and a loop of them
+is a problem (`Problem.derivedResetLoop`). -/
+def derived (path : List String) (body : Body S) (children : (j : Fin S.length) → Module S[j].2)
+    (d : DerivedReset S) : List Lint :=
+  crossings path body.binds d.name d.clock d.cond ++
+    (if d.cond.hasAbort || d.cond.valueCalls.any (fun (j, k) => (children j).valueMayFail k)
+     then [.derivedResetMayFail path d.name] else [])
 
 /-- Whether a schedule item is a `value` or `action` item. -/
 def isMethodItem {I : Interface} {n : Nat} : SchedItem S I n → Bool
@@ -134,24 +188,26 @@ namespace Module
 /-- The lints of the module tree at `path` in the design `D`, in
 pre-order: a node's own, then its children's in scope order. A node's own
 are those of its rules, its value methods, its action methods, its
-children as instances, and, below the top, its schedules (declared
-clocks in order), in that order. -/
+children as instances, its derived resets, and, below the top, its
+schedules (its clock ports in order), in that order. -/
 def lints (D : Design) : {I : Interface} → List String → Module I → List Lint
   | _, _, reg _ => []
   | _, _, mem _ => []
   | _, _, extern _ _ _ => []
+  | _, _, rst _ _ => []
   | _, path, @node S body children =>
     let called := body.calls
-    body.rules.flatMap (Lints.rule path) ++
+    body.rules.flatMap (Lints.rule path body.binds) ++
       (List.finRange body.iface.values.length).flatMap (fun m =>
         let sig := body.iface.values[m]
-        Lints.crossings path sig.name sig.clock (body.values m)) ++
+        Lints.crossings path body.binds sig.name sig.clock (body.values m)) ++
       (List.finRange body.iface.actions.length).flatMap (fun m =>
         let sig := body.iface.actions[m]
-        Lints.crossings path sig.name sig.clock (body.actions m)) ++
+        Lints.crossings path body.binds sig.name sig.clock (body.actions m)) ++
       (List.finRange S.length).flatMap (fun j => Lints.child path S[j].1 j called (children j)) ++
+      body.derived.flatMap (Lints.derived path body children) ++
       (if path.isEmpty then []
-       else D.clocks.eraseDups.flatMap fun c =>
+       else body.iface.clocks.eraseDups.flatMap fun c =>
          if (body.schedule c).any Lints.isMethodItem then [.methodItemsIgnored path c] else []) ++
       (List.finRange S.length).flatMap fun j => (children j).lints D (path ++ [S[j].1])
 
@@ -159,7 +215,7 @@ end Module
 
 /-- Every lint of the design, in pre-order of the module tree
 (`Module.lints`). The top module is no instance of anything, so a top
-module that is a register, a memory or an extern has none. -/
+module that is a register, a memory, an extern or a reset level has none. -/
 def Design.lints (D : Design) : List Lint := D.top.lints D []
 
 end Tuna

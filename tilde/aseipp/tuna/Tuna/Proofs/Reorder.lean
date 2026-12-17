@@ -67,7 +67,7 @@ theorem bubble_foldl (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (b
     (env : Option (TickEnv b.iface)) (path : List String) (R : Body.ChildState O cs) (x : A)
     (rev : List A) :
     let run := fun acc item =>
-      b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env
+      b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c b.binds cs path) env
         path R item acc
     ∀ (rest : List A) (acc : Body.ChildLog cs × TickOut b.iface × Fired),
       (((rev.reverse ++ [x] ++ rest).map f).foldl run acc).1 =
@@ -105,7 +105,7 @@ theorem foldl_bubble_foldl (O : Oracle) (cs : (j : Fin S.length) → Module S[j]
     (env : Option (TickEnv b.iface)) (path : List String) (R : Body.ChildState O cs)
     (items : List A) :
     let run := fun acc item =>
-      b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env
+      b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c b.binds cs path) env
         path R item acc
     ∀ (rev : List A) (acc : Body.ChildLog cs × TickOut b.iface × Fired),
       (((rev.reverse ++ items).map f).foldl run acc).1 =
@@ -138,7 +138,7 @@ theorem sortBy_foldl (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (b
     (env : Option (TickEnv b.iface)) (path : List String) (R : Body.ChildState O cs)
     (items : List A) (acc : Body.ChildLog cs × TickOut b.iface × Fired) :
     let run := fun acc item =>
-      b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env
+      b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c b.binds cs path) env
         path R item acc
     (((sortBy ok before items).map f).foldl run acc).1 = ((items.map f).foldl run acc).1 ∧
       (((sortBy ok before items).map f).foldl run acc).2.1 = ((items.map f).foldl run acc).2.1 ∧
@@ -166,7 +166,7 @@ theorem Opt.reorder_tickEquiv {S : Scope} {I : Interface} (O : Oracle)
     exact hcomm _ _ h
   unfold Opt.reorder
   dsimp only
-  refine Body.TickEquiv.of_schedule O cs _ _ rfl rfl fun c' env path R L => ?_
+  refine Body.TickEquiv.of_schedule O cs _ _ rfl rfl rfl rfl fun c' env path R L => ?_
   rw [Body.runSchedule_ofParts, Body.runSchedule_ofParts]
   have hrun := fun acc item => Body.runItem_withSchedule .fjfj p
     (fun c'' => if c'' = c then
@@ -174,7 +174,7 @@ theorem Opt.reorder_tickEquiv {S : Scope} {I : Interface} (O : Oracle)
         (fun x y => decide (order.idxOf x.2 < order.idxOf y.2))
         (p.schedule c).zipIdx).map Prod.fst)
       else p.schedule c'')
-    (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c' cs path) env path R item acc
+    (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c' p.binds cs path) env path R item acc
   by_cases hc : c' = c
   · -- the sorted schedule: passes of conflict-free, so commuting, rules
     subst hc
@@ -222,7 +222,7 @@ theorem Opt.reorder_permFired {S : Scope} {I : Interface} (O : Oracle)
         (fun x y => decide (order.idxOf x.2 < order.idxOf y.2))
         (p.schedule c).zipIdx).map Prod.fst)
       else p.schedule c'')
-    (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c' cs path) env path R item acc
+    (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c' p.binds cs path) env path R item acc
   by_cases hc : c' = c
   · -- the sorted schedule: passes of conflict-free, so commuting, rules
     subst hc
@@ -257,20 +257,19 @@ node `b` over `cs` ends, with the schedule of `c` reordered, in the same
 state, with the same log and the same results for the environment up to
 failures, when `b`'s conflict-free rules commute. The design is written
 out, so that its state is the reordered design's by definition. -/
-theorem Design.reorder_tick (O : Oracle) (name : String) (clocks : List String)
-    (resets : List ResetDecl) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
+theorem Design.reorder_tick (O : Oracle) (name : String) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
     (c : String) (order : List Nat)
     (hcomm : ∀ i j : Fin b.rules.length, b.rules[i].ConflictFree b.rules[j] = true →
       Body.ItemsCommute O cs b c (.rule i) (.rule j))
     (c' : String) (env : TickEnv b.iface)
-    (s : (⟨name, clocks, resets, b.iface, .node b cs⟩ : Design).State O) (rs : String → Bool) :
-    let D : Design := ⟨name, clocks, resets, b.iface, .node b cs⟩
+    (s : (⟨name, b.iface, .node b cs⟩ : Design).State O) (rs : String → Bool) :
+    let D : Design := ⟨name, b.iface, .node b cs⟩
     let D' := D.applyTop (Opt.reorder c order)
     (D.tick .fjfj O c' env s rs).1 = (D'.tick .fjfj O c' env s rs).1 ∧
       (D.tick .fjfj O c' env s rs).2.log = (D'.tick .fjfj O c' env s rs).2.log ∧
       (D.tick .fjfj O c' env s rs).2.out.forget = (D'.tick .fjfj O c' env s rs).2.out.forget :=
   -- `b` is `ofParts` of its own parts by structure eta.
-  Design.applyTop_tick_node name clocks resets cs
+  Design.applyTop_tick_node name cs
     (Opt.reorder_tickEquiv O cs c order b.parts hcomm) c' env s rs
 
 /-- **A flattened design ticks the same reordered.** For a design whose
@@ -278,38 +277,41 @@ top is the node `b` over `cs`, the flattened design, whose children are
 leaves (`Module.flatChildren_leafChildren`), ticks the same with the
 schedule of `c` of its top reordered, when the flat body's conflict-free
 rules commute. -/
-theorem Design.flatten_reorder_tick (O : Oracle) (name : String) (clocks : List String)
-    (resets : List ResetDecl) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
+theorem Design.flatten_reorder_tick (O : Oracle) (name : String) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
     (c : String) (order : List Nat)
     (hcomm : ∀ i j : Fin (flatBody b cs).rules.length,
       (flatBody b cs).rules[i].ConflictFree (flatBody b cs).rules[j] = true →
       Body.ItemsCommute O (flatChildren cs) (flatBody b cs) c (.rule i) (.rule j))
     (c' : String) (env : TickEnv b.iface)
-    (s : (⟨name, clocks, resets, b.iface, .node b cs⟩ : Design).flatten.State O)
+    (s : (⟨name, b.iface, .node b cs⟩ : Design).flatten.State O)
     (rs : String → Bool) :
-    let D : Design := (⟨name, clocks, resets, b.iface, .node b cs⟩ : Design).flatten
+    let D : Design := (⟨name, b.iface, .node b cs⟩ : Design).flatten
     let D' := D.applyTop (Opt.reorder c order)
     (D.tick .fjfj O c' env s rs).1 = (D'.tick .fjfj O c' env s rs).1 ∧
       (D.tick .fjfj O c' env s rs).2.log = (D'.tick .fjfj O c' env s rs).2.log ∧
       (D.tick .fjfj O c' env s rs).2.out.forget = (D'.tick .fjfj O c' env s rs).2.out.forget :=
-  Design.reorder_tick O name clocks resets (flatBody b cs) (flatChildren cs) c order hcomm c' env
+  Design.reorder_tick O name (flatBody b cs) (flatChildren cs) c order hcomm c' env
     s rs
 
 /-- **A reordered top reports the same rules**, in another order: under
 `Design.reorder_tick`'s hypotheses, the tick fires the same rules and
 fails the same rules, by name (`Fired.Perm`). -/
-theorem Design.reorder_fired (O : Oracle) (name : String) (clocks : List String)
-    (resets : List ResetDecl) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
+theorem Design.reorder_fired (O : Oracle) (name : String) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
     (c : String) (order : List Nat)
     (hcomm : ∀ i j : Fin b.rules.length, b.rules[i].ConflictFree b.rules[j] = true →
       Body.ItemsCommute O cs b c (.rule i) (.rule j))
     (c' : String) (env : TickEnv b.iface)
-    (s : (⟨name, clocks, resets, b.iface, .node b cs⟩ : Design).State O) (rs : String → Bool) :
-    let D : Design := ⟨name, clocks, resets, b.iface, .node b cs⟩
+    (s : (⟨name, b.iface, .node b cs⟩ : Design).State O) (rs : String → Bool) :
+    let D : Design := ⟨name, b.iface, .node b cs⟩
     let D' := D.applyTop (Opt.reorder c order)
     (D.tick .fjfj O c' env s rs).2.fired.Perm (D'.tick .fjfj O c' env s rs).2.fired :=
-  -- `b` is `ofParts` of its own parts by structure eta.
-  Opt.reorder_permFired O cs c order b.parts hcomm c' (some env) [] s Body.ChildLog.empty
+  -- `b` is `ofParts` of its own parts by structure eta; the levels the tick
+  -- sets and its settle are the children's, the same in both designs.
+  Opt.reorder_permFired O cs c order b.parts hcomm c' (some env) []
+    ((⟨name, b.iface, .node b cs⟩ : Design).settleAll O
+      ((⟨name, b.iface, .node b cs⟩ : Design).setLevels O
+        ((⟨name, b.iface, .node b cs⟩ : Design).sampledLevels c' rs) s))
+    Body.ChildLog.empty
 
 /-! ## Over leaf children -/
 
@@ -335,17 +337,16 @@ theorem Opt.reorder_tickEquiv_of_leafChildren {S : Scope} {I : Interface} (O : O
 
 /-- **A flattened design ticks the same reordered**, with nothing to
 assume: its children are leaves. -/
-theorem Design.flatten_reorder (O : Oracle) (name : String) (clocks : List String)
-    (resets : List ResetDecl) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
+theorem Design.flatten_reorder (O : Oracle) (name : String) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
     (c : String) (order : List Nat) (c' : String) (env : TickEnv b.iface)
-    (s : (⟨name, clocks, resets, b.iface, .node b cs⟩ : Design).flatten.State O)
+    (s : (⟨name, b.iface, .node b cs⟩ : Design).flatten.State O)
     (rs : String → Bool) :
-    let D : Design := (⟨name, clocks, resets, b.iface, .node b cs⟩ : Design).flatten
+    let D : Design := (⟨name, b.iface, .node b cs⟩ : Design).flatten
     let D' := D.applyTop (Opt.reorder c order)
     (D.tick .fjfj O c' env s rs).1 = (D'.tick .fjfj O c' env s rs).1 ∧
       (D.tick .fjfj O c' env s rs).2.log = (D'.tick .fjfj O c' env s rs).2.log ∧
       (D.tick .fjfj O c' env s rs).2.out.forget = (D'.tick .fjfj O c' env s rs).2.out.forget :=
-  Design.flatten_reorder_tick O name clocks resets b cs c order
+  Design.flatten_reorder_tick O name b cs c order
     (fun i j h => Body.itemsCommute_of_conflictFree O (flatChildren cs)
       (Module.flatChildren_leafChildren cs) (flatBody b cs) c i j h) c' env s rs
 
@@ -359,15 +360,14 @@ theorem Opt.reorder_permFired_of_leafChildren {S : Scope} {I : Interface} (O : O
 
 /-- **A flattened design reports the same rules reordered**, in another
 order, with nothing to assume: its children are leaves. -/
-theorem Design.flatten_reorder_fired (O : Oracle) (name : String) (clocks : List String)
-    (resets : List ResetDecl) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
+theorem Design.flatten_reorder_fired (O : Oracle) (name : String) {S : Scope} (b : Body S) (cs : (j : Fin S.length) → Module S[j].2)
     (c : String) (order : List Nat) (c' : String) (env : TickEnv b.iface)
-    (s : (⟨name, clocks, resets, b.iface, .node b cs⟩ : Design).flatten.State O)
+    (s : (⟨name, b.iface, .node b cs⟩ : Design).flatten.State O)
     (rs : String → Bool) :
-    let D : Design := (⟨name, clocks, resets, b.iface, .node b cs⟩ : Design).flatten
+    let D : Design := (⟨name, b.iface, .node b cs⟩ : Design).flatten
     let D' := D.applyTop (Opt.reorder c order)
     (D.tick .fjfj O c' env s rs).2.fired.Perm (D'.tick .fjfj O c' env s rs).2.fired :=
-  Design.reorder_fired O name clocks resets (flatBody b cs) (flatChildren cs) c order
+  Design.reorder_fired O name (flatBody b cs) (flatChildren cs) c order
     (fun i j h => Body.itemsCommute_of_conflictFree O (flatChildren cs)
       (Module.flatChildren_leafChildren cs) (flatBody b cs) c i j h) c' env s rs
 

@@ -55,9 +55,7 @@ are alike, and so are the wires of the logs after them but for how many
 rules they go back. -/
 def design (k : Nat) (period : Nat := 0) : Design where
   name := s!"chain{k}"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (body k period) (.cons "r" (.reg r) .nil)
 
 /-- The compiled circuits of `D`'s first clock, reduced to a number so that

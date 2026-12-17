@@ -255,7 +255,7 @@ theorem foldl_swap_adjacent (O : Oracle) (cs : (j : Fin S.length) → Module S[j
     (pre post : List (SchedItem S b.iface b.rules.length))
     (acc : ChildLog cs × TickOut b.iface × Fired) :
     let run := fun acc item =>
-      b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env
+      b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c b.binds cs path) env
         path R item acc
     ((pre ++ [x, y] ++ post).foldl run acc).1 = ((pre ++ [y, x] ++ post).foldl run acc).1 ∧
       ((pre ++ [x, y] ++ post).foldl run acc).2.1 =
@@ -266,9 +266,9 @@ theorem foldl_swap_adjacent (O : Oracle) (cs : (j : Fin S.length) → Module S[j
   simp only [List.foldl_append, List.foldl_cons, List.foldl_nil]
   have ⟨h₁, h₂, h₃⟩ := h env path R (pre.foldl run acc)
   have ⟨h₁', h₂'⟩ := foldl_runItem_congr .fjfj b (Module.childInvokers .fjfj O cs)
-    (Module.childRun .fjfj O c cs path) env path R post _ _ h₁ h₂
+    (Module.childRun .fjfj O c b.binds cs path) env path R post _ _ h₁ h₂
   exact ⟨h₁', h₂', foldl_runItem_perm .fjfj b (Module.childInvokers .fjfj O cs)
-    (Module.childRun .fjfj O c cs path) env path R post _ _ h₁ h₂ h₃⟩
+    (Module.childRun .fjfj O c b.binds cs path) env path R post _ _ h₁ h₂ h₃⟩
 
 end Body
 
@@ -284,7 +284,7 @@ theorem runSchedule_ofParts (O : Oracle) (cs : (j : Fin S.length) → Module S[j
     (R : ChildState O cs) (L : ChildLog cs) :
     (Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L =
       (p.schedule c).foldl (fun acc item => (ofParts I p).runItem .fjfj
-        (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env path R item acc)
+        (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c p.binds cs path) env path R item acc)
         (L, TickOut.empty _, Fired.empty) :=
   Module.runSchedule_node .fjfj O c (ofParts I p) cs env path R L
 
@@ -312,10 +312,11 @@ theorem cycleAction_ofParts {O : Oracle} {cs : (j : Fin S.length) → Module S[j
       (ofParts I p).cycleAction mode inv m arg R L ℓ := by
   simp only [cycleAction, ofParts, ha]
 
-/-- Parts with the same methods tick the same when their schedules leave
-the same log and results. -/
+/-- Parts with the same bindings and methods tick the same when their
+schedules leave the same log and results. -/
 theorem TickEquiv.of_schedule (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
-    (p p' : Parts S I) (hv : p'.values = p.values) (ha : p'.actions = p.actions)
+    (p p' : Parts S I) (hb : p'.binds = p.binds) (hd : p'.derived = p.derived)
+    (hv : p'.values = p.values) (ha : p'.actions = p.actions)
     (hs : ∀ (c : String) (env : Option (TickEnv I)) (path : List String) (R : ChildState O cs)
       (L : ChildLog cs),
       ((Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L).1 =
@@ -323,7 +324,7 @@ theorem TickEquiv.of_schedule (O : Oracle) (cs : (j : Fin S.length) → Module S
         ((Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L).2.1 =
           ((Module.node (ofParts I p') cs).runSchedule .fjfj O c env path R L).2.1) :
     TickEquiv O cs p p' := by
-  refine ⟨fun _ _ _ _ _ => ?_, fun _ _ _ _ _ => ?_, fun c env path R L => ?_⟩
+  refine ⟨hb, fun _ _ _ _ _ => ?_, fun _ _ _ _ _ => ?_, fun c env path R L => ?_, hd⟩
   · exact Agree.congr rfl (cycleValue_ofParts .fjfj _ p p' hv _ _ _ _ _) (Agree.refl _)
   · exact Agree.congr rfl (cycleAction_ofParts .fjfj _ p p' ha _ _ _ _ _) (Agree.refl _)
   · exact ⟨(hs c env path R L).1, congrArg TickOut.forget (hs c env path R L).2⟩
@@ -365,7 +366,8 @@ theorem runItem_withSchedule {O : Oracle} {cs : (j : Fin S.length) → Module S[
 /-- Tick equivalence is reflexive. -/
 theorem TickEquiv.refl (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (p : Parts S I) :
     TickEquiv O cs p p :=
-  ⟨fun _ _ _ _ _ => Agree.refl _, fun _ _ _ _ _ => Agree.refl _, fun _ _ _ _ _ => ⟨rfl, rfl⟩⟩
+  ⟨rfl, fun _ _ _ _ _ => Agree.refl _, fun _ _ _ _ _ => Agree.refl _, fun _ _ _ _ _ => ⟨rfl, rfl⟩,
+    rfl⟩
 
 end Body
 
@@ -401,12 +403,12 @@ theorem filterRules_runItem (O : Oracle) (cs : (j : Fin S.length) → Module S[j
     (item : SchedItem S I p.rules.length) (acc acc' : ChildLog cs × TickOut I × Fired)
     (h : acc.1 = acc'.1 ∧ acc.2.1 = acc'.2.1 ∧ acc.2.2.fired = acc'.2.2.fired) :
     let r := (ofParts I p).runItem .fjfj (Module.childInvokers .fjfj O cs)
-      (Module.childRun .fjfj O c cs path) env path R item acc
+      (Module.childRun .fjfj O c p.binds cs path) env path R item acc
     let r' := (SchedItem.mapRules (p.filterRules keep).rules.length
         (fun i => if keep i then [((List.finRange p.rules.length).take i.val).countP keep] else [])
         item).foldl
       (fun acc item => (ofParts I (p.filterRules keep)).runItem .fjfj
-        (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env path R item acc)
+        (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c p.binds cs path) env path R item acc)
       acc'
     r.1 = r'.1 ∧ r.2.1 = r'.2.1 ∧ r.2.2.fired = r'.2.2.fired := by
   obtain ⟨L, out, fd⟩ := acc
@@ -443,14 +445,14 @@ theorem filterRules_runItem (O : Oracle) (cs : (j : Fin S.length) → Module S[j
   | inst j =>
     -- a child's schedule: the same run of the child's
     have : r' = (ofParts I (p.filterRules keep)).runItem .fjfj (Module.childInvokers .fjfj O cs)
-      (Module.childRun .fjfj O c cs path) env path R (.inst j) (L, out, fd') := rfl
+      (Module.childRun .fjfj O c p.binds cs path) env path R (.inst j) (L, out, fd') := rfl
     rw [this]
     simp only [r, runItem, fired_append, hf]
     exact ⟨trivial, rfl, trivial⟩
   | value m =>
     -- the environment's value call: the same method body
     have : r' = (ofParts I (p.filterRules keep)).runItem .fjfj (Module.childInvokers .fjfj O cs)
-      (Module.childRun .fjfj O c cs path) env path R (.value m) (L, out, fd') := rfl
+      (Module.childRun .fjfj O c p.binds cs path) env path R (.value m) (L, out, fd') := rfl
     rw [this]
     cases env with
     | none => exact ⟨rfl, rfl, hf⟩
@@ -462,7 +464,7 @@ theorem filterRules_runItem (O : Oracle) (cs : (j : Fin S.length) → Module S[j
   | action m =>
     -- the environment's action call: the same method body
     have : r' = (ofParts I (p.filterRules keep)).runItem .fjfj (Module.childInvokers .fjfj O cs)
-      (Module.childRun .fjfj O c cs path) env path R (.action m) (L, out, fd') := rfl
+      (Module.childRun .fjfj O c p.binds cs path) env path R (.action m) (L, out, fd') := rfl
     rw [this]
     cases env with
     | none => exact ⟨rfl, rfl, hf⟩
@@ -486,13 +488,13 @@ theorem filterRules_foldl (O : Oracle) (cs : (j : Fin S.length) → Module S[j].
     ∀ acc acc' : ChildLog cs × TickOut I × Fired,
       acc.1 = acc'.1 ∧ acc.2.1 = acc'.2.1 ∧ acc.2.2.fired = acc'.2.2.fired →
       let r := items.foldl (fun acc item => (ofParts I p).runItem .fjfj
-        (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env path R item acc)
+        (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c p.binds cs path) env path R item acc)
         acc
       let r' := (items.flatMap (SchedItem.mapRules (p.filterRules keep).rules.length
           (fun i => if keep i then [((List.finRange p.rules.length).take i.val).countP keep]
             else []))).foldl
         (fun acc item => (ofParts I (p.filterRules keep)).runItem .fjfj
-          (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env path R item acc)
+          (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c p.binds cs path) env path R item acc)
         acc'
       r.1 = r'.1 ∧ r.2.1 = r'.2.1 ∧ r.2.2.fired = r'.2.2.fired := by
   intro acc acc' h
@@ -507,7 +509,7 @@ theorem Parts.filterRules_tickEquiv (O : Oracle) (cs : (j : Fin S.length) → Mo
     (p : Parts S I) (keep : Fin p.rules.length → Bool)
     (hdead : ∀ i, keep i = false → p.rules[i].body.alwaysFails = true) :
     TickEquiv O cs p (p.filterRules keep) :=
-  TickEquiv.of_schedule O cs _ _ rfl rfl fun c env path R L => by
+  TickEquiv.of_schedule O cs _ _ rfl rfl rfl rfl fun c env path R L => by
     rw [runSchedule_ofParts, runSchedule_ofParts]
     have h := filterRules_foldl O cs p keep hdead c env path R (p.schedule c)
       (L, TickOut.empty _, Fired.empty) (L, TickOut.empty _, Fired.empty) ⟨rfl, rfl, rfl⟩

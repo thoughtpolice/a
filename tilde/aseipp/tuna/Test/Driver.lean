@@ -28,7 +28,7 @@ open Tuna Tuna.Examples Tuna.Driver
   { out := "increment\nswap\naborts\nconditionalAbort\ncollatz\ncollatzEhr\nfwd\nblocked\n" ++
       "parallel\noraat\npipeline\nfifoPipe\nfifoPipe2\nfjfjViolation\ntwoClocks\nio\nmemSum\n" ++
       "memFwd\n" ++
-      "memConflict\ndma\nclockDomains\nresetDomains\n" }
+      "memConflict\ndma\nclockDomains\nresetDomains\nresetLevels\n" }
 -- Every design of the registry is found by its name, and is the design of
 -- that name.
 #guard all.all fun e => (find e.name).map (·.design.name) == some e.name
@@ -166,9 +166,13 @@ compile it as Kôika would. -/
 /-- A design file whose rule `bump` folds to one write and whose rule
 `never` always aborts, once its condition is folded. -/
 def deadText : String :=
-  "design dead\nclock clk\nmodule top : {}\n  reg r : bits 8 @clk = 0\n" ++
-  "  rule bump @clk =\n    if 1#2 + 0 == 1 then r.wr0(r.rd0 + (2 + 3)) else r.wr0(0)\n" ++
-  "  rule never @clk =\n    if 0#1 == 1 then r.wr0(1) else abort\n" ++
+  "design dead\n" ++
+  "module top @(clk) : {}\n" ++
+  "  reg r : bits 8 @clk = 0\n" ++
+  "  rule bump @clk =\n" ++
+  "    if 1#2 + 0 == 1 then r.wr0(r.rd0 + (2 + 3)) else r.wr0(0)\n" ++
+  "  rule never @clk =\n" ++
+  "    if 0#1 == 1 then r.wr0(1) else abort\n" ++
   "  schedule clk = [never; bump]\n"
 
 /-- The program with `dead.tuna` read as `deadText`. -/
@@ -183,8 +187,7 @@ def execDead (args : List String) : Output := exec args [("dead.tuna", .ok deadT
 -- condition is false, so it is `abort`, a rule that always fails, which is
 -- dropped with its item of the schedule.
 #guard execDead ["opt", "dead.tuna"] == { out := r#"design dead
-clock clk
-module top : {}
+module top @(clk) : {}
   reg r : bits 8 @clk = 0x00#8
   rule bump @clk =
     r.wr0(r.rd0 + 0x05#8)
@@ -336,7 +339,7 @@ if it exists unless it ends in `.tuna`, and not if it names an example. -/
 /-- `increment` without its rule in the schedule. -/
 def unscheduled : Entry :=
   .of
-    { name := "unscheduled", clocks := ["clk"], resets := [], iface := .empty,
+    { name := "unscheduled", iface := .onClocks ["clk"],
       top := .node' (.noMethods [increment.increment] fun _ => [])
         (.cons "r" (.reg increment.r) .nil) }
 
@@ -344,6 +347,155 @@ def unscheduled : Entry :=
   { out := "unscheduled: 1 problem, 0 lints\n" ++
       "  problem: (top): rule increment is not in the schedule of its clock clk\n",
     code := 1 }
+
+/-- A sub-module whose asynchronous reset port is bound to its parent's
+synchronous reset: a problem of the tree's binding (`boundResetMismatch`),
+which the flattening resolves away, binding the register to the top's
+reset, so that only the design as written shows it. -/
+def boundWrong : String := "design e3
+module child() @(c, rr : async @c) : { value q : unit -> bool @c }
+  reg y : bits 8 @c = 0 reset rr
+  method q(arg) = y.rd0 == 0
+module top @(clk, r : sync @clk) : { value v : unit -> bool @clk }
+  inst k = child() @(clk, r)
+  method v(arg) = k.q
+  schedule clk = [value v; inst k]
+"
+
+-- `check` reports the tree's problems and lints, then the flattening's lints
+-- that are about something no lint of the tree is about (`Lint.key`): the
+-- register `y` of `k` is the flattening's `k.y`, one lint.
+#guard exec ["check", "e3.tuna"] [("e3.tuna", .ok boundWrong)] ==
+  { out := "e3: 1 problem, 1 lint\n" ++
+      "  problem: (top): instance k connects its reset rr to r, which is on another clock, " ++
+        "of another kind or of another polarity\n" ++
+      "  lint: k: register y is never written\n",
+    code := 1 }
+-- With `--no-opt` the design as written is all there is.
+#guard exec ["check", "--no-opt", "e3.tuna"] [("e3.tuna", .ok boundWrong)] ==
+  { out := "e3: 1 problem, 1 lint\n" ++
+      "  problem: (top): instance k connects its reset rr to r, which is on another clock, " ++
+        "of another kind or of another polarity\n" ++
+      "  lint: k: register y is never written\n",
+    code := 1 }
+-- The flattening alone is well formed: the problem is the tree's.
+#guard (Design.parse boundWrong).toOption.map (·.flatten.problems) == some []
+#guard (Design.parse boundWrong).toOption.map (·.flatten.lints.map Lint.key) ==
+  some [("registerNeverWritten", "k.y")]
+-- A lint the flattening alone has is reported: `q.data` is read only by
+-- `q.first`, which nothing calls.
+#guard exec ["check", "fjfjViolation"] ==
+  { out := "fjfjViolation: well formed, 1 lint\n" ++
+      "  lint: (top): register q.data is never read\n" }
+#guard exec ["check", "--no-opt", "fjfjViolation"] ==
+  { out := "fjfjViolation: well formed, 0 lints\n" }
+
+/-- A clock crossing of the top's method `v` through `k`'s value method
+`z`, which reads `o` on the other clock: the tree reads `k.z` across, the
+flattening `k.o.rd0`, one crossing of one caller. -/
+def crossing : String := "design x1
+module kid() @(c, d) : { value z : unit -> bits 8 @d }
+  reg o : bits 8 @d = 0
+  rule go @d =
+    o.wr0(o.rd0 + 1)
+  method z(arg) = o.rd0
+  schedule d = [go]
+module top @(clk, clk2) : { value v : unit -> bits 8 @clk }
+  inst k = kid() @(clk, clk2)
+  method v(arg) = k.z
+  schedule clk = [value v]
+  schedule clk2 = [inst k]
+"
+
+#guard (Design.parse crossing).toOption.map (·.flatten.lints) ==
+  some [.clockCrossing [] "v" "k.o" "rd0" "clk2" "clk"]
+#guard [[], ["--no-opt"]].all fun o =>
+  exec (["check", "x1.tuna"] ++ o) [("x1.tuna", .ok crossing)] ==
+    { out := "x1: well formed, 1 lint\n  lint: (top): v, on clk, reads k.z, on clk2\n" }
+
+/-- A clock crossing inside `k`'s value method `z`, on `c`, which reads
+`o` on `d`, called by the top's `v` on the clock bound to `c`: the tree
+reports it in `k`, and the flattening by `v`, reading `k.o.rd0`; a
+flattening's crossing is always one the tree reports (`Lint.key`), so it
+is printed once. -/
+def innerCrossing : String := "design x2
+module kid() @(c, d) : { value z : unit -> bits 8 @c }
+  reg o : bits 8 @d = 0
+  rule go @d =
+    o.wr0(o.rd0 + 1)
+  method z(arg) = o.rd0
+  schedule d = [go]
+module top @(clk, clk2) : { value v : unit -> bits 8 @clk }
+  inst k = kid() @(clk, clk2)
+  method v(arg) = k.z
+  schedule clk = [value v]
+  schedule clk2 = [inst k]
+"
+
+#guard (Design.parse innerCrossing).toOption.map (·.flatten.lints) ==
+  some [.clockCrossing [] "v" "k.o" "rd0" "clk2" "clk"]
+#guard [[], ["--no-opt"]].all fun o =>
+  exec (["check", "x2.tuna"] ++ o) [("x2.tuna", .ok innerCrossing)] ==
+    { out := "x2: well formed, 1 lint\n  lint: k: z, on c, reads o.rd0, on d\n" }
+
+/-- A loop of asynchronous derived resets inside an instance, `a` and `b`
+of `k`: a problem of the design, at the top and by the resets' paths, the
+tree's line and the flattening's the same. -/
+def innerLoop : String := "design l4
+module kid() @(clk) : { value o : unit -> bool @clk }
+  reg x : bool @clk = 0 reset b
+  reg y : bool @clk = 0 reset a
+  reset a : async @clk = not(x.rd0)
+  reset b : async @clk = not(y.rd0)
+  rule go @clk =
+    x.wr0(1);
+    y.wr0(1)
+  method o(arg) = x.rd0
+  schedule clk = [go]
+module top @(clk) : { value o : unit -> bool @clk }
+  inst k = kid() @(clk)
+  method o(arg) = k.o
+  schedule clk = [value o; inst k]
+"
+
+#guard [[], ["--no-opt"]].all fun o =>
+  exec (["check", "l4.tuna"] ++ o) [("l4.tuna", .ok innerLoop)] ==
+    { out := "l4: 1 problem, 0 lints\n" ++
+        "  problem: (top): the asynchronous derived resets k.a, k.b form a loop: each resets " ++
+          "what the next one's condition reads, the last the first's\n",
+      code := 1 }
+
+/-- A loop across modules: `a` reads `k.up`, which reads `y`, reset by
+`k`'s own derived reset `d`, whose condition reads `x`, reset by `k`'s port
+`rst`, bound to `a`. The design's graph resolves both through the
+bindings, so the tree's check sees it, as the flattening's does. -/
+def crossLoop : String := "design l3
+module kid() @(clk, rst : async @clk) : { value up : unit -> bool @clk }
+  reg x : bool @clk = 0 reset rst
+  reset d : async @clk = not(x.rd0)
+  reg y : bool @clk = 0 reset d
+  rule go @clk =
+    x.wr0(1);
+    y.wr0(1)
+  method up(arg) =
+    y.rd0
+  schedule clk = [go]
+module top @(clk, rst : async @clk) : { value o : unit -> bool @clk }
+  reset a : async @clk = not(k.up)
+  inst k = kid() @(clk, a)
+  method o(arg) =
+    k.up
+  schedule clk = [value o; inst k]
+"
+
+#guard [[], ["--no-opt"]].all fun o =>
+  exec (["check", "l3.tuna"] ++ o) [("l3.tuna", .ok crossLoop)] ==
+    { out := "l3: 1 problem, 0 lints\n" ++
+        "  problem: (top): the asynchronous derived resets a, k.d form a loop: each resets " ++
+          "what the next one's condition reads, the last the first's\n",
+      code := 1 }
+#guard (Design.parse crossLoop).toOption.map (·.problems) ==
+  some [.derivedResetLoop [] ["a", "k.d"]]
 
 /-! ## Errors
 
@@ -386,9 +538,7 @@ The cycle semantics takes it, so `run` without `--plain` and `fire` do. -/
 are proved by hand, as `decide` does not see through `Mem.mk'`. -/
 def huge : Design where
   name := "huge"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (S := [("big", (Mem.mk' 24 8 0).iface)])
     (.noMethods [⟨"poke", "clk", .act 0 0 (.const 1) Nat.zero_lt_one (by simp [Mem.iface])⟩]
       (Body.singleClock "clk" [.ruleAt 0 Nat.zero_lt_one]))

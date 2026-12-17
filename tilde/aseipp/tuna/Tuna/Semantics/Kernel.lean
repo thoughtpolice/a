@@ -4,6 +4,7 @@
 module
 
 public import Tuna.Semantics.State
+public import Tuna.Semantics.Cycle
 
 /-!
 # The kernel: one rule at a time
@@ -12,7 +13,8 @@ The reference semantics of Tuna, "Semantics 1" of `notes/design.md`: Fjfj's
 denotation of a module as a state machine. It knows nothing of clocks,
 schedules or ports. A rule is an atomic transition of the whole state, a
 method is a function on its instance's state, and a run is any sequence of
-rules, calls from the environment and resets.
+rules, calls from the environment, resets and settings of the levels of
+resets.
 
 A module body is evaluated against the denotations of its sub-instances
 only, never their syntax (`Body.eval`), which is what makes the semantics
@@ -179,10 +181,14 @@ def liftedRules (subs : (j : Fin S.length) → Denot S[j].2) :
 /-- The meaning of a body over the meanings `subs` of its sub-instances,
 Fjfj's ⟦(S, R, V, A)⟧: the product of their states; the body's own rules,
 then theirs lifted; the method bodies run by `runValue` and `runAction`;
-resets, ticks and printing pointwise, by instance name. A reset is
-presented to every sub-instance: which externs a design's reset reaches is
-the design's business (`Design.reset`), since a body does not know on
-which clocks the reset is declared. -/
+resets, ticks, levels and printing pointwise, by instance name. A reset, a
+tick and a level are predicates over the body's port names, presented to
+each sub-instance through its binding (`Body.binds`): sub-instance `j`'s
+port `x` is asserted, or ticks, when the body's port `(binds j).reset x`,
+or `(binds j).clock x`, is or does. A predicate from the environment
+names ports only, never the body's derived resets (`Body.resetPred`),
+which only the cycle semantics' conditions assert. Which externs a reset reaches is each
+extern's own reset ports' business (`Module.reset`). -/
 def denot (mode : Mode) (body : Body S) (subs : (j : Fin S.length) → Denot S[j].2) :
     Denot body.iface where
   State := Body.State subs
@@ -190,22 +196,31 @@ def denot (mode : Mode) (body : Body S) (subs : (j : Fin S.length) → Denot S[j
   rules := body.rules.map (fun r => (r.name, runRule mode subs r)) ++ liftedRules subs
   value := body.runValue mode subs
   action := body.runAction mode subs
-  reset rs s := fun j => (subs j).reset rs (s j)
-  tick c s := fun j => (subs j).tick c (s j)
+  reset rs s := fun j =>
+    (subs j).reset (fun x => body.resetPred rs (fun _ => false) ((body.binds j).reset x)) (s j)
+  tick cs s := fun j => (subs j).tick (fun x => cs ((body.binds j).clock x)) (s j)
   format s := formatRecord ((List.finRange S.length).map fun j => (S[j].1, (subs j).format (s j)))
+  level rs b s := fun j =>
+    (subs j).level (fun x => body.resetPred rs (fun _ => false) ((body.binds j).reset x)) b (s j)
 
 end Body
 
 namespace Module
 
 /-- The meaning of a module tree, at the state type `M.State O`: a
-register's or a memory's, the oracle's for an extern, and at a node the
-body's over its children's. A structural recursion; `Module.denot` is what
-to use. -/
+register's or a memory's, the oracle's for an extern but for the levels of
+resets, which it does not see, and for resets, which reach it only through
+its reset ports (`Denot.resetPorts`), a reset level's, and at
+a node the body's over its children's. A structural recursion;
+`Module.denot` is what to use. -/
 def denotOn (mode : Mode) (O : Oracle) : {I : Interface} → (M : Module I) → Denot.On I (M.State O)
   | _, reg r => r.denot.toOn
   | _, mem m => m.denot.toOn
-  | _, extern name I args => (O.denot name I args).toOn
+  | _, extern name I args =>
+    { (O.denot name I args).toOn with
+      reset := (O.denot name I args).resetPorts
+      level := fun _ _ s => s }
+  | _, rst name clock => (ResetLevel.denot name clock).toOn
   | _, node body children => (body.denot mode fun j => ((children j).denotOn mode O).toDenot).toOn
 
 /-- The meaning of a module tree in the kernel, given the meaning of its
@@ -249,21 +264,40 @@ def callAction (mode : Mode) (O : Oracle) (D : Design) (m : Fin D.iface.actions.
   (D.denot mode O).action m s arg
 
 /-- One thing that can happen to a design in the kernel: a rule fires, the
-environment calls an input, or a reset is asserted. Value methods change
-nothing, so reading an output is not an event. -/
+environment calls an input, resets are asserted, the level of a reset is
+set, or the design settles. Value methods change nothing, so reading an
+output is not an event. -/
 inductive Event (D : Design) where
   /-- The rule named `rule` fires (`Design.fire`). -/
   | fire (rule : String)
   /-- The environment drives input `m` with `arg` (`Design.callAction`). -/
   | action (m : Fin D.iface.actions.length) (arg : D.iface.actions[m].arg.denote)
-  /-- The reset `rs` is asserted (`Design.reset`). -/
-  | reset (rs : String)
+  /-- The reset ports `rs` and the derived resets `derived`, named by their
+  paths joined with dots (`q.srst`), are asserted, together
+  (`Design.reset`): as a tick asserts every reset it asserts at once, at
+  its commit, so an extern connected to several of them sees them at once.
+  The derived resets are named rather than evaluated: the event stands for
+  the commit of a tick, which samples them on the state the tick started
+  in, not on the state the rules before the event left
+  (`Design.tickSteps`). -/
+  | reset (rs : List String) (derived : List String := [])
+  /-- The level of the reset port `rs` becomes `b` (`Design.level`): what
+  the design reads of it from then on. -/
+  | level (rs : String) (b : Bool)
+  /-- One pass of the design's settle (`Design.settle`): its asynchronous
+  derived resets asserted on the current state take effect, and the levels
+  of the ports bound to its derived resets take what their conditions say
+  on it. A tick's settles are `Design.settlePasses` of these
+  (`Design.settleAll`, `Design.settleSteps`). -/
+  | settle
 
 /-- The state after one event, or why the event failed. -/
 def step (mode : Mode) (O : Oracle) (D : Design) : Event D → D.State O → Except Failure (D.State O)
   | .fire name, s => D.fire mode O name s
   | .action m arg, s => D.callAction mode O m arg s
-  | .reset rs, s => .ok (D.reset O rs s)
+  | .reset rs ds, s => .ok (D.reset O (fun x => rs.contains x) s (fun x => ds.contains x))
+  | .level rs b, s => .ok (D.level O rs b s)
+  | .settle, s => .ok (D.settle O s)
 
 /-- Runs events in order, stopping at the first that fails. -/
 def run (mode : Mode) (O : Oracle) (D : Design) :

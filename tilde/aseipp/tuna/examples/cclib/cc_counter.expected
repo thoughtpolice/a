@@ -1,0 +1,55 @@
+cc_counter: 13 events of a stimulus on clk, mode fjfj
+initial: { cnt := 0xc8#8 }
+cycle 1 @clk
+  fired: nothing
+  outputs: q = 0xc8#8, at_min = 0x0#1, at_max = 0x0#1
+  state: { cnt := 0xc8#8 }
+cycle 2 @clk [ctl=0x002#12]
+  fired: nothing
+  outputs: q = 0xc8#8, at_min = 0x0#1, at_max = 0x0#1, ctl ok
+  state: { cnt := 0xc9#8 }
+cycle 3 @clk [ctl=0x7f8#12]
+  fired: nothing
+  outputs: q = 0xc9#8, at_min = 0x0#1, at_max = 0x0#1, ctl ok
+  state: { cnt := 0xfe#8 }
+cycle 4 @clk [ctl=0x002#12]
+  fired: nothing
+  outputs: q = 0xfe#8, at_min = 0x0#1, at_max = 0x0#1, ctl ok
+  state: { cnt := 0xff#8 }
+cycle 5 @clk [ctl=0x002#12]
+  fired: nothing
+  outputs: q = 0xff#8, at_min = 0x0#1, at_max = 0x1#1, ctl ok
+  state: { cnt := 0xff#8 }
+cycle 6 @clk [ctl=0x002#12]
+  fired: nothing
+  outputs: q = 0xff#8, at_min = 0x0#1, at_max = 0x1#1, ctl ok
+  state: { cnt := 0xff#8 }
+cycle 7 @clk [ctl=0xffb#12]
+  fired: nothing
+  outputs: q = 0xff#8, at_min = 0x0#1, at_max = 0x1#1, ctl ok
+  state: { cnt := 0x00#8 }
+cycle 8 @clk [ctl=0x003#12]
+  fired: nothing
+  outputs: q = 0x00#8, at_min = 0x1#1, at_max = 0x0#1, ctl ok
+  state: { cnt := 0x00#8 }
+cycle 9 @clk [ctl=0x404#12]
+  fired: nothing
+  outputs: q = 0x00#8, at_min = 0x1#1, at_max = 0x0#1, ctl ok
+  state: { cnt := 0x01#8 }
+cycle 10 @clk [ctl=0x003#12]
+  fired: nothing
+  outputs: q = 0x01#8, at_min = 0x0#1, at_max = 0x0#1, ctl ok
+  state: { cnt := 0x00#8 }
+cycle 11 @clk [ctl=0x003#12]
+  fired: nothing
+  outputs: q = 0x00#8, at_min = 0x1#1, at_max = 0x0#1, ctl ok
+  state: { cnt := 0x00#8 }
+cycle 12 @clk [ctl=0x002#12 rst]
+  fired: nothing
+  outputs: q = 0x00#8, at_min = 0x1#1, at_max = 0x0#1, ctl ok
+  state: { cnt := 0xc8#8 }
+cycle 13 @clk
+  fired: nothing
+  outputs: q = 0xc8#8, at_min = 0x0#1, at_max = 0x0#1
+  state: { cnt := 0xc8#8 }
+final: { cnt := 0xc8#8 }

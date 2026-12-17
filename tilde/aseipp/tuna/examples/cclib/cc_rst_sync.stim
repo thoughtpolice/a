@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# the reset asserts at once; released, the output rises three ticks later;
+# sampled at a tick, it falls again; with test_en (rst_sync_n=1) the output
+# follows the reset, 0 while it is asserted and 1 once released
+async rst
+tick clk rst rst_sync_n=1  # still asserted: the bypass reads rst_n = 0
+tick clk rst_sync_n=1      # released: the bypass reads 1 before the chain does
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk rst_sync_n=1      # out of reset: 1 either way
+tick clk rst               # asserted at the edge: the output is still 1 before it
+tick clk rst rst_sync_n=1  # asserted since the edge before: the bypass reads 0
+tick clk
+tick clk
+tick clk
+tick clk

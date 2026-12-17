@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `lowReset` (examples/lowReset.tuna): active-low resets asserted by name, as
+# any other. `srst_n` puts `b` back at the edge of the tick that asserts it,
+# and its level reads 1 in that tick; `rst_n` asserted at a tick puts `a` and
+# `t` back at its edge, its level read 0 before it; `async rst_n` puts them
+# back at once, between ticks, until the next tick releases it.
+tick clk
+tick clk
+tick clk srst_n            # inSync reads 1; b back to 0 at the edge
+tick clk
+tick clk rst_n             # inReset reads 0; a and t back at the edge
+tick clk                   # inReset reads 0: the tick releases rst_n
+tick clk
+async rst_n                # a and t back at once
+tick clk                   # inReset reads 0 again
+tick clk srst_n rst_n
+tick clk

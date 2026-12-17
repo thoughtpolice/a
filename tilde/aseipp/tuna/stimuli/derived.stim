@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `derived` (examples/derived.tuna): `por` holds for the first three ticks,
+# the synchronizer releases `srst` two ticks later, and the counter and the
+# extern on `srst` start; `async ext_n` asserts `por` at once, which puts the
+# synchronizer back between ticks, so `srst` is asserted from the next tick's
+# start and the counter and the extern restart at its edge; a tick asserting
+# `ext_n` asserts `por` after its edge.
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk                   # srst released: n counts from this edge
+tick clk
+tick clk
+async ext_n                # por at once: the synchronizer back to 0
+tick clk                   # srst asserted: n and t back to 0 at the edge
+tick clk
+tick clk
+tick clk
+tick clk ext_n             # por after the edge
+tick clk
+tick clk
+tick clk

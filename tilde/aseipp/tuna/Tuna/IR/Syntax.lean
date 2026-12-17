@@ -375,18 +375,52 @@ def actionAt (m : Nat) (h : m < I.actions.length := by decide) : SchedItem S I n
 
 end SchedItem
 
+/-- A derived reset of a module: a reset computed from a boolean
+expression of the module, its *condition*, rather than one of its ports.
+The condition is evaluated as a value method with no argument is, on the
+state it is given, and is the reset's wire: the reset is asserted while
+the wire is at its polarity's asserted level (`Polarity.assertedLevel`),
+and a condition that fails, aborting, is not asserted. A derived reset is
+in its module's reset namespace with its reset ports, on one of its clock
+ports, of a kind: a register, an extern, a sub-module's reset port and
+well-formedness take it as they take a reset port. Its condition reads
+anything a value method may, registers, externs, sub-modules' values and
+the levels of the module's reset ports, but not the level of a reset bound
+to a derived reset, its own module's or an ancestor's
+(`Problem.derivedResetReadsDerived`), and writes nothing. See "Modules" in
+`notes/design.md`. -/
+structure DerivedReset (S : Scope) where
+  name : String
+  /-- The clock port of the module the reset is on: its domain. -/
+  clock : String
+  kind : ResetKind
+  polarity : Polarity
+  /-- The reset's wire. -/
+  cond : Action S [] .bool
+
 /-- A module body over the scope `S` of its sub-instances: the interface it
-offers, its rules, a body for each method of the interface, and a schedule
-for each clock. A method body sees one variable, `arg`. -/
+offers, its rules, a body for each method of the interface, a schedule
+for each of its clock ports, how each sub-instance's ports are connected
+to its own, and its derived resets. A method body sees one variable,
+`arg`. -/
 structure Body (S : Scope) where
   iface : Interface
   rules : List (Rule S)
   values : (m : Fin iface.values.length) →
     Action S [("arg", iface.values[m].arg)] iface.values[m].ret
   actions : (m : Fin iface.actions.length) → Action S [("arg", iface.actions[m].arg)] .unit
-  /-- The schedule of each clock, by name. A clock the module has nothing
-  to do on gets the empty list. -/
+  /-- The schedule of each clock port of the module, by name. A clock the
+  module has nothing to do on gets the empty list. -/
   schedule : String → List (SchedItem S iface rules.length)
+  /-- How sub-instance `j`'s ports, in its own names (`S[j].2`), are
+  connected to the module's: `Binding.id` for a leaf, which names the
+  module's ports (the leaf convention), and for a sub-module whose ports
+  are named as the module's, which is the default. -/
+  binds : (j : Fin S.length) → Binding := fun _ => .id
+  /-- The module's derived resets (`DerivedReset`), in declaration order:
+  resets of its reset namespace beside its reset ports, each computed from
+  a condition of the module. -/
+  derived : List (DerivedReset S) := []
 
 /-- The bodies of a list of value methods, one per signature, in order: a
 way to write `Body.values` for a concrete interface as a list. -/
@@ -434,15 +468,22 @@ def perClock (table : List (String × List (SchedItem S I n))) :
     String → List (SchedItem S I n) :=
   fun c => (table.lookup c).getD []
 
-/-- A body with the empty interface, which only runs its rules: the
-method bodies are functions on `Fin 0`. -/
-def noMethods (rules : List (Rule S))
-    (schedule : String → List (SchedItem S .empty rules.length)) : Body S where
-  iface := .empty
+/-- A body without methods on the clock and reset ports `clocks` and
+`resets` (`Interface.onClocks`), which only runs its rules: the method
+bodies are functions on `Fin 0`. -/
+def noMethodsOn (clocks : List String) (resets : List ResetPort) (rules : List (Rule S))
+    (schedule : String → List (SchedItem S (.onClocks clocks resets) rules.length)) : Body S where
+  iface := .onClocks clocks resets
   rules := rules
   values := fun m => m.elim0
   actions := fun m => m.elim0
   schedule := schedule
+
+/-- `noMethodsOn` with one clock port, `clk`, and no reset port: the body
+of most examples. -/
+def noMethods (rules : List (Rule S))
+    (schedule : String → List (SchedItem S (.onClocks ["clk"]) rules.length)) : Body S :=
+  noMethodsOn ["clk"] [] rules schedule
 
 /-- A body without its interface: what an optimization of a body changes
 (`Tuna.Opt`). `ofParts I p` is the body with interface `I` and parts `p`,
@@ -455,32 +496,59 @@ structure Parts (S : Scope) (I : Interface) where
   values : (m : Fin I.values.length) → Action S [("arg", I.values[m].arg)] I.values[m].ret
   actions : (m : Fin I.actions.length) → Action S [("arg", I.actions[m].arg)] .unit
   schedule : String → List (SchedItem S I rules.length)
+  binds : (j : Fin S.length) → Binding := fun _ => .id
+  derived : List (DerivedReset S) := []
 
 /-- The body with interface `I` and parts `p`. -/
 def ofParts (I : Interface) (p : Parts S I) : Body S :=
-  ⟨I, p.rules, p.values, p.actions, p.schedule⟩
+  ⟨I, p.rules, p.values, p.actions, p.schedule, p.binds, p.derived⟩
 
 /-- The parts of a body: everything but its interface. -/
-def parts (b : Body S) : Parts S b.iface := ⟨b.rules, b.values, b.actions, b.schedule⟩
+def parts (b : Body S) : Parts S b.iface :=
+  ⟨b.rules, b.values, b.actions, b.schedule, b.binds, b.derived⟩
 
-/-- Every value call and every action call that the body's rules and
-method bodies make, as (instance, method position): those of the rules,
-then of the value methods, then of the action methods, each in evaluation
-order (`Action.valueCalls`, `Action.actionCalls`). -/
+/-- Whether `x` is the name of one of the body's derived resets. -/
+def isDerived (b : Body S) (x : String) : Bool := b.derived.any (·.name == x)
+
+/-- The names of the body's derived resets, in declaration order. -/
+def derivedNames (b : Body S) : List String := b.derived.map (·.name)
+
+/-- Every value call and every action call that the body's rules, method
+bodies and derived resets' conditions make, as (instance, method
+position): those of the rules, then of the value methods, then of the
+action methods, then of the conditions, each in evaluation order
+(`Action.valueCalls`, `Action.actionCalls`). -/
 def calls (body : Body S) : List (Fin S.length × Nat) × List (Fin S.length × Nat) :=
   let values := List.finRange body.iface.values.length
   let actions := List.finRange body.iface.actions.length
   (body.rules.flatMap (·.body.valueCalls) ++ values.flatMap (body.values · |>.valueCalls) ++
-      actions.flatMap (body.actions · |>.valueCalls),
+      actions.flatMap (body.actions · |>.valueCalls) ++ body.derived.flatMap (·.cond.valueCalls),
     body.rules.flatMap (·.body.actionCalls) ++ values.flatMap (body.values · |>.actionCalls) ++
-      actions.flatMap (body.actions · |>.actionCalls))
+      actions.flatMap (body.actions · |>.actionCalls) ++ body.derived.flatMap (·.cond.actionCalls))
+
+/-- The body's reset namespace as an interface: its interface with its
+derived resets after its reset ports, each as a reset port of its clock,
+kind and polarity. It is what a child's register, extern and binding may
+name (the leaf convention), and what well-formedness checks them
+against. -/
+def resetSpace (body : Body S) : Interface :=
+  { body.iface with
+    resets := body.iface.resets ++ body.derived.map fun d => ⟨d.name, d.clock, d.kind, d.polarity⟩ }
 
 end Body
 
 /-- A module offering the interface `I`: a tree whose leaves are registers,
-memories and externs, and whose inner nodes are bodies over their
-children. A child's interface is the one its parent's scope names, by
-construction. -/
+memories, externs and the levels of resets, and whose inner nodes are
+bodies over their children. A child's interface is the one its parent's
+scope names, by construction.
+
+Clocks and resets are ports (`Interface.clocks`, `Interface.resets`). A
+leaf names the ports of the node it is in: a register's clock and reset, a
+memory's clock, an extern's clock and reset ports and a level's reset and
+clock are the parent's names, so a leaf's interface is in its parent's
+names. A node names its own ports, those of its interface, in its
+registers, rules, methods and schedules (see "Modules" in
+`notes/design.md`). -/
 inductive Module : Interface → Type
   /-- A register, with Kôika's four methods. -/
   | reg (r : Reg) : Module r.iface
@@ -492,6 +560,15 @@ inductive Module : Interface → Type
   for most, the initial contents of a RAM or a ROM for one that has them
   (`ExternArgs`). -/
   | extern (name : String) (I : Interface) (args : ExternArgs) : Module I
+  /-- The level of the reset port `name`, on the clock port `clock`, of
+  the module it is in: whether it is asserted, which code reads through the
+  value method `asserted` (`Interface.resetLevel`). It has no action
+  method: the environment sets it, a tick of `clock` from what the tick
+  asserts, before its schedule, and an asynchronous reset at once
+  (`Module.level`). A module reads a reset only through one of these,
+  which it declares as any other instance (`reset lvl = rst` in the
+  concrete syntax). -/
+  | rst (name clock : String) : Module (Interface.resetLevel clock)
   /-- A body over the scope `S`, and the instance at each position of `S`. -/
   | node {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2) :
       Module body.iface
@@ -527,6 +604,7 @@ def regs : {I : Interface} → Module I → List (List String × Reg)
   | _, reg r => [([], r)]
   | _, mem _ => []
   | _, extern _ _ _ => []
+  | _, rst _ _ => []
   | _, @node S _ children =>
     (List.finRange S.length).flatMap fun j =>
       (children j).regs.map fun (p, r) => (S[j].1 :: p, r)
@@ -536,6 +614,7 @@ def mems : {I : Interface} → Module I → List (List String × Mem)
   | _, reg _ => []
   | _, mem m => [([], m)]
   | _, extern _ _ _ => []
+  | _, rst _ _ => []
   | _, @node S _ children =>
     (List.finRange S.length).flatMap fun j =>
       (children j).mems.map fun (p, m) => (S[j].1 :: p, m)
@@ -546,41 +625,103 @@ def externs : {I : Interface} → Module I → List (List String × String × In
   | _, reg _ => []
   | _, mem _ => []
   | _, extern name I args => [([], name, I, args)]
+  | _, rst _ _ => []
   | _, @node S _ children =>
     (List.finRange S.length).flatMap fun j =>
       (children j).externs.map fun (p, e) => (S[j].1 :: p, e)
 
 /-- Every rule in the tree, as the path of the node it belongs to, its name
-and its clock. A node's own rules come before its children's. -/
+and its clock as the tree's root sees it: a sub-module's rule is on its own
+clock port, which the bindings along its path connect to a clock port of
+the root (`Body.binds`). A node's own rules come before its children's. -/
 def rules : {I : Interface} → Module I → List (List String × String × String)
   | _, reg _ => []
   | _, mem _ => []
   | _, extern _ _ _ => []
+  | _, rst _ _ => []
   | _, @node S body children =>
     body.rules.map (fun r => ([], r.name, r.clock)) ++
       (List.finRange S.length).flatMap fun j =>
-        (children j).rules.map fun (p, r) => (S[j].1 :: p, r)
+        (children j).rules.map fun (p, n, c) => (S[j].1 :: p, n, (body.binds j).clock c)
 
 /-- The number of instances in the tree, counting the module itself. -/
 def size : {I : Interface} → Module I → Nat
   | _, reg _ => 1
   | _, mem _ => 1
   | _, extern _ _ _ => 1
+  | _, rst _ _ => 1
   | _, @node S _ children => ((List.finRange S.length).map fun j => (children j).size).sum + 1
+
+/-- Every derived reset in the tree (`Body.derived`), with the path of its
+node, its name, and its clock and kind as the tree's root sees them, the
+clock through the bindings along its path. A node's own come before its
+children's. -/
+def derived : {I : Interface} → Module I → List (List String × String × String × ResetKind)
+  | _, reg _ => []
+  | _, mem _ => []
+  | _, extern _ _ _ => []
+  | _, rst _ _ => []
+  | _, @node S body children =>
+    body.derived.map (fun d => ([], d.name, d.clock, d.kind)) ++
+      (List.finRange S.length).flatMap fun j =>
+        (children j).derived.map fun (p, n, c, k) => (S[j].1 :: p, n, (body.binds j).clock c, k)
+
+/-- The reset names that a module tree uses and does not resolve itself,
+in the names of the module's own ports: those its leaves name (a
+register's reset, an extern's reset ports, a level's reset) and those its
+sub-modules use through their bindings, less those that are its own
+derived resets. For a well-formed module they are its reset ports; at the
+top, the design's. -/
+def resetNamesUp : {I : Interface} → Module I → List String
+  | _, reg r => r.reset.toList
+  | _, mem _ => []
+  | _, extern _ I _ => I.resets.map (·.name)
+  | _, rst r _ => [r]
+  | _, @node S body children =>
+    ((List.finRange S.length).flatMap fun j =>
+      (children j).resetNamesUp.map (body.binds j).reset).filter fun x => !body.isDerived x
+
+/-- The names of the derived resets of the module itself, if it is a node,
+which the module's reset namespace has beside its reset ports. -/
+def derivedNames : {I : Interface} → Module I → List String
+  | _, node body _ => body.derivedNames
+  | _, _ => []
+
+/-- The reset whose level the module is, if it is one (`rst`). -/
+def rstName? : {I : Interface} → Module I → Option String
+  | _, rst name _ => some name
+  | _, _ => none
+
+/-- Every reset level in the tree (`rst`), with its path, the reset's name
+and its clock. -/
+def rsts : {I : Interface} → Module I → List (List String × String × String)
+  | _, reg _ => []
+  | _, mem _ => []
+  | _, extern _ _ _ => []
+  | _, rst name clock => [([], name, clock)]
+  | _, @node S _ children =>
+    (List.finRange S.length).flatMap fun j =>
+      (children j).rsts.map fun (p, e) => (S[j].1 :: p, e)
 
 end Module
 
-/-- A whole design: its clocks and resets, and the top module, whose
-interface is the design's inputs (action methods) and outputs (value
-methods). -/
+/-- A whole design: its name and its top module, whose interface is the
+design's ports, its clocks and resets (`Design.clocks`, `Design.resets`),
+and its inputs (action methods) and outputs (value methods). Nothing about
+clocks or resets is the design's apart from its top module's: they are
+the top's ports, as they are any module's. -/
 structure Design where
   name : String
-  clocks : List String
-  resets : List ResetDecl
   iface : Interface
   top : Module iface
 
 namespace Design
+
+/-- The design's clocks: its top module's clock ports, in port order. -/
+def clocks (d : Design) : List String := d.iface.clocks
+
+/-- The design's resets: its top module's reset ports, in port order. -/
+def resets (d : Design) : List ResetPort := d.iface.resets
 
 /-- Every register of the design, with its path from the top. -/
 def regs (d : Design) : List (List String × Reg) := d.top.regs
@@ -592,9 +733,37 @@ def mems (d : Design) : List (List String × Mem) := d.top.mems
 arguments. -/
 def externs (d : Design) : List (List String × String × Interface × ExternArgs) := d.top.externs
 
+/-- Every reset level of the design, with its path from the top, the
+reset's name and its clock. -/
+def rsts (d : Design) : List (List String × String × String) := d.top.rsts
+
 /-- Every rule of the design, with the path of its node, its name and its
 clock. -/
 def rules (d : Design) : List (List String × String × String) := d.top.rules
+
+/-- Every derived reset of the design, with the path of its node, its name
+and its clock and kind as the top sees them (`Module.derived`). -/
+def derived (d : Design) : List (List String × String × String × ResetKind) := d.top.derived
+
+/-- The names of the design's derived resets as a flattening names them,
+by their paths joined with dots (`q.srst`), in pre-order. -/
+def derivedNames (d : Design) : List String :=
+  d.derived.map fun (p, n, _, _) => String.intercalate "." (p ++ [n])
+
+/-- The number of passes a settle makes (`Design.settleAll`): none for a
+design without derived resets, which a settle would leave as it is, and
+otherwise one more than its asynchronous derived resets. A pass evaluates
+every condition on the state it starts from and then applies them, so an
+asynchronous derived reset whose condition reads what another one resets
+sees it a pass later: along a cascade of them, acyclic in a well-formed
+design (`Problem.derivedResetLoop`) and so at most as long as there are
+asynchronous derived resets, the last one's effect is in place after as
+many passes as there are, and one more pass sets every level from the
+state they leave, a synchronous derived reset's too. A design whose
+derived resets are all synchronous settles in one pass. -/
+def settlePasses (d : Design) : Nat :=
+  let kinds := d.derived.map (·.2.2.2)
+  if kinds.isEmpty then 0 else kinds.count .async + 1
 
 /-- The number of instances in the design, the top module included. -/
 def size (d : Design) : Nat := d.top.size

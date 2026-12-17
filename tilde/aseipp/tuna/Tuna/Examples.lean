@@ -51,10 +51,15 @@ def isEven {S : Scope} {Γ : Ctx} {n : Nat} (a : Action S Γ (.bits n)) : Action
 def isOdd {S : Scope} {Γ : Ctx} {n : Nat} (a : Action S Γ (.bits n)) : Action S Γ .bool :=
   .binop .eq (.unop (.slice 0 1) a) (.const 1)
 
+/-- The one method of a function on bytes, `apply`, on `clk`. -/
+abbrev byteApply : ValueSig := ⟨"apply", .bits 8, .bits 8, "clk"⟩
+
 /-- The interface of an external combinational function on bytes: one
 value method, `apply`, and no state to change. -/
 def byteFunction : Interface where
-  values := [⟨"apply", .bits 8, .bits 8, "clk"⟩]
+  clocks := ["clk"]
+  resets := []
+  values := [byteApply]
   actions := []
 
 /-! ## `increment` (Kôika §2.1) -/
@@ -77,14 +82,12 @@ def increment : Rule scope where
 def body : Body scope := .noMethods [increment] (Body.singleClock "clk" [.ruleAt 0])
 
 /-- The rule over its register. -/
-def module : Module .empty := .node' body (.cons "r" (.reg r) .nil)
+def module : Module (.onClocks ["clk"]) := .node' body (.cons "r" (.reg r) .nil)
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "increment"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end increment
@@ -113,15 +116,13 @@ def swap : Rule scope where
 def body : Body scope := .noMethods [swap] (Body.singleClock "clk" [.ruleAt 0])
 
 /-- The rule over its registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body (.cons "r" (.reg r) (.cons "s" (.reg s) .nil))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "swap"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end swap
@@ -152,15 +153,13 @@ def aborts : Rule scope where
 def body : Body scope := .noMethods [aborts] (Body.singleClock "clk" [.ruleAt 0])
 
 /-- The rule over its registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body (.cons "r" (.reg r) (.cons "s" (.reg s) .nil))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "aborts"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end aborts
@@ -194,15 +193,13 @@ def conditional_abort : Rule scope where
 def body : Body scope := .noMethods [conditional_abort] (Body.singleClock "clk" [.ruleAt 0])
 
 /-- The rule over its registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body (.cons "r" (.reg r) (.cons "s" (.reg s) (.cons "t" (.reg t) .nil)))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "conditionalAbort"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end conditionalAbort
@@ -241,14 +238,12 @@ def body : Body scope :=
   .noMethods [divide, multiply] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
 
 /-- The rules over their register. -/
-def module : Module .empty := .node' body (.cons "r" (.reg r) .nil)
+def module : Module (.onClocks ["clk"]) := .node' body (.cons "r" (.reg r) .nil)
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "collatz"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end collatz
@@ -286,14 +281,12 @@ def body : Body scope :=
   .noMethods [divide, multiply] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
 
 /-- The rules over their register. -/
-def module : Module .empty := .node' body (.cons "r" (.reg r) .nil)
+def module : Module (.onClocks ["clk"]) := .node' body (.cons "r" (.reg r) .nil)
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "collatzEhr"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end collatzEhr
@@ -331,15 +324,13 @@ def body : Body scope :=
   .noMethods [inc_r, check_r] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
 
 /-- The rules over their registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body (.cons "r" (.reg r) (.cons "s" (.reg s) .nil))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "fwd"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end fwd
@@ -379,15 +370,13 @@ def body : Body scope :=
   .noMethods [write_r, read_r] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
 
 /-- The rules over their registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body (.cons "r" (.reg r) (.cons "s" (.reg s) .nil))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "blocked"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end blocked
@@ -400,15 +389,13 @@ def body : Body blocked.scope :=
   .noMethods [write_r, read_r] (Body.singleClock "clk" [.ruleAt 1, .ruleAt 0])
 
 /-- The rules over the registers of `blocked`. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body (.cons "r" (.reg blocked.r) (.cons "s" (.reg blocked.s) .nil))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "parallel"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end parallel
@@ -451,15 +438,13 @@ def body : Body scope :=
   .noMethods [incr, copy, decr] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1, .ruleAt 2])
 
 /-- The rules over their registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body (.cons "x" (.reg x) (.cons "y" (.reg y) .nil))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "oraat"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end oraat
@@ -540,7 +525,7 @@ def body : Body scope :=
     (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1, .ruleAt 2])
 
 /-- The rules over their registers and the three external functions. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body
     (.cons "clock" (.reg clock) (.cons "input" (.reg input) (.cons "r" (.reg r)
       (.cons "empty" (.reg empty) (.cons "out" (.reg out)
@@ -551,9 +536,7 @@ def module : Module .empty :=
 /-- A design with no inputs or outputs; the input stream is an extern. -/
 def design : Design where
   name := "pipeline"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 /-- The pipeline's externs, which the paper leaves abstract: the input
@@ -562,9 +545,9 @@ So in cycle `n` (from 1) the stream gives `n - 1`, and after cycle
 `k + 1`, `out` holds `2 · k`. They are the example's own, not the
 library's: functions on bytes that only this design needs. -/
 def table : List (String × (Σ I : Interface, Denot I)) :=
-  [("input_stream", ⟨byteFunction, .ofFunction id⟩),
-   ("f1", ⟨byteFunction, .ofFunction (· + 1)⟩),
-   ("f2", ⟨byteFunction, .ofFunction (· * 2)⟩)]
+  [("input_stream", ⟨byteFunction, .ofFunction (sig := byteApply) id⟩),
+   ("f1", ⟨byteFunction, .ofFunction (sig := byteApply) (· + 1)⟩),
+   ("f2", ⟨byteFunction, .ofFunction (sig := byteApply) (· * 2)⟩)]
 
 /-- The oracle of the pipeline's externs (`table`). -/
 def oracle : Oracle := .ofList table
@@ -591,6 +574,8 @@ def scope : Scope := [("valid", valid.iface), ("data", data.iface)]
 
 /-- Values `first`, `canEnq`, `canDeq`; actions `deq`, `enq`. -/
 def iface : Interface where
+  clocks := ["clk"]
+  resets := []
   values :=
     [⟨"first", .unit, .bits 8, "clk"⟩, ⟨"canEnq", .unit, .bool, "clk"⟩,
      ⟨"canDeq", .unit, .bool, "clk"⟩]
@@ -657,16 +642,14 @@ def body : Body scope :=
   .noMethods [produce, consume] (Body.singleClock "clk" [.ruleAt 1, .ruleAt 0, .instAt 0])
 
 /-- The rules over the FIFO and two registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body
     (.cons "q" fifo1.module (.cons "counter" (.reg counter) (.cons "sink" (.reg sink) .nil)))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "fifoPipe"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end fifoPipe
@@ -741,7 +724,7 @@ def body : Body fifoPipe.scope :=
     (Body.singleClock "clk" [.ruleAt 1, .instAt 0, .ruleAt 0])
 
 /-- The rules over the two-element FIFO and `fifoPipe`'s registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body
     (.cons "q" fifo2.module
       (.cons "counter" (.reg fifoPipe.counter) (.cons "sink" (.reg fifoPipe.sink) .nil)))
@@ -749,9 +732,7 @@ def module : Module .empty :=
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "fifoPipe2"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end fifoPipe2
@@ -775,14 +756,12 @@ def enq_deq : Rule scope where
 def body : Body scope := .noMethods [enq_deq] (Body.singleClock "clk" [.ruleAt 0, .instAt 0])
 
 /-- The rule over the FIFO. -/
-def module : Module .empty := .node' body (.cons "q" fifo1.module .nil)
+def module : Module (.onClocks ["clk"]) := .node' body (.cons "q" fifo1.module .nil)
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "fjfjViolation"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end fjfjViolation
@@ -822,26 +801,29 @@ def sync2 : Rule scope where
   clock := "clkB"
   body := .wr .p0 2 (.rd .p0 1)
 
+/-- The design's ports: the clocks `clkA` and `clkB`, a synchronous reset
+on `clkA` and an asynchronous one on `clkB`. -/
+def ports : Interface :=
+  .onClocks ["clkA", "clkB"] [⟨"rstA", "clkA", .sync, .high⟩, ⟨"rstB", "clkB", .async, .high⟩]
+
 /-- `[countA]` on `clkA`, `[sync2; sync1]` on `clkB`. The synchronizer
 shifts its last stage first: `sync2` reads `s1` through port 0 before
 `sync1` writes it, as a chain of flip-flops does. The other order would
 abort `sync2` in every cycle in which `sync1` fires (Kôika's Read0, as in
 `blocked`). -/
 def body : Body scope :=
-  .noMethods [countA, sync1, sync2]
+  .noMethodsOn ports.clocks ports.resets [countA, sync1, sync2]
     (Body.perClock [("clkA", [.ruleAt 0]), ("clkB", [.ruleAt 2, .ruleAt 1])])
 
 /-- The rules over their registers. -/
-def module : Module .empty :=
+def module : Module ports :=
   .node' body (.cons "a" (.reg a) (.cons "s1" (.reg s1) (.cons "s2" (.reg s2) .nil)))
 
 /-- Two clocks, a synchronous reset on `clkA` and an asynchronous one on
 `clkB`. -/
 def design : Design where
   name := "twoClocks"
-  clocks := ["clkA", "clkB"]
-  resets := [⟨"rstA", "clkA", .sync⟩, ⟨"rstB", "clkB", .async⟩]
-  iface := .empty
+  iface := ports
   top := module
 
 end twoClocks
@@ -858,6 +840,8 @@ def scope : Scope := [("v", v.iface)]
 
 /-- The design's I/O: the output `get` and the input `put`. -/
 def iface : Interface where
+  clocks := ["clk"]
+  resets := []
   values := [⟨"get", .unit, .bits 8, "clk"⟩]
   actions := [⟨"put", .bits 8, "clk"⟩]
 
@@ -893,8 +877,6 @@ def module : Module iface := .node' body (.cons "v" (.reg v) .nil)
 /-- A design whose top module's interface is its I/O. -/
 def design : Design where
   name := "io"
-  clocks := ["clk"]
-  resets := []
   iface := iface
   top := module
 
@@ -934,15 +916,13 @@ def step : Rule scope where
 def body : Body scope := .noMethods [step] (Body.singleClock "clk" [.ruleAt 0])
 
 /-- The rule over the memory and its registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body (.cons "rf" (.mem rf) (.cons "idx" (.reg idx) (.cons "acc" (.reg acc) .nil)))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "memSum"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end memSum
@@ -1001,16 +981,14 @@ def body : Body scope :=
     (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1, .ruleAt 2])
 
 /-- The rules over the memory and the registers. -/
-def module : Module .empty :=
+def module : Module (.onClocks ["clk"]) :=
   .node' body
     (.cons "rf" (.mem rf) (.cons "x" (.reg x) (.cons "y" (.reg y) (.cons "z" (.reg z) .nil))))
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "memFwd"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end memFwd
@@ -1047,14 +1025,12 @@ def second : Rule scope where
 def body : Body scope := .noMethods [first, second] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
 
 /-- The rules over the memory. -/
-def module : Module .empty := .node' body (.cons "rf" (.mem rf) .nil)
+def module : Module (.onClocks ["clk"]) := .node' body (.cons "rf" (.mem rf) .nil)
 
 /-- A design with no inputs or outputs. -/
 def design : Design where
   name := "memConflict"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := module
 
 end memConflict
@@ -1097,12 +1073,16 @@ def sum : Reg := .mk' (.bits 32) 0 (clock := clock) (reset := some "rst")
 /-- How many responses `drain` took. -/
 def count : Reg := .mk' (.bits 8) 0 (clock := clock) (reset := some "rst")
 
+/-- The design's synchronous reset, on `clock`, which the registers and the
+externs sample. -/
+def rst : ResetPort := ⟨"rst", clock, .sync, .high⟩
+
 /-- `raddr`, `waddr`, `sum`, `count` (0 to 3), then the externs `mem`, `t`,
-`rng` (4 to 6). -/
+`rng` (4 to 6), each connected to the clock and the reset. -/
 def scope : Scope :=
   [("raddr", raddr.iface), ("waddr", waddr.iface), ("sum", sum.iface), ("count", count.iface),
-   ("mem", Externs.Ddr.iface clock), ("t", Externs.Tick.iface clock),
-   ("rng", Externs.Random.iface clock)]
+   ("mem", Externs.Ddr.iface clock [rst]), ("t", Externs.Tick.iface clock [rst]),
+   ("rng", Externs.Random.iface clock [rst])]
 
 /-- ```
 rule drain =
@@ -1149,8 +1129,11 @@ def reseed : Rule scope where
   clock := clock
   body := .ifThen (.binop .eq (.unop (.slice 0 4) (.call 5 0 .skip)) (.const 15)) (.act 6 0 (.rd .p0 2))
 
-/-- The design's output, the checksum. -/
+/-- The design's ports, the clock and the reset, and its output, the
+checksum. -/
 def iface : Interface where
+  clocks := [clock]
+  resets := [rst]
   values := [⟨"checksum", .unit, .bits 32, clock⟩]
   actions := []
 
@@ -1173,16 +1156,14 @@ instances name as the library does: `mem` is a `ddr`, `t` a `tick`,
 def module : Module iface :=
   .node' body
     (.cons "raddr" (.reg raddr) (.cons "waddr" (.reg waddr) (.cons "sum" (.reg sum)
-      (.cons "count" (.reg count) (.cons "mem" (.extern "ddr" (Externs.Ddr.iface clock) [])
-        (.cons "t" (.extern "tick" (Externs.Tick.iface clock) [])
-          (.cons "rng" (.extern "random" (Externs.Random.iface clock) []) .nil)))))))
+      (.cons "count" (.reg count) (.cons "mem" (.extern "ddr" (Externs.Ddr.iface clock [rst]) [])
+        (.cons "t" (.extern "tick" (Externs.Tick.iface clock [rst]) [])
+          (.cons "rng" (.extern "random" (Externs.Random.iface clock [rst]) []) .nil)))))))
 
 /-- One clock, `sys`, and a synchronous reset, `rst`, which the registers
 and the externs sample. -/
 def design : Design where
   name := "dma"
-  clocks := [clock]
-  resets := [⟨"rst", clock, .sync⟩]
   iface := iface
   top := module
 
@@ -1219,12 +1200,19 @@ def sum : Reg := .mk' (.bits 32) 0 (clock := "slow") (reset := some "rstSlow")
 /-- The slow count as `sample` saw it, on `fast`; `rstFast` resets it. -/
 def seen : Reg := .mk' (.bits 32) 0 (clock := "fast") (reset := some "rstFast")
 
+/-- The synchronous reset of `slow`. -/
+def rstSlow : ResetPort := ⟨"rstSlow", "slow", .sync, .high⟩
+
+/-- The asynchronous reset of `fast`. -/
+def rstFast : ResetPort := ⟨"rstFast", "fast", .async, .high⟩
+
 /-- `addr`, `sum`, `seen` (0 to 2), then the externs `mem` and `st` on
-`slow` and `ft` and `rng` on `fast` (3 to 6). -/
+`slow` and `ft` and `rng` on `fast` (3 to 6), each connected to the reset
+of its clock. -/
 def scope : Scope :=
   [("addr", addr.iface), ("sum", sum.iface), ("seen", seen.iface),
-   ("mem", Externs.Ddr.iface "slow"), ("st", Externs.Tick.iface "slow"),
-   ("ft", Externs.Tick.iface "fast"), ("rng", Externs.Random.iface "fast")]
+   ("mem", Externs.Ddr.iface "slow" [rstSlow]), ("st", Externs.Tick.iface "slow" [rstSlow]),
+   ("ft", Externs.Tick.iface "fast" [rstFast]), ("rng", Externs.Random.iface "fast" [rstFast])]
 
 /-- `rule take @slow = if mem.valid then sum.wr0(sum.rd0 + mem.data);
 mem.deq()`: takes a ready response. -/
@@ -1264,6 +1252,8 @@ def reseed : Rule scope where
 
 /-- The design's output, the sum, on `slow`. -/
 def iface : Interface where
+  clocks := ["fast", "slow"]
+  resets := [rstSlow, rstFast]
   values := [⟨"total", .unit, .bits 32, "slow"⟩]
   actions := []
 
@@ -1286,17 +1276,15 @@ clocks. -/
 def module : Module iface :=
   .node' body
     (.cons "addr" (.reg addr) (.cons "sum" (.reg sum) (.cons "seen" (.reg seen)
-      (.cons "mem" (.extern "ddr" (Externs.Ddr.iface "slow") [])
-        (.cons "st" (.extern "tick" (Externs.Tick.iface "slow") [])
-          (.cons "ft" (.extern "tick" (Externs.Tick.iface "fast") [])
-            (.cons "rng" (.extern "random" (Externs.Random.iface "fast") []) .nil)))))))
+      (.cons "mem" (.extern "ddr" (Externs.Ddr.iface "slow" [rstSlow]) [])
+        (.cons "st" (.extern "tick" (Externs.Tick.iface "slow" [rstSlow]) [])
+          (.cons "ft" (.extern "tick" (Externs.Tick.iface "fast" [rstFast]) [])
+            (.cons "rng" (.extern "random" (Externs.Random.iface "fast" [rstFast]) []) .nil)))))))
 
 /-- Two clocks, `fast` then `slow`, a synchronous reset on `slow` and an
 asynchronous one on `fast`. -/
 def design : Design where
   name := "clockDomains"
-  clocks := ["fast", "slow"]
-  resets := [⟨"rstSlow", "slow", .sync⟩, ⟨"rstFast", "fast", .async⟩]
   iface := iface
   top := module
 
@@ -1307,10 +1295,10 @@ end clockDomains
 Two clocks, `clkA` and `clkB`, each with a synchronous reset (`rstA`,
 `rstB`) and an asynchronous one (`arstA`, `arstB`), and an accumulator on
 each, `accA` and `accB`, both the example's own extern `accum`
-(`accDenot`). A reset reaches an extern exactly when it is declared on a
-clock that one of the extern's methods is on: `rstA` and `arstA` put
-`accA` back to 0 and leave `accB` alone, and `rstB` and `arstB` the other
-way round, at the commit of a tick of their clock in which they are
+(`accDenot`). A reset reaches an extern exactly when it is one of the
+extern's reset ports: `accA` is connected to `rstA` and `arstA`, which put
+it back to 0 and leave `accB` alone, and `accB` to `rstB` and `arstB`,
+the other way round, at the commit of a tick of their clock in which they are
 asserted, after the cycle's calls, and the asynchronous ones at once too.
 `bumpA` adds 1 to `accA` and `bumpB` adds 2 to `accB`; `lookA`, on
 `clkA`, copies `accB` into `seenA`, which `rstA` resets, and `lookB`, on
@@ -1322,16 +1310,18 @@ explains every tick of the design, resets included. -/
 
 namespace resetDomains
 
-/-- An accumulator of bytes on the clock `c`: `peek` reads it, and `add`
-adds to it, modulo 256. -/
-def accIface (c : String) : Interface where
+/-- An accumulator of bytes on the clock `c` with the reset ports `rs`:
+`peek` reads it, and `add` adds to it, modulo 256. -/
+def accIface (c : String) (rs : List ResetPort) : Interface where
+  clocks := [c]
+  resets := rs
   values := [⟨"peek", .unit, .bits 8, c⟩]
   actions := [⟨"add", .bits 8, c⟩]
 
-/-- The accumulator's meaning: its sum, from 0. A reset puts it back to 0
-and the end of a cycle changes nothing, so its state changes between
-resets only through its calls. -/
-def accDenot (c : String) : Denot (accIface c) where
+/-- The accumulator's meaning: its sum, from 0. A reset of one of its reset
+ports puts it back to 0 and the end of a cycle changes nothing, so its
+state changes between resets only through its calls. -/
+def accDenot (c : String) (rs : List ResetPort) : Denot (accIface c rs) where
   State := BitVec 8
   init := 0
   rules := []
@@ -1341,7 +1331,7 @@ def accDenot (c : String) : Denot (accIface c) where
   action
     | ⟨0, _⟩, s, v => .ok (BitVec.add s v)
     | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [accIface])
-  reset _ _ := 0
+  reset q s := if rs.any (q ·.name) then 0 else s
   tick _ s := s
   format s := Externs.showBits s
 
@@ -1351,9 +1341,16 @@ def seenA : Reg := .mk' (.bits 8) 0 (clock := "clkA") (reset := some "rstA")
 /-- What `lookB` saw of `accA`, on `clkB`; `arstB` resets it. -/
 def seenB : Reg := .mk' (.bits 8) 0 (clock := "clkB") (reset := some "arstB")
 
-/-- `accA`, `accB`, `seenA`, `seenB`. -/
+/-- The resets of `clkA`, synchronous and asynchronous. -/
+def resetsA : List ResetPort := [⟨"rstA", "clkA", .sync, .high⟩, ⟨"arstA", "clkA", .async, .high⟩]
+
+/-- The resets of `clkB`, synchronous and asynchronous. -/
+def resetsB : List ResetPort := [⟨"rstB", "clkB", .sync, .high⟩, ⟨"arstB", "clkB", .async, .high⟩]
+
+/-- `accA`, `accB`, `seenA`, `seenB`, each accumulator connected to the
+resets of its clock. -/
 def scope : Scope :=
-  [("accA", accIface "clkA"), ("accB", accIface "clkB"), ("seenA", seenA.iface),
+  [("accA", accIface "clkA" resetsA), ("accB", accIface "clkB" resetsB), ("seenA", seenA.iface),
    ("seenB", seenB.iface)]
 
 /-- `rule lookA @clkA = seenA.wr0(accB.peek())`, across the domains. -/
@@ -1368,8 +1365,11 @@ def lookB : Rule scope := ⟨"lookB", "clkB", .wr .p0 3 (.call 0 0 .skip)⟩
 /-- `rule bumpB @clkB = accB.add(2)`. -/
 def bumpB : Rule scope := ⟨"bumpB", "clkB", .act 1 0 (.const 2)⟩
 
-/-- The design's outputs, `seenA` on `clkA` and `seenB` on `clkB`. -/
+/-- The design's ports, two clocks and the resets of each, and its
+outputs, `seenA` on `clkA` and `seenB` on `clkB`. -/
 def iface : Interface where
+  clocks := ["clkA", "clkB"]
+  resets := resetsA ++ resetsB
   values := [⟨"outA", .unit, .bits 8, "clkA"⟩, ⟨"outB", .unit, .bits 8, "clkB"⟩]
   actions := []
 
@@ -1392,27 +1392,130 @@ def body : Body scope where
 /-- The rules over the two accumulators and two registers. -/
 def module : Module iface :=
   .node' body
-    (.cons "accA" (.extern "accum" (accIface "clkA") [])
-      (.cons "accB" (.extern "accum" (accIface "clkB") [])
+    (.cons "accA" (.extern "accum" (accIface "clkA" resetsA) [])
+      (.cons "accB" (.extern "accum" (accIface "clkB" resetsB) [])
         (.cons "seenA" (.reg seenA) (.cons "seenB" (.reg seenB) .nil))))
 
 /-- Two clocks, each with a synchronous and an asynchronous reset. -/
 def design : Design where
   name := "resetDomains"
-  clocks := ["clkA", "clkB"]
-  resets := [⟨"rstA", "clkA", .sync⟩, ⟨"arstA", "clkA", .async⟩, ⟨"rstB", "clkB", .sync⟩,
-    ⟨"arstB", "clkB", .async⟩]
   iface := iface
   top := module
 
 /-- The accumulators, the example's own externs, on each clock. -/
 def table : List (String × (Σ I : Interface, Denot I)) :=
-  [("accum", ⟨accIface "clkA", accDenot "clkA"⟩), ("accum", ⟨accIface "clkB", accDenot "clkB"⟩)]
+  [("accum", ⟨accIface "clkA" resetsA, accDenot "clkA" resetsA⟩),
+   ("accum", ⟨accIface "clkB" resetsB, accDenot "clkB" resetsB⟩)]
 
 /-- The oracle of the accumulators (`table`). -/
 def oracle : Oracle := .ofList table
 
 end resetDomains
+
+/-! ## `resetLevels`: resets read as values
+
+A design that reads its resets: `rst`, synchronous, and `arst`,
+asynchronous, both on `clk`. A module reads a reset through its level, a
+leaf of its own (`Module.rst`), whose value method `asserted` says whether
+the reset is asserted: a tick of `clk` sets the levels from what it
+asserts before its schedule, so that `record` reads them in the tick that
+asserts them, but an asynchronous reset asserted in a tick rises at the
+tick's edge, after the schedule, as the registers and externs take it
+there; an asynchronous reset between ticks raises its level at once, and
+it stays raised until the next tick of `clk`. `tally` counts the ticks of
+`clk`, from 0 again after `rst`; `record` copies the two levels into
+`inReset` and `inAsync`; `hold`, on `slow`, copies `arst`'s level into
+`held`, a value call across the clock domains; the sub-module `q` reads
+`rst` too, through a level of its own; and the output `levels` returns
+`q.busy ++ arst.asserted`. -/
+
+namespace resetLevels
+
+/-- The ticks of `clk` since the start or the last `rst`. -/
+def count : Reg := .mk' (.bits 8) 0 (reset := some "rst")
+
+/-- `rst`'s level as `record` read it. -/
+def inReset : Reg := .mk' .bool 0
+
+/-- `arst`'s level as `record` read it. -/
+def inAsync : Reg := .mk' .bool 0
+
+/-- `arst`'s level as `hold`, on `slow`, read it. -/
+def held : Reg := .mk' .bool 0 (clock := "slow")
+
+/-- `q`'s ports, `clk` and `rst`, and what it offers: `busy`, whether `rst`
+is asserted. -/
+def watchIface : Interface where
+  clocks := ["clk"]
+  resets := [⟨"rst", "clk", .sync, .high⟩]
+  values := [⟨"busy", .unit, .bool, "clk"⟩]
+  actions := []
+
+/-- `q`'s scope: the level of `rst`. -/
+def watchScope : Scope := [("rst", Interface.resetLevel "clk")]
+
+/-- `method busy(arg) = rst.asserted` -/
+def watchBody : Body watchScope where
+  iface := watchIface
+  rules := []
+  values := (ValueBodies.cons (.call 0 0 .skip) .nil : ValueBodies watchScope watchIface.values).get
+  actions := (ActionBodies.nil : ActionBodies watchScope watchIface.actions).get
+  schedule := fun _ => []
+
+/-- `q`: a module that reads `rst`. -/
+def watch : Module watchIface := .node' watchBody (.cons "rst" (.rst "rst" "clk") .nil)
+
+/-- `count`, `inReset`, `inAsync`, `held`, `q`, and the levels of `rst`
+and `arst`, last. -/
+def scope : Scope :=
+  [("count", count.iface), ("inReset", inReset.iface), ("inAsync", inAsync.iface),
+   ("held", held.iface), ("q", watchIface), ("rst", Interface.resetLevel "clk"),
+   ("arst", Interface.resetLevel "clk")]
+
+/-- `rule tally @clk = count.wr0(count.rd0 + 1)` -/
+def tally : Rule scope := ⟨"tally", "clk", .wr .p0 0 (.binop .add (.rd .p0 0) (.const 1))⟩
+
+/-- `rule record @clk = inReset.wr0(rst.asserted); inAsync.wr0(arst.asserted)` -/
+def record : Rule scope :=
+  ⟨"record", "clk", .seq (.wr .p0 1 (.call 5 0 .skip)) (.wr .p0 2 (.call 6 0 .skip))⟩
+
+/-- `rule hold @slow = held.wr0(arst.asserted)`, across the domains. -/
+def hold : Rule scope := ⟨"hold", "slow", .wr .p0 3 (.call 6 0 .skip)⟩
+
+/-- The design's ports, two clocks and the resets of `clk`, and its
+output, `levels`. -/
+def iface : Interface where
+  clocks := ["clk", "slow"]
+  resets := [⟨"rst", "clk", .sync, .high⟩, ⟨"arst", "clk", .async, .high⟩]
+  values := [⟨"levels", .unit, .bits 2, "clk"⟩]
+  actions := []
+
+/-- `levels() = q.busy ++ arst.asserted` -/
+def levels : Action scope [("arg", .unit)] (.bits 2) :=
+  .binop .concat (.call 4 0 .skip) (.call 6 0 .skip)
+
+/-- `[value levels; tally; record]` on `clk`, `[hold]` on `slow`. -/
+def body : Body scope where
+  iface := iface
+  rules := [tally, record, hold]
+  values := (ValueBodies.cons levels .nil : ValueBodies scope iface.values).get
+  actions := (ActionBodies.nil : ActionBodies scope iface.actions).get
+  schedule := Body.perClock [("clk", [.valueAt 0, .ruleAt 0, .ruleAt 1]), ("slow", [.ruleAt 2])]
+
+/-- The rules over the registers, `q` and the levels. -/
+def module : Module iface :=
+  .node' body
+    (.cons "count" (.reg count) (.cons "inReset" (.reg inReset) (.cons "inAsync" (.reg inAsync)
+      (.cons "held" (.reg held) (.cons "q" watch (.cons "rst" (.rst "rst" "clk")
+        (.cons "arst" (.rst "arst" "clk") .nil)))))))
+
+/-- Two clocks, a synchronous and an asynchronous reset on `clk`. -/
+def design : Design where
+  name := "resetLevels"
+  iface := iface
+  top := module
+
+end resetLevels
 
 /-! ## The registry -/
 
@@ -1452,7 +1555,8 @@ def all : List Entry :=
    .of fifoPipe.design, .of fifoPipe2.design, .of fjfjViolation.design, .of twoClocks.design,
    .of io.design,
    .of memSum.design, .of memFwd.design, .of memConflict.design, .of dma.design,
-   .of clockDomains.design, .withExterns resetDomains.design resetDomains.table]
+   .of clockDomains.design, .withExterns resetDomains.design resetDomains.table,
+   .of resetLevels.design]
 
 /-- The example called `name`, if there is one. -/
 def find (name : String) : Option Entry := all.find? (·.name == name)

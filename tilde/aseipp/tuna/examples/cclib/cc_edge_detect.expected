@@ -1,0 +1,55 @@
+cc_edge_detect: 10 events of a stimulus on clk, mode fjfj
+initial: { d_in := 0x0#4, d_q := 0x0#4, rise := 0x0#4, fall := 0x0#4,
+  change := 0x0#4 }
+cycle 1 @clk [d=0x1#4]
+  fired: detect
+  outputs: rising = 0x0#4, falling = 0x0#4, any = 0x0#4, d ok
+  state: { d_in := 0x1#4, d_q := 0x1#4, rise := 0x1#4, fall := 0x0#4,
+    change := 0x1#4 }
+cycle 2 @clk
+  fired: detect
+  outputs: rising = 0x1#4, falling = 0x0#4, any = 0x1#4
+  state: { d_in := 0x1#4, d_q := 0x1#4, rise := 0x0#4, fall := 0x0#4,
+    change := 0x0#4 }
+cycle 3 @clk [d=0x3#4]
+  fired: detect
+  outputs: rising = 0x0#4, falling = 0x0#4, any = 0x0#4, d ok
+  state: { d_in := 0x3#4, d_q := 0x3#4, rise := 0x2#4, fall := 0x0#4,
+    change := 0x2#4 }
+cycle 4 @clk [d=0x2#4]
+  fired: detect
+  outputs: rising = 0x2#4, falling = 0x0#4, any = 0x2#4, d ok
+  state: { d_in := 0x2#4, d_q := 0x2#4, rise := 0x0#4, fall := 0x1#4,
+    change := 0x1#4 }
+cycle 5 @clk [d=0x0#4]
+  fired: detect
+  outputs: rising = 0x0#4, falling = 0x1#4, any = 0x1#4, d ok
+  state: { d_in := 0x0#4, d_q := 0x0#4, rise := 0x0#4, fall := 0x2#4,
+    change := 0x2#4 }
+cycle 6 @clk
+  fired: detect
+  outputs: rising = 0x0#4, falling = 0x2#4, any = 0x2#4
+  state: { d_in := 0x0#4, d_q := 0x0#4, rise := 0x0#4, fall := 0x0#4,
+    change := 0x0#4 }
+cycle 7 @clk [d=0xf#4]
+  fired: detect
+  outputs: rising = 0x0#4, falling = 0x0#4, any = 0x0#4, d ok
+  state: { d_in := 0xf#4, d_q := 0xf#4, rise := 0xf#4, fall := 0x0#4,
+    change := 0xf#4 }
+cycle 8 @clk [d=0x0#4]
+  fired: detect
+  outputs: rising = 0xf#4, falling = 0x0#4, any = 0xf#4, d ok
+  state: { d_in := 0x0#4, d_q := 0x0#4, rise := 0x0#4, fall := 0xf#4,
+    change := 0xf#4 }
+cycle 9 @clk [rst]
+  fired: detect
+  outputs: rising = 0x0#4, falling = 0xf#4, any = 0xf#4
+  state: { d_in := 0x0#4, d_q := 0x0#4, rise := 0x0#4, fall := 0x0#4,
+    change := 0x0#4 }
+cycle 10 @clk
+  fired: detect
+  outputs: rising = 0x0#4, falling = 0x0#4, any = 0x0#4
+  state: { d_in := 0x0#4, d_q := 0x0#4, rise := 0x0#4, fall := 0x0#4,
+    change := 0x0#4 }
+final: { d_in := 0x0#4, d_q := 0x0#4, rise := 0x0#4, fall := 0x0#4,
+  change := 0x0#4 }

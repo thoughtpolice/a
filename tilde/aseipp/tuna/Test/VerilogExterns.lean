@@ -93,7 +93,7 @@ def modulePorts (text name : String) : Option (List (String × Bool × Nat)) :=
 with the parameters `e.sample`, those of its module's defaults, as
 `modulePorts` reads them. -/
 def expected (e : Externs.Extern) : List (String × Bool × Nat) :=
-  (libraryPorts (e.iface (e.moduleParams e.sample) Externs.placeholder)).map fun p =>
+  (libraryPorts (e.iface (e.moduleParams e.sample) Externs.placeholder [])).map fun p =>
     (p.name, p.input, p.width)
 
 /-- The names of the modules `text` declares, in order. -/
@@ -181,13 +181,15 @@ def boundCount (D : Design) : Nat :=
   (D.externs.filter fun (_, e, I, _) => (Externs.find? e I).isSome).length
 
 /-- A design with `ddr` read on `clk` only, through a method, and resets on
-both of its clocks: its instance connects every port, the unused ones idle,
-`rst` to the synchronous reset of `clk` and `arst` to its asynchronous one;
-the reset of `other` reaches it nowhere. -/
+both of its clocks, the instance connected to those of `clk`: it connects
+every port of the module, the unused ones idle, `rst` to its synchronous
+reset port and `arst` to its asynchronous one; the reset of `other`
+reaches it nowhere. -/
 def peekText : String :=
-  "design peek\nclock clk\nclock other\nreset r1 : sync @clk\nreset r2 : async @clk\n" ++
-    "reset r3 : sync @other\nmodule top : { value word : unit -> bits 32 @clk }\n" ++
-    s!"  {(Module.externLine "mem" "ddr" (Externs.Ddr.iface "clk")).pretty 1000}\n" ++
+  "design peek\n" ++
+    "module top @(clk, other, r1 : sync @clk, r2 : async @clk, r3 : sync @other) : { value word : unit -> bits 32 @clk }\n" ++
+    s!"  {(Module.externLine "mem" "ddr"
+      (Externs.Ddr.iface "clk" [⟨"r1", "clk", .sync, .high⟩, ⟨"r2", "clk", .async, .high⟩])).pretty 1000}\n" ++
     "  method word(arg) =\n    mem.data\n  schedule clk = [value word]\n"
 
 /-- `peekText`, elaborated. -/
@@ -198,14 +200,17 @@ def peek : Design := (Design.parse peekText).toOption.getD collatz.design
 /-- A design with a `bram` RAM and a ROM with an image: both instances of
 `tuna_bram`, the ROM's write idle, with their widths and the ROM's file. -/
 def bramsText : String :=
-  "design brams\nclock clk\nmodule top : { value word : unit -> bits 16 @clk }\n" ++
-  "  extern ram = bram : { value read_resp : unit -> bits 8 @clk; " ++
-    "action read_req : bits 4 @clk; action write : bits 12 @clk }\n" ++
-  "  extern rom = bram : { value read_resp : unit -> bits 8 @clk; " ++
-    "action read_req : bits 4 @clk } = [1, 2, 3]\n" ++
-  "  rule go @clk =\n    ram.read_req(1);\n    ram.write(2, rom.read_resp);\n" ++
+  "design brams\n" ++
+  "module top @(clk) : { value word : unit -> bits 16 @clk }\n" ++
+  "  extern ram = bram : { value read_resp : unit -> bits 8 @clk; action read_req : bits 4 @clk; action write : bits 12 @clk } @(clk)\n" ++
+  "  extern rom = bram : { value read_resp : unit -> bits 8 @clk; action read_req : bits 4 @clk } @(clk) = [1, 2, 3]\n" ++
+  "  rule go @clk =\n" ++
+  "    ram.read_req(1);\n" ++
+  "    ram.write(2, rom.read_resp);\n" ++
   "    rom.read_req(slice[0, 4](ram.read_resp))\n" ++
-  "  method word(arg) =\n    ram.read_resp ++ rom.read_resp\n  schedule clk = [value word; go]\n"
+  "  method word(arg) =\n" ++
+  "    ram.read_resp ++ rom.read_resp\n" ++
+  "  schedule clk = [value word; go]\n"
 
 /-- `bramsText`, elaborated. -/
 def brams : Design := (Design.parse bramsText).toOption.getD collatz.design
@@ -227,7 +232,7 @@ def designs : List Design := (all.map (·.design.flatten)) ++ [peek, brams]
   | .ok v => (libraryInstances v).all (·.2) && (libraryInstances v).length == boundCount D
   | .error _ => false
 #guard (designs.map fun D => (D.toVerilog.toOption.map (libraryInstances · |>.length)).getD 0) ==
-  (List.replicate 19 0 ++ [3, 4, 0, 1, 2])
+  (List.replicate 19 0 ++ [3, 4, 0, 0, 1, 2])
 -- The idle ports of `peek`'s instance, and its resets.
 #guard ((peek.toVerilog.toOption.getD "").splitOn "\n").filter (·.startsWith "    .") ==
   ["    .clk(clk),", "    .rst(r1),", "    .arst(r2),", "    .valid_ret(),",

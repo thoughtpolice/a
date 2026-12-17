@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_sram at WIDTH = 16, DEPTH = 16, NUM_BYTES = 2: one port, a write or a
+// read a cycle, the word read in `out` the cycle after and held until the
+// next read, as the macro's output register. `en` is the call itself; a
+// write with no lane enabled writes nothing, where the SV asserts.
+
+design cc_sram
+type req = { we : bool; be : bits 2; addr : bits 4; data : bits 16 }
+module top @(clk) : {
+    value rdata : unit -> bits 16 @clk;
+    action req : req @clk }
+  mem lo : [bits 4] bits 8 @clk
+  mem hi : [bits 4] bits 8 @clk
+  reg out : bits 16 @clk = 0
+  method rdata(arg) =
+    out.rd0
+  method req(r) =
+    if r.we then
+      if slice[0,1](r.be) == 1 then lo.wr0(r.addr, slice[0,8](r.data));
+      if slice[1,1](r.be) == 1 then hi.wr0(r.addr, slice[8,8](r.data))
+    else
+      out.wr0(hi.rd0(r.addr) ++ lo.rd0(r.addr))
+  schedule clk = [value rdata; action req]

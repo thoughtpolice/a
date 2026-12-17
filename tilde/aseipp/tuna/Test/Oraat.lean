@@ -51,17 +51,14 @@ def describe {D : Design} : TickStep D.iface → String
   | .fire name => s!"fire {name}"
   | .action m arg => s!"action {D.iface.actions[m].name}({arg.toNat})"
   | .value m arg r => s!"value {D.iface.values[m].name}({arg.toNat}) = {r.toNat}"
-  | .reset rs => s!"reset {rs}"
+  | .reset rs ds => s!"reset {", ".intercalate (rs ++ ds)}"
+  | .level rs b => s!"level {rs} {b}"
+  | .settle => "settle"
 
 /-- The steps a tick stands for, printed. -/
 def steps (D : Design) (c : String) (env : TickEnv D.iface) (s : D.State O₀)
     (resets : String → Bool := fun _ => false) : List String :=
   (D.tickSteps .fjfj O₀ c env s resets).map describe
-
-/-- No reset asserted satisfies the reset hypothesis of the theorem. -/
-theorem noResets (D : Design) (c : String) :
-    ∀ d ∈ D.resets, (fun _ => false : String → Bool) d.name = true → d.clock = c :=
-  fun _ _ h => by simp at h
 
 /-! ## Kôika §4: `oraat`
 
@@ -74,7 +71,7 @@ theorem oraat_oraat (mode : Mode) (O : Oracle) (env : TickEnv oraat.design.iface
     oraat.design.run mode O (oraat.design.tickEvents mode O "clk" env R) R =
       .ok (oraat.design.tick mode O "clk" env R).1 :=
   Design.oraat_run mode O oraat.design (by decide) (by decide) (by decide) (by decide)
-    (noResets _ _) env R
+    env R
 
 /-- `x` of `oraat`. -/
 def oraatX : Fin oraat.scope.length := ⟨0, by decide⟩
@@ -96,7 +93,7 @@ theorem oraat_collatzEhr (mode : Mode) (O : Oracle) (env : TickEnv collatzEhr.de
     collatzEhr.design.run mode O (collatzEhr.design.tickEvents mode O "clk" env R) R =
       .ok (collatzEhr.design.tick mode O "clk" env R).1 :=
   Design.oraat_run mode O collatzEhr.design (by decide) (by decide) (by decide) (by decide)
-    (noResets _ _) env R
+    env R
 
 /-- `r` of `collatzEhr`. -/
 def ehrR : Fin collatzEhr.scope.length := ⟨0, by decide⟩
@@ -117,7 +114,7 @@ theorem oraat_fwd (mode : Mode) (O : Oracle) (env : TickEnv fwd.design.iface)
     fwd.design.run mode O (fwd.design.tickEvents mode O "clk" env R) R =
       .ok (fwd.design.tick mode O "clk" env R).1 :=
   Design.oraat_run mode O fwd.design (by decide) (by decide) (by decide) (by decide)
-    (noResets _ _) env R
+    env R
 
 /-- `r` of `fwd`. -/
 def fwdR : Fin fwd.scope.length := ⟨0, by decide⟩
@@ -141,7 +138,7 @@ theorem oraat_memFwd (mode : Mode) (O : Oracle) (env : TickEnv memFwd.design.ifa
     memFwd.design.run mode O (memFwd.design.tickEvents mode O "clk" env R) R =
       .ok (memFwd.design.tick mode O "clk" env R).1 :=
   Design.oraat_run mode O memFwd.design (by decide) (by decide) (by decide) (by decide)
-    (noResets _ _) env R
+    env R
 
 #guard steps memFwd.design "clk" (.silent _) (memFwd.design.init O₀) ==
   ["fire writer", "fire readSame", "fire readOther"]
@@ -161,7 +158,7 @@ theorem oraat_io (mode : Mode) (O : Oracle) (env : TickEnv io.design.iface)
     io.design.run mode O (io.design.tickEvents mode O "clk" env R) R =
       .ok (io.design.tick mode O "clk" env R).1 :=
   Design.oraat_run mode O io.design (by decide) (by decide) (by decide) (by decide)
-    (noResets _ _) env R
+    env R
 
 /-- `get`, the output of `io`. -/
 def get : Fin io.design.iface.values.length := ⟨0, by decide⟩
@@ -177,7 +174,7 @@ theorem oraat_io_get (mode : Mode) (O : Oracle) (env : TickEnv io.design.iface)
       io.design.run mode O (pre.filterMap io.design.stepEvent) R = .ok s ∧
       io.design.callValue mode O get (env.values get) s = .ok v :=
   Design.oraat_value mode O io.design (by decide) (by decide) (by decide) (by decide)
-    (noResets _ _) env R h
+    env R h
 
 /-- The environment driving `put` with `v`, if any. -/
 def ioEnv (v : Option (BitVec 8)) : TickEnv io.design.iface :=
@@ -204,7 +201,7 @@ theorem oraat_twoClocks (mode : Mode) (O : Oracle) (env : TickEnv twoClocks.desi
         (twoClocks.design.tickEvents mode O "clkA" env R (· == "rstA")) R =
       .ok (twoClocks.design.tick mode O "clkA" env R (· == "rstA")).1 :=
   Design.oraat_run mode O twoClocks.design (by decide) (by decide) (by decide) (by decide)
-    (by decide) env R
+    env R
 
 /-- `twoClocks` after three ticks of `clkA`: `a` is 3. -/
 def threeA : twoClocks.design.State O₀ :=
@@ -212,7 +209,7 @@ def threeA : twoClocks.design.State O₀ :=
     (twoClocks.design.init O₀)).1
 
 #guard steps twoClocks.design "clkA" (.silent _) threeA (· == "rstA") ==
-  ["fire countA", "reset rstA"]
+  ["level rstA true", "fire countA", "reset rstA"]
 #guard bothSides twoClocks.design "clkA" (.silent _) threeA (· == "rstA") ==
   (.ok [("a", 0), ("s1", 0), ("s2", 0)], [("a", 0), ("s1", 0), ("s2", 0)])
 #guard bothSides twoClocks.design "clkA" (.silent _) threeA ==
@@ -262,7 +259,7 @@ theorem oraat_tree_fifoPipe (O : Oracle) (env : TickEnv fifoPipe.design.iface)
     (ruleNames_nodup _ [([], "produce", "clk"), ([], "consume", "clk")] (by decide)
       (by simp only [List.map_cons, List.map_nil, List.nil_append, String.intercalate_singleton]
           decide))
-    (by decide) (noResets _ _) env R
+    (by decide) env R
 
 /-- `fifoPipe` after one cycle, with a full FIFO. -/
 def fullFifo : fifoPipe.design.State O₀ :=
@@ -294,8 +291,7 @@ theorem oraat_tree_fjfjViolation (O : Oracle) (env : TickEnv fjfjViolation.desig
     (R : fjfjViolation.design.State O) :
     fjfjViolation.design.Replays .fjfj O (fjfjViolation.design.tickSteps .fjfj O "clk" env R) R
       (fjfjViolation.design.tick .fjfj O "clk" env R).1 :=
-  Design.oraat_tree O fjfjViolation.design rfl (by decide) (by decide) (by decide) (noResets _ _)
-    env R
+  Design.oraat_tree O fjfjViolation.design rfl (by decide) (by decide) (by decide) env R
 
 #guard steps fjfjViolation.design "clk" (.silent _) (fjfjViolation.design.init O₀) == []
 #guard ((fjfjViolation.design.tick .fjfj O₀ "clk" (.silent _)
@@ -316,7 +312,7 @@ def c : Reg := .mk' (.bits 8) 1
 def pScope : Scope := [("c", c.iface)]
 
 /-- `p`'s interface: read the counter, bump it. -/
-def pIface : Interface := ⟨[⟨"get", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
+def pIface : Interface := ⟨["clk"], [], [⟨"get", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
 
 /-- `get() = c.rd0`, `bump() = c.wr0(c.rd0 + 1)`, and `rule double =
 c.wr1(c.rd1 + c.rd1)`, which sees `bump`'s write through port 1. -/
@@ -338,7 +334,7 @@ def x : Reg := .mk' (.bits 8) 0
 def qScope : Scope := [("p", pIface), ("x", x.iface)]
 
 /-- `q`'s interface: peek at `p` and `x`, push a value. -/
-def qIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"push", .bits 8, "clk"⟩]⟩
+def qIface : Interface := ⟨["clk"], [], [⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"push", .bits 8, "clk"⟩]⟩
 
 /-- `peek() = p.get() + x.rd0`, `push(v) = x.wr0(v); p.bump()`, and `rule
 step = x.wr1(x.rd1 + 1)`; `p`'s schedule after `step`. -/
@@ -368,9 +364,7 @@ def body : Body scope :=
 /-- The design. -/
 def design : Design where
   name := "twoLevel"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' body (.cons "q" q (.cons "out" (.reg out) .nil))
 
 end twoLevel
@@ -385,7 +379,7 @@ theorem oraat_tree_twoLevel (O : Oracle) (env : TickEnv twoLevel.design.iface)
       (by simp only [List.map_cons, List.map_nil, List.nil_append, List.cons_append,
             String.intercalate_singleton, String.intercalate_cons_cons]
           decide))
-    (by decide) (noResets _ _) env R
+    (by decide) env R
 
 /-- `twoLevel` after `n` cycles. -/
 def twoLevelAfter (n : Nat) : twoLevel.design.State O₀ :=
@@ -412,7 +406,7 @@ def twoLevelAfter (n : Nat) : twoLevel.design.State O₀ :=
 example (O : Oracle) (env : TickEnv twoLevel.design.iface) (R : twoLevel.design.State O) :
     (twoLevel.design.tickSteps .fjfj O "clk" env R).filterMap TickStep.rule? =
       (twoLevel.design.tick .fjfj O "clk" env R).2.fired.fired :=
-  Design.tickSteps_fired_tree O twoLevel.design "clk" env R _
+  Design.tickSteps_fired_tree O twoLevel.design "clk" env R _ (by decide)
 
 /-! ## Why `flatExt` rather than `IsFlat`
 
@@ -427,18 +421,16 @@ trees, the hypothesis is on the names with their paths. -/
 namespace shadow
 
 /-- A childless node with a rule `r` that does nothing. -/
-def q : Module .empty :=
+def q : Module (.onClocks ["clk"]) :=
   .node' (.noMethods [⟨"r", "clk", .skip⟩] (Body.singleClock "clk" [.ruleAt 0]) : Body []) .nil
 
 /-- `q`. -/
-def scope : Scope := [("q", .empty)]
+def scope : Scope := [("q", .onClocks ["clk"])]
 
 /-- A rule `q.r` that aborts, then `q`'s schedule. -/
 def design : Design where
   name := "shadow"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods [⟨"q.r", "clk", .abort⟩]
     (Body.singleClock "clk" [.ruleAt 0, .instAt 0]) : Body scope) (.cons "q" q .nil)
 
@@ -467,7 +459,8 @@ namespace byte
 
 /-- `peek`, then `add`, then `double`. -/
 def iface : Interface :=
-  ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩, ⟨"double", .unit, "clk"⟩]⟩
+  ⟨["clk"], [⟨"rst", "clk", .sync, .high⟩], [⟨"peek", .unit, .bits 8, "clk"⟩],
+    [⟨"add", .bits 8, "clk"⟩, ⟨"double", .unit, "clk"⟩]⟩
 
 /-- The byte, starting at 3, and back to 3 at every reset. `add` refuses
 to add nothing, whatever the state, so it is ready after a `double` as
@@ -536,11 +529,10 @@ def addLook : Rule scope :=
 that only the byte samples. -/
 def design (rules : List (Rule scope)) : Design where
   name := "byte"
-  clocks := ["clk"]
-  resets := [⟨"rst", "clk", .sync⟩]
-  iface := .empty
+  iface := .onClocks ["clk"] [⟨"rst", "clk", .sync, .high⟩]
   top :=
-    .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
+    .node' (.noMethodsOn ["clk"] [⟨"rst", "clk", .sync, .high⟩] rules
+      (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
     (.cons "x" (.extern "byte" iface []) (.cons "seen" (.reg seen) .nil))
 
 /-- The design's one extern is the byte, which is call-driven. -/
@@ -585,7 +577,7 @@ theorem oraat_byte (rules : List (Rule byte.scope)) (hflat : (byte.design rules)
     (byte.design rules).run mode byte.O ((byte.design rules).tickEvents mode byte.O "clk" env R) R =
       .ok ((byte.design rules).tick mode byte.O "clk" env R).1 :=
   Design.oraat_externs_run mode byte.O _ hflat hwf hnames (byte.callDrivenOn rules)
-    (List.mem_singleton_self _) (noResets _ _) env R
+    (List.mem_singleton_self _) env R
 
 open byte in
 example (mode : Mode) (env : TickEnv (design [look, add, double]).iface)
@@ -607,12 +599,7 @@ theorem oraat_byte_reset (rules : List (Rule byte.scope)) (hflat : (byte.design 
       ((byte.design rules).tickSteps mode byte.O "clk" env R (· == "rst")) R
       ((byte.design rules).tick mode byte.O "clk" env R (· == "rst")).1 :=
   Design.oraat_externs mode byte.O _ hflat hwf hnames (byte.callDrivenOn rules)
-    (List.mem_singleton_self _)
-    (fun d hd _ => by
-      rw [show (byte.design rules).resets = [⟨"rst", "clk", .sync⟩] from rfl,
-        List.mem_singleton] at hd
-      subst hd; rfl)
-    env R
+    (List.mem_singleton_self _) env R
 
 open byte in
 example (mode : Mode) (env : TickEnv (design [look, add, double]).iface)
@@ -632,13 +619,14 @@ example (mode : Mode) (env : TickEnv (design [double, add, look]).iface)
 
 open byte in
 -- In method order every rule fires: `look` reads 3, then (3 + 1) · 2.
-#guard steps [look, add, double] ((design _).init O) == ["fire look", "fire add", "fire double"]
+#guard steps [look, add, double] ((design _).init O) ==
+  ["level rst false", "fire look", "fire add", "fire double"]
 open byte in
 #guard sides [look, add, double] ((design _).init O) ==
   (.ok "{ x := 0x08#8, seen := 0x03#8 }", "{ x := 0x08#8, seen := 0x03#8 }")
 open byte in
 -- `look` after `add` aborts: the tick would read 3 where the kernel reads 4.
-#guard steps [add, look] ((design _).init O) == ["fire add"]
+#guard steps [add, look] ((design _).init O) == ["level rst false", "fire add"]
 open byte in
 #guard failed [add, look] ((design _).init O) == [("look", .externValueAfterAction "x" "peek")]
 open byte in
@@ -647,7 +635,7 @@ open byte in
 open byte in
 -- `add` after `double` aborts: the commit would apply it first, (3 + 1) · 2,
 -- where the kernel, firing both, gives 3 · 2 + 1.
-#guard steps [double, add] ((design _).init O) == ["fire double"]
+#guard steps [double, add] ((design _).init O) == ["level rst false", "fire double"]
 open byte in
 #guard failed [double, add] ((design _).init O) ==
   [("add", .externActionOrder "x" "add" "double")]
@@ -660,7 +648,7 @@ open byte in
   .ok "{ x := 0x07#8, seen := 0x00#8 }"
 open byte in
 -- Both conflicts in one tick.
-#guard steps [double, add, look] ((design _).init O) == ["fire double"]
+#guard steps [double, add, look] ((design _).init O) == ["level rst false", "fire double"]
 open byte in
 #guard failed [double, add, look] ((design _).init O) ==
   [("add", .externActionOrder "x" "add" "double"), ("look", .externValueAfterAction "x" "peek")]
@@ -670,7 +658,8 @@ open byte in
 open byte in
 -- A call the byte refuses aborts its rule in both semantics, and leaves no
 -- call behind for the rules after it.
-#guard steps [addZero, look, double] ((design _).init O) == ["fire look", "fire double"]
+#guard steps [addZero, look, double] ((design _).init O) ==
+  ["level rst false", "fire look", "fire double"]
 open byte in
 #guard failed [addZero, look, double] ((design _).init O) ==
   [("addZero", .inMethod "x" "add" .abort)]
@@ -687,7 +676,7 @@ open byte in
 -- the calls made 8, then the reset wins, in the tick and in the kernel,
 -- whose reset step comes after the rules.
 #guard steps [look, add, double] ((design _).init O) (· == "rst") ==
-  ["fire look", "fire add", "fire double", "reset rst"]
+  ["level rst true", "fire look", "fire add", "fire double", "reset rst"]
 open byte in
 #guard sides [look, add, double] ((design _).init O) (· == "rst") ==
   (.ok "{ x := 0x03#8, seen := 0x03#8 }", "{ x := 0x03#8, seen := 0x03#8 }")
@@ -710,9 +699,9 @@ open byte in
 `Design.oraat_externs` on `resetDomains` (`Tuna.Examples`): an accumulator
 on each of two clocks, and a synchronous and an asynchronous reset on
 each. A tick of `clkA` with the resets of `clkA` asserted is explained by
-the kernel: the rules, then a reset step for every asserted reset, which
-in the kernel reaches the accumulator of `clkA` and not that of `clkB`, as
-the tick's commit does (`Module.resetClocks_any`). -/
+the kernel: the rules, then one reset step of the asserted resets, which
+in the kernel reaches the accumulator of `clkA`, connected to them, and
+not that of `clkB`, as the tick's commit does (`Module.commit_leaf`). -/
 
 namespace resetDomainsOraat
 
@@ -720,7 +709,7 @@ open resetDomains
 
 /-- The accumulator changes between resets only through its calls, on
 every clock; with one action method, readiness is ordered trivially. -/
-theorem accDenot_callDriven (c : String) : (accDenot c).CallDriven where
+theorem accDenot_callDriven (c : String) (rs : List ResetPort) : (accDenot c rs).CallDriven where
   tick _ _ := rfl
   ready m' m hlt _ _ _ _ _ _ := by
     have hm : m.val < 1 := m.isLt
@@ -751,13 +740,13 @@ theorem ofList_callDriven (table : List (String × (Σ I : Interface, Denot I)))
 theorem callDrivenOn : oracle.CallDrivenOn design := fun _ name I args _ =>
   ofList_callDriven table (fun x hx => by
     simp only [table, List.mem_cons, List.not_mem_nil, or_false] at hx
-    rcases hx with rfl | rfl <;> exact accDenot_callDriven _) name I args
+    rcases hx with rfl | rfl <;> exact accDenot_callDriven _ _) name I args
 
-/-- The resets of `clkA`, both kinds. -/
-def resetsA : String → Bool := fun r => r == "rstA" || r == "arstA"
+/-- The resets of `clkA`, both kinds, asserted. -/
+def assertA : String → Bool := fun r => r == "rstA" || r == "arstA"
 
-/-- The resets of `clkB`, both kinds. -/
-def resetsB : String → Bool := fun r => r == "rstB" || r == "arstB"
+/-- The resets of `clkB`, both kinds, asserted. -/
+def assertB : String → Bool := fun r => r == "rstB" || r == "arstB"
 
 /-- Two ticks of each clock from the initial state, interleaved. -/
 def warm : design.State oracle :=
@@ -782,52 +771,53 @@ end resetDomainsOraat
 /-- `Design.oraat_externs` on `resetDomains`, for every clock, every
 assertion of resets of that clock, every environment and every state. -/
 theorem oraat_resetDomains (mode : Mode) {c : String} (hc : c ∈ resetDomains.design.clocks)
-    {resets : String → Bool}
-    (hres : ∀ d ∈ resetDomains.design.resets, resets d.name = true → d.clock = c)
-    (env : TickEnv resetDomains.design.iface)
+    {resets : String → Bool} (env : TickEnv resetDomains.design.iface)
     (R : resetDomains.design.State resetDomains.oracle) :
     resetDomains.design.Replays mode resetDomains.oracle
       (resetDomains.design.tickSteps mode resetDomains.oracle c env R resets) R
       (resetDomains.design.tick mode resetDomains.oracle c env R resets).1 :=
   Design.oraat_externs mode _ _ (by decide) (by decide) (by decide)
-    resetDomainsOraat.callDrivenOn hc hres env R
+    resetDomainsOraat.callDrivenOn hc env R
 
 open resetDomains resetDomainsOraat in
 -- Both resets of `clkA` asserted at a tick of `clkA`.
 example (mode : Mode) (env : TickEnv design.iface) (R : design.State oracle) :
-    design.run mode oracle (design.tickEvents mode oracle "clkA" env R resetsA) R =
-      .ok (design.tick mode oracle "clkA" env R resetsA).1 :=
-  (oraat_resetDomains mode (by decide) (by decide) env R).run
+    design.run mode oracle (design.tickEvents mode oracle "clkA" env R assertA) R =
+      .ok (design.tick mode oracle "clkA" env R assertA).1 :=
+  (oraat_resetDomains mode (by decide) env R).run
 
 open resetDomains resetDomainsOraat in
 -- Both resets of `clkB` asserted at a tick of `clkB`.
 example (mode : Mode) (env : TickEnv design.iface) (R : design.State oracle) :
-    design.run mode oracle (design.tickEvents mode oracle "clkB" env R resetsB) R =
-      .ok (design.tick mode oracle "clkB" env R resetsB).1 :=
-  (oraat_resetDomains mode (by decide) (by decide) env R).run
+    design.run mode oracle (design.tickEvents mode oracle "clkB" env R assertB) R =
+      .ok (design.tick mode oracle "clkB" env R assertB).1 :=
+  (oraat_resetDomains mode (by decide) env R).run
 
 open resetDomains resetDomainsOraat in
 -- Only the synchronous reset of `clkB`.
 example (mode : Mode) (env : TickEnv design.iface) (R : design.State oracle) :
     design.run mode oracle (design.tickEvents mode oracle "clkB" env R (· == "rstB")) R =
       .ok (design.tick mode oracle "clkB" env R (· == "rstB")).1 :=
-  (oraat_resetDomains mode (by decide) (by decide) env R).run
+  (oraat_resetDomains mode (by decide) env R).run
 
 open resetDomainsOraat in
--- The steps: the output, the rules, then the resets, each of which the
--- kernel applies to the accumulator of `clkA` and to `seenA` (for `rstA`),
--- leaving `accB` and `seenB` as they were, as the tick does.
-#guard steps "clkA" warm resetsA ==
-  ["value outA(0) = 2", "fire lookA", "fire bumpA", "reset rstA", "reset arstA"]
+-- The steps: the level of the synchronous reset, the output, the rules,
+-- then the resets, together, which the kernel applies to the accumulator of
+-- `clkA` and to `seenA` (for `rstA`), leaving `accB` and `seenB` as they
+-- were, as the tick does, and the level of the asynchronous one raised.
+#guard steps "clkA" warm assertA ==
+  ["level rstA true", "value outA(0) = 2", "fire lookA", "fire bumpA", "reset rstA, arstA",
+    "level arstA true"]
 open resetDomainsOraat in
-#guard sides "clkA" warm resetsA ==
+#guard sides "clkA" warm assertA ==
   (.ok "{ accA := 0x00#8, accB := 0x04#8, seenA := 0x00#8, seenB := 0x02#8 }",
     "{ accA := 0x00#8, accB := 0x04#8, seenA := 0x00#8, seenB := 0x02#8 }")
 open resetDomainsOraat in
-#guard steps "clkB" warm resetsB ==
-  ["value outB(0) = 2", "fire lookB", "fire bumpB", "reset rstB", "reset arstB"]
+#guard steps "clkB" warm assertB ==
+  ["level rstB true", "value outB(0) = 2", "fire lookB", "fire bumpB", "reset rstB, arstB",
+    "level arstB true"]
 open resetDomainsOraat in
-#guard sides "clkB" warm resetsB ==
+#guard sides "clkB" warm assertB ==
   (.ok "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x00#8 }",
     "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x00#8 }")
 open resetDomainsOraat in
@@ -851,7 +841,8 @@ methods). -/
 namespace wrapped
 
 /-- `q`'s interface. -/
-def qIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
+def qIface : Interface :=
+  ⟨["clk"], [⟨"rst", "clk", .sync, .high⟩], [⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
 
 /-- The byte. -/
 def qScope : Scope := [("x", byte.iface)]
@@ -873,22 +864,21 @@ def scope : Scope := [("q", qIface), ("seen", byte.seen.iface)]
 
 /-- `rule look = seen.wr0(q.peek())`, `rule bump = q.bump()`, scheduled
 with `q` as `items` says. -/
-def design (items : List (SchedItem scope Interface.empty 2)) : Design where
+def design (items : List (SchedItem scope (.onClocks ["clk"] [⟨"rst", "clk", .sync, .high⟩]) 2)) : Design where
   name := "wrapped"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
-  top := .node' (.noMethods [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩,
-      ⟨"bump", "clk", .act 0 0 .skip⟩] (Body.singleClock "clk" items))
+  iface := .onClocks ["clk"] [⟨"rst", "clk", .sync, .high⟩]
+  top := .node' (.noMethodsOn ["clk"] [⟨"rst", "clk", .sync, .high⟩]
+      [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩, ⟨"bump", "clk", .act 0 0 .skip⟩]
+      (Body.singleClock "clk" items))
     (.cons "q" q (.cons "seen" (.reg byte.seen) .nil))
 
 /-- `look`, `bump`, then `q`'s schedule. -/
-def inOrder : List (SchedItem scope Interface.empty 2) := [.ruleAt 0, .ruleAt 1, .instAt 0]
+def inOrder : List (SchedItem scope (.onClocks ["clk"] [⟨"rst", "clk", .sync, .high⟩]) 2) := [.ruleAt 0, .ruleAt 1, .instAt 0]
 
 /-- `q`'s schedule, then `bump`, then `look`. -/
-def outOfOrder : List (SchedItem scope Interface.empty 2) := [.instAt 0, .ruleAt 1, .ruleAt 0]
+def outOfOrder : List (SchedItem scope (.onClocks ["clk"] [⟨"rst", "clk", .sync, .high⟩]) 2) := [.instAt 0, .ruleAt 1, .ruleAt 0]
 
-theorem callDrivenOn (items : List (SchedItem scope Interface.empty 2)) :
+theorem callDrivenOn (items : List (SchedItem scope (.onClocks ["clk"] [⟨"rst", "clk", .sync, .high⟩]) 2)) :
     byte.O.CallDrivenOn (design items) ∧
       ∀ p e J args, (p, e, J, args) ∈ (design items).externs →
         (byte.O.denot e J args).rules = [] := by
@@ -902,7 +892,7 @@ theorem callDrivenOn (items : List (SchedItem scope Interface.empty 2)) :
   · rfl
 
 /-- Both sides of the theorem from `s`, printed. -/
-def sides (items : List (SchedItem scope Interface.empty 2)) (s : (design items).State byte.O) :
+def sides (items : List (SchedItem scope (.onClocks ["clk"] [⟨"rst", "clk", .sync, .high⟩]) 2)) (s : (design items).State byte.O) :
     Except Failure String × String :=
   (((design items).run .fjfj byte.O ((design items).tickEvents .fjfj byte.O "clk" (.silent _) s)
       s).map fun s' => toString ((design items).formatState byte.O s'),
@@ -910,7 +900,7 @@ def sides (items : List (SchedItem scope Interface.empty 2)) (s : (design items)
       ((design items).tick .fjfj byte.O "clk" (.silent _) s).1))
 
 /-- The steps of a tick from `s`, printed. -/
-def steps (items : List (SchedItem scope Interface.empty 2)) (s : (design items).State byte.O) :
+def steps (items : List (SchedItem scope (.onClocks ["clk"] [⟨"rst", "clk", .sync, .high⟩]) 2)) (s : (design items).State byte.O) :
     List String :=
   ((design items).tickSteps .fjfj byte.O "clk" (.silent _) s).map describe
 
@@ -928,15 +918,16 @@ theorem oraat_tree_wrapped (env : TickEnv (wrapped.design wrapped.outOfOrder).if
       (by simp only [List.map_cons, List.map_nil, List.nil_append, List.cons_append,
             String.intercalate_singleton, String.intercalate_cons_cons]
           decide))
-    (by decide) (noResets _ _) env R
+    (by decide) env R
 
 open wrapped in
-#guard steps inOrder ((design inOrder).init byte.O) == ["fire look", "fire bump", "fire q.dbl"]
+#guard steps inOrder ((design inOrder).init byte.O) ==
+  ["level rst false", "fire look", "fire bump", "fire q.dbl"]
 open wrapped in
 #guard sides inOrder ((design inOrder).init byte.O) ==
   (.ok "{ q := { x := 0x08#8 }, seen := 0x03#8 }", "{ q := { x := 0x08#8 }, seen := 0x03#8 }")
 open wrapped in
-#guard steps outOfOrder ((design outOfOrder).init byte.O) == ["fire q.dbl"]
+#guard steps outOfOrder ((design outOfOrder).init byte.O) == ["level rst false", "fire q.dbl"]
 open wrapped in
 #guard ((design outOfOrder).tick .fjfj byte.O "clk" (.silent _)
     ((design outOfOrder).init byte.O)).2.fired.failed ==
@@ -945,5 +936,48 @@ open wrapped in
 open wrapped in
 #guard sides outOfOrder ((design outOfOrder).init byte.O) ==
   (.ok "{ q := { x := 0x06#8 }, seen := 0x00#8 }", "{ q := { x := 0x06#8 }, seen := 0x00#8 }")
+
+/-! ## Resets read as values: `resetLevels`
+
+A tick of `clk` stands for the levels it sets first (`rst`'s to whether
+the tick asserts it, `arst`'s to `false` unless the tick asserts it), then
+the output and the rules, which read them, then the resets, then the level
+of `arst` raised if the tick asserts it. `resetLevels` has a sub-module, so
+the tree theorem applies (`Design.oraat_tree_run`), for every clock and
+every assertion of its resets. -/
+
+theorem oraat_resetLevels (O : Oracle) {c : String} (hc : c ∈ resetLevels.design.clocks)
+    {resets : String → Bool} (env : TickEnv resetLevels.design.iface) (R : resetLevels.design.State O) :
+    resetLevels.design.run .fjfj O (resetLevels.design.tickEvents .fjfj O c env R resets) R =
+      .ok (resetLevels.design.tick .fjfj O c env R resets).1 :=
+  Design.oraat_tree_run O resetLevels.design (by decide) (by decide)
+    (ruleNames_nodup _ [([], "tally", "clk"), ([], "record", "clk"), ([], "hold", "slow")]
+      (by decide)
+      (by simp only [List.map_cons, List.map_nil, List.nil_append,
+            String.intercalate_singleton]
+          decide))
+    hc env R
+
+/-- `resetLevels` after the events `es` from its initial state. -/
+def levelsAfter (es : List (Design.CycleEvent resetLevels.design)) : resetLevels.design.State O₀ :=
+  (resetLevels.design.runCycles .fjfj O₀ es (resetLevels.design.init O₀)).1
+
+#guard steps resetLevels.design "clk" (.silent _) (resetLevels.design.init O₀) (· == "rst") ==
+  ["level rst true", "level arst false", "value levels(0) = 2", "fire tally", "fire record",
+    "reset rst"]
+#guard steps resetLevels.design "clk" (.silent _) (resetLevels.design.init O₀) (· == "arst") ==
+  ["level rst false", "value levels(0) = 0", "fire tally", "fire record", "reset arst",
+    "level arst true"]
+#guard steps resetLevels.design "slow" (.silent _) (resetLevels.design.init O₀) == ["fire hold"]
+-- Both sides agree from states with levels raised and not, with every
+-- assertion of the resets of `clk`, and on `slow`, which reads `arst`
+-- across the domains.
+#guard [levelsAfter [], levelsAfter [.asyncReset "arst"],
+    levelsAfter [.tick "clk" (.silent _) (· == "arst")],
+    levelsAfter [.tick "clk" (.silent _) (· == "rst")]].all fun s =>
+  [("clk", []), ("clk", ["rst"]), ("clk", ["arst"]), ("clk", ["rst", "arst"]), ("slow", [])].all
+    fun (c, rs) =>
+      (bothSides resetLevels.design c (.silent _) s (rs.contains ·)).1 ==
+        .ok (bothSides resetLevels.design c (.silent _) s (rs.contains ·)).2
 
 end

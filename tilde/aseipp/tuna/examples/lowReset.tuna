@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// Active-low resets (notes/design.md, "Interfaces", polarity): `rst_n`, an
+// asynchronous reset, and `srst_n`, a synchronous one, both asserted at 0.
+// Polarity is how the wire carries a reset, not what the reset does: the
+// semantics, the stimulus and the trace speak of a reset being asserted, and
+// the trace is that of the same design with active-high resets. The
+// SystemVerilog takes the ports as they are, `negedge rst_n` and
+// `if (!rst_n)`, reads the levels of `rst_n` and `srst_n` as `~rst_n` and
+// `~srst_n`, and gives the library's `tick`, whose `arst` is active high,
+// `~rst_n`.
+
+design lowReset
+module top @(clk, rst_n : async low @clk, srst_n : sync low @clk) : {
+    value count : unit -> bits 8 @clk;
+    value slow : unit -> bits 8 @clk;
+    value ticks : unit -> bits 32 @clk;
+    value inReset : unit -> bool @clk;
+    value inSync : unit -> bool @clk }
+  reg a : bits 8 @clk = 0 reset rst_n
+  reg b : bits 8 @clk = 0 reset srst_n
+  extern t = tick : { value count : unit -> bits 32 @clk } @(clk, rst_n)
+  reset arst = rst_n
+  reset srst = srst_n
+  rule step @clk =
+    a.wr0(a.rd0 + 1);
+    b.wr0(b.rd0 + 2)
+  method count(arg) =
+    a.rd0
+  method slow(arg) =
+    b.rd0
+  method ticks(arg) =
+    t.count
+  method inReset(arg) =
+    arst.asserted
+  method inSync(arg) =
+    srst.asserted
+  schedule clk = [value count; value slow; value ticks; value inReset; value inSync; step]

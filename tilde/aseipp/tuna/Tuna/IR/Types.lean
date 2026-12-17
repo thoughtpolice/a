@@ -105,27 +105,144 @@ structure ActionSig where
   clock : String
   deriving DecidableEq, Repr
 
-/-- What the code around an instance may do with it: observe its state
-through value methods and change it through action methods. Code refers to
-a method by its position in one of these lists; names are for printing. -/
+/-- When a reset takes effect. Both kinds are sampled at a tick of the
+reset's clock; an asynchronous reset also takes effect between ticks. A
+reset reaches the registers that name it, the levels that read it and the
+externs that list it among their reset ports, and nothing else. -/
+inductive ResetKind where
+  | sync
+  | async
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The level of a reset's wire at which the reset is asserted: `high`,
+the default, asserted at 1, or `low`, asserted at 0 (`rst_n`). It is a
+property of the signal's representation and not of its meaning: the
+semantics speaks only of a reset being asserted, a level reads `true` when
+its reset is asserted whatever its polarity, and a stimulus asserts a reset
+by name. It matters where a wire exists: the design's ports in the
+SystemVerilog and the testbench that drives them, the wire of a derived
+reset, and the glue that feeds an extern's `rst` and `arst`. -/
+inductive Polarity where
+  | high
+  | low
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The wire's value at which a reset of polarity `p` is asserted. -/
+def Polarity.assertedLevel : Polarity → Bool
+  | .high => true
+  | .low => false
+
+/-- A reset port of an interface: its name, the clock port of the same
+interface it belongs to, its kind, and its polarity, `high` unless said
+otherwise. A reset is a port of the module that has it, as a clock is
+(`Interface.resets`): the design's resets are its top module's ports, and
+a sub-module's are bound to its parent's. -/
+structure ResetPort where
+  name : String
+  clock : String
+  kind : ResetKind
+  polarity : Polarity := .high
+  deriving DecidableEq, Repr
+
+/-- What the code around an instance may do with it, and what it is
+connected to: its clock and reset ports, in port order, and the methods
+it offers, *value* methods to observe its state and *action* methods to
+change it, each on one of its clock ports. Code refers to a method by its
+position in one of these lists; names are for printing. A port is named
+in the instance's own names: a module's ports are what its registers,
+rules and methods name (see "Modules" in `notes/design.md`), and how they
+are connected to its parent's is the parent's to say (`Body.binds`). The
+ports of an interface share one namespace: a name is a clock or a reset,
+never both. -/
 structure Interface where
+  /-- The clock ports, in port order. -/
+  clocks : List String
+  /-- The reset ports, in port order, each on one of `clocks`. -/
+  resets : List ResetPort
   values : List ValueSig
   actions : List ActionSig
   deriving DecidableEq, Repr
 
-/-- The interface without methods, of an instance that only runs its own
-rules, such as a design with no inputs or outputs. -/
-def Interface.empty : Interface := ⟨[], []⟩
+/-- The interface without ports or methods. -/
+def Interface.empty : Interface := ⟨[], [], [], []⟩
+
+/-- The interface with the clock ports `cs` and the reset ports `rs` and
+no methods, of a module that only runs its own rules, such as a design with
+no inputs or outputs. -/
+def Interface.onClocks (cs : List String) (rs : List ResetPort := []) : Interface :=
+  ⟨cs, rs, [], []⟩
 
 /-- The clocks of the methods of `I`: of its value methods, then of its
-action methods, each once, in that order. -/
-def Interface.clocks (I : Interface) : List String :=
+action methods, each once, in that order. They are among its clock ports
+in a well-formed design (`Problem.undeclaredClock`). -/
+def Interface.methodClocks (I : Interface) : List String :=
   (I.values.map (·.clock) ++ I.actions.map (·.clock)).eraseDups
 
-/-- Whether some method of `I` is on the clock `c`: whether an instance
-offering `I` is in the clock domain of `c`, which is what decides whether
-the resets of `c` reach an extern (`Module.reset`, `Module.externResets`). -/
+/-- Whether `c` is a clock port of `I`. -/
 def Interface.hasClock (I : Interface) (c : String) : Bool := I.clocks.contains c
+
+/-- The reset port of `I` called `rs`, if it has one. -/
+def Interface.resetPort? (I : Interface) (rs : String) : Option ResetPort :=
+  I.resets.find? (·.name == rs)
+
+/-- How an instance's ports are connected to the ports of the module it is
+in: each of its clock ports to a clock port of the module (`clock`), and
+each of its reset ports to a reset port (`reset`), by name. An instance's
+ports are its own names, those of its interface; the module it is in sees
+them through its binding (`Body.binds`), so a child's port `x` is its
+parent's `clock x` or `reset x`. The functions are total, so that a
+binding composes along a path without knowing the ports (`comp`); a name
+that is not a port of the instance maps to whatever the binding says,
+which nothing reads. See "Modules" in `notes/design.md`. -/
+structure Binding where
+  clock : String → String
+  reset : String → String
+
+namespace Binding
+
+/-- Every port connected to the port of its name: the binding of a leaf,
+which names its parent's ports (the leaf convention), and of a sub-module
+whose ports are named as its parent's. -/
+def id : Binding := ⟨fun x => x, fun x => x⟩
+
+/-- The binding of a grandchild through a child: `τ` connects the
+grandchild's ports to the child's, then `σ` the child's to the parent's.
+A flattening composes the bindings along a leaf's path. -/
+def comp (σ τ : Binding) : Binding :=
+  ⟨fun x => σ.clock (τ.clock x), fun x => σ.reset (τ.reset x)⟩
+
+/-- The binding of the pairs `(port, parent's port)` of `clocks` and of
+`resets`; a name not listed is connected to the port of its name. -/
+def ofLists (clocks resets : List (String × String)) : Binding :=
+  ⟨fun x => (clocks.lookup x).getD x, fun x => (resets.lookup x).getD x⟩
+
+/-- The clock ports of an instance with interface `J` that the binding `σ`
+connects to the parent's clock `c`, in `J`'s port order: those that tick
+when `c` does, whose schedules a tick of `c` runs, in that order. -/
+def ticking (σ : Binding) (J : Interface) (c : String) : List String :=
+  J.clocks.filter fun c' => σ.clock c' == c
+
+/-- `σ`, the binding of a module at `path` to the top's ports, extended by
+the module's derived resets `names`: each is the top's reset named by its
+path joined with dots, `q.srst`, where a flattening hoists it, and the
+other names are `σ`'s. A flattening binds the leaves below the module
+through it, so that a register on the module's derived reset `srst` is
+on the flattening's `q.srst`. -/
+def withDerived (σ : Binding) (path : List String) (names : List String) : Binding :=
+  ⟨σ.clock, fun x => if names.contains x then String.intercalate "." (path ++ [x]) else σ.reset x⟩
+
+end Binding
+
+/-- The interface `I` as the module its ports are connected to by `σ`
+sees it: its clock ports, its reset ports (names and clocks) and its
+methods' clocks renamed through `σ`. The meaning of an extern is its
+oracle's on its own interface (`Oracle.denot`), not on this one; it is
+what the backends and the printer name an extern's ports by. -/
+def Interface.through (σ : Binding) (I : Interface) : Interface where
+  clocks := I.clocks.map σ.clock
+  resets := I.resets.map fun r => { r with name := σ.reset r.name, clock := σ.clock r.clock }
+  values := I.values.map fun v => { v with clock := σ.clock v.clock }
+  actions := I.actions.map fun a => { a with clock := σ.clock a.clock }
 
 /-- The instances a module body can see, each with a name for printing and
 the interface it offers. Code refers to an instance by its position,
@@ -147,36 +264,28 @@ none for most, `[("image", .image entries)]` for a RAM or ROM with
 initial contents. -/
 abbrev ExternArgs := List (String × ExternArg)
 
-/-- When a reset takes effect. Both kinds are sampled at a tick of the
-reset's clock; an asynchronous reset also takes effect between ticks. A
-reset reaches the registers that name it and the externs with a method on
-its clock, and nothing else. -/
-inductive ResetKind where
-  | sync
-  | async
-  deriving DecidableEq, Repr
-
-/-- A reset signal of a design, which belongs to one clock domain. -/
-structure ResetDecl where
-  name : String
-  clock : String
-  kind : ResetKind
-  deriving DecidableEq, Repr
-
-/-- The declarations of `rdecls` whose resets reach an extern offering
-`I`: those on a clock of one of its methods (`Interface.hasClock`), in
-declaration order. -/
-def Interface.reachingResets (I : Interface) (rdecls : List ResetDecl) : List ResetDecl :=
-  rdecls.filter fun d => I.hasClock d.clock
+/-- The interface of the level of a reset port on the clock port
+`clock`, the leaf through which code reads it (`Module.rst`): the clock
+port, no reset port (the reset it reads is the leaf's own, `Module.rst`'s
+name, a port of its parent), and one value method, `asserted`, taking
+nothing and returning whether the reset is asserted, on that clock, and no
+action method, since only the environment sets a level. -/
+def Interface.resetLevel (clock : String) : Interface where
+  clocks := [clock]
+  resets := []
+  values := [⟨"asserted", .unit, .bool, clock⟩]
+  actions := []
 
 /-- A register, one of the two modules the language provides itself: a
 value of type `ty` that rules read and write through two ports
 (`Reg.iface`). -/
 structure Reg where
   ty : Ty
-  /-- The clock at whose ticks the register takes the value written. -/
+  /-- The clock at whose ticks the register takes the value written: a
+  clock port of the module the register is in. -/
   clock : String
-  /-- The reset signal that puts `init` back, if the register has one. -/
+  /-- The reset that puts `init` back, if the register has one: a reset
+  port of the module the register is in. -/
   reset : Option String
   /-- The value the register holds when simulation starts, and after a
   reset. -/
@@ -204,8 +313,15 @@ instance : Repr Reg where
 /-- A register's methods, Kôika's four, all on the register's clock:
 `rd0` and `rd1` return the value as seen through port 0 and port 1, and
 `wr0` and `wr1` write it through port 0 and port 1. Each list is in port
-order, so port `p`'s methods are at position `p.toFin` (`rd`, `wr`). -/
+order, so port `p`'s methods are at position `p.toFin` (`rd`, `wr`). Its
+one clock port is its clock; its reset is a field of its own (`reset`),
+not a port of its interface, since what a register's reset does is the
+semantics' to say, not a method's. A leaf names the ports of its parent,
+so these are the parent's names (the leaf convention, "Modules" in
+`notes/design.md`). -/
 def iface (r : Reg) : Interface where
+  clocks := [r.clock]
+  resets := []
   values := [⟨"rd0", .unit, r.ty, r.clock⟩, ⟨"rd1", .unit, r.ty, r.clock⟩]
   actions := [⟨"wr0", r.ty, r.clock⟩, ⟨"wr1", r.ty, r.clock⟩]
 
@@ -214,6 +330,12 @@ def rd (r : Reg) (p : Port) : Fin r.iface.values.length := p.toFin
 
 /-- The action method writing `r` through port `p`. -/
 def wr (r : Reg) (p : Port) : Fin r.iface.actions.length := p.toFin
+
+/-- The register as the module its ports are connected to by `σ` sees it:
+its clock and its reset renamed through `σ`. A flattening's printer and
+backends name a former sub-module's register so (`Body.binds`). -/
+def through (σ : Binding) (r : Reg) : Reg :=
+  { r with clock := σ.clock r.clock, reset := r.reset.map σ.reset }
 
 end Reg
 
@@ -234,7 +356,8 @@ structure Mem where
   addr : Nat
   /-- The width of an entry. -/
   data : Nat
-  /-- The clock at whose ticks the memory takes the values written. -/
+  /-- The clock at whose ticks the memory takes the values written: a
+  clock port of the module the memory is in. -/
   clock : String
   /-- The contents of the memory when simulation starts, by address. -/
   init : BitVec addr → BitVec data
@@ -273,8 +396,10 @@ through port 0 and port 1, and `wr0` and `wr1` write an entry through port
 (`address ++ data`, the address in the high bits), since a method takes
 one; `Mem.splitWrite` takes it apart. Each list is in port order, so port
 `p`'s methods are at position `p.toFin` (`rd`, `wr`), as for a
-register. -/
+register. Its one clock port is its clock, and it has no reset. -/
 def iface (m : Mem) : Interface where
+  clocks := [m.clock]
+  resets := []
   values :=
     [⟨"rd0", .bits m.addr, .bits m.data, m.clock⟩, ⟨"rd1", .bits m.addr, .bits m.data, m.clock⟩]
   actions := [⟨"wr0", .bits (m.addr + m.data), m.clock⟩, ⟨"wr1", .bits (m.addr + m.data), m.clock⟩]
@@ -373,6 +498,10 @@ def image (m : Mem) : Image :=
   let default := if entries.all (· == first) then first else mostCommon entries
   { entries, default,
     exceptions := (entries.zipIdx.filter (·.1 != default)).map fun (v, a) => (a, v) }
+
+/-- The memory as the module its ports are connected to by `σ` sees it:
+its clock renamed through `σ` (`Reg.through`). -/
+def through (σ : Binding) (m : Mem) : Mem := { m with clock := σ.clock m.clock }
 
 end Mem
 

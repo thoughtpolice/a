@@ -50,6 +50,34 @@ namespace Reg
 
 end Reg
 
+/-- A path of one name, joined with dots, is the name. -/
+@[simp] theorem _root_.String.intercalate_dot_singleton (x : String) :
+    String.intercalate "." [x] = x := String.intercalate_singleton
+
+/-- A path with a name joined to its last name by a dot, joined with dots,
+is the path with the two names. -/
+theorem _root_.String.intercalate_dot_append_dot (l : List String) (a b : String) :
+    String.intercalate "." (l ++ [a ++ "." ++ b]) = String.intercalate "." (l ++ [a, b]) := by
+  cases l with
+  | nil => simp [String.append_assoc]
+  | cons h t =>
+    rw [String.intercalate_append_of_ne_nil (by simp) (by simp),
+      String.intercalate_append_of_ne_nil (by simp) (by simp)]
+    simp [String.append_assoc]
+
+namespace Binding
+
+/-- A binding extended by derived resets at the top's own path names them
+as themselves: through the identity, it is the identity on them, and
+composed with `σ` it is `σ`. -/
+theorem withDerived_nil_comp (names : List String) (σ : Binding) :
+    (Binding.id.withDerived [] names).comp σ = σ := by
+  cases σ
+  simp only [comp, withDerived, id, List.nil_append, String.intercalate_dot_singleton,
+    ite_self]
+
+end Binding
+
 namespace Mem
 
 /-- `splitWrite` takes apart what `++` puts together. -/

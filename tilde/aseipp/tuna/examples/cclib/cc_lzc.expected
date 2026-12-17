@@ -1,0 +1,27 @@
+cc_lzc: 6 events of a stimulus on clk, mode fjfj
+initial: {}
+cycle 1 @clk [leading=0x01#8 trailing=0x01#8]
+  fired: nothing
+  outputs: leading = 0xe#4, trailing = 0x0#4
+  state: {}
+cycle 2 @clk [leading=0x80#8 trailing=0x80#8]
+  fired: nothing
+  outputs: leading = 0x0#4, trailing = 0xe#4
+  state: {}
+cycle 3 @clk
+  fired: nothing
+  outputs: leading = 0x1#4, trailing = 0x1#4
+  state: {}
+cycle 4 @clk [leading=0x18#8 trailing=0x18#8]
+  fired: nothing
+  outputs: leading = 0x6#4, trailing = 0x6#4
+  state: {}
+cycle 5 @clk [leading=0x55#8 trailing=0x55#8]
+  fired: nothing
+  outputs: leading = 0x2#4, trailing = 0x0#4
+  state: {}
+cycle 6 @clk [leading=0xff#8 trailing=0xff#8]
+  fired: nothing
+  outputs: leading = 0x0#4, trailing = 0x0#4
+  state: {}
+final: {}

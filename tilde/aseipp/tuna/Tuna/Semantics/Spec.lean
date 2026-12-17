@@ -10,7 +10,8 @@ public import Tuna.Semantics.Refinement
 
 An axiomatic, possibly nondeterministic module (`Spec I`): states, a set
 of initial states, and relations for its internal steps, its value
-methods' results, its action methods' successor states and its resets. A
+methods' results, its action methods' successor states, its resets and the
+levels of resets. A
 `Denot` is the deterministic special case (`Spec.ofDenot`). Refinement
 between specifications (`Spec.Refines`) is `Denot.Refines` with
 relations: a simulation with stuttering, every initial state of the
@@ -62,8 +63,13 @@ structure Spec (I : Interface) where
   /-- `action m s a t` when action method `m` called on `a` in `s` may
   succeed and leave `t`. -/
   action : (m : Fin I.actions.length) → State → I.actions[m].arg.denote → State → Prop
-  /-- `reset rs s t` when the reset `rs` may take `s` to `t`. -/
-  reset : String → State → State → Prop
+  /-- `reset rs s t` when asserting the resets that satisfy `rs` may take `s`
+  to `t`. -/
+  reset : (String → Bool) → State → State → Prop
+  /-- `level rs b s t` when setting the level of the reset `rs` to `b`
+  may take `s` to `t`: by default it changes nothing, as for an instance
+  that does not see the levels of resets. -/
+  level : (String → Bool) → Bool → State → State → Prop := fun _ _ s t => t = s
 
 namespace Spec
 
@@ -88,9 +94,12 @@ inductive Behavior (sp : Spec I) : List (Denot.Interaction I) → sp.State → s
       {arg : I.values[m].arg.denote} {ret : I.values[m].ret.denote} :
       sp.Steps s s₁ → sp.value m s₁ arg ret → Behavior sp l s₁ e →
       Behavior sp (.value m arg ret :: l) s e
-  | reset {s s₁ s₂ e : sp.State} {l : List (Denot.Interaction I)} {rs : String} :
+  | reset {s s₁ s₂ e : sp.State} {l : List (Denot.Interaction I)} {rs : String → Bool} :
       sp.Steps s s₁ → sp.reset rs s₁ s₂ → Behavior sp l s₂ e →
       Behavior sp (.reset rs :: l) s e
+  | level {s s₁ s₂ e : sp.State} {l : List (Denot.Interaction I)} {rs : String → Bool} {b : Bool} :
+      sp.Steps s s₁ → sp.level rs b s₁ s₂ → Behavior sp l s₂ e →
+      Behavior sp (.level rs b :: l) s e
 
 /-- `φ` is a simulation of `sp₁` by `sp₂`: `Denot.Simulation` with
 relations. Every initial state of `sp₁` is related to some initial state
@@ -98,7 +107,8 @@ of `sp₂`; related states agree on value methods (every result `sp₁` may
 return, `sp₂` may return); every internal step of `sp₁` is matched by
 zero or more of `sp₂`'s; every action call that may succeed in `sp₁` may
 succeed in `sp₂`, followed by internal steps of `sp₂` that catch up; and
-every reset of `sp₁` is matched by the same reset of `sp₂`. -/
+every reset of `sp₁` is matched by the same reset of `sp₂`, and every
+setting of a level by the same setting. -/
 structure Simulation (sp₁ sp₂ : Spec I) (φ : sp₁.State → sp₂.State → Prop) : Prop where
   init : ∀ s₁, sp₁.init s₁ → ∃ s₂, sp₂.init s₂ ∧ φ s₁ s₂
   value : ∀ s₁ s₂ m arg v, φ s₁ s₂ → sp₁.value m s₁ arg v → sp₂.value m s₂ arg v
@@ -106,6 +116,8 @@ structure Simulation (sp₁ sp₂ : Spec I) (φ : sp₁.State → sp₂.State �
   action : ∀ s₁ s₂ m arg s₁', φ s₁ s₂ → sp₁.action m s₁ arg s₁' →
     ∃ s₂' s₂'', sp₂.action m s₂ arg s₂' ∧ sp₂.Steps s₂' s₂'' ∧ φ s₁' s₂''
   reset : ∀ s₁ s₂ rs s₁', φ s₁ s₂ → sp₁.reset rs s₁ s₁' → ∃ s₂', sp₂.reset rs s₂ s₂' ∧ φ s₁' s₂'
+  level : ∀ s₁ s₂ rs b s₁', φ s₁ s₂ → sp₁.level rs b s₁ s₁' →
+    ∃ s₂', sp₂.level rs b s₂ s₂' ∧ φ s₁' s₂'
 
 /-- `sp₁` refines `sp₂`: some relation between their states is a
 simulation. -/
@@ -114,7 +126,7 @@ def Refines (sp₁ sp₂ : Spec I) : Prop :=
 
 /-- A deterministic denotation as a relational specification: one
 initial state, an internal step for every rule that succeeds, and the
-graphs of its methods and resets. A failure is the absence of a result,
+graphs of its methods, resets and levels. A failure is the absence of a result,
 so why a method failed is forgotten. Reducible, so that its state type is
 the denotation's for `simp` and `rw` too: a state or an α of a body over
 `ofDenot` children is one over the denotations. -/
@@ -125,6 +137,7 @@ abbrev ofDenot (d : Denot I) : Spec I where
   value m s a v := d.value m s a = .ok v
   action m s a t := d.action m s a = .ok t
   reset rs s t := t = d.reset rs s
+  level rs b s t := t = d.level rs b s
 
 end Spec
 
@@ -296,7 +309,8 @@ starting in any initial states of theirs; a step is one of the body's
 rules run and committed (`runRuleRel`), or an internal step of one child,
 the others unchanged (as `Body.denot` lists the children's rules); the
 method bodies run by `runValueRel` and `runActionRel`, successful
-outcomes only; a reset pointwise. -/
+outcomes only; a reset and a level pointwise, each child given the
+predicate through its binding, as `Body.denot` does. -/
 def denotRel (mode : Mode) (body : Body S) (specs : (j : Fin S.length) → Spec S[j].2) :
     Spec body.iface where
   State := SpecState specs
@@ -306,7 +320,11 @@ def denotRel (mode : Mode) (body : Body S) (specs : (j : Fin S.length) → Spec 
       ∃ j u, (specs j).step (s j) u ∧ t = updateAt s j u
   value m s a v := runValueRel mode body specs m s a (.ok v)
   action m s a t := runActionRel mode body specs m s a (.ok t)
-  reset rs s t := ∀ j, (specs j).reset rs (s j) (t j)
+  reset rs s t := ∀ j,
+    (specs j).reset (fun x => body.resetPred rs (fun _ => false) ((body.binds j).reset x)) (s j) (t j)
+  level rs b s t := ∀ j,
+    (specs j).level (fun x => body.resetPred rs (fun _ => false) ((body.binds j).reset x)) b (s j)
+      (t j)
 
 end Body
 

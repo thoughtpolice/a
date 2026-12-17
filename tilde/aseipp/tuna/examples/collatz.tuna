@@ -7,8 +7,7 @@
 // amount has a width of its own, so it gets one.
 
 design collatz
-clock clk
-module top : {}
+module top @(clk) : {}
   // The current term. From 7 it reaches 52 before falling to 4, 2, 1.
   reg r : bits 8 @clk = 7
   rule divide @clk =

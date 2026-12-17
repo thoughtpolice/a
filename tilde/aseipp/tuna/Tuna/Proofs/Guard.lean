@@ -75,19 +75,21 @@ another rule. Only `value_stable` asks for a leaf. -/
 namespace Module
 
 /-- Whether the log marks a read through port 1: a register's or a
-memory's `rd1`. An extern or a node has no such mark. -/
+memory's `rd1`. An extern, a reset level or a node has no such mark. -/
 def Log.read1 : {I : Interface} → (M : Module I) → M.Log → Bool
   | _, reg _, l => RegLog.rd1 l
   | _, mem _, l => MemLog.rd1 l
   | _, extern _ _ _, _ => false
+  | _, rst _ _, _ => false
   | _, node _ _, _ => false
 
 /-- Whether the log records a write through port 0: a register's or a
-memory's `wr0`. An extern or a node has none. -/
+memory's `wr0`. An extern, a reset level or a node has none. -/
 def Log.write0 : {I : Interface} → (M : Module I) → M.Log → Bool
   | _, reg _, l => (RegLog.wr0 l).isSome
   | _, mem _, l => (MemLog.wr0 l).isSome
   | _, extern _ _ _, _ => false
+  | _, rst _ _, _ => false
   | _, node _ _, _ => false
 
 /-- The empty log writes nothing. -/
@@ -101,7 +103,7 @@ theorem Log.write0_eq_of_dropReads {I : Interface} {M : Module I} {l l' : M.Log}
   cases M with
   | reg _ => simp only [Log.write0, (RegLog.dropReads_eq_iff.mp h).1]
   | mem _ => simp only [Log.write0, (MemLog.dropReads_eq_iff.mp h).1]
-  | extern _ _ _ | node _ _ => rfl
+  | extern _ _ _ | rst _ _ | node _ _ => rfl
 
 variable {O : Oracle}
 
@@ -117,7 +119,7 @@ theorem value_read1 {I : Interface} (M : Module I) (name : String) (m : Fin I.va
   | mem _ =>
     ports m <;> simp only [invoker, memInvoker, MemLog.read0, MemLog.read1] at h <;>
       split_ok h <;> cases h <;> first | exact hr | rfl
-  | extern _ _ _ | node _ _ => simp [Log.read1] at hr
+  | extern _ _ _ | rst _ _ | node _ _ => simp [Log.read1] at hr
 
 /-- A value call writes nothing: a register's or a memory's reads keep the
 writes (`Invoker.ReadsOnly`), and an extern or a node has no write
@@ -133,7 +135,7 @@ theorem value_write0 {I : Interface} (M : Module I) (name : String) (m : Fin I.v
   | mem _ =>
     exact Log.write0_eq_of_dropReads
       ((memInvoker_readsOnly O name _).value_dropReads _ _ _ _ _ _ _ h)
-  | extern _ _ _ | node _ _ => rfl
+  | extern _ _ _ | rst _ _ | node _ _ => rfl
 
 /-- An action call keeps the marks of port-1 reads. -/
 theorem action_read1 {I : Interface} (M : Module I) (name : String) (m : Fin I.actions.length)
@@ -147,7 +149,7 @@ theorem action_read1 {I : Interface} (M : Module I) (name : String) (m : Fin I.a
   | mem _ =>
     ports m <;> simp only [invoker, memInvoker, MemLog.write0, MemLog.write1] at h <;>
       split_ok h <;> cases h <;> exact hr
-  | extern _ _ _ | node _ _ => simp [Log.read1] at hr
+  | extern _ _ _ | rst _ _ | node _ _ => simp [Log.read1] at hr
 
 /-- After a read through port 1, an action call does not write through
 port 0: the write would conflict with the read. -/
@@ -166,7 +168,7 @@ theorem action_write0 {I : Interface} (M : Module I) (name : String) (m : Fin I.
       split_ok h <;> cases h
     · simp_all [Log.read1, MemLog.append]
     · rfl
-  | extern _ _ _ | node _ _ => rfl
+  | extern _ _ _ | rst _ _ | node _ _ => rfl
 
 /-- A leaf's value call, made again after the log `L'` was appended to the
 earlier rules', fails or returns what it returned, as long as `L'` does
@@ -193,6 +195,11 @@ theorem value_stable {I : Interface} (M : Module I) (hM : M.toLeaf?.isSome = tru
       split_ok h <;> split_ok h' <;> cases h <;> cases h'
     · rfl
     · simp_all [Log.read1, Log.write0, MemLog.append, MemLog.forward] <;> rfl
+  | rst _ _ =>
+    obtain ⟨_ | k, hk⟩ := m
+    · simp only [invoker, rstInvoker] at h h'
+      cases h; cases h'; rfl
+    · exact absurd hk (by simp [Interface.resetLevel])
   | extern _ _ _ =>
     simp only [invoker, externInvoker] at h h'
     split_ok h; split_ok h'

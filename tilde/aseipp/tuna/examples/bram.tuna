@@ -14,17 +14,15 @@
 // which have no reset: after it `dmem` still holds the copy.
 
 design bram
-clock clk
-reset rst : sync @clk
-module top : { value pc : unit -> bits 5 @clk; value insn : unit -> bits 32 @clk }
+module top @(clk, rst : sync @clk) : { value pc : unit -> bits 5 @clk; value insn : unit -> bits 32 @clk }
   reg pc : bits 5 @clk = 0 reset rst
   reg sum : bits 32 @clk = 0 reset rst
-  extern imem = bram : { value read_resp : unit -> bits 32 @clk; action read_req : bits 5 @clk }
+  extern imem = bram : { value read_resp : unit -> bits 32 @clk; action read_req : bits 5 @clk } @(clk, rst)
       = file "../fixtures/cpu.mif"
   extern dmem = bram : {
       value read_resp : unit -> bits 32 @clk;
       action read_req : bits 5 @clk;
-      action write : bits 37 @clk }
+      action write : bits 37 @clk } @(clk, rst)
   rule check @clk =
     sum.wr0(sum.rd0 + dmem.read_resp);
     dmem.read_req(pc.rd0 - 2)

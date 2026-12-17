@@ -44,6 +44,8 @@ def rb : Reg := .mk' .bool 0
 
 /-- One value method, `bits 8 → bool`, and one action method, `bits 4`. -/
 def other : Interface where
+  clocks := ["clk"]
+  resets := []
   values := [⟨"test", .bits 8, .bool, "clk"⟩]
   actions := [⟨"push", .bits 4, "clk"⟩]
 
@@ -119,7 +121,7 @@ def sampleRule : Rule S₃ := ⟨"sample", "clk", sample⟩
 
 /-- A body with only rules, on two clocks. -/
 def twoClockBody : Body S₃ :=
-  .noMethods [sampleRule, sampleRule]
+  .noMethodsOn ["clk", "slow"] [] [sampleRule, sampleRule]
     (Body.perClock [("clk", [.ruleAt 0, .instAt 2]), ("slow", [.ruleAt 1])])
 
 #guard (twoClockBody.schedule "clk").length == 2
@@ -128,7 +130,7 @@ def twoClockBody : Body S₃ :=
 #guard (Body.singleClock "clk" [(.ruleAt 0 : SchedItem S₃ .empty 1)] "clk").length == 1
 #guard (Body.singleClock "clk" [(.ruleAt 0 : SchedItem S₃ .empty 1)] "other").isEmpty
 
-example : twoClockBody.iface = .empty := rfl
+example : twoClockBody.iface = .onClocks ["clk", "slow"] := rfl
 
 /-- A body offering `other` over the scope, its methods written as lists. -/
 def otherBody : Body S₃ where
@@ -157,7 +159,7 @@ example : cs.get ⟨2, by decide⟩ = .extern "o" other [] := rfl
 def inner : Module other := .node' otherBody cs
 
 /-- `node` again as a child, beside a register, under a node with rules. -/
-def tree : Module .empty :=
+def tree : Module (.onClocks ["clk"]) :=
   .node' (S := [("inner", other), ("r", r8.iface)])
     (.noMethods [⟨"poke", "clk", .act 0 0 (.const 3#4)⟩]
       (Body.singleClock "clk" [.ruleAt 0, .instAt 0]))
@@ -206,8 +208,8 @@ def bump : Action Sm [] .unit :=
 #guard bump.actionCalls.map (fun (i, m) => (i.val, m)) == [(0, 1)]
 
 /-- A node over the memory and the register, beside another memory. -/
-def memTree : Module .empty :=
-  .node' (S := [("inner", .empty), ("big", (Mem.mk' 10 32 0).iface)])
+def memTree : Module (.onClocks ["clk"]) :=
+  .node' (S := [("inner", .onClocks ["clk"]), ("big", (Mem.mk' 10 32 0).iface)])
     (.noMethods [] fun _ => [])
     (.cons "inner" (.node' (.noMethods [⟨"bump", "clk", bump⟩] (Body.singleClock "clk" [.ruleAt 0]))
       (.cons "m" (.mem mem4) (.cons "r" (.reg r8) .nil)))

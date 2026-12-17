@@ -79,31 +79,33 @@ combinational; an extern is an instance of a module named after it, with
 ports `<m>_arg`/`<m>_ret` per value call (numbered `_0`, `_1`… when one
 method is called with several arguments), `<m>_rdy_arg`/`<m>_rdy` per
 query of whether an action call would be accepted, `<m>_en`/`<m>_arg`
-per action method, and per clock of its methods `clk`, connected to the
-design's port of the clock, `rst`, the OR of the design's synchronous
-resets on that clock, and `arst`, the OR of its asynchronous ones (`1'b0`
-if none), numbered `clk_0`, `rst_0`, `arst_0`, `clk_1`, … by the clock's
-position among the instance's clocks when it has several: the resets that
-reach it (a tick of the reset's clock presents it, `Module.commitExtern`,
-and an asynchronous one also reaches it at once, `Design.asyncReset`; the
-resets of other clocks never do), on ports named by what they carry and
+per action method, and per clock port `clk`, connected to the design's
+port of the clock, `rst`, the OR of the instance's synchronous reset ports
+on that clock, and `arst`, the OR of its asynchronous ones (`1'b0` if
+none), numbered `clk_0`, `rst_0`, `arst_0`, `clk_1`, … by the clock's
+position among the instance's clock ports when it has several: the resets
+that reach it, its reset ports (a tick of the reset's clock presents one,
+`Module.commitExtern`, and an asynchronous one also reaches it at once,
+`Design.asyncReset`; no other reset does), on ports named by what they carry and
 not after the design's names, so that two instances of one extern on two
 clocks are instances of one module (`resetDomains`). The emitter knows a port by
 what it carries (`ExtPort`), which names it: an instance two of whose
 ports would have one name, such as the arguments of a value method
 `x_rdy` and of the readiness of an action method `x`, does not compile.
 A childless node, such as the token of a flattened design's former
-sub-module, has no state and no ports, and is not printed.
+sub-module, has no state and no ports, and is not printed. Nor is a reset
+level: a read of it is the design's port of its reset, which the
+environment holds at the reset's level (the testbench, `Tuna.Testbench`).
 
 **The library's externs.** An instance of a library extern (its name the
 library's and its interface the library's on its clock, `Externs.findIn`,
 as `tuna cpp` binds providers) is an instance of the library's module of
 that name (`Extern.verilog`, `sv/tuna_externs.sv`), whose ports are fixed
 (`libraryPorts`): `clk`, connected to the design's port of the instance's
-clock, `rst` and `arst`, connected to the OR of the design's synchronous
-and of its asynchronous resets on that clock (`1'b0` if there is none),
-the resets that reach the instance in the semantics (`Module.reset`,
-`Module.externResets`), and per method the ports above without
+clock, `rst` and `arst`, connected to the OR of the instance's
+synchronous and of its asynchronous reset ports on that clock (`1'b0` if
+there is none), the resets that reach the instance in the semantics
+(`Module.reset`, `Module.commitExtern`), and per method the ports above without
 numbers, every one connected: an input the design does not drive gets
 `1'b0` (an enable) or `'0` (an argument), an output it does not read is
 left unconnected. Since a module has one argument port per method, a
@@ -358,8 +360,8 @@ wires, and the results of extern calls), each wire with its definition
 every root of `B` as the unfolding of its node (`Expr.ofNode`), in the
 order and shape of `Built`'s: what each leaf takes (`LeafExpr`), per value
 method its `ret` and `ok`, per action method its `ok`, per clock each
-rule's `fire`; and the argument of each extern call the design reads, by
-the call's node. -/
+rule's `fire`, per derived reset its signal (`Built.derived`); and the
+argument of each extern call the design reads, by the call's node. -/
 structure Plan where
   named : Nat → Bool
   wires : List (Nat × Expr)
@@ -368,6 +370,7 @@ structure Plan where
   actions : List (Option Expr)
   fires : List (List (String × Expr))
   calls : List (Nat × Expr)
+  derived : List (String × Expr) := []
 
 /-- The expressions of the netlist `B` (`Plan`), with the printer's choice
 of wires. The roots that are printed are the outputs, the registers' next
@@ -391,7 +394,8 @@ def plan (B : Built) : Plan := Id.run do
     | .childless => []
   let rootNodes : List Nat :=
     B.values.flatMap (fun | some (ret, ok) => [ret, ok] | none => []) ++
-    B.actions.filterMap id ++ leafRoots ++ B.clocks.flatMap (·.fires.map (·.2))
+    B.actions.filterMap id ++ leafRoots ++ B.clocks.flatMap (·.fires.map (·.2)) ++
+    B.derived.map (·.2)
   let mut uses : Array Nat := Array.replicate size 0
   let mut selected : Array Bool := Array.replicate size false
   for i in rootNodes do
@@ -433,7 +437,8 @@ def plan (B : Built) : Plan := Id.run do
     values := B.values.map (·.map fun (ret, ok) => (ofNode ret, ofNode ok))
     actions := B.actions.map (·.map ofNode)
     fires := B.clocks.map (·.fires.map fun (rule, i) => (rule, ofNode i))
-    calls := calls.map fun (i, a) => (i, ofNode a) }
+    calls := calls.map fun (i, a) => (i, ofNode a)
+    derived := B.derived.map fun (d, i) => (d, ofNode i) }
 
 /-! ## The module -/
 
@@ -468,10 +473,10 @@ structure MemPlan where
   ports : List (Root × Root × Root)
 
 /-- A port of an extern instance, by what it carries, which names it
-(`ExtPort.name`): per clock of the instance's methods, the clock, `clk`,
-and the resets that reach the instance on it, the OR of the synchronous
-ones, `rst`, and of the asynchronous ones, `arst`, numbered by the clock's
-position among the instance's clocks (`clk_0`, `rst_0`, `arst_0`, `clk_1`,
+(`ExtPort.name`): per clock port of the instance, the clock, `clk`, and
+its reset ports on it, the OR of the synchronous ones, `rst`, and of the
+asynchronous ones, `arst`, numbered by the clock's position among the
+instance's clock ports (`clk_0`, `rst_0`, `arst_0`, `clk_1`,
 …) when it has several (a library extern's has one); per value method `m`
 called, `m_arg` and `m_ret`; per action method `m` whose readiness is
 asked, `m_rdy_arg` and `m_rdy`; per action method `m`, `m_en` and `m_arg`.
@@ -592,9 +597,9 @@ writes them, so that every instance's file is its own. -/
 def imageFile (design inst : String) : String := s!"{design}_{inst}.hex"
 
 /-- An extern instance: its name, the extern's name and its module's,
-the clocks of its methods, the design's resets on those clocks (in
-declaration order, each with whether it is asynchronous and its clock),
-all as the design's port names, its action ports (the method's name,
+its clock ports, its reset ports (in port order, each with whether it is
+asynchronous and its clock), all as the design's port names, its action
+ports (the method's name,
 enable, argument and argument width), and if it is an
 instance of a library extern, the library's module. -/
 structure ExternPlan where
@@ -614,34 +619,38 @@ inductive LeafPlan where
   | extern (p : ExternPlan)
   | childless
 
-/-- The plan of leaf `l`, called `name`, from what it takes in the netlist
+/-- The plan of leaf `l`, called `name`, its ports connected to the
+design's by `σ` (`Body.binds`), from what it takes in the netlist
 (`LeafRoot`, of `Netlist.build`) and those nodes' expressions (`LeafExpr`,
-of `plan`), given the design's clocks `clocks`, its
-reset declarations `rdecls`, the port names of clocks and resets, and the
-library of externs `lib`. An extern's action method on a clock the design
-does not declare has an argument of width 0, not connected. -/
-def planLeaf (name : String) (clockName : String → String) (clocks : List String)
-    (rdecls : List ResetDecl) (resetName : String → String) (lib : List Externs.Extern) :
+of `plan`), given the design's clocks `clocks`, the port names of clocks,
+the expression of each reset that is 1 when it is asserted (its port, or
+its complement for an active-low one), and the library of externs `lib`.
+An extern's action method on a clock the design does not declare has an
+argument of width 0, not connected. -/
+def planLeaf (name : String) (σ : Binding) (clockName : String → String) (clocks : List String)
+    (resetAsserted : String → String) (lib : List Externs.Extern) :
     {J : Interface} → Leaf J → LeafRoot → LeafExpr → LeafPlan
   | _, .reg r, .reg root, .reg next =>
-    .reg ⟨name, r.ty.width, r.init.toNat, clockName r.clock, root.reset, ⟨root.next, next⟩,
+    .reg ⟨name, r.ty.width, r.init.toNat, clockName (σ.clock r.clock), root.reset, ⟨root.next, next⟩,
       root.changes⟩
   | _, .mem m, .mem root, .mem ports =>
     let init := if m.data = 0 then none else some m.image
     let ports := root.ports.zip ports |>.map fun ((en, a, d), (en', a', d')) =>
       (⟨en, en'⟩, ⟨a, a'⟩, ⟨d, d'⟩)
-    .mem ⟨name, m.addr, m.data, init, clockName m.clock, ports⟩
+    .mem ⟨name, m.addr, m.data, init, clockName (σ.clock m.clock), ports⟩
   | _, .extern e J args, .extern root, .extern xs =>
     let actions := (List.finRange J.actions.length).zip (root.actions.zip xs) |>.map
       fun (k, ((en, arg), (en', arg'))) => (J.actions[k].name, ⟨en, en'⟩, ⟨arg, arg'⟩,
-        if clocks.contains J.actions[k].clock then J.actions[k].arg.width else 0)
-    -- The resets that reach the extern: those declared on the clocks of
-    -- its methods (`Module.reset`, `Module.externResets`).
-    let resets := (J.reachingResets rdecls).map fun d =>
-      (resetName d.name, d.kind == .async, clockName d.clock)
+        if clocks.contains (σ.clock J.actions[k].clock) then J.actions[k].arg.width else 0)
+    -- The resets that reach the extern: its reset ports, connected to the
+    -- design's (`Module.reset`, `Module.commitExtern`), each in its
+    -- asserted form, whatever the polarity of the design's port: the
+    -- extern's `rst` and `arst` are active high.
+    let resets := J.resets.map fun d =>
+      (resetAsserted (σ.reset d.name), d.kind == .async, clockName (σ.clock d.clock))
     let library : Option LibraryModule := (Externs.findIn lib e J).map fun (x, p, clk) =>
-      { name := x.name, clock := clockName clk,
-        ports := libraryPorts (x.iface (x.moduleParams p) clk), params := x.verilogParams p,
+      { name := x.name, clock := clockName (σ.clock clk),
+        ports := libraryPorts (x.iface (x.moduleParams p) clk J.resets), params := x.verilogParams p,
         alwaysReady := x.alwaysReady,
         image := (x.imageWidths p).bind fun (a, d) =>
           match args.lookup "image" with
@@ -650,7 +659,7 @@ def planLeaf (name : String) (clockName : String → String) (clocks : List Stri
     let module := match (Externs.findIn lib e J) with
       | some (x, _, _) => x.module
       | none => sanitize e
-    .extern ⟨name, e, module, J.clocks.map clockName, resets, actions, library⟩
+    .extern ⟨name, e, module, J.clocks.map (clockName ∘ σ.clock), resets, actions, library⟩
   | _, _, _, _ => .childless
 
 /-- A call of a method of an extern instance whose result the design reads:
@@ -735,20 +744,44 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
   let n := F.S.length
   let clocks := D.clocks
   -- Names: ports first, then the leaves, so that those read as declared.
+  -- A reset level takes no name: it is the port of its reset.
   let ((clockPorts, resetPorts, valuePorts, actionPorts, leafNames), taken) :=
     (portNames clocks (D.resets.map (·.name)) I ((List.finRange n).map fun j =>
       match (F.leaves j).kind with
-      | .childless => none
+      | .childless | .rst _ _ => none
       | _ => some F.S[j].1)).run {}
+  -- A derived reset is a wire of the module, which carries its signal as
+  -- a port of its polarity would, named after the leaves.
+  let derived := F.body.derived
+  let (derivedNames, taken) := (freshEach (derived.map fun d => (d.name, d.name))).run taken
   let clockName (c : String) : String := ((clockPorts.lookup c).getD (sanitize c))
-  let resetName (rs : String) : String := ((resetPorts.lookup rs).getD (sanitize rs))
-  let leafName (j : Nat) : String := leafNames[j]?.getD s!"leaf{j}"
+  let resetName (rs : String) : String :=
+    (resetPorts.lookup rs).getD ((derivedNames.lookup rs).getD (sanitize rs))
+  -- Whether the design's reset `rs`, a port or a derived reset, is active
+  -- low, and the expression that is 1 when it is asserted: its port or
+  -- wire, or the complement for an active-low one (`Polarity`).
+  let isLow (rs : String) : Bool :=
+    D.resets.any (fun d => d.name == rs && d.polarity == .low) ||
+      derived.any fun d => d.name == rs && d.polarity == .low
+  let isAsync (rs : String) : Bool :=
+    D.isAsync rs || derived.any fun d => d.name == rs && d.kind == .async
+  let resetAsserted (rs : String) : String :=
+    if isLow rs then "~" ++ resetName rs else resetName rs
+  let levels : List (Option String) := (List.finRange n).map fun j =>
+    match (F.leaves j).kind with
+    | .rst rs _ => some ((F.body.binds j).reset rs)
+    | _ => none
+  -- A reset level reads as whether its reset is asserted: the reset's
+  -- port in the port's polarity.
+  let leafName (j : Nat) : String := match levels[j]? with
+    | some (some rs) => resetAsserted rs
+    | _ => leafNames[j]?.getD s!"leaf{j}"
   let b : Builder := { nodes := B.nodes }
   -- The trees, and which nodes are wires (`plan`).
   let P := plan B
   let plans : List LeafPlan := (List.finRange n).zip (B.leaves.zip P.leaves) |>.map
     fun (j, root, x) =>
-      planLeaf (leafName j.val) clockName clocks D.resets resetName lib (F.leaves j) root x
+      planLeaf (leafName j.val) (F.body.binds j) clockName clocks resetAsserted lib (F.leaves j) root x
   let values := B.values
   let actions := B.actions
   -- Roots, with the name each gives its node if it is a wire: the
@@ -785,8 +818,11 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
   -- tick, and what a reader looks for first.
   let fireRoots : List (Root × String) := (B.clocks.zip P.fires).flatMap fun (cr, xs) =>
     cr.fires.zip xs |>.map fun ((name, i), (_, x)) => (⟨i, x⟩, name ++ "_fired")
+  -- Each derived reset's signal, named by its wire.
+  let derivedRoots : List (Root × String) := (B.derived.zip P.derived).filterMap
+    fun ((d, i), (_, e)) => (derivedNames.lookup d).map fun w => (⟨i, e⟩, w)
   let rootNodes := roots.toList.map (·.1.node) ++ inputs.map (·.1.node) ++
-    fireRoots.map (·.1.node)
+    fireRoots.map (·.1.node) ++ derivedRoots.map (·.1.node)
   -- The calls of each extern instance whose results are read. The readiness
   -- of an instance of a library extern that accepts every call is 1 (its
   -- module's `m_rdy` is `1'b1` whatever `m_rdy_arg`), so it is no call: the
@@ -818,8 +854,8 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
         acc.2.insert c.method (k + 1))) (#[], {})).1.toList
   -- The ports of an instance, each with what it is connected to: an
   -- expression (an argument, a result's wire, an enable) or text. Per clock
-  -- of the instance, `clk` is the design's port of the clock, `rst` the OR
-  -- of the synchronous resets of that clock that reach the instance and
+  -- port of the instance, `clk` is the design's port of the clock, `rst` the
+  -- OR of the instance's synchronous reset ports on that clock and
   -- `arst` of the asynchronous ones (`1'b0` if none), numbered if the
   -- instance has several clocks. An instance of a library extern connects
   -- every port of the library's module, in its order, those the design
@@ -899,7 +935,19 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
   -- the wires of no root.
   let calls := (List.range n).flatMap fun j =>
     numbered[j]!.map fun (c, k) => (c, leafName j ++ "_" ++ (c.resultPort k).name)
-  let unrooted := (P.wires.filter (!rooted.contains ·.1)).mapIdx fun k (i, _) => (i, s!"n{k}")
+  -- The wires in the order the module declares them: those of the derived
+  -- resets' signals and of the nodes they read, first, then the others,
+  -- each part in netlist order, so each wire after those it reads. A wire
+  -- that reads a derived reset by its name, a reset's input, is none of the
+  -- first, since a signal reads no reset (`Verilog.derivedSignal`), so it
+  -- comes after the wire that defines it, wherever `buildAll` put the
+  -- signals' nodes.
+  let derivedReads : Array Bool := (List.range b.nodes.size).foldr
+    (fun i (marked : Array Bool) =>
+      if marked[i]! then (b.get i).args.foldl (fun m a => m.set! a true) marked else marked)
+    (B.derived.foldl (fun m (_, i) => m.set! i true) (Array.replicate b.nodes.size false))
+  let wires := P.wires.filter (derivedReads[·.1]!) ++ P.wires.filter (!derivedReads[·.1]!)
+  let unrooted := (wires.filter (!rooted.contains ·.1)).mapIdx fun k (i, _) => (i, s!"n{k}")
   let (inputNames, fireNames, results, others, loop) :=
     (wireNames inputs fireRoots calls unrooted).run' taken
   -- An extern call's result is a wire of the instance; an always-ready
@@ -911,7 +959,7 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
   -- A wire of a root has the root's name (the first root's, if several
   -- give it one).
   let nodeNames : HashMap Nat String :=
-    ((roots.toList ++ inputNames ++ fireNames).foldl
+    ((roots.toList ++ derivedRoots ++ inputNames ++ fireNames).foldl
       (fun (names : HashMap Nat String) ((r : Root), name) =>
         if isLeaf r.node || names.contains r.node then names else names.insert r.node name)
       {}).insertMany others
@@ -920,7 +968,7 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
       inputArg := fun m => ((valuePorts[m]?.bind (·.1)).getD s!"value{m}_arg")
       inputEn := fun m => ((actionPorts[m]?.map (·.1)).getD s!"action{m}_en")
       inputActArg := fun m => ((actionPorts[m]?.bind (·.2.1)).getD s!"action{m}_arg")
-      reset := resetName }
+      reset := resetAsserted }
   -- The name of each node that has one (`P.named`): its wire's, or its
   -- extern call's result.
   let name (i : Nat) : String := match nodeNames[i]? with
@@ -984,11 +1032,23 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
         [decl ++ ";", "  initial begin", "    " ++ fill d] ++
           (chunks 4 writes).map (fun row => "    " ++ " ".intercalate row) ++ ["  end"]
     | _ => []
-  -- Wires, in netlist order, each after its operands.
-  let wireDecls := P.wires.map fun (i, x) =>
+  -- Wires, in the order of `wires`, each after its operands.
+  let wireDecls := wires.map fun (i, x) =>
     let w := (nodeNames[i]?).getD s!"n{i}"
     if outputs.contains w then s!"  assign {w} = {x.print env name};"
     else s!"  wire {range x.width}{w} = {x.print env name};"
+  -- A derived reset's wire, if its signal is no wire of that name (a
+  -- leaf, a constant, or a node another root names): before the logic
+  -- when it reads a leaf, a constant or an output port, else declared
+  -- there and assigned after the wire it reads, which comes first.
+  let derivedAliases := derivedRoots.filter fun (r, w) => nodeNames[r.node]? != some w
+  let early (r : Root) : Bool := match nodeNames[r.node]? with
+    | none => true
+    | some w => outputs.contains w
+  let derivedFirst := derivedAliases.map fun (r, w) =>
+    if early r then s!"  wire {w} = {ref r.expr};" else s!"  wire {w};"
+  let derivedAfter := derivedAliases.filterMap fun (r, w) =>
+    if early r then none else some s!"  assign {w} = {ref r.expr};"
   -- Outputs that are not wires: leaves and constants.
   let outAssigns := roots.toList.filterMap fun (r, port) =>
     if nodeNames[r.node]? == some port then none else some s!"  assign {port} = {ref r.expr};"
@@ -1045,16 +1105,19 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
       | [u] => [s!"  always_ff @(posedge {clk}) {u}"]
       | us => [s!"  always_ff @(posedge {clk}) begin"] ++ us.map ("    " ++ ·) ++ ["  end"]
     | some rs =>
-      let rport := env.reset rs
-      let sens := if D.isAsync rs then s!"posedge {clk} or posedge {rport}" else s!"posedge {clk}"
+      -- The reset's port, its edge and its test in the port's polarity:
+      -- `posedge rst` and `if (rst)`, or `negedge rst_n` and `if (!rst_n)`.
+      let rport := resetName rs
+      let (edge, test) := if isLow rs then ("negedge", s!"!{rport}") else ("posedge", rport)
+      let sens := if isAsync rs then s!"posedge {clk} or {edge} {rport}" else s!"posedge {clk}"
       let resets := regs.map fun r => s!"{r.name} <= {literal r.width r.init};"
       let head := s!"  always_ff @({sens})"
       match resets, updates with
-      | [r], [] => [head, s!"    if ({rport}) {r}"]
-      | [r], [u] => [head, s!"    if ({rport}) {r}", s!"    else {u}"]
-      | rs, [] => [head, s!"    if ({rport}) begin"] ++ rs.map ("      " ++ ·) ++ ["    end"]
+      | [r], [] => [head, s!"    if ({test}) {r}"]
+      | [r], [u] => [head, s!"    if ({test}) {r}", s!"    else {u}"]
+      | rs, [] => [head, s!"    if ({test}) begin"] ++ rs.map ("      " ++ ·) ++ ["    end"]
       | rs, us =>
-        [head, s!"    if ({rport}) begin"] ++ rs.map ("      " ++ ·) ++ ["    end else begin"] ++
+        [head, s!"    if ({test}) begin"] ++ rs.map ("      " ++ ·) ++ ["    end else begin"] ++
           us.map ("      " ++ ·) ++ ["    end"]
   -- Memories: their write ports, port 1 last, in an `always`, since an
   -- `initial` block may give the memory its initial contents.
@@ -1087,7 +1150,8 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
   -- An extern's results are declared before the logic that reads them,
   -- its instance after the logic that drives it.
   let text := joinLines (header ++ part "State" state ++ part "Extern results" extDecls ++
-    part "Logic" (wireDecls ++ outAssigns ++ fireAssigns ++ unscheduled) ++
+    part "Logic" (derivedFirst ++ wireDecls ++ derivedAfter ++ outAssigns ++ fireAssigns ++
+      unscheduled) ++
     part "Externs" instances ++ part "Updates" (regBlocks ++ memBlocks) ++ ["endmodule"]) ++
     appended
   -- The fire wires' names, clock by clock, as `fireRoots` lists them.
@@ -1122,7 +1186,7 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
   -- enumerated, nor is the netlist built.
   let tooLarge := D.unsupported
   if !tooLarge.isEmpty then .error ("; ".intercalate tooLarge)
-  else emitBuilt D C.flat (build D C) lib withModules
+  else emitBuilt D C.flat (buildAll D C) lib withModules
 
 end Tuna.Verilog
 

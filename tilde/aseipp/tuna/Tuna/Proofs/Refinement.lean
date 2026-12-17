@@ -75,6 +75,7 @@ theorem Simulation.refl (d : Denot I) : Simulation d d Eq where
   rule := fun _ _ _ _ s₁' h hm hf => ⟨s₁', h ▸ Steps.single hm hf, rfl⟩
   action := fun _ _ _ _ s₁' h ha => ⟨s₁', s₁', h ▸ ha, .refl _, rfl⟩
   reset := fun _ _ _ h => h ▸ rfl
+  level := fun _ _ _ _ h => h ▸ rfl
 
 /-- Simulations compose. -/
 theorem Simulation.trans {d₁ d₂ d₃ : Denot I} {φ₁₂ : d₁.State → d₂.State → Prop}
@@ -95,6 +96,8 @@ theorem Simulation.trans {d₁ d₂ d₃ : Denot I} {φ₁₂ : d₁.State → d
     obtain ⟨s₃''', hs₃', h₂''⟩ := h₂₃.steps hs₂ s₃'' h₂'
     exact ⟨s₃', s₃''', ha₃, hs₃.trans hs₃', s₂'', h₁', h₂''⟩
   reset := fun _ _ rs ⟨s₂, h₁, h₂⟩ => ⟨d₂.reset rs s₂, h₁₂.reset _ _ rs h₁, h₂₃.reset _ _ rs h₂⟩
+  level := fun _ _ rs b ⟨s₂, h₁, h₂⟩ =>
+    ⟨d₂.level rs b s₂, h₁₂.level _ _ rs b h₁, h₂₃.level _ _ rs b h₂⟩
 
 theorem Refines.refl (d : Denot I) : d.Refines d := ⟨Eq, Simulation.refl d⟩
 
@@ -114,6 +117,7 @@ theorem Behavior.steps {d : Denot I} {l : List (Interaction I)} {s s' e : d.Stat
   | action h ha hb => exact .action (hs.trans h) ha hb
   | value h hv hb => exact .value (hs.trans h) hv hb
   | reset h hb => exact .reset (hs.trans h) hb
+  | level h hb => exact .level (hs.trans h) hb
 
 /-- A simulation matches behaviors. -/
 theorem Simulation.behavior {impl spec : Denot I} {φ : impl.State → spec.State → Prop}
@@ -140,6 +144,11 @@ theorem Simulation.behavior {impl spec : Denot I} {φ : impl.State → spec.Stat
     obtain ⟨t₂, hs₂, hφt⟩ := hsim.steps hs s₂ hφ
     obtain ⟨e₂, hb, hφe⟩ := ih _ (hsim.reset _ _ _ hφt)
     exact ⟨e₂, .reset hs₂ hb, hφe⟩
+  | level hs _ ih =>
+    intro s₂ hφ
+    obtain ⟨t₂, hs₂, hφt⟩ := hsim.steps hs s₂ hφ
+    obtain ⟨e₂, hb, hφe⟩ := ih _ (hsim.level _ _ _ _ hφt)
+    exact ⟨e₂, .level hs₂ hb, hφe⟩
 
 /-- **Trace inclusion** (Fjfj Theorem 6.2 of §6.3): every behavior of an
 implementation from its initial state is a behavior of a specification it
@@ -337,7 +346,8 @@ theorem denot_simulation (mode : Mode) (body : Body S)
     change body.runAction mode subs₂ m s₂ arg = _
     simp only [runAction, hk]
     rfl
-  reset := fun _ _ rs hs j => (hφ j).reset _ _ rs (hs j)
+  reset := fun _ _ _ hs j => (hφ j).reset _ _ _ (hs j)
+  level := fun _ _ _ b hs j => (hφ j).level _ _ _ b (hs j)
 
 /-- **Refinement is a congruence for module bodies** (Fjfj Theorem 6.2):
 if every child's implementation refines its specification, the body over

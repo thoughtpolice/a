@@ -130,8 +130,14 @@ def Rel {O : Oracle} (s : fifo1.module.State O) (l : List (BitVec 8)) : Prop :=
   (s validIdx = 0#1 ∧ l = []) ∨ (s validIdx = 1#1 ∧ l = [s dataIdx])
 
 /-- `fifo1` resets to itself: its registers have no reset. -/
-theorem reset_self (mode : Mode) (O : Oracle) (rs : String)
+theorem reset_self (mode : Mode) (O : Oracle) (rs : String → Bool)
     (s : (fifo1.module.denot mode O).State) : (fifo1.module.denot mode O).reset rs s = s := by
+  funext j
+  rcases j with ⟨_ | _ | k, hk⟩ <;> first | rfl | past_end hk [fifo1.scope]
+
+/-- `fifo1` sets the levels of resets to itself: it reads none. -/
+theorem level_self (mode : Mode) (O : Oracle) (rs : String → Bool) (b : Bool)
+    (s : (fifo1.module.denot mode O).State) : (fifo1.module.denot mode O).level rs b s = s := by
   funext j
   rcases j with ⟨_ | _ | k, hk⟩ <;> first | rfl | past_end hk [fifo1.scope]
 
@@ -140,7 +146,7 @@ capacity 1, in either mode and under any oracle. Every case is a
 computation once the state is `mk 0#1 d` or `mk 1#1 d`. -/
 theorem fifo1_refines (mode : Mode) (O : Oracle) :
     (fifo1.module.denot mode O).Refines (queueSpec 1) := by
-  refine ⟨Rel, ⟨.inl ⟨rfl, rfl⟩, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨Rel, ⟨.inl ⟨rfl, rfl⟩, ?_, ?_, ?_, ?_, ?_⟩⟩
   · -- Value methods, by method and by mode, `valid` being `0#1` or `1#1`: each case computes.
     intro s l m arg v hφ hv
     rw [eta s] at hv
@@ -161,6 +167,9 @@ theorem fifo1_refines (mode : Mode) (O : Oracle) :
   · -- Resets change nothing (`reset_self`).
     intro s l rs hφ
     rwa [reset_self]
+  · -- Nor do the levels of resets (`level_self`).
+    intro s l rs b hφ
+    rwa [level_self]
 
 /-- Trace inclusion for the FIFO (Fjfj §6.3): whatever the environment
 sees of `fifo1`, it could see of the list queue. -/
@@ -267,7 +276,8 @@ theorem refinesSpec_anyByte (d : Denot byteFunction) : RefinesSpec d anyByte :=
       value := fun _ _ _ _ _ _ _ => trivial
       step := fun _ _ _ _ _ => ⟨(), .refl _, trivial⟩
       action := fun _ _ m => m.elim0
-      reset := fun _ _ _ _ _ _ => ⟨(), trivial, trivial⟩ }⟩
+      reset := fun _ _ _ _ _ _ => ⟨(), trivial, trivial⟩
+      level := fun _ _ _ _ _ _ _ => ⟨(), rfl, trivial⟩ }⟩
 
 /-- No denotation is as free as the arbitrary stream: its value method
 gives one byte in a state, and the stream may give both `0` and `1` in
@@ -314,9 +324,9 @@ theorem pipeline_refinesSpec (mode : Mode) (O : Oracle) :
 with `f` in the place of the identity. -/
 def streamOracle (f : BitVec 8 → BitVec 8) : Oracle :=
   .ofList
-    [("input_stream", ⟨byteFunction, .ofFunction f⟩),
-     ("f1", ⟨byteFunction, .ofFunction (· + 1)⟩),
-     ("f2", ⟨byteFunction, .ofFunction (· * 2)⟩)]
+    [("input_stream", ⟨byteFunction, .ofFunction (sig := byteApply) f⟩),
+     ("f1", ⟨byteFunction, .ofFunction (sig := byteApply) (· + 1)⟩),
+     ("f2", ⟨byteFunction, .ofFunction (sig := byteApply) (· * 2)⟩)]
 
 /-- One specification for every input stream: whatever function the
 input stream is, the pipeline refines its body over the arbitrary stream
@@ -410,7 +420,7 @@ whose capacity is `n` all along: its `canEnq` answers true exactly when
 there is room. -/
 theorem queueSpec_refines_anyQueue (n : Nat) (hn : 1 ≤ n) :
     (Spec.ofDenot (queueSpec n)).Refines anyQueue := by
-  refine ⟨fun l s => s = (l, n), ⟨?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨fun l s => s = (l, n), ⟨?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · rintro l rfl
     exact ⟨([], n), ⟨rfl, hn⟩, rfl⟩
   · rintro (l : List (BitVec 8)) s m arg v rfl hv
@@ -444,6 +454,9 @@ theorem queueSpec_refines_anyQueue (n : Nat) (hn : 1 ≤ n) :
       exact ⟨_, _, ⟨‹_›, rfl⟩, .refl _, rfl⟩
     · past_end hk [fifo1.iface]
   · rintro l s rs l' rfl rfl
+    exact ⟨_, rfl, rfl⟩
+  · -- Neither sees the levels of resets.
+    rintro l s rs b l' rfl rfl
     exact ⟨_, rfl, rfl⟩
 
 /-- No denotation is as free as the arbitrary queue: its `canEnq` gives
@@ -488,7 +501,7 @@ theorem fifoPipe_refinesSpec (mode : Mode) (O : Oracle) :
     (fifo1_refinesSpec mode O)
 
 /-- `fifoPipe` over a queue of capacity 2 instead of `fifo1`. -/
-def pipe2 (mode : Mode) (O : Oracle) : Denot .empty :=
+def pipe2 (mode : Mode) (O : Oracle) : Denot (.onClocks ["clk"]) :=
   fifoPipe.body.denot mode (updateAt (fun j => (children j).denot mode O) qIdx (queueSpec 2))
 
 /-- The other queue refines the arbitrary queue too, so the same
@@ -558,7 +571,7 @@ theorem produce_step (O : Oracle) (l : List (BitVec 8)) (n : Nat) (c d : BitVec 
   let α₂ : Body.SpecWritten (pipeSpecs .fjfj O) := updateAt α₁ counterIdx (some (c + 1 : BitVec 8))
   let β₁ : Body.Called fifoPipe.scope := [(counterIdx, 0)]
   let β₂ : Body.Called fifoPipe.scope := [(counterIdx, 0), (counterIdx, 0)]
-  refine .inl ⟨fifoPipe.produce, by simp [fifoPipe.body, Body.noMethods],
+  refine .inl ⟨fifoPipe.produce, by simp [fifoPipe.body, Body.noMethods, Body.noMethodsOn],
     .ok (0#0, α₂, β₂), ?_, ?_⟩
   · exact ⟨.ok (0#0, α₁, β₁),
       ⟨.ok (c, fun _ => none, β₁), ⟨.ok (0#0, fun _ => none, []), rfl, .inl ⟨c, rfl, rfl⟩⟩,
@@ -716,7 +729,7 @@ step; `first`, `canDeq` and `deq` are `q2`'s and act on the front of the
 list, `canEnq` and `enq` are `q1`'s and act on its end. -/
 theorem fifo2_body_refines (mode : Mode) :
     (fifo2.body.denotRel mode twoQueues).Refines anyQueue := by
-  refine ⟨Rel, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨Rel, ⟨?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · -- Both queues start empty; the specification's capacity is the sum of theirs.
     intro s hs
     obtain ⟨h1, c1⟩ := hs q1Idx
@@ -767,6 +780,12 @@ theorem fifo2_body_refines (mode : Mode) :
     obtain rfl : s' = s := by
       funext j
       rcases j with ⟨_ | _ | k, hk⟩ <;> first | exact hr ⟨_, hk⟩ | past_end hk [fifo2.scope]
+    exact ⟨t, rfl, hφ⟩
+  · -- Nor do their levels of resets, which they do not see, nor the specification's.
+    intro s t rs b s' hφ hl
+    obtain rfl : s' = s := by
+      funext j
+      rcases j with ⟨_ | _ | k, hk⟩ <;> first | exact hl ⟨_, hk⟩ | past_end hk [fifo2.scope]
     exact ⟨t, rfl, hφ⟩
 
 /-- The children of `fifo2.over q1 q2`. -/

@@ -1,0 +1,40 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_pulse_sync at SYNC_STAGES = 2: a toggle in the source domain, two
+// flops into the destination, an edge detector there (cc_edge_detect, any
+// edge, its pulse registered), two flops back. `src_busy` while the toggle
+// and its echo disagree; a pulse while busy aborts, where the SV drops it
+// and asserts. `edge` reads `s2` before `sync` writes it, so both fire;
+// the rules on `dst` read `toggle`, on `src`, and `echo` reads `s2`, on
+// `dst`: the clock crossings, which `tuna check` lists.
+
+design cc_pulse_sync
+module top @(src, dst, src_rst : async @src, dst_rst : async @dst) : {
+    value src_busy : unit -> bool @src;
+    value dst_pulse : unit -> bool @dst;
+    action src_pulse : unit @src }
+  reg toggle : bool @src = 0 reset src_rst
+  reg e1 : bool @src = 0 reset src_rst
+  reg e2 : bool @src = 0 reset src_rst
+  reg s1 : bool @dst = 0 reset dst_rst
+  reg s2 : bool @dst = 0 reset dst_rst
+  reg d_q : bool @dst = 0 reset dst_rst
+  reg pulse : bool @dst = 0 reset dst_rst
+  method src_busy(arg) =
+    toggle.rd0 != e2.rd0
+  method dst_pulse(arg) =
+    pulse.rd0
+  method src_pulse(arg) when toggle.rd0 == e2.rd0 =
+    toggle.wr0(not(toggle.rd0))
+  rule echo @src =
+    e1.wr0(s2.rd0);
+    e2.wr0(e1.rd0)
+  rule edge @dst =
+    d_q.wr0(s2.rd0);
+    pulse.wr0(s2.rd0 ^ d_q.rd0)
+  rule sync @dst =
+    s1.wr0(toggle.rd0);
+    s2.wr0(s1.rd0)
+  schedule src = [value src_busy; action src_pulse; echo]
+  schedule dst = [value dst_pulse; edge; sync]

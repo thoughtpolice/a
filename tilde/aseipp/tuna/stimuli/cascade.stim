@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `cascade` (examples/cascade.tuna): `por` holds for the first two ticks,
+# then each stage rises a tick after the one before it, releasing the next
+# reset: `a` at the third tick's edge, `b` at the fourth, `c` at the fifth,
+# when the counter and the extern on `core` start, and the counter on `srst`
+# a tick later; `async ext_n` asserts `por` and puts every stage, the counter
+# and the extern on `core` back at once; the next tick releases `ext_n`, and
+# the stages rise again one after the other; a tick asserting `ext_n` asserts
+# `por` after its edge, the whole cascade with it.
+tick clk
+tick clk
+tick clk                   # a rises: sys released
+tick clk                   # b rises: core released
+tick clk                   # c rises: srst released; n and t count from here
+tick clk
+tick clk
+async ext_n                # por at once, and sys, core, srst after it
+tick clk                   # por released, sys, core and srst still asserted
+tick clk
+tick clk
+tick clk
+tick clk
+tick clk ext_n             # por after the edge, the cascade with it
+tick clk
+tick clk

@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# req is we ++ be ++ addr ++ data: a write, a read, a low-byte write, a write with no lane, a read
+tick clk req=0x75abcd#23
+tick clk req=0x050000#23
+tick clk req=0x550011#23
+tick clk
+tick clk req=0x451234#23
+tick clk req=0x050000#23
+tick clk

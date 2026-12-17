@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# sel 0 to 4 pick d0 = 0x10, d1 = 0x21, d2 = 0x32, d3 = 0x43, d4 = 0x54; 5 and 7 have no input
+tick clk dout=0x01021324354#43
+tick clk dout=0x11021324354#43
+tick clk dout=0x21021324354#43
+tick clk dout=0x31021324354#43
+tick clk dout=0x41021324354#43
+tick clk dout=0x51021324354#43
+tick clk dout=0x71021324354#43

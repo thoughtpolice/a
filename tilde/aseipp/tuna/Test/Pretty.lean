@@ -30,8 +30,7 @@ open Tuna Tuna.Examples
 -- Kôika §2.3, as the paper writes it, with the helpers `iseven` and
 -- `isodd` inlined and the port of every call explicit.
 #guard collatzEhr.design.toString == r#"design collatzEhr
-clock clk
-module top : {}
+module top @(clk) : {}
   reg r : bits 8 @clk = 0x07#8
   rule divide @clk =
     let v = r.rd0 in
@@ -46,15 +45,14 @@ module top : {}
 -- The FIFO's interface does not fit on its line, so it has one method per
 -- line, indented below it.
 #guard fifoPipe.design.toString == r#"design fifoPipe
-clock clk
-module top : {}
+module top @(clk) : {}
   inst q =
-    module q : {
+    module q @(clk) : {
         value first : unit -> bits 8 @clk;
         value canEnq : unit -> bits 1 @clk;
         value canDeq : unit -> bits 1 @clk;
         action deq : unit @clk;
-        action enq : bits 8 @clk }
+        action enq : bits 8 @clk } @(clk)
       reg valid : bits 1 @clk = 0x0#1
       reg data : bits 8 @clk = 0x00#8
       method first(arg) =
@@ -82,11 +80,7 @@ module top : {}
 
 -- Clocks, resets and a schedule per clock.
 #guard twoClocks.design.toString == r#"design twoClocks
-clock clkA
-clock clkB
-reset rstA : sync @clkA
-reset rstB : async @clkB
-module top : {}
+module top @(clkA, clkB, rstA : sync @clkA, rstB : async @clkB) : {}
   reg a : bits 8 @clkA = 0x00#8 reset rstA
   reg s1 : bits 8 @clkB = 0x00#8 reset rstB
   reg s2 : bits 8 @clkB = 0x00#8 reset rstB
@@ -102,8 +96,9 @@ module top : {}
 -- The design's I/O is its top module's interface, and the schedule says
 -- where the environment calls it.
 #guard io.design.toString == r#"design io
-clock clk
-module top : { value get : unit -> bits 8 @clk; action put : bits 8 @clk }
+module top @(clk) : {
+    value get : unit -> bits 8 @clk;
+    action put : bits 8 @clk }
   reg v : bits 8 @clk = 0x00#8
   rule bump @clk =
     v.wr1(v.rd1 + 0x01#8)
@@ -115,15 +110,15 @@ module top : { value get : unit -> bits 8 @clk; action put : bits 8 @clk }
 
 -- The paper's pipeline: a branch that is a sequence is a block under its
 -- `then` or `else`, and externs are one line each.
-#guard (pipeline.module.pretty "top" ["clk"]).pretty 80 == r#"module top : {}
+#guard (pipeline.module.pretty "top").pretty 80 == r#"module top @(clk) : {}
   reg clock : bits 8 @clk = 0x00#8
   reg input : bits 8 @clk = 0x00#8
   reg r : bits 8 @clk = 0x00#8
   reg empty : bits 1 @clk = 0x1#1
   reg out : bits 8 @clk = 0x00#8
-  extern input_stream : { value apply : bits 8 -> bits 8 @clk }
-  extern f1 : { value apply : bits 8 -> bits 8 @clk }
-  extern f2 : { value apply : bits 8 -> bits 8 @clk }
+  extern input_stream : { value apply : bits 8 -> bits 8 @clk } @(clk)
+  extern f1 : { value apply : bits 8 -> bits 8 @clk } @(clk)
+  extern f2 : { value apply : bits 8 -> bits 8 @clk } @(clk)
   rule feed_pipeline @clk =
     clock.wr0(clock.rd0 + 0x01#8);
     input.wr0(input_stream.apply(clock.rd0))
@@ -143,8 +138,7 @@ module top : { value get : unit -> bits 8 @clk; action put : bits 8 @clk }
 -- contents, entry by entry when they differ; a read takes the address, and
 -- a write the address and the entry as two arguments.
 #guard memFwd.design.toString == r#"design memFwd
-clock clk
-module top : {}
+module top @(clk) : {}
   mem rf : [bits 2] bits 8 @clk = [0xa0#8, 0xa1#8, 0xa2#8, 0xa3#8]
   reg x : bits 8 @clk = 0x2a#8
   reg y : bits 8 @clk = 0x00#8
@@ -158,8 +152,7 @@ module top : {}
   schedule clk = [writer; readSame; readOther]"#
 
 #guard memSum.design.toString == r#"design memSum
-clock clk
-module top : {}
+module top @(clk) : {}
   mem rf : [bits 2] bits 8 @clk = [0x00#8, 0x03#8, 0x06#8, 0x09#8]
   reg idx : bits 2 @clk = 0x0#2
   reg acc : bits 8 @clk = 0x00#8
@@ -168,18 +161,50 @@ module top : {}
     idx.wr0(idx.rd0 + 0x1#2)
   schedule clk = [step]"#
 
--- Without the design's clocks, a module prints the schedules of the
--- clocks it names itself. A register or an extern alone is one line.
-#guard toString (twoClocks.module.pretty "top") ==
-  toString (twoClocks.module.pretty "top" ["clkA", "clkB"])
-#guard twoClocks.module.clocks == ["clkA", "clkB"]
+-- Resets read as values: every level of a reset a module reads is
+-- declared, `reset rst = rst`, the sub-module's of its own port; the reads
+-- are `rst.asserted`.
+#guard resetLevels.design.toString == r#"design resetLevels
+module top @(clk, slow, rst : sync @clk, arst : async @clk) : {
+    value levels : unit -> bits 2 @clk }
+  reg count : bits 8 @clk = 0x00#8 reset rst
+  reg inReset : bits 1 @clk = 0x0#1
+  reg inAsync : bits 1 @clk = 0x0#1
+  reg held : bits 1 @slow = 0x0#1
+  inst q =
+    module q @(clk, rst : sync @clk) : {
+        value busy : unit -> bits 1 @clk } @(clk, rst)
+      reset rst = rst
+      method busy(arg) =
+        rst.asserted
+  reset rst = rst
+  reset arst = arst
+  rule tally @clk =
+    count.wr0(count.rd0 + 0x01#8)
+  rule record @clk =
+    inReset.wr0(rst.asserted);
+    inAsync.wr0(arst.asserted)
+  rule hold @slow =
+    held.wr0(arst.asserted)
+  method levels(arg) =
+    q.busy ++ arst.asserted
+  schedule clk = [value levels; tally; record]
+  schedule slow = [hold]"#
+-- A level alone is one line, its declaration; it names its clock.
+#guard toString ((Module.rst "rst" "clk").pretty "q.rst") == "reset q.rst = rst"
+
+-- A module prints the schedules of its clock ports, its ports first. A
+-- register, an extern or a memory alone is one line.
+#guard ((toString (twoClocks.module.pretty "top")).splitOn "\n").filter (·.startsWith "  schedule") ==
+  ["  schedule clkA = [countA]", "  schedule clkB = [sync2; sync1]"]
+#guard ((toString (twoClocks.module.pretty "top")).splitOn "\n").head? ==
+  some "module top @(clkA, clkB, rstA : sync @clkA, rstB : async @clkB) : {}"
 #guard toString ((Module.reg twoClocks.a).pretty "a") ==
   "reg a : bits 8 @clkA = 0x00#8 reset rstA"
 #guard toString ((Module.extern "ram" byteFunction []).pretty "mem") ==
-  "extern mem = ram : { value apply : bits 8 -> bits 8 @clk }"
+  "extern mem = ram : { value apply : bits 8 -> bits 8 @clk } @(clk)"
 #guard toString ((Module.mem (.mk' 10 32 0 (clock := "fast"))).pretty "big") ==
   "mem big : [bits 10] bits 32 @fast = 0x00000000#32"
-#guard (Module.mem (.mk' 10 32 0 (clock := "fast"))).clocks == ["fast"]
 -- Long contents are laid out in runs of a number of items.
 #guard chunks 3 [1, 2, 3, 4, 5, 6, 7] == [[1, 2, 3], [4, 5, 6], [7]]
 #guard chunks 2 [1, 2, 3, 4] == [[1, 2], [3, 4]] && chunks 8 ([] : List Nat) == []

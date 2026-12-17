@@ -220,7 +220,8 @@ struct externs {
   virtual ~externs() = default;
 };
 
-// The state: a field per register and an array per memory.
+// The state: a field per register, an array per memory and a flag per reset
+// level.
 struct state_t {
   uint64_t r = 0x7ull;  // reg r : bits 8 @clk = 0x07#8
 };
@@ -364,6 +365,20 @@ inline int run(int argc, char** argv, externs& ext) {
 #guard
   let ls := cppLines twoClocks.design
   ls.contains "    if (rs.rstA) state.a = 0x0ull;" && ls.contains "  void async_reset(reset_id r) {"
+-- Resets read as values (`resetLevels`, flattened): a flag per level, the
+-- top's and the former sub-module's, set by `cycle_clk` before its schedule
+-- (a synchronous reset's from the tick, an asynchronous one's lowered unless
+-- the tick asserts it) and raised after the commit for an asserted
+-- asynchronous one, and by `async_reset`; a read is the flag; the trace
+-- prints no level, as the RTL keeps none.
+#guard
+  let ls := cppLines resetLevels.design.flatten
+  ["  bool q_rst = false;  // the level of reset rst", "  bool rst = false;  // the level of reset rst",
+    "  bool arst = false;  // the level of reset arst", "    state.q_rst = rs.rst;",
+    "    state.rst = rs.rst;", "    if (!rs.arst) state.arst = false;",
+    "    if (rs.arst) state.arst = true;", "      state.arst = true;",
+    "      acc.inReset.data0 = uint64_t(state.rst);"].all ls.contains &&
+    !ls.any (·.contains "\"q.rst\", ")
 -- A flattening's token compiles to nothing but its α: `fjfjViolation`'s
 -- rule calls `q.tok` twice in a row, so it fails there, and needs no flag.
 #guard
@@ -380,9 +395,7 @@ supports. -/
 The bounds are proved by hand, as for `memOf` below. -/
 def copyReg (w : Nat) (init : BitVec w) : Design where
   name := "wide"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (S := [("r", (Reg.mk' (.bits w) init).iface)])
     (.noMethods
       [{ name := "copy", clock := "clk",
@@ -404,9 +417,7 @@ def copyReg (w : Nat) (init : BitVec w) : Design where
 /-- A value of 160 bits in a rule, cut to 32 bits. -/
 def wideValue : Design where
   name := "wideValue"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods
       [{ name := "cut", clock := "clk",
          body := .wr .p0 0 (.unop (.slice 0 32) (.unop (.repeat 5) (.rd .p0 0))) }]
@@ -421,9 +432,7 @@ bounds are proved by hand, since `decide` cannot see through a variable
 `addr`. -/
 def memOf (addr : Nat) : Design where
   name := "memOf"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (S := [("big", (Mem.mk' addr 8 0).iface)])
     (.noMethods [⟨"poke", "clk", .act 0 0 (.const 1) Nat.zero_lt_one (by simp [Mem.iface])⟩]
       (Body.singleClock "clk" [.ruleAt 0 Nat.zero_lt_one]))
@@ -556,9 +565,7 @@ def rules : List (Rule scope) :=
 /-- Every rule once, `step` last. -/
 def design : Design where
   name := "ops"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange _).map .rule)))
     (regChildren regs)
 
@@ -830,9 +837,7 @@ def regChildren : (l : List (String × Reg)) → Children (l.map fun (n, r) => (
 /-- Every rule once, in order. -/
 def design : Design where
   name := "wideOps"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange _).map .rule)))
     (regChildren regs)
 
@@ -899,9 +904,7 @@ def rules : List (Rule scope) :=
 /-- The rules over the registers and the memory. -/
 def design : Design where
   name := "ports"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange _).map .rule)))
     (.cons "s" (.reg s) (.cons "x" (.reg x) (.cons "y" (.reg y) (.cons "z" (.reg z)
       (.cons "m" (.mem m) .nil)))))
@@ -925,6 +928,8 @@ def w : Reg := .mk' (.bits 8) 0
 /-- A childless leaf's interface: `half`, which aborts on an odd number,
 and `ping`, which does nothing. -/
 def hIface : Interface where
+  clocks := ["clk"]
+  resets := []
   values := [⟨"half", .bits 8, .bits 8, "clk"⟩]
   actions := [⟨"ping", .unit, "clk"⟩]
 
@@ -942,6 +947,8 @@ def scope : Scope := [("v", v.iface), ("w", w.iface), ("h", hIface)]
 
 /-- The design's outputs `get`, `bad`, `halfv` and its input `put`. -/
 def iface : Interface where
+  clocks := ["clk"]
+  resets := []
   values := [⟨"get", .unit, .bits 8, "clk"⟩, ⟨"bad", .unit, .bits 8, "clk"⟩,
     ⟨"halfv", .bits 8, .bits 8, "clk"⟩]
   actions := [⟨"put", .bits 8, "clk"⟩]
@@ -980,8 +987,6 @@ def body : Body scope where
 /-- The design: two registers and the childless leaf. -/
 def design : Design where
   name := "methods"
-  clocks := ["clk"]
-  resets := []
   iface := iface
   top := .node' body
     (.cons "v" (.reg v) (.cons "w" (.reg w) (.cons "h" (.node hBody fun j => j.elim0) .nil)))
@@ -994,9 +999,10 @@ namespace calls
 
 /-- An accumulator: `peek` reads it, `clear` empties it, and `add` adds
 to it, refusing to overflow; `ticks`, on `clkB`, reads how many ticks it
-has seen, which puts the extern in the domain of `clkB` too, so that the
-resets of both clocks reach it. -/
+has seen. It is on both clocks and connected to the resets of both. -/
 def accIface : Interface where
+  clocks := ["clk", "clkB"]
+  resets := [⟨"rstSum", "clk", .sync, .high⟩, ⟨"rstTicks", "clkB", .async, .high⟩]
   values := [⟨"peek", .unit, .bits 8, "clk"⟩, ⟨"ticks", .unit, .bits 8, "clkB"⟩]
   actions := [⟨"clear", .unit, "clk"⟩, ⟨"add", .bits 8, "clk"⟩]
 
@@ -1017,7 +1023,9 @@ def accDenot : Denot accIface where
       let v : BitVec 8 := v
       if (s.1 + v).ult s.1 then .error .abort else .ok (s.1 + v, s.2)
     | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [accIface])
-  reset rs s := if rs = "rstSum" then (0, s.2) else if rs = "rstTicks" then (s.1, 0) else s
+  reset q s :=
+    let s := if q "rstSum" then (0, s.2) else s
+    if q "rstTicks" then (s.1, 0) else s
   tick _ s := (s.1, s.2 + 1)
   format s := s!"(sum {Cpp.showValue s.1}, ticks {Cpp.showValue s.2})"
 
@@ -1060,6 +1068,8 @@ def rules : List (Rule scope) :=
 
 /-- The design's outputs, on `clkB`. -/
 def iface : Interface where
+  clocks := ["clk", "clkB"]
+  resets := [⟨"rstSum", "clk", .sync, .high⟩, ⟨"rstTicks", "clkB", .async, .high⟩]
   values := [⟨"zplus", .bits 8, .bits 8, "clkB"⟩, ⟨"seen", .unit, .bits 8, "clkB"⟩]
   actions := []
 
@@ -1081,11 +1091,9 @@ def body : Body scope where
 
 /-- The rules over the registers and the extern, on two clocks, with a
 synchronous reset on `clk` and an asynchronous one on `clkB`, both of
-which reach the extern, whose methods are on both clocks. -/
+which reach the extern, which is connected to both. -/
 def design : Design where
   name := "calls"
-  clocks := ["clk", "clkB"]
-  resets := [⟨"rstSum", "clk", .sync⟩, ⟨"rstTicks", "clkB", .async⟩]
   iface := iface
   top := .node' body
     (.cons "k" (.reg k) (.cons "x" (.reg x) (.cons "y" (.reg y)
@@ -1142,6 +1150,8 @@ def rules : List (Rule scope) :=
 /-- What the environment reads: a value of no bits, `arg` plus `a.b`, and
 128 bits; and what it writes, 100 bits. -/
 def iface : Interface where
+  clocks := ["clk"]
+  resets := []
   values := [⟨"unitv", .unit, .unit, "clk"⟩, ⟨"echo", .bits 8, .bits 8, "clk"⟩,
     ⟨"wget", .bits 128, .bits 128, "clk"⟩]
   actions := [⟨"wset", .bits 100, "clk"⟩]
@@ -1171,8 +1181,6 @@ def body : Body scope where
 /-- The design. -/
 def design : Design where
   name := "corners"
-  clocks := ["clk"]
-  resets := []
   iface := iface
   top := .node' body (.cons "int" (.reg int) (.cons "a.b" (.reg ab) (.cons "log" (.reg log)
     (.cons "m0" (.mem m0) (.cons "m1" (.mem m1) (.cons "wide" (.reg wide) .nil))))))
@@ -1252,9 +1260,7 @@ def rules : List (Rule scope) :=
 /-- The rules over `k`, `acc` and `m`. -/
 def design : Design where
   name := "bigMem"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange _).map .rule)))
     (.cons "k" (.reg k) (.cons "acc" (.reg acc) (.cons "m" (.mem m) .nil)))
 
@@ -1297,6 +1303,8 @@ namespace wideState
 bits, `push` shifts it up by a word and xors its argument in, refusing an
 argument whose top bit is set, and every tick adds 1 to it. -/
 def ringIface : Interface where
+  clocks := ["clk"]
+  resets := []
   values := [⟨"peek", .bits 300, .bits 256, "clk"⟩]
   actions := [⟨"push", .bits 192, "clk"⟩]
 
@@ -1391,6 +1399,8 @@ def rules : List (Rule scope) :=
 /-- The input `put` of 200 bits and the output `get`, which takes 200 bits
 and returns 512. -/
 def iface : Interface where
+  clocks := ["clk"]
+  resets := []
   values := [⟨"get", .bits 200, .bits 512, "clk"⟩]
   actions := [⟨"put", .bits 200, "clk"⟩]
 
@@ -1413,8 +1423,6 @@ def body : Body scope where
 /-- The design. -/
 def design : Design where
   name := "wideState"
-  clocks := ["clk"]
-  resets := []
   iface := iface
   top := .node' body (.cons "n" (.reg n) (.cons "big" (.reg big) (.cons "m" (.mem m)
     (.cons "held" (.reg held) (.cons "ring" (.extern "ring" ringIface []) (.cons "seen" (.reg seen)
@@ -1478,17 +1486,13 @@ and `poke` writes it, which aborts in a cycle in which `fill` wrote. `rst`
 puts `phase` back to 0, and leaves both memories and their output
 registers as they are. -/
 def text : String :=
-  "design bramTest\nclock clk\nreset rst : sync @clk\n" ++
-  "module top : { value peek : unit -> bits 8 @clk; value total : unit -> bits 32 @clk; " ++
-    "action poke : bits 17 @clk }\n" ++
+  "design bramTest\n" ++
+  "module top @(clk, rst : sync @clk) : { value peek : unit -> bits 8 @clk; value total : unit -> bits 32 @clk; action poke : bits 17 @clk }\n" ++
   "  reg phase : bits 8 @clk = 0 reset rst\n" ++
   "  reg got : bits 8 @clk = 0\n" ++
   "  reg acc : bits 32 @clk = 0\n" ++
-  "  extern ram = bram : { value read_resp : unit -> bits 8 @clk; " ++
-    "action read_req : bits 9 @clk; action write : bits 17 @clk }\n" ++
-  "  extern rom = bram : { value read_resp : unit -> bits 32 @clk; " ++
-    "action read_req : bits 8 @clk } = [0xa20, 0x10004030, 0x1420, 0x10004130, 0x1e20, " ++
-    "0x10004230, 0x2820, 0x10004330]\n" ++
+  "  extern ram = bram : { value read_resp : unit -> bits 8 @clk; action read_req : bits 9 @clk; action write : bits 17 @clk } @(clk, rst)\n" ++
+  "  extern rom = bram : { value read_resp : unit -> bits 32 @clk; action read_req : bits 8 @clk } @(clk, rst) = [0xa20, 0x10004030, 0x1420, 0x10004130, 0x1e20, 0x10004230, 0x2820, 0x10004330]\n" ++
   "  rule observe @clk =\n" ++
   "    got.wr0(ram.read_resp);\n" ++
   "    acc.wr0(acc.rd0 + rom.read_resp)\n" ++

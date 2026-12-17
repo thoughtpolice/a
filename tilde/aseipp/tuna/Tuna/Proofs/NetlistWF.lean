@@ -16,7 +16,7 @@ the externs' action calls of `c`'s tick are on `c`
 stage of a method that `c`'s has (`Compiled.MethodsApart`). Both hold of
 a well-formed design (`Design.WF`), and so the netlist is the cycle
 semantics with no condition but well-formedness (`Design.netlist_step_wf`,
-`Design.netlist_outputs_wf`, `Design.netlist_fired_wf`).
+`Design.netlist_outputs_wf`; `Design.netlist_fired` needs none).
 
 - **The clock discipline of the circuits.** A compiled action leaves the
   write wire of a method it does not call as it was (`compileAction_wr`):
@@ -57,6 +57,7 @@ def MethodsOn (c : String) : {I : Interface} → Module I → Prop
   | _, reg _ => True
   | _, mem _ => True
   | _, extern _ _ _ => True
+  | _, rst _ _ => True
 
 end Module
 
@@ -98,13 +99,15 @@ end Body
 namespace Module
 
 /-- The methods of the schedules of a node whose problems are none, for a
-declared clock `c`. -/
-theorem methodsOn_of_problems (D : Design) {c : String} (hc : c ∈ D.clocks) :
-    ∀ {I : Interface} (M : Module I) (path : List String), M.problems D path = [] → M.MethodsOn c
-  | _, reg _, _, _ => trivial
-  | _, mem _, _, _ => trivial
-  | _, extern _ _ _, _, _ => trivial
-  | _, @node S body children, path, h => by
+clock port `c` of it. -/
+theorem methodsOn_of_problems (D : Design) {c : String} :
+    ∀ {I : Interface} (M : Module I) (path : List String), M.problems D path = [] →
+      c ∈ I.clocks → M.MethodsOn c
+  | _, reg _, _, _, _ => trivial
+  | _, mem _, _, _, _ => trivial
+  | _, extern _ _ _, _, _, _ => trivial
+  | _, rst _ _, _, _, _ => trivial
+  | _, @node S body children, path, h, hc => by
     simp only [problems, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h
     obtain ⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, hvalP⟩, -⟩, hschedP⟩, -⟩ := h
     have hsched := hschedP c (List.mem_eraseDups.mpr hc)
@@ -119,9 +122,11 @@ namespace Design
 schedule only, and its value methods make no action call. -/
 theorem methodsOn {D : Design} (hwf : D.WF) {c : String} (hc : c ∈ D.clocks) :
     D.top.MethodsOn c :=
-  Module.methodsOn_of_problems D hc D.top []
-    (List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp (show Problems.declarations D ++
-      (D.top.leafProblems D [] D.name ++ D.top.problems D []) = [] from hwf)).2).2
+  Module.methodsOn_of_problems D D.top []
+    (List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp (show D.top.topProblems D.iface D.name ++
+      D.top.problems D [] ++ (D.top.derivedProblems [] (fun _ => false) ++ D.derivedClashes ++
+        D.derivedLoops.map (.derivedResetLoop [])) = []
+      from hwf)).1).2 hc
 
 end Design
 
@@ -137,11 +142,12 @@ def Body.itemCalls {S : Scope} (body : Body S) :
   | .action m => (body.actions m).actionCalls
 
 /-- The write wires of the log `L` of every method on a clock other than
-`c` are not `1` in the values `vals`. -/
-def HwLog.IdleOff {S : Scope} {I : Interface} (c : String) (O : Oracle)
-    (leaves : (j : Fin S.length) → Leaf S[j].2) (R : (j : Fin S.length) → (leaves j).State O)
+`c`, the leaves bound by `binds`, are not `1` in the values `vals`. -/
+def HwLog.IdleOff {S : Scope} {I : Interface} (binds : Fin S.length → Binding) (c : String)
+    (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
+    (R : (j : Fin S.length) → (leaves j).State O)
     (env : TickEnv I) (resets : String → Bool) (vals : LogVals S) (L : HwLog S I) : Prop :=
-  ∀ (j : Fin S.length) (k : Fin S[j].2.actions.length), S[j].2.actions[k].clock ≠ c →
+  ∀ (j : Fin S.length) (k : Fin S[j].2.actions.length), (binds j).clock S[j].2.actions[k].clock ≠ c →
     ¬((L j).wr k).eval O leaves R env resets vals = 1#1
 
 /-- A value call leaves the write wires as they were. -/
@@ -165,6 +171,7 @@ theorem Leaf.callAction_wr {S : Scope} {I J : Interface} (l : Leaf J) (ℓ : Lea
     | rfl
     | simp only [LeafLog.markWrite, Table.get_set_const, hk, ↓reduceIte]
     | exact absurd ‹_ + 2 < _› (by simp [Reg.iface, Mem.iface])
+    | exact absurd k.isLt (by simp [Interface.resetLevel])
 
 section Wires
 
@@ -234,11 +241,12 @@ theorem compileAction_wr (Lc : HwLog S I) :
 
 /-- An action whose action calls are on `c`, compiled from the empty log,
 writes no method on another clock. -/
-theorem compileAction_idle {c : String} (Lc : HwLog S I) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ)
+theorem compileAction_idle {binds : Fin S.length → Binding} {c : String} (Lc : HwLog S I)
+    {Γ : Ctx} {τ : Ty} (a : Action S Γ τ)
     (ρc : CEnv S I Γ) {retc : Circuit S I τ} {ℓ : HwLog S I} {α : Called S I}
-    {ok : Circuit S I .bool} (ha : Body.ActsOn c a)
+    {ok : Circuit S I .bool} (ha : Body.ActsOn binds c a)
     (h : compileAction leaves Lc a ρc HwLog.empty (.ofFn fun _ => .zero) .one = (retc, ℓ, α, ok)) :
-    HwLog.IdleOff c O leaves R env resets vals ℓ := by
+    HwLog.IdleOff binds c O leaves R env resets vals ℓ := by
   intro j k hne hw
   have := (compileAction_wr Lc a ρc _ _ _ h j k (fun hm => hne (ha j k hm))).mp hw
   simp [HwLog.empty, LeafLog.empty] at this
@@ -253,8 +261,9 @@ variable {S : Scope} {O : Oracle} {leaves : (j : Fin S.length) → Leaf S[j].2}
   {R : (j : Fin S.length) → (leaves j).State O} {resets : String → Bool}
 
 /-- Before the first item, nothing is written. -/
-theorem SchedState.empty_idle {I : Interface} (c : String) (env : TickEnv I) :
-    HwLog.IdleOff c O leaves R env resets
+theorem SchedState.empty_idle {I : Interface} (binds : Fin S.length → Binding) (c : String)
+    (env : TickEnv I) :
+    HwLog.IdleOff binds c O leaves R env resets
       ((SchedState.empty : SchedState S I).run O leaves R env resets).vals SchedState.empty.log := by
   intro j k _ h
   simp [SchedState.empty, HwLog.empty, LeafLog.empty] at h
@@ -263,11 +272,12 @@ theorem SchedState.empty_idle {I : Interface} (c : String) (env : TickEnv I) :
 (either merge, `HwLog.mergeWith`), if neither writes a method on another
 clock than `c`, writes none, as the next item reads it
 (`HwLog.eval_named_wr`). -/
-theorem SchedState.push_idle {I : Interface} {c : String} {env : TickEnv I} (st : SchedState S I)
+theorem SchedState.push_idle {I : Interface} {binds : Fin S.length → Binding} {c : String}
+    {env : TickEnv I} (st : SchedState S I)
     (onehot : Bool) (f : Circuit S I .bool) (ℓ : HwLog S I) (out : StageOut S I)
-    (hst : HwLog.IdleOff c O leaves R env resets (st.run O leaves R env resets).vals st.log)
-    (hℓ : HwLog.IdleOff c O leaves R env resets (st.run O leaves R env resets).vals ℓ) :
-    HwLog.IdleOff c O leaves R env resets
+    (hst : HwLog.IdleOff binds c O leaves R env resets (st.run O leaves R env resets).vals st.log)
+    (hℓ : HwLog.IdleOff binds c O leaves R env resets (st.run O leaves R env resets).vals ℓ) :
+    HwLog.IdleOff binds c O leaves R env resets
       ((st.push (HwLog.mergeWith onehot f st.log ℓ) out).run O leaves R env resets).vals
       (st.push (HwLog.mergeWith onehot f st.log ℓ) out).log := by
   intro j k hne
@@ -291,9 +301,9 @@ theorem compileItem_idle {c : String} (body : Body S) {env : TickEnv body.iface}
     (skip : Fin S.length → Bool) (it : SchedItem S body.iface body.rules.length)
     (st : SchedState S body.iface)
     (hit : ∀ (j : Fin S.length) (k : Fin S[j].2.actions.length), (j, k.val) ∈ body.itemCalls it →
-      S[j].2.actions[k].clock = c)
-    (hst : HwLog.IdleOff c O leaves R env resets (st.run O leaves R env resets).vals st.log) :
-    HwLog.IdleOff c O leaves R env resets
+      (body.binds j).clock S[j].2.actions[k].clock = c)
+    (hst : HwLog.IdleOff body.binds c O leaves R env resets (st.run O leaves R env resets).vals st.log) :
+    HwLog.IdleOff body.binds c O leaves R env resets
       ((compileItem body leaves f skip it st).run O leaves R env resets).vals
       (compileItem body leaves f skip it st).log := by
   cases it with
@@ -320,9 +330,9 @@ theorem compileItems_idle {c : String} (body : Body S) {env : TickEnv body.iface
     (f : Flags) :
     ∀ (items pre : List (SchedItem S body.iface body.rules.length)) (st : SchedState S body.iface),
       (∀ it ∈ items, ∀ (j : Fin S.length) (k : Fin S[j].2.actions.length),
-        (j, k.val) ∈ body.itemCalls it → S[j].2.actions[k].clock = c) →
-      HwLog.IdleOff c O leaves R env resets (st.run O leaves R env resets).vals st.log →
-      HwLog.IdleOff c O leaves R env resets
+        (j, k.val) ∈ body.itemCalls it → (body.binds j).clock S[j].2.actions[k].clock = c) →
+      HwLog.IdleOff body.binds c O leaves R env resets (st.run O leaves R env resets).vals st.log →
+      HwLog.IdleOff body.binds c O leaves R env resets
         ((compileItems body leaves f pre items st).run O leaves R env resets).vals
         (compileItems body leaves f pre items st).log
   | [], _, _, _, h => h
@@ -335,11 +345,11 @@ end Stages
 
 /-- A leaf's next state from a log that writes no method on another clock
 than `c` drives no action port of such a method. -/
-theorem Leaf.idleOff_next {S : Scope} {I : Interface} (c : String) (rdecls : List ResetDecl)
+theorem Leaf.idleOff_next {S : Scope} {I : Interface} (c : String) (σ : Binding)
     (ev : {τ : Ty} → Circuit S I τ → τ.denote) {J : Interface} (l : Leaf J) (L : LeafLog S I J)
     (rd : (m : Fin J.values.length) → Circuit S I J.values[m].arg → Circuit S I J.values[m].ret)
-    (h : ∀ k : Fin J.actions.length, J.actions[k].clock ≠ c → ¬ev (L.wr k) = 1#1) :
-    Verilog.Leaf.IdleOff c ev l (l.next c rdecls L rd) := by
+    (h : ∀ k : Fin J.actions.length, σ.clock J.actions[k].clock ≠ c → ¬ev (L.wr k) = 1#1) :
+    Verilog.Leaf.IdleOff c σ ev l (l.next c σ L rd) := by
   cases l
   all_goals first | trivial | exact h
 
@@ -347,39 +357,40 @@ theorem Leaf.idleOff_next {S : Scope} {I : Interface} (c : String) (rdecls : Lis
 methods on `c` only (`Module.ActsOnClock`, and value methods none) drive
 no action port of an extern's method on another clock. -/
 theorem compileClock_idle {S : Scope} (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2)
-    (f : Flags) (rdecls : List ResetDecl) (c : String)
-    (hr : ∀ i, .rule i ∈ body.schedule c → Body.ActsOn c body.rules[i].body)
-    (ha : ∀ m, .action m ∈ body.schedule c → Body.ActsOn c (body.actions m))
+    (f : Flags) (c : String)
+    (hr : ∀ i, .rule i ∈ body.schedule c → Body.ActsOn body.binds c body.rules[i].body)
+    (ha : ∀ m, .action m ∈ body.schedule c → Body.ActsOn body.binds c (body.actions m))
     (hv : ∀ m, (body.values m).actionCalls = []) (O : Oracle)
     (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv body.iface)
     (resets : String → Bool) (j : Fin S.length) :
-    Verilog.Leaf.IdleOff c
+    Verilog.Leaf.IdleOff c (body.binds j)
       (fun x => x.eval O leaves R env resets
-        ((compileClock body leaves f rdecls c).run O R env resets).vals)
-      (leaves j) ((compileClock body leaves f rdecls c).next j) := by
+        ((compileClock body leaves f c).run O R env resets).vals)
+      (leaves j) ((compileClock body leaves f c).next j) := by
   have hidle := compileItems_idle (O := O) (leaves := leaves) (R := R) (resets := resets)
-    (env := env) body f (body.schedule c) [] SchedState.empty (fun it hit j k hk => by
+    (env := env) body f (body.schedule c) [] SchedState.empty
+    (fun it hit j k hk => by
       cases it with
       | rule i => exact hr i hit j k hk
       | inst _ => cases hk
       | value m => simp [Body.itemCalls, hv m] at hk
-      | action m => exact ha m hit j k hk) (SchedState.empty_idle c env)
+      | action m => exact ha m hit j k hk) (SchedState.empty_idle body.binds c env)
   simp only [ClockCircuits.run, compileClock, ClockCircuits.run_stages]
-  exact Leaf.idleOff_next c rdecls _ (leaves j) _ _ fun k hk => hidle j k hk
+  exact Leaf.idleOff_next c (body.binds j) _ (leaves j) _ _ fun k hk => hidle j k hk
 
 /-- `compileClock_idle` for a flat module. -/
 theorem FlatModule.compile_idle {I : Interface} (F : FlatModule I) (f : Flags)
-    (rdecls : List ResetDecl) (c : String) (hacts : F.toModule.ActsOnClock c)
+    (c : String) (hacts : F.toModule.ActsOnClock c)
     (hm : F.toModule.MethodsOn c) (O : Oracle) (R : (j : Fin F.S.length) → (F.leaves j).State O)
     (env : TickEnv I) (resets : String → Bool) (j : Fin F.S.length) :
-    Verilog.Leaf.IdleOff c
-      (fun x => x.eval O F.leaves R env resets ((F.compile f rdecls c).run O R env resets).vals)
-      (F.leaves j) ((F.compile f rdecls c).next j) := by
+    Verilog.Leaf.IdleOff c (F.body.binds j)
+      (fun x => x.eval O F.leaves R env resets ((F.compile f c).run O R env resets).vals)
+      (F.leaves j) ((F.compile f c).next j) := by
   cases F with
   | @mk S body leaves =>
     obtain ⟨hr, ha⟩ := hacts
     obtain ⟨-, -, hv⟩ := hm
-    exact compileClock_idle body leaves f rdecls c hr ha hv O R env resets j
+    exact compileClock_idle body leaves f c hr ha hv O R env resets j
 
 /-- **A well-formed design's externs are idle off the clock**: the
 circuits of a tick of a declared clock `c` of a well-formed design drive
@@ -389,11 +400,11 @@ theorem Compiled.externsIdle_of_wf {D : Design} {f : Flags} {C : Compiled D}
     (hwf : D.WF) (hC : D.compileWith f = some C) {c : String} (hc : c ∈ D.clocks) :
     C.ExternsIdle c := by
   have hacts : C.flat.toModule.ActsOnClock c :=
-    C.flat_eq ▸ Module.actsOnClock_of_treeWF _ (Design.treeWF hwf hc)
+    C.flat_eq ▸ Module.actsOnClock_of_treeWF _ (Design.treeWF hwf hc) (Design.methodsOK hwf)
   have hm : C.flat.toModule.MethodsOn c := C.flat_eq ▸ Design.methodsOn hwf hc
   intro O R env resets j
   rw [Compiled.clock_of_compileWith hC]
-  exact FlatModule.compile_idle C.flat f D.resets c hacts hm O R env resets j
+  exact FlatModule.compile_idle C.flat f c hacts hm O R env resets j
 
 /-! ## The stages of a method -/
 
@@ -451,8 +462,8 @@ theorem compileItems_stages (f : Flags) :
     · exact .inr ⟨it', List.mem_cons_of_mem _ hit', ho⟩
 
 /-- A stage of clock `c` comes from an item of `c`'s schedule. -/
-theorem compileClock_stages (f : Flags) (rdecls : List ResetDecl) (c : String) :
-    ∀ s ∈ (compileClock body leaves f rdecls c).stages, ∃ it ∈ body.schedule c, Stage.Of body it s := by
+theorem compileClock_stages (f : Flags) (c : String) :
+    ∀ s ∈ (compileClock body leaves f c).stages, ∃ it ∈ body.schedule c, Stage.Of body it s := by
   intro s hs
   simp only [compileClock, List.mem_reverse] at hs
   rcases compileItems_stages body leaves f (body.schedule c) [] .empty s hs with hs | h
@@ -461,19 +472,19 @@ theorem compileClock_stages (f : Flags) (rdecls : List ResetDecl) (c : String) :
 
 /-- Two clocks whose schedules put each method in its clock's schedule
 only (`Module.MethodsOn`) have no stage of one method. -/
-theorem compileClock_apart (f : Flags) (rdecls : List ResetDecl) {c c' : String}
+theorem compileClock_apart (f : Flags) {c c' : String}
     (hne : c' ≠ c)
     (hv : ∀ m, .value m ∈ body.schedule c → body.iface.values[m].clock = c)
     (ha : ∀ m, .action m ∈ body.schedule c → body.iface.actions[m].clock = c)
     (hv' : ∀ m, .value m ∈ body.schedule c' → body.iface.values[m].clock = c')
     (ha' : ∀ m, .action m ∈ body.schedule c' → body.iface.actions[m].clock = c') :
-    ∀ s ∈ (compileClock body leaves f rdecls c').stages,
-      ∀ s' ∈ (compileClock body leaves f rdecls c).stages,
+    ∀ s ∈ (compileClock body leaves f c').stages,
+      ∀ s' ∈ (compileClock body leaves f c).stages,
         (s.out.valueIdx.isSome → s.out.valueIdx ≠ s'.out.valueIdx) ∧
           (s.out.actionIdx.isSome → s.out.actionIdx ≠ s'.out.actionIdx) := by
   intro s hs s' hs'
-  obtain ⟨it, hit, ho⟩ := compileClock_stages body leaves f rdecls c' s hs
-  obtain ⟨it', hit', ho'⟩ := compileClock_stages body leaves f rdecls c s' hs'
+  obtain ⟨it, hit, ho⟩ := compileClock_stages body leaves f c' s hs
+  obtain ⟨it', hit', ho'⟩ := compileClock_stages body leaves f c s' hs'
   refine ⟨fun hsome heq => ?_, fun hsome heq => ?_⟩
   · obtain ⟨v, hv0⟩ := Option.isSome_iff_exists.mp hsome
     obtain ⟨m, rfl, rfl⟩ := ho.1 _ hv0
@@ -490,16 +501,16 @@ end MethodStages
 
 /-- `compileClock_apart` for a flat module. -/
 theorem FlatModule.compile_apart {I : Interface} (F : FlatModule I) (f : Flags)
-    (rdecls : List ResetDecl) {c c' : String} (hne : c' ≠ c) (hm : F.toModule.MethodsOn c)
+    {c c' : String} (hne : c' ≠ c) (hm : F.toModule.MethodsOn c)
     (hm' : F.toModule.MethodsOn c') :
-    ∀ s ∈ (F.compile f rdecls c').stages, ∀ s' ∈ (F.compile f rdecls c).stages,
+    ∀ s ∈ (F.compile f c').stages, ∀ s' ∈ (F.compile f c).stages,
       (s.out.valueIdx.isSome → s.out.valueIdx ≠ s'.out.valueIdx) ∧
         (s.out.actionIdx.isSome → s.out.actionIdx ≠ s'.out.actionIdx) := by
   cases F with
   | @mk S body leaves =>
     obtain ⟨hv, ha, -⟩ := hm
     obtain ⟨hv', ha', -⟩ := hm'
-    exact compileClock_apart body leaves f rdecls hne hv ha hv' ha'
+    exact compileClock_apart body leaves f hne hv ha hv' ha'
 
 /-- **A well-formed design's clocks share no method**: no other declared
 clock's schedule has a stage of a method that the schedule of a declared
@@ -509,45 +520,35 @@ theorem Compiled.methodsApart_of_wf {D : Design} {f : Flags} {C : Compiled D}
     C.MethodsApart c := by
   intro c' hc' hne
   rw [Compiled.clock_of_compileWith hC, Compiled.clock_of_compileWith hC]
-  exact FlatModule.compile_apart C.flat f D.resets hne (C.flat_eq ▸ Design.methodsOn hwf hc)
+  exact FlatModule.compile_apart C.flat f hne (C.flat_eq ▸ Design.methodsOn hwf hc)
     (C.flat_eq ▸ Design.methodsOn hwf hc')
 
 /-! ## The netlist of a well-formed design -/
 
 namespace Verilog
 
-/-- **The netlist the emitter prints steps as the cycle semantics does**,
-for a well-formed design (`Design.netlist_step`, with its condition from
-`Compiled.externsIdle_of_wf`): for a well-formed design that compiles,
-total externs and a declared clock `c`, the state after a tick of `c` of
-the netlist `build D C` is the tick's. -/
-theorem _root_.Tuna.Design.netlist_step_wf {D : Design} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (build D C).step C O c env resets R = (D.tick .fjfj O c env R resets).1 :=
-  Design.netlist_step hC hO hc (C.externsIdle_of_wf hwf hC hc) env resets R
+/-- **A netlist that extends `buildM`'s steps as the cycle semantics
+does**, for a well-formed design (`Design.netlist_step`, with its
+condition from `Compiled.externsIdle_of_wf`): for a well-formed design
+that compiles, total externs and a declared clock `c`, the state after a
+tick of `c` of the netlist, `build D C`'s or the printed `buildAll D C`'s
+(`Built.Extending`), is the tick's. -/
+theorem _root_.Tuna.Design.netlist_step_wf {D : Design} {C : Compiled D} {B : Built}
+    (hB : B.Extending D C) (hwf : D.WF) (hC : D.compile = some C) {O : Oracle}
+    (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    B.step C O c env resets R = (D.tick .fjfj O c env R resets).1 :=
+  Design.netlist_step hB hC hO hc (C.externsIdle_of_wf hwf hC hc) env resets R
 
 /-- What the environment sees of the netlist's tick is what it sees of the
 cycle semantics', for a well-formed design (`Design.netlist_outputs`,
 with its condition from `Compiled.methodsApart_of_wf`). -/
-theorem _root_.Tuna.Design.netlist_outputs_wf {D : Design} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (build D C).outputs C O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
-  Design.netlist_outputs hC hO hc (C.methodsApart_of_wf hwf hC hc) env resets R
-
-/-- The rules whose fire nodes are `1` in the netlist of a well-formed
-design are the rules that fire in the tick, and the others those that
-fail, in schedule order: `Design.netlist_fired`, which needs no condition
-of the design but that it compiles. -/
-theorem _root_.Tuna.Design.netlist_fired_wf {D : Design} {C : Compiled D} (_hwf : D.WF)
-    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks)
-    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
-    (((build D C).fired C O c env resets R).filter (·.2)).map (·.1) =
-        (D.tick .fjfj O c env R resets).2.fired.fired ∧
-      (((build D C).fired C O c env resets R).filter (!·.2)).map (·.1) =
-        (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
-  Design.netlist_fired hC hO hc env resets R
+theorem _root_.Tuna.Design.netlist_outputs_wf {D : Design} {C : Compiled D} {B : Built}
+    (hB : B.Extending D C) (hwf : D.WF) (hC : D.compile = some C) {O : Oracle}
+    (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    B.outputs C O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
+  Design.netlist_outputs hB hC hO hc (C.methodsApart_of_wf hwf hC hc) env resets R
 
 end Verilog
 

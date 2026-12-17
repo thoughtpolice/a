@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# ctl is clear ++ load ++ value ++ en ++ down; the count starts at 200
+tick clk
+tick clk ctl=0x002#12
+tick clk ctl=0x7f8#12
+tick clk ctl=0x002#12
+tick clk ctl=0x002#12
+tick clk ctl=0x002#12
+tick clk ctl=0xffb#12
+tick clk ctl=0x003#12
+tick clk ctl=0x404#12
+tick clk ctl=0x003#12
+tick clk ctl=0x003#12
+tick clk ctl=0x002#12 rst
+tick clk

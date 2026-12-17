@@ -1,0 +1,23 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_rst_sync at STAGES = 3, TEST_BYPASS = 1: a constant 1 shifted through
+// three flops that the reset puts to 0. The reset asserts asynchronously,
+// `async rst` in a stimulus, and `rst_sync_n` falls with it; released,
+// `rst_sync_n` rises three ticks later, on a tick. The SV's test bypass is
+// the argument of `rst_sync_n`, `test_en`: set, the output follows the reset
+// itself, `rst_n`, active low, which is not `rst.asserted`, active high.
+
+design cc_rst_sync
+module top @(clk, rst : async @clk) : { value rst_sync_n : bool -> bool @clk }
+  reg s0 : bool @clk = 0 reset rst
+  reg s1 : bool @clk = 0 reset rst
+  reg s2 : bool @clk = 0 reset rst
+  reset rst = rst
+  method rst_sync_n(test_en) =
+    if test_en then not(rst.asserted) else s2.rd0
+  rule shift @clk =
+    s0.wr0(1);
+    s1.wr0(s0.rd0);
+    s2.wr0(s1.rd0)
+  schedule clk = [value rst_sync_n; shift]

@@ -54,7 +54,8 @@ example (r : Reg) :
 
 /-- An 8-bit register's whole interface. -/
 example : (Reg.mk' (.bits 8) 0x5A#8).iface =
-    { values := [⟨"rd0", .unit, .bits 8, "clk"⟩, ⟨"rd1", .unit, .bits 8, "clk"⟩],
+    { clocks := ["clk"], resets := []
+      values := [⟨"rd0", .unit, .bits 8, "clk"⟩, ⟨"rd1", .unit, .bits 8, "clk"⟩],
       actions := [⟨"wr0", .bits 8, "clk"⟩, ⟨"wr1", .bits 8, "clk"⟩] } := by
   decide
 
@@ -87,7 +88,8 @@ theorem mem_method_names (m : Mem) :
 /-- A memory of four bytes: a read takes a 2-bit address and returns a
 byte, a write takes the address above the byte, 10 bits. -/
 example : (Mem.mk' 2 8 0).iface =
-    { values := [⟨"rd0", .bits 2, .bits 8, "clk"⟩, ⟨"rd1", .bits 2, .bits 8, "clk"⟩],
+    { clocks := ["clk"], resets := []
+      values := [⟨"rd0", .bits 2, .bits 8, "clk"⟩, ⟨"rd1", .bits 2, .bits 8, "clk"⟩],
       actions := [⟨"wr0", .bits 10, "clk"⟩, ⟨"wr1", .bits 10, "clk"⟩] } := by
   decide
 

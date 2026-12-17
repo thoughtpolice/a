@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# three words cross; then sixteen fill the memory and a seventeenth push aborts until the reader fetches
+tick wr_clk wr_push=0xa1
+tick wr_clk wr_push=0xa2
+tick wr_clk wr_push=0xa3
+tick rd_clk
+tick rd_clk
+tick rd_clk
+tick rd_clk
+tick rd_clk rd_pop=tt
+tick rd_clk rd_pop=tt
+tick rd_clk rd_pop=tt
+tick rd_clk rd_pop=tt
+tick wr_clk
+tick wr_clk
+tick wr_clk wr_push=0x01
+tick wr_clk wr_push=0x02
+tick wr_clk wr_push=0x03
+tick wr_clk wr_push=0x04
+tick wr_clk wr_push=0x05
+tick wr_clk wr_push=0x06
+tick wr_clk wr_push=0x07
+tick wr_clk wr_push=0x08
+tick wr_clk wr_push=0x09
+tick wr_clk wr_push=0x0a
+tick wr_clk wr_push=0x0b
+tick wr_clk wr_push=0x0c
+tick wr_clk wr_push=0x0d
+tick wr_clk wr_push=0x0e
+tick wr_clk wr_push=0x0f
+tick wr_clk wr_push=0x10
+tick wr_clk wr_push=0x11
+tick rd_clk
+tick rd_clk
+tick rd_clk
+tick rd_clk
+tick wr_clk
+tick wr_clk
+tick wr_clk
+tick wr_clk wr_push=0x11
+tick rd_clk rd_pop=tt
+tick rd_clk rd_pop=tt
+tick rd_clk rd_pop=tt

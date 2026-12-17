@@ -121,6 +121,16 @@ info: 'Tuna.Theorems.tickSteps_action_tree' depends on axioms: [propext, Classic
 #print axioms Theorems.flatten_denot
 
 /--
+info: 'Tuna.Theorems.flatten_settleAll' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.flatten_settleAll
+
+/-- info: 'Tuna.Theorems.settle_replays' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.settle_replays
+
+/--
 info: 'Tuna.Theorems.flatten_isFlat' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in
@@ -301,6 +311,18 @@ info: 'Tuna.Theorems.netlist_fired' depends on axioms: [propext, Classical.choic
 #print axioms Theorems.netlist_fired
 
 /--
+info: 'Tuna.Theorems.netlist_derived' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.netlist_derived
+
+/--
+info: 'Tuna.Theorems.netlist_settle' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.netlist_settle
+
+/--
 info: 'Tuna.Theorems.netlist_build_step' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in
@@ -363,6 +385,12 @@ info: 'Tuna.Theorems.netlist_build_fired' depends on axioms: [propext, Classical
 /-- info: 'Tuna.Theorems.printed_fired_any' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Theorems.printed_fired_any
+
+/--
+info: 'Tuna.Theorems.printed_derived' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.printed_derived
 
 /-! ## Optimizations -/
 

@@ -246,8 +246,17 @@ variable {mode : Mode} {O : Oracle} {I : Interface}
 
 @[simp, grind =] theorem denot_mem (m : Mem) : (mem m).denot mode O = m.denot := rfl
 
+/-- An extern means what the oracle says, but that it does not see the
+levels of resets and sees a reset only through its reset ports. -/
 @[simp, grind =] theorem denot_extern (name : String) (I : Interface) (args : ExternArgs) :
-    (extern name I args).denot mode O = O.denot name I args := rfl
+    (extern name I args).denot mode O =
+      { O.denot name I args with
+        reset := (O.denot name I args).resetPorts
+        level := fun _ _ s => s } :=
+  rfl
+
+@[simp, grind =] theorem denot_rst (rs clock : String) :
+    (rst rs clock).denot mode O = ResetLevel.denot rs clock := rfl
 
 @[simp, grind =] theorem denot_node {S : Scope} (body : Body S)
     (children : (j : Fin S.length) → Module S[j].2) :
@@ -260,28 +269,59 @@ theorem denot_init (M : Module I) : (M.denot mode O).init = M.init O := by
   | node body children ih => exact funext ih
   | _ => rfl
 
-/-- The kernel's denotation presents a reset to every leaf: its `reset` is
-`Module.reset` for the clocks `cs` when every extern of the tree has a
-method on one of `cs`, and for every `cs` when the tree has no extern. A
-design does not reset through it but with `Design.reset`, which presents
-a reset only to the externs with a method on one of the clocks the design
-declares it on. -/
-theorem denot_reset (M : Module I) (cs : List String)
-    (h : ∀ x ∈ M.externs, cs.any x.2.2.1.hasClock = true) :
-    (M.denot mode O).reset = M.reset O cs := by
+/-- The kernel resets as `Module.reset` does with no derived reset
+asserted: a register with one of the resets asserted, and an extern through
+its reset ports (`Denot.resetPorts`). -/
+theorem denot_reset (M : Module I) :
+    (M.denot mode O).reset = fun rs => M.reset O rs (fun _ => false) := by
   induction M with
+  | node body children ih =>
+    funext rs s
+    exact funext fun j => congrFun (congrFun (ih j) _) (s j)
+  | _ => rfl
+
+/-- An extern presented no reset is as it was. -/
+theorem _root_.Tuna.Denot.resetPorts_none {I : Interface} (d : Denot I) (s : d.State) :
+    d.resetPorts (fun _ => false) s = s := by
+  unfold Denot.resetPorts
+  generalize I.resets = rs
+  induction rs generalizing s with
+  | nil => rfl
+  | cons r rs ih => exact ih s
+
+/-- Asserting no reset changes nothing: neither a reset port nor a derived
+reset, whatever the predicates are as functions. -/
+theorem reset_none' (M : Module I) : ∀ (p ds : String → Bool), (∀ x, p x = false) →
+    (∀ x, ds x = false) → ∀ s : M.State O, M.reset O p ds s = s := by
+  induction M with
+  | reg r =>
+    intro p ds hp _ s
+    show (match r.reset with
+      | some x => if p x = true then r.init else s
+      | none => s) = s
+    cases r.reset <;> simp [hp]
   | extern name J args =>
-    -- an extern with a method on one of `cs` is reset by its meaning
-    funext rs s
-    simp [Module.reset, h ([], name, J, args) (List.mem_singleton_self _)]
-  | @node S body children ih =>
-    -- a node, child by child: the children's externs are the node's
-    funext rs s
-    refine funext fun j => congrFun (congrFun (ih j fun x hx => ?_) rs) (s j)
-    have hm : (S[j].1 :: x.1, x.2) ∈ (node body children).externs := by
-      simp only [Module.externs, List.mem_flatMap, List.mem_map]
-      exact ⟨j, List.mem_finRange j, x, hx, rfl⟩
-    exact h (S[j].1 :: x.1, x.2) hm
+    intro p ds hp _ s
+    obtain rfl : p = fun _ => false := funext hp
+    exact Denot.resetPorts_none _ s
+  | node body children ih =>
+    intro p ds hp hds s
+    exact funext fun j => ih j _ _ (fun x => by simp [Body.resetPred, hp, hds]) (fun _ => hds _)
+      (s j)
+  | _ => intros; rfl
+
+/-- Asserting no reset changes nothing. -/
+theorem reset_none (M : Module I) (s : M.State O) :
+    M.reset O (fun _ => false) (fun _ => false) s = s :=
+  reset_none' M _ _ (fun _ => rfl) (fun _ => rfl) s
+
+/-- The kernel sets the levels of resets as `Module.level` does: at the
+reset levels of that name, and nowhere else. -/
+theorem denot_level (M : Module I) : (M.denot mode O).level = M.level O := by
+  induction M with
+  | node body children ih =>
+    funext rs b s
+    exact funext fun j => congrFun (congrFun (congrFun (ih j) _) b) (s j)
   | _ => rfl
 
 /-- The kernel prints states as `Module.format` does. -/
@@ -294,7 +334,61 @@ theorem denot_format (M : Module I) : (M.denot mode O).format = M.format O := by
     exact List.map_congr_left fun j _ => congrArg (Prod.mk _) (congrFun (ih j) (s j))
   | _ => rfl
 
+/-- A body without derived resets asserts none of its own: its resets are
+its ports'. -/
+@[simp] theorem _root_.Tuna.Body.resetPred_nil {S : Scope} {body : Body S}
+    (h : body.derived = []) (p ds : String → Bool) : body.resetPred p ds = p := by
+  funext x
+  simp [Body.resetPred, Body.isDerived, h]
+
+/-- A body without derived resets sets no level of its own. -/
+@[simp] theorem _root_.Tuna.Body.levelPred_nil {S : Scope} {body : Body S}
+    (h : body.derived = []) (lv : String → Option Bool) (dv : String → Bool) :
+    body.levelPred lv dv = lv := by
+  funext x
+  simp [Body.levelPred, Body.isDerived, h]
+
+/-- The derived resets of a node: its own, then its children's. -/
+theorem derived_node_nil {S : Scope} {body : Body S}
+    {children : (j : Fin S.length) → Module S[j].2} (h : (node body children).derived = []) :
+    body.derived = [] ∧ ∀ j, (children j).derived = [] := by
+  simp only [Module.derived, List.append_eq_nil_iff, List.map_eq_nil_iff, List.flatMap_eq_nil_iff,
+    List.mem_finRange, true_implies] at h
+  exact ⟨h.1, fun j => h.2 j⟩
+
+/-- A settle of a tree without derived resets, asserting nothing and
+setting no level, changes nothing. -/
+theorem settle_none (M : Module I) (hM : M.derived = []) :
+    ∀ (p : String → Bool) (lv : String → Option Bool), (∀ x, p x = false) → (∀ x, lv x = none) →
+      ∀ s₀ s : M.State O, M.settle O p lv s₀ s = s := by
+  induction M with
+  | reg r =>
+    intro p lv hp _ _ s
+    show (match r.reset with
+      | some x => if p x = true then r.init else s
+      | none => s) = s
+    cases r.reset <;> simp [hp]
+  | mem _ => intros; rfl
+  | extern name J args =>
+    intro p lv hp _ _ s
+    obtain rfl : p = fun _ => false := funext hp
+    exact Denot.resetPorts_none _ s
+  | rst name clock =>
+    intro p lv _ hlv _ s
+    show (lv name).getD s = s
+    rw [hlv]; rfl
+  | node body children ih =>
+    intro p lv hp hlv s₀ s
+    obtain ⟨hb, hc⟩ := derived_node_nil hM
+    funext j
+    exact ih j (hc j) _ _ (fun x => by simp [hb, hp]) (fun x => by simp [hb, hlv]) (s₀ j) (s j)
+
 end Module
+
+/-- A design without derived resets settles where it is. -/
+theorem Design.settle_none {O : Oracle} (D : Design) (h : D.derived = []) (s : D.State O) :
+    D.settle O s = s :=
+  D.top.settle_none h _ _ (fun _ => rfl) (fun _ => rfl) s s
 
 /-! ### The kernel, one constructor at a time -/
 
@@ -809,6 +903,7 @@ namespace Module
   | _, reg _, l => RegLog.append_empty l
   | _, mem _, l => MemLog.append_empty l
   | _, extern _ _ _, l => ExternLog.append_empty l
+  | _, rst _ _, _ => rfl
   | _, node _ children, l => funext fun j => Log.append_empty (children j) (l j)
 
 @[grind =] theorem Log.empty_append : {I : Interface} → (M : Module I) → (l : M.Log) →
@@ -816,6 +911,7 @@ namespace Module
   | _, reg _, l => RegLog.empty_append l
   | _, mem _, l => MemLog.empty_append l
   | _, extern _ _ _, l => ExternLog.empty_append l
+  | _, rst _ _, _ => rfl
   | _, node _ children, l => funext fun j => Log.empty_append (children j) (l j)
 
 @[grind =] theorem Log.append_assoc : {I : Interface} → (M : Module I) → (a b c : M.Log) →
@@ -823,6 +919,7 @@ namespace Module
   | _, reg _, a, b, c => RegLog.append_assoc a b c
   | _, mem _, a, b, c => MemLog.append_assoc a b c
   | _, extern _ _ _, a, b, c => ExternLog.append_assoc a b c
+  | _, rst _ _, _, _, _ => rfl
   | _, node _ children, a, b, c => funext fun j => Log.append_assoc (children j) (a j) (b j) (c j)
 
 /-- The log with its reads forgotten: what it says was written, at every
@@ -832,6 +929,7 @@ def Log.dropReads : {I : Interface} → {M : Module I} → M.Log → M.Log
   | _, reg _, l => RegLog.dropReads l
   | _, mem _, l => MemLog.dropReads l
   | _, extern _ _ _, l => ExternLog.dropReads l
+  | _, rst _ _, l => l
   | _, node _ children, l => fun j => Log.dropReads (M := children j) (l j)
 
 /-- A log that writes nothing: it has the writes of the empty log. A rule
@@ -845,6 +943,7 @@ theorem Log.dropReads_append_of_readOnly : {I : Interface} → {M : Module I} �
   | _, reg _, L, r, h => RegLog.dropReads_append L r h
   | _, mem _, L, r, h => MemLog.dropReads_append L r h
   | _, extern _ _ _, L, r, h => ExternLog.dropReads_append L r h
+  | _, rst _ _, _, _, _ => rfl
   | _, node _ children, _, _, h =>
     funext fun j => Log.dropReads_append_of_readOnly (M := children j) (congrFun h j)
 
@@ -856,6 +955,7 @@ theorem Log.append_append_comm_of_readOnly : {I : Interface} → {M : Module I} 
   | _, reg _, L, r₁, r₂, h₁, h₂ => RegLog.append_append_comm L r₁ r₂ h₁ h₂
   | _, mem _, L, r₁, r₂, h₁, h₂ => MemLog.append_append_comm L r₁ r₂ h₁ h₂
   | _, extern _ _ _, L, r₁, r₂, h₁, h₂ => ExternLog.append_append_comm L r₁ r₂ h₁ h₂
+  | _, rst _ _, _, _, _, _, _ => rfl
   | _, node _ children, _, _, _, h₁, h₂ =>
     funext fun j =>
       Log.append_append_comm_of_readOnly (M := children j) (congrFun h₁ j) (congrFun h₂ j)
@@ -1019,14 +1119,25 @@ theorem externInvoker_readsOnly (O : Oracle) (name e : String) (I : Interface)
     cases h
     rfl
 
+/-- A reset level's read looks at no log and changes none: its log is
+nothing. -/
+theorem rstInvoker_readsOnly (O : Oracle) (rs clock : String) :
+    (rstInvoker O rs clock).ReadsOnly where
+  value_eq m _ _ _ _ _ _ := by
+    obtain ⟨_ | k, hk⟩ := m
+    · rfl
+    · exact absurd hk (by simp [Interface.resetLevel])
+  value_dropReads _ _ _ _ _ _ _ _ := rfl
+
 /-- The invoker of a leaf only reads in its value calls: a register's, a
-memory's, an extern's, and a childless node's, whose logs are all the
-same. -/
+memory's, an extern's, a reset level's, and a childless node's, whose
+logs are all the same. -/
 theorem invoker_readsOnly (mode : Mode) (O : Oracle) (name : String) :
     {I : Interface} → (M : Module I) → M.toLeaf?.isSome = true → (M.invoker mode O name).ReadsOnly
   | _, reg r, _ => regInvoker_readsOnly O name r
   | _, mem m, _ => memInvoker_readsOnly O name m
   | _, extern e I args, _ => externInvoker_readsOnly O name e I args
+  | _, rst rs clock, _ => rstInvoker_readsOnly O rs clock
   | _, @node [] _ _, _ =>
     { value_eq := fun _ _ _ L L' _ _ => by rw [show L = L' from funext fun j => j.elim0]
       value_dropReads := fun _ _ _ _ _ _ _ _ => funext fun j => j.elim0 }
@@ -1179,6 +1290,17 @@ end Body
 
 namespace Fired
 
+theorem append_def (a b : Fired) : a ++ b = ⟨a.fired ++ b.fired, a.failed ++ b.failed⟩ := rfl
+
+@[simp] theorem append_empty (a : Fired) : a ++ Fired.empty = a := by
+  simp [append_def, empty]
+
+@[simp] theorem empty_append (a : Fired) : Fired.empty ++ a = a := by
+  simp [append_def, empty]
+
+theorem append_assoc (a b c : Fired) : a ++ b ++ c = a ++ (b ++ c) := by
+  simp [append_def, List.append_assoc]
+
 @[simp] theorem forget_append (a b : Fired) : (a ++ b).forget = a.forget ++ b.forget := by
   show (append a b).forget = append a.forget b.forget
   simp [forget, append]
@@ -1227,79 +1349,114 @@ namespace Module
 
 /-- A register no rule touched keeps its value when no reset is asserted,
 whatever the clock. -/
-@[grind =] theorem commitReg_empty (r : Reg) (c : String) (R : r.ty.denote) :
-    commitReg r c (fun _ => false) RegLog.empty R = R := by
+@[grind =] theorem commitReg_empty (r : Reg) (cs : String → Bool) (R : r.ty.denote) :
+    commitReg r cs (fun _ => false) RegLog.empty R = R := by
   unfold commitReg
   split <;> (try split) <;> rfl
 
 /-- A memory no rule wrote keeps its contents, whatever the clock. -/
-@[grind =] theorem commitMem_empty (m : Mem) (c : String) (R : m.Contents) :
-    commitMem m c MemLog.empty R = R := by
+@[grind =] theorem commitMem_empty (m : Mem) (cs : String → Bool) (R : m.Contents) :
+    commitMem m cs MemLog.empty R = R := by
   unfold commitMem
   split <;> rfl
 
-/-- The resets a tick presents to an extern are the asserted resets of the
-tick's clock among those declared on the clocks of the extern's methods. -/
-theorem externResets_eq (I : Interface) (rdecls : List ResetDecl) (c : String)
-    (resets : String → Bool) :
-    externResets I rdecls c resets =
-      sampledResets (rdecls.filter fun d => I.hasClock d.clock) c resets := by
-  unfold externResets sampledResets
-  rw [List.filter_filter]
-  split
-  · -- `I` has a method on `c`: the resets on `c` are on the clocks of `I`
-    congr 1
-    apply List.filter_congr
-    grind
-  · -- it has none: no reset on `c` is on its clocks
-    symm
-    simp only [List.map_eq_nil_iff, List.filter_eq_nil_iff]
-    grind
-
 /-- Committing a memory's empty log leaves its contents as they were, for
 every clock and whatever resets are asserted. -/
-@[grind =] theorem commit_mem_empty (O : Oracle) (c : String) (rdecls : List ResetDecl)
-    (resets : String → Bool) (m : Mem) (R : (mem m).State O) :
-    (mem m).commit O c rdecls resets R (Log.empty (mem m)) = R :=
-  commitMem_empty m c R
-
-/-- A tree without rules does nothing below the top, where the
-environment calls nothing: every rule item is out of range, every `inst`
-item runs a child's schedule, which does nothing in turn, and every
-`value` and `action` item waits for an environment. So a leaf has no
-schedule to speak of: a register, a memory, an extern, or a node with
-neither children nor rules, such as a flattening's token. -/
-theorem runSchedule_rules_nil (mode : Mode) (O : Oracle) (c : String) {I : Interface}
-    (M : Module I) (hM : M.rules = []) (path : List String) (R : M.State O) (L : M.Log) :
-    M.runSchedule mode O c none path R L = (L, TickOut.empty I, Fired.empty) := by
-  induction M generalizing path with
-  | @node S body children ih =>
-    simp only [rules, List.append_eq_nil_iff, List.map_eq_nil_iff, List.flatMap_eq_nil_iff,
-      List.mem_finRange, true_implies] at hM
-    obtain ⟨hr, hch⟩ := hM
-    simp only [runSchedule, ih _ (hch _)]
-    induction body.schedule c with
-    | nil => rfl
-    | cons item items ih' =>
-      refine (congrArg (List.foldl _ · items) ?_).trans ih'
-      cases item with
-      | rule i => exact absurd i.isLt (by simp [hr])
-      | inst j => exact Prod.ext (updateAt_self (L : Body.ChildLog children) j) rfl
-      | value m => rfl
-      | action m => rfl
-  | _ => rfl
-
+@[grind =] theorem commit_mem_empty (O : Oracle) (cs resets : String → Bool) (m : Mem)
+    (R : (mem m).State O) :
+    (mem m).commit O cs resets R (Log.empty (mem m)) = R :=
+  commitMem_empty m cs R
 
 /-- A node runs its schedule item by item (`Body.runItem`), its children's
-invokers for the calls and their schedules for the `inst` items. -/
+invokers for the calls and, for the `inst` items, the schedules of their
+clock ports bound to the clock (`Module.childRun`). -/
 theorem runSchedule_node {S : Scope} (mode : Mode) (O : Oracle) (c : String) (b : Body S)
     (cs : (j : Fin S.length) → Module S[j].2) (env : Option (TickEnv b.iface))
     (path : List String) (R : Body.ChildState O cs) (L : Body.ChildLog cs) :
     (Module.node b cs).runSchedule mode O c env path R L =
       (b.schedule c).foldl
         (fun acc item => b.runItem mode (Module.childInvokers mode O cs)
-          (Module.childRun mode O c cs path) env path R item acc)
+          (Module.childRun mode O c b.binds cs path) env path R item acc)
         (L, TickOut.empty _, Fired.empty) := rfl
+
+/-- `runTicking` of no clocks does nothing. -/
+@[simp] theorem runTicking_nil (mode : Mode) (O : Oracle) {I : Interface} (M : Module I)
+    (path : List String) (R : M.State O) (L : M.Log) :
+    M.runTicking mode O [] path R L = (L, Fired.empty) := rfl
+
+/-- `runTicking` of the clocks `c :: cs` runs `c`'s schedule, then those
+of `cs` from the log it leaves, the rules of `c`'s first. -/
+theorem runTicking_cons (mode : Mode) (O : Oracle) {I : Interface} (M : Module I) (c : String)
+    (cs : List String) (path : List String) (R : M.State O) (L : M.Log) :
+    M.runTicking mode O (c :: cs) path R L =
+      let r := M.runSchedule mode O c none path R L
+      let r' := M.runTicking mode O cs path R r.1
+      (r'.1, r.2.2 ++ r'.2) := by
+  simp only [runTicking, List.foldl_cons]
+  generalize (M.runSchedule mode O c none path R L) = r
+  obtain ⟨L₁, out, f⟩ := r
+  simp only [Fired.empty_append]
+  generalize f = f
+  induction cs generalizing L₁ f with
+  | nil => simp
+  | cons c' cs ih =>
+    simp only [List.foldl_cons]
+    generalize M.runSchedule mode O c' none path R L₁ = r
+    obtain ⟨L₂, out₂, f₂⟩ := r
+    rw [ih L₂ (f ++ f₂), ih L₂ (Fired.empty ++ f₂)]
+    simp [Fired.append_assoc, Fired.empty_append]
+
+/-- `runTicking` of a module whose every schedule leaves the log as it was
+and runs no rule does nothing. -/
+theorem runTicking_idle (mode : Mode) (O : Oracle) {I : Interface} (M : Module I)
+    (cs : List String) (path : List String) (R : M.State O) (L : M.Log)
+    (h : ∀ c L, (M.runSchedule mode O c none path R L).1 = L ∧
+      (M.runSchedule mode O c none path R L).2.2 = Fired.empty) :
+    M.runTicking mode O cs path R L = (L, Fired.empty) := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih => simp [runTicking_cons, (h c L).1, (h c L).2, ih]
+
+/-- A tree without rules does nothing below the top, where the
+environment calls nothing: every rule item is out of range, every `inst`
+item runs a child's schedules, which do nothing in turn, and every
+`value` and `action` item waits for an environment. So a leaf has no
+schedule to speak of: a register, a memory, an extern, a reset level, or a
+node with neither children nor rules, such as a flattening's token. -/
+theorem runSchedule_rules_nil (mode : Mode) (O : Oracle) (c : String) {I : Interface}
+    (M : Module I) (hM : M.rules = []) (path : List String) (R : M.State O) (L : M.Log) :
+    M.runSchedule mode O c none path R L = (L, TickOut.empty I, Fired.empty) := by
+  induction M generalizing c path with
+  | @node S body children ih =>
+    simp only [rules, List.append_eq_nil_iff, List.map_eq_nil_iff, List.flatMap_eq_nil_iff,
+      List.mem_finRange, true_implies] at hM
+    obtain ⟨hr, hch⟩ := hM
+    refine (runSchedule_node mode O c body children none path R L).trans ?_
+    have hsub : ∀ j Rj Lj,
+        Module.childRun mode O c body.binds children path j Rj Lj = (Lj, Fired.empty) :=
+      fun j Rj Lj => runTicking_idle mode O (children j) _ _ Rj Lj
+        fun c' L' => by rw [ih j c' (hch j) _ Rj L']; exact ⟨rfl, rfl⟩
+    induction body.schedule c with
+    | nil => rfl
+    | cons item items ih' =>
+      refine (congrArg (List.foldl _ · items) ?_).trans ih'
+      cases item with
+      | rule i => exact absurd i.isLt (by simp [hr])
+      | inst j =>
+        simp only [Body.runItem, hsub]
+        exact Prod.ext (updateAt_self (L : Body.ChildLog children) j) rfl
+      | value m => rfl
+      | action m => rfl
+  | _ => rfl
+
+/-- A child without rules does nothing where an `inst` item runs it,
+whatever its ports are bound to (`runSchedule_rules_nil`). -/
+theorem childRun_rules_nil {S : Scope} (mode : Mode) (O : Oracle) (c : String)
+    (binds : Fin S.length → Binding) (cs : (j : Fin S.length) → Module S[j].2)
+    (path : List String) (j : Fin S.length) (h : (cs j).rules = []) (Rj : (cs j).State O)
+    (Lj : (cs j).Log) : Module.childRun mode O c binds cs path j Rj Lj = (Lj, Fired.empty) :=
+  runTicking_idle mode O (cs j) _ _ Rj Lj fun c' L' => by
+    rw [runSchedule_rules_nil mode O c' (cs j) h _ Rj L']; exact ⟨rfl, rfl⟩
 
 end Module
 
@@ -1321,6 +1478,197 @@ theorem runItem_log_out (mode : Mode) (b : Body S)
         (b.runItem mode inv sub env path R item (L, out, f')).2.1 := by
   cases item <;> simp only [runItem] <;> repeat' (first | split | simp only [and_self])
 
+/-- A body derives a reset of a name exactly when the name is among its
+derived resets' names. -/
+theorem isDerived_eq_contains (body : Body S) (x : String) :
+    body.isDerived x = body.derivedNames.contains x := by
+  rw [Bool.eq_iff_iff]
+  simp only [isDerived, derivedNames, List.any_eq_true, beq_iff_eq, List.contains_iff_mem,
+    List.mem_map]
+
+/-- The derived resets a body asserts, among those `join` takes, on `R`. -/
+theorem derivedAsserted_contains (body : Body S) (join : String → ResetKind → Bool)
+    (R : ChildState O children) (x : String) :
+    (body.derivedAsserted O children join R).contains x = true ↔
+      ∃ d ∈ body.derived, join d.clock d.kind = true ∧ d.asserted O children R = true ∧
+        d.name = x := by
+  simp only [derivedAsserted, List.contains_iff_mem, List.mem_map, List.mem_filter,
+    Bool.and_eq_true]
+  constructor
+  · rintro ⟨d, ⟨hd, hj, ha⟩, rfl⟩; exact ⟨d, hd, hj, ha, rfl⟩
+  · rintro ⟨d, hd, hj, ha, rfl⟩; exact ⟨d, ⟨hd, hj, ha⟩, rfl⟩
+
 end Body
+
+/-- Two members of a list whose images are distinct are equal when their
+images are. -/
+theorem _root_.Tuna.eq_of_nodup_map {α β : Type _} (f : α → β) :
+    ∀ {l : List α}, (l.map f).Nodup → ∀ {x y : α}, x ∈ l → y ∈ l → f x = f y → x = y
+  | [], _, _, _, hx, _, _ => absurd hx List.not_mem_nil
+  | a :: l, h, x, y, hx, hy, hf => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at h
+    simp only [List.mem_cons] at hx hy
+    rcases hx with hx | hx <;> rcases hy with hy | hy
+    · exact hx.trans hy.symm
+    · subst hx; exact absurd hf.symm (h.1 y hy)
+    · subst hy; exact absurd hf (h.1 x hx)
+    · exact eq_of_nodup_map f h.2 hx hy hf
+
+/-- An extern presented resets that agree on its reset ports does the same. -/
+theorem Denot.resetPorts_congr {I : Interface} (d : Denot I) (P P' : String → Bool)
+    (h : ∀ r ∈ I.resets, P r.name = P' r.name) (s : d.State) :
+    d.resetPorts P s = d.resetPorts P' s := by
+  unfold Denot.resetPorts
+  generalize I.resets = rs at h
+  induction rs generalizing s with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [List.foldl_cons]
+    rw [h r (List.mem_cons_self ..)]
+    exact ih _ fun r' hr' => h r' (List.mem_cons_of_mem _ hr')
+
+namespace Module
+
+/-- The commit of a module tree depends on the resets presented to it only
+at the names it uses and does not resolve itself (`Module.resetNamesUp`),
+and on the clocks. -/
+theorem commit_congr {O : Oracle} {I : Interface} (M : Module I) :
+    ∀ (cs cs' P P' : String → Bool), (∀ x, cs x = cs' x) → (∀ x ∈ M.resetNamesUp, P x = P' x) →
+      ∀ (s : M.State O) (l : M.Log), M.commit O cs P s l = M.commit O cs' P' s l := by
+  induction M with
+  | reg r =>
+    intro cs cs' P P' hcs hP s l
+    obtain rfl : cs = cs' := funext hcs
+    simp only [commit, commitReg]
+    rcases hr : r.reset with _ | x
+    · rfl
+    · have hx := hP x (by simp [resetNamesUp, hr])
+      simp only [hx]
+      rfl
+  | mem m =>
+    intro cs cs' P P' hcs _ s l
+    obtain rfl : cs = cs' := funext hcs
+    rfl
+  | extern e J args =>
+    intro cs cs' P P' hcs hP s l
+    obtain rfl : cs = cs' := funext hcs
+    simp only [commit, commitExtern]
+    exact Denot.resetPorts_congr _ P P' (fun r hr => hP r.name
+      (by simp only [resetNamesUp, List.mem_map]; exact ⟨r, hr, rfl⟩)) _
+  | rst r clock => intros; rfl
+  | @node S body children ih =>
+    intro cs cs' P P' hcs hP s l
+    funext j
+    refine ih j _ _ _ _ (fun x => hcs _) (fun y hy => ?_) (s j) (l j)
+    simp only [commitResets, Body.resetPred]
+    split
+    · rename_i hz
+      obtain rfl : cs = cs' := funext hcs
+      rfl
+    · rename_i hz
+      exact hP _ (List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨j, List.mem_finRange j,
+        List.mem_map_of_mem hy⟩, by simp [hz]⟩)
+
+/-- A reset of a module tree depends on the reset ports asserted only at
+the names it uses and does not resolve itself (`Module.resetNamesUp`). -/
+theorem reset_congr {O : Oracle} {I : Interface} (M : Module I) :
+    ∀ (P P' ds : String → Bool), (∀ x ∈ M.resetNamesUp, P x = P' x) →
+      ∀ (s : M.State O), M.reset O P ds s = M.reset O P' ds s := by
+  induction M with
+  | reg r =>
+    intro P P' ds hP s
+    show (match r.reset with
+      | some x => if P x = true then r.init else s
+      | none => s) = (match r.reset with
+      | some x => if P' x = true then r.init else s
+      | none => s)
+    rcases hr : r.reset with _ | x
+    · rfl
+    · have hx := hP x (by simp [resetNamesUp, hr])
+      simp only [hx]
+  | mem m => intros; rfl
+  | extern e J args =>
+    intro P P' ds hP s
+    exact Denot.resetPorts_congr _ P P' (fun r hr => hP r.name
+      (by simp only [resetNamesUp, List.mem_map]; exact ⟨r, hr, rfl⟩)) _
+  | rst r clock => intros; rfl
+  | @node S body children ih =>
+    intro P P' ds hP s
+    funext j
+    refine ih j _ _ _ (fun y hy => ?_) (s j)
+    simp only [Body.resetPred]
+    split
+    · rfl
+    · rename_i hz
+      exact hP _ (List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨j, List.mem_finRange j,
+        List.mem_map_of_mem hy⟩, by simp [hz]⟩)
+
+/-- Setting the levels of a module tree depends on the resets named only at
+the names it uses and does not resolve itself. -/
+theorem level_congr {O : Oracle} {I : Interface} (M : Module I) :
+    ∀ (P P' : String → Bool), (∀ x ∈ M.resetNamesUp, P x = P' x) →
+      ∀ (b : Bool) (s : M.State O), M.level O P b s = M.level O P' b s := by
+  induction M with
+  | rst r clock =>
+    intro P P' hP b s
+    show (if P r = true then b else s) = (if P' r = true then b else s)
+    rw [hP r (by simp [resetNamesUp])]
+  | @node S body children ih =>
+    intro P P' hP b s
+    funext j
+    refine ih j _ _ (fun y hy => ?_) b (s j)
+    simp only [Body.resetPred]
+    split
+    · rfl
+    · rename_i hz
+      exact hP _ (List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨j, List.mem_finRange j,
+        List.mem_map_of_mem hy⟩, by simp [hz]⟩)
+  | _ => intros; rfl
+
+/-- A settle of a module tree depends on the resets asserted and the levels
+set only at the names it uses and does not resolve itself. -/
+theorem settle_congr {O : Oracle} {I : Interface} (M : Module I) :
+    ∀ (p p' : String → Bool) (lv lv' : String → Option Bool), (∀ x ∈ M.resetNamesUp, p x = p' x) →
+      (∀ x ∈ M.resetNamesUp, lv x = lv' x) →
+      ∀ (s₀ s : M.State O), M.settle O p lv s₀ s = M.settle O p' lv' s₀ s := by
+  induction M with
+  | reg r =>
+    intro p p' lv lv' hp _ s₀ s
+    show (match r.reset with
+      | some x => if p x = true then r.init else s
+      | none => s) = (match r.reset with
+      | some x => if p' x = true then r.init else s
+      | none => s)
+    rcases hr : r.reset with _ | x
+    · rfl
+    · have hx := hp x (by simp [resetNamesUp, hr])
+      simp only [hx]
+  | mem m => intros; rfl
+  | extern e J args =>
+    intro p p' lv lv' hp _ s₀ s
+    exact Denot.resetPorts_congr _ p p' (fun r hr => hp r.name
+      (by simp only [resetNamesUp, List.mem_map]; exact ⟨r, hr, rfl⟩)) _
+  | rst r clock =>
+    intro p p' lv lv' _ hlv s₀ s
+    show (lv r).getD s = (lv' r).getD s
+    rw [hlv r (by simp [resetNamesUp])]
+  | @node S body children ih =>
+    intro p p' lv lv' hp hlv s₀ s
+    funext j
+    have hup : ∀ y ∈ (children j).resetNamesUp, body.isDerived ((body.binds j).reset y) = false →
+        (body.binds j).reset y ∈ (node body children).resetNamesUp := fun y hy hz =>
+      List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨j, List.mem_finRange j,
+        List.mem_map_of_mem hy⟩, by simp [hz]⟩
+    refine ih j _ _ _ _ (fun y hy => ?_) (fun y hy => ?_) (s₀ j) (s j)
+    · simp only [Body.resetPred]
+      split
+      · rfl
+      · rename_i hz; exact hp _ (hup y hy (by simpa using hz))
+    · simp only [Body.levelPred]
+      split
+      · rfl
+      · rename_i hz; exact hlv _ (hup y hy (by simpa using hz))
+
+end Module
 
 end Tuna

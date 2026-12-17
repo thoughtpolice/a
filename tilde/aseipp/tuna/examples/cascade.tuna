@@ -1,0 +1,85 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// A cascade of derived resets (notes/design.md, "Semantics 2", settle): a
+// power-on reset, `por`, asserted while the active-low pin `ext_n` is or for
+// the first two cycles, as an IP's lock output would hold it, resets the
+// first stage `a`; while `a` has not risen it asserts `sys`, an active-low
+// asynchronous reset, which resets the second stage `b`; while `b` has not
+// risen it asserts `core`, asynchronous, which resets the third stage `c`, a
+// counter and an extern; and while `c` has not risen it asserts `srst`, the
+// design's synchronous reset, of a last counter and of `w`, which reads its
+// level. Each stage rises a cycle after its reset is released. Asserting
+// `por` puts every stage in reset at once, as the RTL's wires do: a settle
+// makes a pass per asynchronous derived reset, and one more for the levels.
+// The outputs read each reset's level through a stage's port bound to it.
+
+design cascade
+module stage() @(clk, rst : async @clk) : {
+    value up : unit -> bool @clk;
+    value held : unit -> bool @clk }
+  reg q : bool @clk = 0 reset rst
+  reset lvl = rst
+  rule rise @clk =
+    q.wr0(1)
+  method up(arg) =
+    q.rd0
+  method held(arg) =
+    lvl.asserted
+  schedule clk = [rise]
+module stageLow() @(clk, rst_n : async low @clk) : {
+    value up : unit -> bool @clk;
+    value held : unit -> bool @clk }
+  reg q : bool @clk = 0 reset rst_n
+  reset lvl = rst_n
+  rule rise @clk =
+    q.wr0(1)
+  method up(arg) =
+    q.rd0
+  method held(arg) =
+    lvl.asserted
+  schedule clk = [rise]
+module watch() @(clk, rst : sync @clk) : { value held : unit -> bool @clk }
+  reset lvl = rst
+  method held(arg) =
+    lvl.asserted
+module top @(clk, ext_n : async low @clk) : {
+    value por_on : unit -> bool @clk;
+    value sys_on : unit -> bool @clk;
+    value core_on : unit -> bool @clk;
+    value srst_on : unit -> bool @clk;
+    value count : unit -> bits 8 @clk;
+    value ticks : unit -> bits 32 @clk;
+    value late : unit -> bits 8 @clk }
+  extern ip = tick : { value count : unit -> bits 32 @clk } @(clk)
+  reset ext = ext_n
+  reset por : async @clk = ext.asserted || ip.count <u 2
+  inst a = stage() @(clk, por)
+  reset sys : async low @clk = a.up
+  inst b = stageLow() @(clk, sys)
+  reset core : async @clk = not(b.up)
+  inst c = stage() @(clk, core)
+  reg n : bits 8 @clk = 0 reset core
+  extern t = tick : { value count : unit -> bits 32 @clk } @(clk, core)
+  reset srst : sync @clk = not(c.up)
+  inst w = watch() @(clk, srst)
+  reg m : bits 8 @clk = 0 reset srst
+  rule step @clk =
+    n.wr0(n.rd0 + 1);
+    m.wr0(m.rd0 + 1)
+  method por_on(arg) =
+    a.held
+  method sys_on(arg) =
+    b.held
+  method core_on(arg) =
+    c.held
+  method srst_on(arg) =
+    w.held
+  method count(arg) =
+    n.rd0
+  method ticks(arg) =
+    t.count
+  method late(arg) =
+    m.rd0
+  schedule clk = [value por_on; value sys_on; value core_on; value srst_on; value count;
+    value ticks; value late; step; inst a; inst b; inst c]

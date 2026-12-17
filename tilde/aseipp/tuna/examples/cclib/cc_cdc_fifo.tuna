@@ -1,0 +1,78 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// cc_cdc_fifo at WIDTH = 8, DEPTH = 16, SYNC_STAGES = 2: Cummings's
+// gray-pointer FIFO. The pointers carry one bit more than the address, gray
+// coded (cc_gray_codec's encoder inline) before two flops into the other
+// domain, and compared there: full when the next write pointer is the read
+// pointer with its top two bits inverted, memory-empty when the next read
+// pointer is the write pointer. The memory is on `wr_clk`; `rdSide`, on
+// `rd_clk`, reads it (a crossing, as the macro's read port) into `out`,
+// the output register the SV's macro holds, written on a fetch and held
+// otherwise, so the capacity is DEPTH + 1 and the read pointer runs ahead of
+// the pops, as in the SV. A push when full and a pop when empty abort.
+
+design cc_cdc_fifo
+const W = 8
+const AW = 4
+const AWM1 = 3
+const PW = 5
+module top @(wr_clk, rd_clk, wr_rst : async @wr_clk, rd_rst : async @rd_clk) : {
+    value wr_full : unit -> bool @wr_clk;
+    action wr_push : bits W @wr_clk;
+    value rd_data : unit -> bits W @rd_clk;
+    value rd_empty : unit -> bool @rd_clk;
+    action rd_pop : unit @rd_clk }
+  mem m : [bits AW] bits W @wr_clk
+  reg wr_bin : bits PW @wr_clk = 0 reset wr_rst
+  reg wr_gray : bits PW @wr_clk = 0 reset wr_rst
+  reg full : bool @wr_clk = 0 reset wr_rst
+  reg rq1 : bits PW @wr_clk = 0 reset wr_rst
+  reg rq2 : bits PW @wr_clk = 0 reset wr_rst
+  reg pushed : bool @wr_clk = 0
+  reg rd_bin : bits PW @rd_clk = 0 reset rd_rst
+  reg rd_gray : bits PW @rd_clk = 0 reset rd_rst
+  reg mem_empty : bool @rd_clk = 1 reset rd_rst
+  reg out_valid : bool @rd_clk = 0 reset rd_rst
+  reg out : bits W @rd_clk = 0
+  reg wq1 : bits PW @rd_clk = 0 reset rd_rst
+  reg wq2 : bits PW @rd_clk = 0 reset rd_rst
+  reg popped : bool @rd_clk = 0
+  method wr_full(arg) =
+    full.rd0
+  method wr_push(x) when not(full.rd0) =
+    m.wr0(slice[0,AW](wr_bin.rd0), x);
+    pushed.wr0(1)
+  method rd_data(arg) =
+    out.rd0
+  method rd_empty(arg) =
+    not(out_valid.rd0)
+  method rd_pop(arg) when out_valid.rd0 =
+    popped.wr0(1)
+  rule wrSide @wr_clk =
+    let nb = wr_bin.rd0 + zext[PW](pushed.rd1) in
+    let ng = nb ^ (nb >> 1#1) in
+    let r = rq2.rd0 in
+    wr_bin.wr0(nb);
+    wr_gray.wr0(ng);
+    full.wr0(ng == (not(slice[AWM1,2](r)) ++ slice[0,AWM1](r)));
+    rq1.wr0(rd_gray.rd0);
+    rq2.wr0(rq1.rd0);
+    pushed.wr1(0)
+  rule rdSide @rd_clk =
+    let po = popped.rd1 in
+    let fetch = not(mem_empty.rd0) && (not(out_valid.rd0) || po) in
+    let nb = rd_bin.rd0 + zext[PW](fetch) in
+    let ng = nb ^ (nb >> 1#1) in
+    rd_bin.wr0(nb);
+    rd_gray.wr0(ng);
+    mem_empty.wr0(ng == wq2.rd0);
+    if fetch then
+      out.wr0(m.rd0(slice[0,AW](rd_bin.rd0)));
+      out_valid.wr0(1)
+    else if po then out_valid.wr0(0);
+    wq1.wr0(wr_gray.rd0);
+    wq2.wr0(wq1.rd0);
+    popped.wr1(0)
+  schedule wr_clk = [value wr_full; action wr_push; wrSide]
+  schedule rd_clk = [value rd_data; value rd_empty; action rd_pop; rdSide]

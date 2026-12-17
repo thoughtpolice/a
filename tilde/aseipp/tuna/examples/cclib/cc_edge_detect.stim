@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# an input bit rises, holds, falls; the pulses come a cycle later, one cycle wide
+tick clk d=0b0001
+tick clk
+tick clk d=0b0011
+tick clk d=0b0010
+tick clk d=0b0000
+tick clk
+tick clk d=0b1111
+tick clk d=0b0000
+tick clk rst
+tick clk

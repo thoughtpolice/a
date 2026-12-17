@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `bound` (examples/bound.tuna): two instances of one counter bound to two
+# clocks and two resets, and a module with two clock ports bound to one
+# clock. `rstF` reaches `a`, `w` and `sum` through their bindings and not
+# `b`, whose reset port is bound to `rstS`, and the other way round; each
+# counter's `tick` starts again with its own reset, and its rule waits in the
+# tick that asserts it, reading the reset's level through its own port.
+tick fast poke=3
+tick fast
+tick slow
+tick fast
+tick slow
+tick fast rstF             # a, w and sum reset; b goes on
+tick fast
+tick slow rstS             # b reset; a goes on
+tick slow
+tick fast poke=0x10
+tick fast
+tick slow

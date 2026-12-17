@@ -22,15 +22,16 @@ namespace Tuna.Test
 -- Outcomes are compared as values.
 deriving instance BEq for Except
 
-/-- The registers and the first sixteen entries of every memory of a
-state of a module tree, by dotted path from the module, an entry as
-`rf[2]`, as numbers. Externs have none. -/
+/-- The registers, the first sixteen entries of every memory and the
+reset levels of a state of a module tree, by dotted path from the module,
+an entry as `rf[2]`, as numbers, a level `0` or `1`. Externs have none. -/
 def regValues (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → List (String × Nat)
   | _, .reg r, s => [("", (s : r.ty.denote).toNat)]
   | _, .mem m, s =>
     (List.range (min (2 ^ m.addr) 16)).map fun i =>
       (s!"[{i}]", ((s : m.Contents) (BitVec.ofNat m.addr i)).toNat)
   | _, .extern _ _ _, _ => []
+  | _, .rst _ _, s => [("", (s : Bool).toNat)]
   | _, @Module.node S _ children, s =>
     (List.finRange S.length).flatMap fun j =>
       (regValues O (children j) (s j)).map fun (p, v) =>

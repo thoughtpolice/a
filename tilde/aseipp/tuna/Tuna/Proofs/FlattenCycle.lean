@@ -627,6 +627,7 @@ def NodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
   | _, .reg _ => True
   | _, .mem _ => True
   | _, .extern _ _ _ => True
+  | _, .rst _ _ => True
   | _, @Module.node S body children =>
     ∀ (o : Nat), (∀ j, Placed ch (children j) (o + Module.childStart children j)) →
       ∀ (R : Body.ChildState O children) (L : Body.ChildLog children),
@@ -896,6 +897,7 @@ theorem nodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Ora
   | reg r => trivial
   | mem m => trivial
   | extern e I args => trivial
+  | rst rs clock => trivial
   | @node S body children ih =>
     intro o hpl R L hR hL Γ τ a
     induction a <;> intro ρ ℓ α β ℓT αT βT hpre <;>
@@ -1008,45 +1010,353 @@ theorem LogAt.append {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {I 
         (fun x l₁ l₂ => Module.Log.append (M := x.2) l₁ l₂) (leaf_eq_of_val hp q hq) (ha' q hq)
         (hb' q hq)
 
+/-- A leaf is bound at its place as `BindsAt` says. -/
+theorem bindsAt_leaf {T : Scope} {bs : Fin T.length → Binding} {I : Interface} {M : Module I}
+    (hM : M.isLeaf = true) {o : Nat} {σ : Binding} {path : List String} (hb : BindsAt bs M o σ path)
+    (q : Fin T.length)
+    (hq : q.val = o) : bs q = σ := by
+  have hq' : q = ⟨o, hq ▸ q.isLt⟩ := Fin.ext hq
+  rw [hq']
+  cases M <;> first | exact hb _ | cases hM
+
+/-! ## Derived resets at their places in the flattening
+
+A derived reset of a node is hoisted to the flat module with its path as
+its name and its condition inlined (`DerivedReset.hoist`): its condition
+evaluates there as in the node (`asserted_hoist`, by `nodeSim`), so the
+flat module asserts it where the node does (`derivedAsserted_agree`),
+given that the flat module names each derived reset once. -/
+
+/-- A hoisted condition is asserted in the flat module exactly when it is
+in its node, from states that agree leaf by leaf. -/
+theorem asserted_hoist {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
+    (RT : Body.ChildState O ch) {S : Scope} (body : Body S)
+    (children : (j : Fin S.length) → Module S[j].2) (o : Nat)
+    (hpl : ∀ j, Placed ch (children j) (o + Module.childStart children j))
+    (R : Body.ChildState O children)
+    (hR : ∀ j, Module.StateAt O ch RT (children j) (o + Module.childStart children j) (R j))
+    (σ : Binding) (path : List String) (d : DerivedReset S) :
+    (d.hoist (Module.childTr T children o) σ path).asserted O ch RT = d.asserted O children R := by
+  have hsim := nodeSim RT Body.ChildLog.empty (.node body children) o hpl R Body.ChildLog.empty hR
+    (fun j => LogAt.empty (children j) _ (hpl j)) d.cond .nil Body.ChildLog.empty [] []
+    Body.ChildLog.empty [] [] (Pre.empty hpl)
+  simp only [DerivedReset.asserted, DerivedReset.hoist]
+  revert hsim
+  generalize Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (children j)) R
+    Body.ChildLog.empty d.cond .nil Body.ChildLog.empty [] [] = x
+  generalize Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O T[j].1 (ch j)) RT
+    Body.ChildLog.empty (d.cond.inline (Module.childTr T children o)) .nil Body.ChildLog.empty [] []
+    = y
+  intro hsim
+  rcases x with _ | ⟨v, ℓ, α, β⟩ <;> rcases y with _ | ⟨vT, ℓT, αT, βT⟩ <;>
+    simp only [Agree] at hsim
+  · rfl
+  · obtain ⟨hv, hs⟩ := hsim
+    have hsame := hs.same
+    subst hv
+    cases α <;> cases αT <;> simp_all
+
+/-- The derived resets of a tree, hoisted to the flat module whose derived
+resets are `ders`: each node's, at its path and with its ports connected
+to the flat module's by `σ`, is among `ders` (`DerivedReset.hoist`), and a
+node names each of its own once. -/
+def HoistedAt {T : Scope} (ders : List (DerivedReset T)) :
+    Binding → List String → Nat → {I : Interface} → Module I → Prop
+  | σ, path, o, _, @Module.node S body children =>
+    (∀ d ∈ body.derived, d.hoist (Module.childTr T children o) σ path ∈ ders) ∧
+      body.derivedNames.Nodup ∧
+      ∀ j, HoistedAt ders ((σ.withDerived path body.derivedNames).comp (body.binds j))
+        (path ++ [S[j].1]) (o + Module.childStart children j) (children j)
+  | _, _, _, _, .reg _ => True
+  | _, _, _, _, .mem _ => True
+  | _, _, _, _, .extern _ _ _ => True
+  | _, _, _, _, .rst _ _ => True
+
+/-- The flat module asserts a node's derived reset, at its path, exactly
+when the node does, among those `join` takes, given that the flat module
+names each derived reset once (`ders`) and that the node's are hoisted to
+it (`HoistedAt`). -/
+theorem derivedAsserted_agree {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
+    (RT : Body.ChildState O ch) (ders : List (DerivedReset T)) (hnd : (ders.map (·.name)).Nodup)
+    {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2) (o : Nat)
+    (hpl : ∀ j, Placed ch (children j) (o + Module.childStart children j))
+    (R : Body.ChildState O children)
+    (hR : ∀ j, Module.StateAt O ch RT (children j) (o + Module.childStart children j) (R j))
+    (σ : Binding) (path : List String)
+    (hin : ∀ d ∈ body.derived, d.hoist (Module.childTr T children o) σ path ∈ ders)
+    (hown : body.derivedNames.Nodup)
+    (joinN joinF : String → ResetKind → Bool) (hj : ∀ c k, joinN c k = joinF (σ.clock c) k)
+    (z : String) (hz : body.isDerived z = true) :
+    (body.derivedAsserted O children joinN R).contains z =
+      ((ders.filter fun d => joinF d.clock d.kind && d.asserted O ch RT).map (·.name)).contains
+        (String.intercalate "." (path ++ [z])) := by
+  obtain ⟨d₀, hd₀, rfl⟩ : ∃ d ∈ body.derived, d.name = z := by
+    simpa [Body.isDerived] using hz
+  have hhoist := hin d₀ hd₀
+  -- The node's derived reset of that name is `d₀`, and the flat module's,
+  -- its hoisted copy.
+  have huniq : ∀ d ∈ body.derived, d.name = d₀.name → d = d₀ := fun d hd hn =>
+    eq_of_nodup_map _ hown hd hd₀ hn
+  have huniqF : ∀ d ∈ ders, d.name = String.intercalate "." (path ++ [d₀.name]) →
+      d = d₀.hoist (Module.childTr T children o) σ path := fun d hd hn =>
+    eq_of_nodup_map _ hnd hd hhoist hn
+  have hval := asserted_hoist RT body children o hpl R hR σ path d₀
+  rw [Bool.eq_iff_iff, Body.derivedAsserted_contains]
+  simp only [List.contains_iff_mem, List.mem_map, List.mem_filter, Bool.and_eq_true]
+  constructor
+  · rintro ⟨d, hd, hjd, had, hn⟩
+    obtain rfl := huniq d hd hn
+    refine ⟨_, ⟨hhoist, ?_, ?_⟩, rfl⟩
+    · simpa [DerivedReset.hoist, ← hj] using hjd
+    · rw [hval]; exact had
+  · rintro ⟨d', ⟨hd', hjd', had'⟩, hn'⟩
+    obtain rfl := huniqF d' hd' hn'
+    refine ⟨d₀, hd₀, ?_, ?_, rfl⟩
+    · simpa [DerivedReset.hoist, hj] using hjd'
+    · rw [← hval]; exact had'
+
+/-- The commit of a subtree, its ports connected to the flat module's by
+`σ` at `path`, is the flat module's at its leaves: the flat module commits
+with the clocks `csF` and the resets `PF`, which agree with the subtree's
+`csM` and `PM` on the names it passes up (`Module.resetNamesUp`), and
+`PF` asserts each derived reset of `ders` by its name exactly when its
+condition holds on `RT` among those on a clock that ticks, as the commit of
+a flat module does (`Module.commitResets`), so that a node's derived
+resets, hoisted (`HoistedAt`), are asserted where the node asserts them. -/
 theorem StateAt.commit {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
-    (c : String) (rdecls : List ResetDecl) (resets : String → Bool) {I : Interface}
-    (M : Module I) (o : Nat)
-    (hpl : Placed ch M o) (RT : Body.ChildState O ch) (LT : Body.ChildLog ch) (s : M.State O)
-    (l : M.Log) (hs : Module.StateAt O ch RT M o s) (hl : Module.LogAt ch LT M o l) :
-    Module.StateAt O ch (fun p => (ch p).commit O c rdecls resets (RT p) (LT p)) M o
-      (M.commit O c rdecls resets s l) := by
+    (bs : Fin T.length → Binding) (csF PF : String → Bool) (ders : List (DerivedReset T))
+    (hnd : (ders.map (·.name)).Nodup) (RT : Body.ChildState O ch) (LT : Body.ChildLog ch)
+    (hPF : ∀ x ∈ ders.map (·.name), PF x =
+      ((ders.filter fun d => csF d.clock && d.asserted O ch RT).map (·.name)).contains x)
+    {I : Interface} (M : Module I) (o : Nat) (σ : Binding) (path : List String)
+    (hpl : Placed ch M o) (hb : BindsAt bs M o σ path) (hH : HoistedAt ders σ path o M)
+    (s : M.State O) (l : M.Log) (hs : Module.StateAt O ch RT M o s)
+    (hl : Module.LogAt ch LT M o l) (csM PM : String → Bool) (hcs : ∀ x, csM x = csF (σ.clock x))
+    (hP : ∀ x ∈ M.resetNamesUp, PM x = PF (σ.reset x)) :
+    Module.StateAt O ch (fun p => (ch p).commit O (fun x => csF ((bs p).clock x))
+        (fun x => PF ((bs p).reset x)) (RT p) (LT p)) M o (M.commit O csM PM s l) := by
   cases hM : M.isLeaf
   · cases M with
-    | node body children =>
+    | @node S body children =>
       intro j
-      exact StateAt.commit c rdecls resets (children j) _ (hpl.1 j) RT LT (s j) (l j) (hs j)
-        (hl j)
+      -- At the node, a child's reset is the node's port it is bound to, or
+      -- one of the node's derived resets, asserted as its condition says.
+      have hP' : ∀ y ∈ (children j).resetNamesUp,
+          Module.commitResets O body children csM PM s ((body.binds j).reset y) =
+            PF (((σ.withDerived path body.derivedNames).comp (body.binds j)).reset y) := by
+        intro y hy
+        simp only [Module.commitResets, Body.resetPred, Binding.comp, Binding.withDerived]
+        rw [← Body.isDerived_eq_contains]
+        by_cases hz : body.isDerived ((body.binds j).reset y) = true
+        · obtain ⟨d, hd, hdn⟩ : ∃ d ∈ body.derived, d.name = (body.binds j).reset y := by
+            simpa [Body.isDerived] using hz
+          simp only [hz, ↓reduceIte]
+          rw [hPF _ (List.mem_map.mpr ⟨_, hH.1 d hd, by simp [DerivedReset.hoist, hdn]⟩)]
+          exact derivedAsserted_agree RT ders hnd body children o hpl.1 s hs σ path hH.1 hH.2.1
+            (fun c _ => csM c) (fun c _ => csF c) (fun c _ => hcs c) _ hz
+        · simp only [hz, Bool.false_eq_true, ↓reduceIte]
+          exact hP _ (List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨j, List.mem_finRange j,
+            List.mem_map_of_mem hy⟩, by simp [hz]⟩)
+      exact StateAt.commit bs csF PF ders hnd RT LT hPF (children j) _ _ _ (hpl.1 j) (hb.1 j)
+        (hH.2.2 j) (s j) (l j) (hs j) (hl j) _ _ (fun x => hcs _) hP'
     | _ => cases hM
   · have hp := placed_leaf M hM o hpl
     have hs' := (valAt_leaf M hM o s).mp hs
     have hl' := (valAt_leaf M hM o l).mp hl
-    exact (valAt_leaf M hM o _).mpr fun q hq =>
-      heq_of_leaf_eq₂ (F := fun x => x.2.State O) (G := fun x => x.2.Log)
+    rw [Module.commit_congr M csM (fun x => csF (σ.clock x)) PM (fun x => PF (σ.reset x)) hcs hP
+      s l]
+    exact (valAt_leaf M hM o _).mpr fun q hq => by
+      show HEq ((ch q).commit O (fun x => csF ((bs q).clock x)) (fun x => PF ((bs q).reset x))
+        (RT q) (LT q)) _
+      rw [bindsAt_leaf hM hb q hq]
+      exact heq_of_leaf_eq₂ (F := fun x => x.2.State O) (G := fun x => x.2.Log)
         (H := fun x => x.2.State O)
-        (fun x s l => x.2.commit O c rdecls resets s l) (leaf_eq_of_val hp q hq) (hs' q hq)
-        (hl' q hq)
+        (fun x s l => x.2.commit O (fun x => csF (σ.clock x)) (fun x => PF (σ.reset x)) s l)
+        (leaf_eq_of_val hp q hq) (hs' q hq) (hl' q hq)
 
+/-- A node's child's reset name, through the child's binding, is the
+node's port, which the node passes up, or one of its derived resets. -/
+theorem resetNamesUp_child {S : Scope} {body : Body S}
+    {children : (j : Fin S.length) → Module S[j].2} (j : Fin S.length) {y : String}
+    (hy : y ∈ (children j).resetNamesUp) (hz : body.isDerived ((body.binds j).reset y) = false) :
+    (body.binds j).reset y ∈ (Module.node body children).resetNamesUp :=
+  List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨j, List.mem_finRange j, List.mem_map_of_mem hy⟩,
+    by simp [hz]⟩
+
+/-- A reset of a subtree (`Module.reset`), its ports connected to the flat
+module's by `σ` at `path`, is the flat module's at its leaves: the flat
+module asserts `PF`, which agrees with the subtree's `PM` on the names it
+passes up, and asserts each of its derived resets `ders` as `dsF` names
+it, as a node's derived resets are asserted only by name
+(`Body.resetPred`), which the subtree's `dsM` does by the paths below
+`path`. -/
 theorem StateAt.reset {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
-    (cs : List String) (rs : String) {I : Interface} (M : Module I) (o : Nat)
-    (hpl : Placed ch M o) (RT : Body.ChildState O ch) (s : M.State O)
-    (hs : Module.StateAt O ch RT M o s) :
-    Module.StateAt O ch (fun p => (ch p).reset O cs rs (RT p)) M o (M.reset O cs rs s) := by
+    (bs : Fin T.length → Binding) (PF dsF : String → Bool) (ders : List (DerivedReset T))
+    (hPF : ∀ x ∈ ders.map (·.name), PF x = dsF x) {I : Interface} (M : Module I) (o : Nat)
+    (σ : Binding) (path : List String) (hpl : Placed ch M o) (hb : BindsAt bs M o σ path)
+    (hH : HoistedAt ders σ path o M) (RT : Body.ChildState O ch)
+    (s : M.State O) (hs : Module.StateAt O ch RT M o s) (PM dsM : String → Bool)
+    (hP : ∀ x ∈ M.resetNamesUp, PM x = PF (σ.reset x))
+    (hds : ∀ y, dsM y = dsF (String.intercalate "." (path ++ [y])))
+    (dsT : Fin T.length → String → Bool) :
+    Module.StateAt O ch (fun p => (ch p).reset O (fun x => PF ((bs p).reset x)) (dsT p) (RT p)) M o
+      (M.reset O PM dsM s) := by
   cases hM : M.isLeaf
   · cases M with
-    | node body children =>
+    | @node S body children =>
       intro j
-      exact StateAt.reset cs rs (children j) _ (hpl.1 j) RT (s j) (hs j)
+      have hP' : ∀ y ∈ (children j).resetNamesUp,
+          body.resetPred PM dsM ((body.binds j).reset y) =
+            PF (((σ.withDerived path body.derivedNames).comp (body.binds j)).reset y) := by
+        intro y hy
+        simp only [Body.resetPred, Binding.comp, Binding.withDerived]
+        rw [← Body.isDerived_eq_contains]
+        by_cases hz : body.isDerived ((body.binds j).reset y) = true
+        · obtain ⟨d, hd, hdn⟩ : ∃ d ∈ body.derived, d.name = (body.binds j).reset y := by
+            simpa [Body.isDerived] using hz
+          simp only [hz, ↓reduceIte]
+          rw [hPF _ (List.mem_map.mpr ⟨_, hH.1 d hd, by simp [DerivedReset.hoist, hdn]⟩), hds]
+        · simp only [hz, Bool.false_eq_true, ↓reduceIte]
+          exact hP _ (resetNamesUp_child j hy (by simpa using hz))
+      exact StateAt.reset bs PF dsF ders hPF (children j) _ _ _ (hpl.1 j) (hb.1 j) (hH.2.2 j) RT
+        (s j) (hs j) _ _ hP'
+        (fun y => by rw [hds, String.intercalate_dot_append_dot, List.append_assoc]; rfl) dsT
     | _ => cases hM
   · have hp := placed_leaf M hM o hpl
     have hs' := (valAt_leaf M hM o s).mp hs
-    exact (valAt_leaf M hM o _).mpr fun q hq =>
-      heq_of_leaf_eq₂ (F := fun x => x.2.State O) (G := fun _ => Unit) (H := fun x => x.2.State O)
-        (fun x s _ => x.2.reset O cs rs s) (leaf_eq_of_val hp q hq) (hs' q hq) (HEq.refl ())
+    rw [Module.reset_congr M PM (fun x => PF (σ.reset x)) dsM hP s]
+    exact (valAt_leaf M hM o _).mpr fun q hq => by
+      show HEq ((ch q).reset O (fun x => PF ((bs q).reset x)) (dsT q) (RT q)) _
+      rw [bindsAt_leaf hM hb q hq,
+        show M.reset O (fun x => PF (σ.reset x)) dsM s = M.reset O (fun x => PF (σ.reset x)) (dsT q) s
+          by cases M <;> first | rfl | cases hM]
+      exact heq_of_leaf_eq₂ (F := fun x => x.2.State O) (G := fun _ => Unit)
+        (H := fun x => x.2.State O) (fun x s _ => x.2.reset O (fun x => PF (σ.reset x)) (dsT q) s)
+        (leaf_eq_of_val hp q hq) (hs' q hq) (HEq.refl ())
+
+/-- Setting the levels of a subtree (`Module.level`) is setting them in
+the flat module at its leaves, as `StateAt.reset` does without derived
+resets named: a level is of a reset port, never of a derived reset. -/
+theorem StateAt.level {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
+    (bs : Fin T.length → Binding) (PF : String → Bool) (b : Bool) (ders : List (DerivedReset T))
+    (hPF : ∀ x ∈ ders.map (·.name), PF x = false) {I : Interface} (M : Module I) (o : Nat)
+    (σ : Binding) (path : List String) (hpl : Placed ch M o) (hb : BindsAt bs M o σ path)
+    (hH : HoistedAt ders σ path o M) (RT : Body.ChildState O ch)
+    (s : M.State O) (hs : Module.StateAt O ch RT M o s) (PM : String → Bool)
+    (hP : ∀ x ∈ M.resetNamesUp, PM x = PF (σ.reset x)) :
+    Module.StateAt O ch (fun p => (ch p).level O (fun x => PF ((bs p).reset x)) b (RT p)) M o
+      (M.level O PM b s) := by
+  cases hM : M.isLeaf
+  · cases M with
+    | @node S body children =>
+      intro j
+      have hP' : ∀ y ∈ (children j).resetNamesUp,
+          body.resetPred PM (fun _ => false) ((body.binds j).reset y) =
+            PF (((σ.withDerived path body.derivedNames).comp (body.binds j)).reset y) := by
+        intro y hy
+        simp only [Body.resetPred, Binding.comp, Binding.withDerived]
+        rw [← Body.isDerived_eq_contains]
+        by_cases hz : body.isDerived ((body.binds j).reset y) = true
+        · obtain ⟨d, hd, hdn⟩ : ∃ d ∈ body.derived, d.name = (body.binds j).reset y := by
+            simpa [Body.isDerived] using hz
+          simp only [hz, ↓reduceIte]
+          rw [hPF _ (List.mem_map.mpr ⟨_, hH.1 d hd, by simp [DerivedReset.hoist, hdn]⟩)]
+        · simp only [hz, Bool.false_eq_true, ↓reduceIte]
+          exact hP _ (resetNamesUp_child j hy (by simpa using hz))
+      exact StateAt.level bs PF b ders hPF (children j) _ _ _ (hpl.1 j) (hb.1 j) (hH.2.2 j) RT
+        (s j) (hs j) _ hP'
+    | _ => cases hM
+  · have hp := placed_leaf M hM o hpl
+    have hs' := (valAt_leaf M hM o s).mp hs
+    rw [Module.level_congr M PM (fun x => PF (σ.reset x)) hP b s]
+    exact (valAt_leaf M hM o _).mpr fun q hq => by
+      show HEq ((ch q).level O (fun x => PF ((bs q).reset x)) b (RT q)) _
+      rw [bindsAt_leaf hM hb q hq]
+      exact heq_of_leaf_eq₂ (F := fun x => x.2.State O) (G := fun _ => Unit)
+        (H := fun x => x.2.State O) (fun x s _ => x.2.level O (fun x => PF (σ.reset x)) b s)
+        (leaf_eq_of_val hp q hq) (hs' q hq) (HEq.refl ())
+
+/-- A settle of a subtree (`Module.settle`), its ports connected to the
+flat module's by `σ` at `path`, from `s₀` to `s`, is the flat module's at
+its leaves from `RT₀` to `RT`: the flat module asserts `pF` and sets the
+levels `lvF`, which agree with the subtree's `pM` and `lvM` on the names it
+passes up, and asserts and sets each of its derived resets `ders` as their
+conditions say on `RT₀`, as a settle of a flat module does, so that a
+node's derived resets, hoisted (`HoistedAt`), are asserted and set where
+the node's are. -/
+theorem StateAt.settle {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
+    (bs : Fin T.length → Binding) (pF : String → Bool) (lvF : String → Option Bool)
+    (ders : List (DerivedReset T)) (hnd : (ders.map (·.name)).Nodup)
+    (RT₀ RT : Body.ChildState O ch)
+    (hpF : ∀ x ∈ ders.map (·.name), pF x =
+      ((ders.filter fun d => (d.kind == .async) && d.asserted O ch RT₀).map (·.name)).contains x)
+    (hlvF : ∀ x ∈ ders.map (·.name), lvF x =
+      some (((ders.filter fun d => true && d.asserted O ch RT₀).map (·.name)).contains x))
+    {I : Interface} (M : Module I) (o : Nat) (σ : Binding) (path : List String)
+    (hpl : Placed ch M o) (hb : BindsAt bs M o σ path) (hH : HoistedAt ders σ path o M)
+    (s₀ s : M.State O) (hs₀ : Module.StateAt O ch RT₀ M o s₀) (hs : Module.StateAt O ch RT M o s)
+    (pM : String → Bool) (lvM : String → Option Bool)
+    (hp : ∀ x ∈ M.resetNamesUp, pM x = pF (σ.reset x))
+    (hlv : ∀ x ∈ M.resetNamesUp, lvM x = lvF (σ.reset x)) :
+    Module.StateAt O ch (fun p => (ch p).settle O (fun x => pF ((bs p).reset x))
+        (fun x => lvF ((bs p).reset x)) (RT₀ p) (RT p)) M o (M.settle O pM lvM s₀ s) := by
+  cases hM : M.isLeaf
+  · cases M with
+    | @node S body children =>
+      intro j
+      have hagree := fun (joinN joinF : String → ResetKind → Bool)
+          (hj : ∀ c k, joinN c k = joinF (σ.clock c) k) (z : String)
+          (hz : body.isDerived z = true) =>
+        derivedAsserted_agree RT₀ ders hnd body children o hpl.1 s₀ hs₀ σ path hH.1 hH.2.1
+          joinN joinF hj z hz
+      have hp' : ∀ y ∈ (children j).resetNamesUp,
+          body.resetPred pM (fun x =>
+            (body.derivedAsserted O children (fun _ k => k == .async) s₀).contains x)
+            ((body.binds j).reset y) =
+          pF (((σ.withDerived path body.derivedNames).comp (body.binds j)).reset y) := by
+        intro y hy
+        simp only [Body.resetPred, Binding.comp, Binding.withDerived]
+        rw [← Body.isDerived_eq_contains]
+        by_cases hz : body.isDerived ((body.binds j).reset y) = true
+        · obtain ⟨d, hd, hdn⟩ : ∃ d ∈ body.derived, d.name = (body.binds j).reset y := by
+            simpa [Body.isDerived] using hz
+          simp only [hz, ↓reduceIte]
+          rw [hpF _ (List.mem_map.mpr ⟨_, hH.1 d hd, by simp [DerivedReset.hoist, hdn]⟩)]
+          exact hagree _ (fun _ k => k == .async) (fun _ _ => rfl) _ hz
+        · simp only [hz, Bool.false_eq_true, ↓reduceIte]
+          exact hp _ (resetNamesUp_child j hy (by simpa using hz))
+      have hlv' : ∀ y ∈ (children j).resetNamesUp,
+          body.levelPred lvM (fun x =>
+            (body.derivedAsserted O children (fun _ _ => true) s₀).contains x)
+            ((body.binds j).reset y) =
+          lvF (((σ.withDerived path body.derivedNames).comp (body.binds j)).reset y) := by
+        intro y hy
+        simp only [Body.levelPred, Binding.comp, Binding.withDerived]
+        rw [← Body.isDerived_eq_contains]
+        by_cases hz : body.isDerived ((body.binds j).reset y) = true
+        · obtain ⟨d, hd, hdn⟩ : ∃ d ∈ body.derived, d.name = (body.binds j).reset y := by
+            simpa [Body.isDerived] using hz
+          simp only [hz, ↓reduceIte]
+          rw [hlvF _ (List.mem_map.mpr ⟨_, hH.1 d hd, by simp [DerivedReset.hoist, hdn]⟩)]
+          exact congrArg some (hagree _ (fun _ _ => true) (fun _ _ => rfl) _ hz)
+        · simp only [hz, Bool.false_eq_true, ↓reduceIte]
+          exact hlv _ (resetNamesUp_child j hy (by simpa using hz))
+      exact StateAt.settle bs pF lvF ders hnd RT₀ RT hpF hlvF (children j) _ _ _ (hpl.1 j) (hb.1 j)
+        (hH.2.2 j) (s₀ j) (s j) (hs₀ j) (hs j) _ _ hp' hlv'
+    | _ => cases hM
+  · have hpl' := placed_leaf M hM o hpl
+    have hs₀' := (valAt_leaf M hM o s₀).mp hs₀
+    have hs' := (valAt_leaf M hM o s).mp hs
+    rw [Module.settle_congr M pM (fun x => pF (σ.reset x)) lvM (fun x => lvF (σ.reset x)) hp hlv
+      s₀ s]
+    exact (valAt_leaf M hM o _).mpr fun q hq => by
+      show HEq ((ch q).settle O (fun x => pF ((bs q).reset x)) (fun x => lvF ((bs q).reset x))
+        (RT₀ q) (RT q)) _
+      rw [bindsAt_leaf hM hb q hq]
+      exact heq_of_leaf_eq₂ (F := fun x => x.2.State O) (G := fun x => x.2.State O)
+        (H := fun x => x.2.State O)
+        (fun x s₀ s => x.2.settle O (fun x => pF (σ.reset x)) (fun x => lvF (σ.reset x)) s₀ s)
+        (leaf_eq_of_val hpl' q hq) (hs₀' q hq) (hs' q hq)
 
 theorem StateAt.init {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     {I : Interface} (M : Module I) (o : Nat) (hpl : Placed ch M o) :
@@ -1065,14 +1375,6 @@ theorem StateAt.init {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O 
 
 namespace Fired
 
-theorem append_def (a b : Fired) : a ++ b = ⟨a.fired ++ b.fired, a.failed ++ b.failed⟩ := rfl
-
-@[simp] theorem append_empty (a : Fired) : a ++ Fired.empty = a := by
-  simp [append_def, empty]
-
-theorem append_assoc (a b c : Fired) : a ++ b ++ c = a ++ (b ++ c) := by
-  simp [append_def, List.append_assoc]
-
 theorem append_fire (a b : Fired) (n : String) : a ++ b.fire n = (a ++ b).fire n := by
   simp [append_def, fire, List.append_assoc]
 
@@ -1083,60 +1385,60 @@ theorem append_fail (a b : Fired) (n : String) (f : Failure) :
 end Fired
 
 theorem Module.length_flatRules (T : Scope) {I : Interface} (M : Module I) (p : List String)
-    (o : Nat) : (M.flatRules T p o).length = M.ruleCount := by
-  induction M generalizing p o with
+    (o : Nat) (σ : Binding) : (M.flatRules T p o σ).length = M.ruleCount := by
+  induction M generalizing p o σ with
   | reg r => rfl
   | mem m => rfl
   | extern e I args => rfl
+  | rst rs clock => rfl
   | node body children ih =>
     simp only [flatRules, ruleCount, List.length_append, List.length_map, length_flatMap_finRange,
       ih, sum_map_finRange]
 
 theorem Module.flatRules_child (T : Scope) {S : Scope} (body : Body S)
-    (children : (j : Fin S.length) → Module S[j].2) (p : List String) (o : Nat) (j : Fin S.length)
-    (k : Nat) (hk : k < (children j).ruleCount) :
-    ((node body children).flatRules T p o)[childRuleStart body children j + k]? =
-      ((children j).flatRules T (p ++ [S[j].1]) (o + childStart children j))[k]? := by
+    (children : (j : Fin S.length) → Module S[j].2) (p : List String) (o : Nat) (σ : Binding)
+    (j : Fin S.length) (k : Nat) (hk : k < (children j).ruleCount) :
+    ((node body children).flatRules T p o σ)[childRuleStart body children j + k]? =
+      ((children j).flatRules T (p ++ [S[j].1]) (o + childStart children j)
+        (σ.comp (body.binds j)))[k]? := by
   simp only [flatRules, childRuleStart]
   rw [Nat.add_assoc, List.getElem?_append_right (by simp)]
   simp only [List.length_map, Nat.add_sub_cancel_left]
   rw [← List.append_nil ((List.finRange S.length).flatMap _)]
   rw [getElem?_flatMap_append _ (fun i => (children i).ruleCount)
-    (fun i => length_flatRules _ _ _ _)
+    (fun i => length_flatRules _ _ _ _ _)
     _ j k hk]
 
 theorem Module.flatRules_own (T : Scope) {S : Scope} (body : Body S)
-    (children : (j : Fin S.length) → Module S[j].2) (p : List String) (o : Nat) (k : Nat)
-    (hk : k < body.rules.length) :
-    ((node body children).flatRules T p o)[k]? =
+    (children : (j : Fin S.length) → Module S[j].2) (p : List String) (o : Nat) (σ : Binding)
+    (k : Nat) (hk : k < body.rules.length) :
+    ((node body children).flatRules T p o σ)[k]? =
       some { name := String.intercalate "." (p ++ [body.rules[k].name]),
-             clock := body.rules[k].clock,
+             clock := σ.clock body.rules[k].clock,
              body := body.rules[k].body.inline (childTr T children o) } := by
   simp only [flatRules]
   rw [List.getElem?_append_left (by simpa using hk)]
   simp [hk]
 
 /-- `rules` holds the rules of `M`, a subtree at path `p` whose leaves start
-at `o`, from position `ro` on. -/
+at `o` and whose ports the flat module sees through `σ`, from position
+`ro` on. -/
 def RulesAt {T : Scope} (rules : List (Rule T)) {I : Interface} (M : Module I) (p : List String)
-    (o ro : Nat) : Prop :=
-  ∀ k, k < M.ruleCount → rules[ro + k]? = (M.flatRules T p o)[k]?
+    (o ro : Nat) (σ : Binding) : Prop :=
+  ∀ k, k < M.ruleCount → rules[ro + k]? = (M.flatRules T p o σ)[k]?
 
 theorem RulesAt.child {T : Scope} {rules : List (Rule T)} {S : Scope} {body : Body S}
-    {children : (j : Fin S.length) → Module S[j].2} {p : List String} {o ro : Nat}
-    (h : RulesAt rules (.node body children) p o ro) (j : Fin S.length) :
+    {children : (j : Fin S.length) → Module S[j].2} {p : List String} {o ro : Nat} {σ : Binding}
+    (h : RulesAt rules (.node body children) p o ro σ) (j : Fin S.length) :
     RulesAt rules (children j) (p ++ [S[j].1]) (o + Module.childStart children j)
-      (ro + Module.childRuleStart body children j) := by
+      (ro + Module.childRuleStart body children j) (σ.comp (body.binds j)) := by
   intro k hk
   have hb := offset_le_total (fun i => (children i).ruleCount) j
   rw [Nat.add_assoc, h _ (by
     simp only [Module.ruleCount, Module.childRuleStart, sum_map_finRange] at hb ⊢; omega)]
-  exact Module.flatRules_child T body children p o j k hk
+  exact Module.flatRules_child T body children p o σ j k hk
 
 /-! ## Schedules -/
-
-theorem Fired.empty_append (a : Fired) : Fired.empty ++ a = a := by
-  simp [append_def, empty]
 
 /-- One rule of a subtree's node, run by the tree's schedule and, as a
 rule of the flat module, by the flat module's. -/
@@ -1147,8 +1449,8 @@ theorem rule_item {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : O
     (children : (j : Fin S.length) → Module S[j].2)
     (subO : (j : Fin S.length) → (children j).State O → (children j).Log → (children j).Log × Fired)
     (envO : Option (TickEnv body.iface)) (o ro : Nat) (p : List String)
-    (hpl : ∀ j, Placed ch (children j) (o + Module.childStart children j))
-    (hrules : RulesAt B.rules (.node body children) p o ro)
+    (hpl : ∀ j, Placed ch (children j) (o + Module.childStart children j)) {σ : Binding}
+    (hrules : RulesAt B.rules (.node body children) p o ro σ)
     (R : Body.ChildState O children)
     (hR : ∀ j, Module.StateAt O ch RT (children j) (o + Module.childStart children j) (R j))
     (k : Fin body.rules.length) (idx : Nat) (hidx : idx = ro + k.val) (L : Body.ChildLog children)
@@ -1177,7 +1479,7 @@ theorem rule_item {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : O
         R (.rule k) (L, outO, f)).2.2).forget := by
   subst hidx
   have hr := hrules k.val (by simp only [Module.ruleCount]; omega)
-  rw [Module.flatRules_own T body children p o k.val k.isLt, List.getElem?_eq_some_iff] at hr
+  rw [Module.flatRules_own T body children p o σ k.val k.isLt, List.getElem?_eq_some_iff] at hr
   obtain ⟨hlt, hrk⟩ := hr
   have hsim := nodeSim RT LT (.node body children) o hpl R L hR hL body.rules[k].body .nil
     Body.ChildLog.empty [] [] Body.ChildLog.empty [] [] (Pre.empty hpl)
@@ -1212,18 +1514,21 @@ structure SchedRel {T S : Scope} (ch : (p : Fin T.length) → Module T[p].2)
   out : b.2.1 = outT₀
   fired : b.2.2.forget = (fT₀ ++ a.2.2).forget
 
-/-- The tree's schedule of a subtree and the items standing for it in the
-flat module's schedule, run by the flat module's body `B`. -/
+/-- The tree's schedules of a subtree and the items standing for them in
+the flat module's schedule, run by the flat module's body `B`, for each of
+the subtree's clock ports `c` and wherever the subtree is placed and
+however the flat module sees its ports (`σ`). -/
 def SchedSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (RT : Body.ChildState O ch) (B : Body T)
     (sub : (p : Fin T.length) → (ch p).State O → (ch p).Log → (ch p).Log × Fired)
-    (envB : Option (TickEnv B.iface)) (c : String) : {I : Interface} → Module I → Prop
+    (envB : Option (TickEnv B.iface)) : {I : Interface} → Module I → Prop
   | _, .reg _ => True
   | _, .mem _ => True
   | _, .extern _ _ _ => True
+  | _, .rst _ _ => True
   | _, @Module.node S body children =>
-    ∀ (o ro : Nat) (p : List String), Placed ch (.node body children) o →
-      RulesAt B.rules (.node body children) p o ro →
+    ∀ (c : String) (o ro : Nat) (p : List String) (σ : Binding), Placed ch (.node body children) o →
+      RulesAt B.rules (.node body children) p o ro σ →
       ∀ (R : Body.ChildState O children), Module.StateAt O ch RT (.node body children) o R →
       ∀ (L : Body.ChildLog children) (LT : Body.ChildLog ch) (outT : TickOut B.iface) (fT : Fired),
       Module.LogAt ch LT (.node body children) o L →
@@ -1236,13 +1541,14 @@ theorem subSchedule_leaf (T : Scope) (I₀ : Interface) (n : Nat) (c : String) {
     (M : Module I) (hM : M.isLeaf = true) (ro : Nat) : M.subSchedule T I₀ n c ro = [] := by
   cases M <;> first | rfl | cases hM
 
-/-- A child's schedule, run where an `inst` item says. -/
+/-- A child's schedule of one clock, run where an `inst` item says. -/
 theorem inst_sub {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (RT : Body.ChildState O ch) (B : Body T)
     (sub : (p : Fin T.length) → (ch p).State O → (ch p).Log → (ch p).Log × Fired)
     (envB : Option (TickEnv B.iface)) (c : String) {I : Interface} (M : Module I)
-    (ihM : SchedSim RT B sub envB c M) (o ro : Nat) (p : List String) (hpl : Placed ch M o)
-    (hrules : RulesAt B.rules M p o ro) (s : M.State O) (hs : Module.StateAt O ch RT M o s)
+    (ihM : SchedSim RT B sub envB M) (o ro : Nat) (p : List String) (σ : Binding)
+    (hpl : Placed ch M o)
+    (hrules : RulesAt B.rules M p o ro σ) (s : M.State O) (hs : Module.StateAt O ch RT M o s)
     (l : M.Log) (LT : Body.ChildLog ch) (outT : TickOut B.iface) (fT : Fired)
     (hl : Module.LogAt ch LT M o l) :
     Module.LogAt ch ((M.subSchedule T B.iface B.rules.length c ro).foldl
@@ -1263,7 +1569,7 @@ theorem inst_sub {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
   cases hM : M.isLeaf
   · cases M with
     | node body children =>
-      have h := ihM o ro p hpl hrules s hs l LT outT fT hl
+      have h := ihM c o ro p σ hpl hrules s hs l LT outT fT hl
       refine ⟨h.log, fun q hq => h.frame q fun h' => hq ?_, h.out, h.fired⟩
       have := Module.size_node body children
       unfold InBlock at h' ⊢; omega
@@ -1272,19 +1578,63 @@ theorem inst_sub {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
       Module.runSchedule_rules_nil .fjfj O c M (by cases M <;> first | rfl | cases hM)]
     exact ⟨hl, fun _ _ => rfl, rfl, by simp⟩
 
+/-- A child's schedules of the clocks `cs`, one after the other
+(`Module.runTicking`), run where an `inst` item says: the items standing
+for them in the flat module are those of each clock in turn. -/
+theorem inst_ticking {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
+    (RT : Body.ChildState O ch) (B : Body T)
+    (sub : (p : Fin T.length) → (ch p).State O → (ch p).Log → (ch p).Log × Fired)
+    (envB : Option (TickEnv B.iface)) {I : Interface} (M : Module I)
+    (ihM : SchedSim RT B sub envB M) (o ro : Nat) (p : List String) (σ : Binding)
+    (hpl : Placed ch M o)
+    (hrules : RulesAt B.rules M p o ro σ) (s : M.State O) (hs : Module.StateAt O ch RT M o s) :
+    ∀ (cs : List String) (l : M.Log) (LT : Body.ChildLog ch) (outT : TickOut B.iface)
+      (fT : Fired), Module.LogAt ch LT M o l →
+    Module.LogAt ch ((cs.flatMap fun c => M.subSchedule T B.iface B.rules.length c ro).foldl
+        (fun acc item => B.runItem .fjfj (leafInv O ch) sub envB [] RT item acc) (LT, outT, fT)).1
+      M o (M.runTicking .fjfj O cs p s l).1 ∧
+    (∀ q, ¬ InBlock o M.size q →
+      ((cs.flatMap fun c => M.subSchedule T B.iface B.rules.length c ro).foldl
+        (fun acc item => B.runItem .fjfj (leafInv O ch) sub envB [] RT item acc)
+        (LT, outT, fT)).1 q = LT q) ∧
+    ((cs.flatMap fun c => M.subSchedule T B.iface B.rules.length c ro).foldl
+        (fun acc item => B.runItem .fjfj (leafInv O ch) sub envB [] RT item acc)
+        (LT, outT, fT)).2.1 = outT ∧
+    ((cs.flatMap fun c => M.subSchedule T B.iface B.rules.length c ro).foldl
+        (fun acc item => B.runItem .fjfj (leafInv O ch) sub envB [] RT item acc)
+        (LT, outT, fT)).2.2.forget =
+      (fT ++ (M.runTicking .fjfj O cs p s l).2).forget
+  | [], l, LT, outT, fT, hl => ⟨hl, fun _ _ => rfl, rfl, by simp⟩
+  | c :: cs, l, LT, outT, fT, hl => by
+    obtain ⟨g1, g2, g3, g4⟩ := inst_sub RT B sub envB c M ihM o ro p σ hpl hrules s hs l LT outT
+      fT hl
+    rw [List.flatMap_cons, List.foldl_append, Module.runTicking_cons]
+    generalize hb : (M.subSchedule T B.iface B.rules.length c ro).foldl
+      (fun acc item => B.runItem .fjfj (leafInv O ch) sub envB [] RT item acc) (LT, outT, fT) = b
+      at g1 g2 g3 g4
+    obtain ⟨LT₁, outT₁, fT₁⟩ := b
+    dsimp only at g1 g2 g3 g4 ⊢
+    obtain ⟨h1, h2, h3, h4⟩ := inst_ticking RT B sub envB M ihM o ro p σ hpl hrules s hs cs _ LT₁
+      outT₁ fT₁ g1
+    refine ⟨h1, fun q hq => (h2 q hq).trans (g2 q hq), h3.trans g3, ?_⟩
+    rw [h4, Fired.forget_append, g4, Fired.forget_append, Fired.forget_append,
+      Fired.forget_append, Fired.append_assoc]
+
 /-- The schedule simulation holds for every module. -/
 theorem schedSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (RT : Body.ChildState O ch) (B : Body T)
     (sub : (p : Fin T.length) → (ch p).State O → (ch p).Log → (ch p).Log × Fired)
-    (envB : Option (TickEnv B.iface)) (c : String) {I : Interface} (M : Module I) :
-    SchedSim RT B sub envB c M := by
+    (envB : Option (TickEnv B.iface)) {I : Interface} (M : Module I) :
+    SchedSim RT B sub envB M := by
   induction M with
   | reg r => trivial
   | mem m => trivial
   | extern e I args => trivial
+  | rst rs clock => trivial
   | @node S body children ih =>
-    intro o ro p hpl hrules R hR L LT outT fT hL
-    simp only [Module.runSchedule, Module.subSchedule, List.foldl_flatMap]
+    intro c o ro p σ hpl hrules R hR L LT outT fT hL
+    erw [Module.runSchedule_node]
+    simp only [Module.subSchedule, List.foldl_flatMap]
     refine List.foldl_rel (r := SchedRel ch children o LT outT fT)
       ⟨hL, fun _ _ => rfl, rfl, by simp⟩ ?_
     intro x _ a b hab
@@ -1297,9 +1647,10 @@ theorem schedSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
         (ro + k.val) rfl La outa fa Lb outb fb fT hab.log hab.fired
       exact ⟨h1, fun q hq => (h2 q hq).trans (hab.frame q hq), h4.trans hab.out, h5⟩
     | inst j =>
-      obtain ⟨g1, g2, g3, g4⟩ := inst_sub RT B sub envB c (children j) (ih j) _ _ (p ++ [S[j].1])
-        (hpl.1 j) (hrules.child j) (R j) (hR j) (La j) Lb outb fb (hab.log j)
-      simp only [Body.runItem.eq_2, Module.subItems]
+      obtain ⟨g1, g2, g3, g4⟩ := inst_ticking RT B sub envB (children j) (ih j) _ _
+        (p ++ [S[j].1]) _ (hpl.1 j) (hrules.child j) (R j) (hR j)
+        ((body.binds j).ticking S[j].2 c) (La j) Lb outb fb (hab.log j)
+      simp only [Body.runItem.eq_2, Module.subItems, Module.childRun]
       have hf := hab.fired
       refine ⟨LogAt.updateAt hab.log j g1 g2, fun q hq => ?_, g3.trans hab.out, ?_⟩
       · exact (g2 q fun h' => hq (inBlock_child children o j q h')).trans (hab.frame q hq)
@@ -1463,7 +1814,7 @@ theorem top_rule {S : Scope} {O : Oracle} (body : Body S)
           RT item acc) b) := by
   obtain ⟨La, outa, fa⟩ := a
   obtain ⟨Lb, outb, fb⟩ := b
-  have hrules : RulesAt (flatBody body children).rules (.node body children) [] 0 0 := by
+  have hrules : RulesAt (flatBody body children).rules (.node body children) [] 0 0 .id := by
     intro k _; rw [Nat.zero_add]; rfl
   obtain ⟨h1, -, h3, h4, h5⟩ := rule_item RT (flatBody body children) sub (some env) body children
     subO (some env) 0 0 [] (placed_children₀ children) hrules R hR i i.val (Nat.zero_add _).symm La
@@ -1472,7 +1823,7 @@ theorem top_rule {S : Scope} {O : Oracle} (body : Body S)
   refine ⟨h1, ((congrArg TickOut.forget h4).trans hab.out).trans (congrArg TickOut.forget h3).symm,
     h5.trans (by rw [Fired.empty_append])⟩
 
-/-- A child's schedule at the top: the same in the tree and in the flat module. -/
+/-- A child's schedules at the top: the same in the tree and in the flat module. -/
 theorem top_inst {S : Scope} {O : Oracle} (c : String) (body : Body S)
     (children : (j : Fin S.length) → Module S[j].2)
     (sub : (k : Fin (flatScope children).length) → (flatChildren children k).State O →
@@ -1486,26 +1837,25 @@ theorem top_inst {S : Scope} {O : Oracle} (c : String) (body : Body S)
     (hab : TopRel (flatChildren children) children a b) :
     TopRel (flatChildren children) children
       (body.runItem .fjfj (fun j => Module.invoker .fjfj O S[j].1 (children j))
-        (fun j Rj Lj =>
-          ((Module.runSchedule .fjfj O c (children j) none ([] ++ [S[j].1]) Rj Lj).1,
-            (Module.runSchedule .fjfj O c (children j) none ([] ++ [S[j].1]) Rj Lj).2.2))
-        (some env) [] R (.inst j) a)
-      ((Module.topItems (fun j => (children j).subSchedule (flatScope children) body.iface
-          (flatRulesOf body children).length c (Module.childRuleStart body children j))
+        (Module.childRun .fjfj O c body.binds children []) (some env) [] R (.inst j) a)
+      ((Module.topItems (fun j => ((body.binds j).ticking S[j].2 c).flatMap fun c' =>
+          (children j).subSchedule (flatScope children) body.iface
+            (flatRulesOf body children).length c' (Module.childRuleStart body children j))
           (.inst j)).foldl
         (fun acc item =>
           (flatBody body children).runItem .fjfj (leafInv O (flatChildren children)) sub
             (some env) [] RT item acc) b) := by
   obtain ⟨La, outa, fa⟩ := a
   obtain ⟨Lb, outb, fb⟩ := b
-  have hrules : RulesAt (flatBody body children).rules (.node body children) [] 0 0 := by
+  have hrules : RulesAt (flatBody body children).rules (.node body children) [] 0 0 .id := by
     intro k _; rw [Nat.zero_add]; rfl
   have hrj := hrules.child j
   rw [Nat.zero_add (Module.childRuleStart body children j)] at hrj
-  obtain ⟨g1, g2, g3, g4⟩ := inst_sub RT (flatBody body children) sub (some env) c (children j)
-    (schedSim RT (flatBody body children) sub (some env) c (children j)) _ _ ([] ++ [S[j].1])
-    (placed_children₀ children j) hrj (R j) (hR j) (La j) Lb outb fb (hab.log j)
-  simp only [Body.runItem.eq_2, Module.topItems]
+  obtain ⟨g1, g2, g3, g4⟩ := inst_ticking RT (flatBody body children) sub (some env) (children j)
+    (schedSim RT (flatBody body children) sub (some env) (children j)) _ _ ([] ++ [S[j].1]) _
+    (placed_children₀ children j) hrj (R j) (hR j) ((body.binds j).ticking S[j].2 c) (La j) Lb
+    outb fb (hab.log j)
+  simp only [Body.runItem.eq_2, Module.topItems, Module.childRun]
   have hf := hab.fired
   exact ⟨LogAt.updateAt hab.log j g1 g2, (congrArg TickOut.forget g3).trans hab.out,
     g4.trans (by simp [hf])⟩
@@ -1531,7 +1881,8 @@ theorem topSched {S : Scope} (O : Oracle) (body : Body S)
       ((Module.node body children).flatState O R) (children j)
       (0 + Module.childStart children j) (R j) := fun j => by
     rw [Nat.zero_add]; exact Module.stateAt_flatState O body children R j
-  simp only [Module.flatten, Module.runSchedule]
+  erw [Module.runSchedule_node, Module.runSchedule_node]
+  simp only [flatBody]
   refine foldl_rel_flatMap _ _ ⟨hL, rfl, rfl⟩ ?_
   intro x _ a b hab
   cases x with
@@ -1540,14 +1891,357 @@ theorem topSched {S : Scope} (O : Oracle) (body : Body S)
   | value m => exact top_value body children _ _ env R _ hR _ m a b hab
   | action m => exact top_action body children _ _ env R _ hR _ m a b hab
 
+/-! ## The flattening's derived resets -/
+
+/-- Two paths that differ in their last name only differ joined with dots. -/
+theorem _root_.String.intercalate_dot_inj (path : List String) {x y : String}
+    (h : String.intercalate "." (path ++ [x]) = String.intercalate "." (path ++ [y])) : x = y := by
+  cases path with
+  | nil => simpa using h
+  | cons a t =>
+    rw [String.intercalate_append_of_ne_nil (by simp) (by simp),
+      String.intercalate_append_of_ne_nil (by simp) (by simp)] at h
+    simpa [String.append_assoc] using h
+
+/-- The names of the flattening's derived resets of a tree at `path` are
+its derived resets' paths below `path`, joined with dots. -/
+theorem Module.flatDerived_names (T : Scope) {I : Interface} (M : Module I) :
+    ∀ (path : List String) (o : Nat) (σ : Binding),
+      (M.flatDerived T path o σ).map (·.name) =
+        M.derived.map fun (p, n, _, _) => String.intercalate "." (path ++ p ++ [n]) := by
+  induction M with
+  | @node S body children ih =>
+    intro path o σ
+    simp only [Module.flatDerived, Module.derived, List.map_append, List.map_map, List.map_flatMap]
+    congr 1
+    · exact List.map_congr_left fun d _ => by simp [DerivedReset.hoist]
+    · congr 1
+      funext j
+      rw [ih j]
+      simp [List.append_assoc]
+  | _ => intros; rfl
+
+/-- The flattening's derived resets of a tree, if they are among `ders`
+and named once, are hoisted there (`HoistedAt`), with any binding of the
+same clocks: a flattening composes the bindings without the derived
+resets, which only rename resets. -/
+theorem hoistedAt_of_flatDerived {T : Scope} (ders : List (DerivedReset T)) {I : Interface}
+    (M : Module I) :
+    ∀ (path : List String) (o : Nat) (σ σ' : Binding), (∀ x, σ'.clock x = σ.clock x) →
+      (∀ d ∈ M.flatDerived T path o σ, d ∈ ders) →
+      ((M.flatDerived T path o σ).map (·.name)).Nodup → HoistedAt ders σ' path o M := by
+  induction M with
+  | @node S body children ih =>
+    intro path o σ σ' hσ hin hnd
+    simp only [Module.flatDerived, List.map_append] at hin hnd
+    refine ⟨fun d hd => ?_, ?_, fun j => ?_⟩
+    · have : d.hoist (Module.childTr T children o) σ' path =
+          d.hoist (Module.childTr T children o) σ path := by
+        simp [DerivedReset.hoist, hσ]
+      rw [this]
+      exact hin _ (List.mem_append_left _ (List.mem_map_of_mem hd))
+    · have h := (List.nodup_append.mp hnd).1
+      rw [List.map_map] at h
+      have h' : ((body.derived.map (·.name)).map fun n => String.intercalate "." (path ++ [n])).Nodup := by
+        rw [List.map_map]; exact h
+      exact List.Pairwise.of_map _ (fun _ _ h hab => h (by rw [hab])) h'
+    · have hch := (List.nodup_append.mp hnd).2.1
+      rw [List.map_flatMap] at hch
+      exact ih j _ _ (σ.comp (body.binds j)) _
+        (fun x => by simp [Binding.comp, Binding.withDerived, hσ])
+        (fun d hd => hin d (List.mem_append_right _ (List.mem_flatMap.mpr ⟨j, List.mem_finRange j, hd⟩)))
+        ((List.pairwise_flatMap.mp hch).1 j (List.mem_finRange j))
+  | _ => intros; trivial
+
+/-- The derived resets of a node's flattening are its tree's, hoisted. -/
+theorem hoistedAt_flatten {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2)
+    (hnd : ((flatBody body children).derived.map (·.name)).Nodup) (j : Fin S.length) :
+    HoistedAt (flatBody body children).derived (body.binds j) [S[j].1]
+      (Module.childStart children j) (children j) := by
+  have hders : (flatBody body children).derived =
+      (Module.node body children).flatDerived (flatScope children) [] 0 .id := rfl
+  have hnd' := hnd
+  rw [hders] at hnd'
+  simp only [Module.flatDerived, List.map_append] at hnd'
+  have hch := (List.nodup_append.mp hnd').2.1
+  rw [List.map_flatMap] at hch
+  have h := hoistedAt_of_flatDerived (flatBody body children).derived (children j) ([] ++ [S[j].1])
+    (0 + Module.childStart children j) (Binding.id.comp (body.binds j)) (body.binds j)
+    (fun _ => rfl)
+    (fun d hd => by
+      rw [hders]
+      simp only [Module.flatDerived]
+      exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨j, List.mem_finRange j, hd⟩))
+    ((List.pairwise_flatMap.mp hch).1 j (List.mem_finRange j))
+  simpa only [List.nil_append, Nat.zero_add] using h
+
+/-- The flat module asserts the hoisted derived resets of a tree placed at
+`o`, named by their paths below `path`, among those `joinF` takes, exactly
+as the tree asserts its own, in the same order, its ports connected to
+the flat module's by `σ` (`Module.derivedAssertedNames`, `asserted_hoist`). -/
+theorem Module.flatDerived_asserted {T : Scope} {ch : (p : Fin T.length) → Module T[p].2}
+    {O : Oracle} (RT : Body.ChildState O ch) (joinF : String → ResetKind → Bool) {I : Interface}
+    (M : Module I) :
+    ∀ (path : List String) (o : Nat) (σ : Binding) (s : M.State O), Placed ch M o →
+      Module.StateAt O ch RT M o s → ∀ joinM : String → ResetKind → Bool,
+      (∀ c k, joinM c k = joinF (σ.clock c) k) →
+      ((M.flatDerived T path o σ).filter fun d => joinF d.clock d.kind && d.asserted O ch RT).map
+          (·.name) =
+        (M.derivedAssertedNames O joinM s).map fun n => String.intercalate "." (path ++ [n]) := by
+  induction M with
+  | @node S body children ih =>
+    intro path o σ s hpl hs joinM hj
+    simp only [Module.flatDerived, Module.derivedAssertedNames, Body.derivedAsserted,
+      List.filter_append, List.map_append]
+    congr 1
+    · rw [List.filter_map, List.map_map, List.map_map]
+      have hf : (body.derived.filter ((fun d => joinF d.clock d.kind && d.asserted O ch RT) ∘
+          DerivedReset.hoist (Module.childTr T children o) σ path)) =
+          body.derived.filter fun d => joinM d.clock d.kind && d.asserted O children s := by
+        refine List.filter_congr fun d _ => ?_
+        simp only [Function.comp_apply]
+        rw [asserted_hoist RT body children o hpl.1 s hs σ path d, hj]
+        rfl
+      rw [hf]
+      rfl
+    · rw [List.filter_flatMap, List.map_flatMap, List.map_flatMap]
+      congr 1
+      funext j
+      rw [ih j (path ++ [S[j].1]) _ (σ.comp (body.binds j)) (s j) (hpl.1 j) (hs j)
+        (fun c k => joinM ((body.binds j).clock c) k) (fun c k => by rw [hj]; rfl), List.map_map]
+      congr 1
+      funext n
+      simp only [Function.comp_apply]
+      rw [String.intercalate_dot_append_dot, List.append_assoc]
+      rfl
+  | _ => intros; rfl
+
+/-- What the flattening's derived resets are of a node's: named once, the
+node's own named once, its own hoisted at the top's path, and none named
+as a reset the node passes up. -/
+theorem flat_derived_facts {S : Scope} (body : Body S)
+    (children : (j : Fin S.length) → Module S[j].2) (hap : (Module.node body children).DerivedApart) :
+    ((flatBody body children).derived.map (·.name)).Nodup ∧ body.derivedNames.Nodup ∧
+      (∀ d ∈ body.derived, d.hoist (Module.childTr (flatScope children) children 0) .id [] ∈
+        (flatBody body children).derived) ∧
+      ∀ x ∈ (Module.node body children).resetNamesUp,
+        (flatBody body children).isDerived x = false := by
+  have hders : (flatBody body children).derived =
+      (Module.node body children).flatDerived (flatScope children) [] 0 .id := rfl
+  have hnames : (flatBody body children).derived.map (·.name) =
+      (Module.node body children).derivedDotted := by
+    rw [hders, Module.flatDerived_names]
+    simp [Module.derivedDotted]
+  refine ⟨hnames ▸ hap.1, ?_, fun d hd => ?_, fun x hx => ?_⟩
+  · have h := hap.1
+    simp only [Module.derivedDotted, Module.derived, List.map_append] at h
+    have h' := (List.nodup_append.mp h).1
+    simpa [Body.derivedNames, Function.comp_def] using h'
+  · rw [hders]
+    simp only [Module.flatDerived]
+    exact List.mem_append_left _ (List.mem_map_of_mem hd)
+  · rw [Body.isDerived_eq_contains, Bool.eq_false_iff]
+    intro hc
+    have : x ∈ (flatBody body children).derived.map (·.name) := by
+      simpa [Body.derivedNames] using hc
+    rw [hnames] at this
+    exact hap.2 x hx this
+
+/-- The top node's commit presents a child the resets the flattening's
+does, through the child's binding: a reset the node derives as its
+condition says, the same at the top's path in the flattening
+(`derivedAsserted_agree`), and another as the commit's `resets` says,
+which no derived reset of the flattening is named as. -/
+theorem top_commitResets {S : Scope} (O : Oracle) (body : Body S)
+    (children : (j : Fin S.length) → Module S[j].2) (resets : String → Bool)
+    (R : (Module.node body children).State O)
+    (hnd : ((flatBody body children).derived.map (·.name)).Nodup)
+    (hown : body.derivedNames.Nodup)
+    (hin : ∀ d ∈ body.derived, d.hoist (Module.childTr (flatScope children) children 0) .id [] ∈
+      (flatBody body children).derived)
+    (hup : ∀ x ∈ (Module.node body children).resetNamesUp,
+      (flatBody body children).isDerived x = false)
+    (joinN joinF : String → ResetKind → Bool) (hj : ∀ c k, joinN c k = joinF c k)
+    {j : Fin S.length} (y : String) (hy : y ∈ (children j).resetNamesUp) :
+    body.resetPred resets (fun x => (body.derivedAsserted O children joinN R).contains x)
+        ((body.binds j).reset y) =
+      (flatBody body children).resetPred resets (fun x =>
+        ((flatBody body children).derivedAsserted O (flatChildren children) joinF
+          ((Module.node body children).flatState O R)).contains x) ((body.binds j).reset y) := by
+  have hR : ∀ j, Module.StateAt O (flatChildren children)
+      ((Module.node body children).flatState O R) (children j)
+      (0 + Module.childStart children j) (R j) := fun j => by
+    rw [Nat.zero_add]; exact Module.stateAt_flatState O body children R j
+  simp only [Body.resetPred]
+  by_cases hz : body.isDerived ((body.binds j).reset y) = true
+  · obtain ⟨d, hd, hdn⟩ : ∃ d ∈ body.derived, d.name = (body.binds j).reset y := by
+      simpa [Body.isDerived] using hz
+    have hzF : (flatBody body children).isDerived ((body.binds j).reset y) = true := by
+      rw [Body.isDerived_eq_contains, List.contains_iff_mem]
+      exact List.mem_map.mpr ⟨_, hin d hd, by simp [DerivedReset.hoist, hdn]⟩
+    simp only [hz, hzF, ↓reduceIte]
+    have := derivedAsserted_agree ((Module.node body children).flatState O R)
+      (flatBody body children).derived hnd body children 0 (placed_children₀ children) R hR
+      .id [] hin hown joinN joinF (fun c k => hj c k) _ hz
+    rw [this]
+    simp only [List.nil_append, String.intercalate_dot_singleton]
+    rfl
+  · have hzF := hup _ (resetNamesUp_child j hy (by simpa using hz))
+    simp only [hz, hzF, Bool.false_eq_true, ↓reduceIte]
+
+/-- The top node's settle sets a child's levels as the flattening's does,
+through the child's binding: a level of a reset the node derives as its
+condition says, the same at the top's path in the flattening, and another
+as `lv` says, which no derived reset of the flattening is named as. -/
+theorem top_levelPred {S : Scope} (O : Oracle) (body : Body S)
+    (children : (j : Fin S.length) → Module S[j].2) (lv : String → Option Bool)
+    (R : (Module.node body children).State O)
+    (hnd : ((flatBody body children).derived.map (·.name)).Nodup)
+    (hown : body.derivedNames.Nodup)
+    (hin : ∀ d ∈ body.derived, d.hoist (Module.childTr (flatScope children) children 0) .id [] ∈
+      (flatBody body children).derived)
+    (hup : ∀ x ∈ (Module.node body children).resetNamesUp,
+      (flatBody body children).isDerived x = false)
+    (joinN joinF : String → ResetKind → Bool) (hj : ∀ c k, joinN c k = joinF c k)
+    {j : Fin S.length} (y : String) (hy : y ∈ (children j).resetNamesUp) :
+    body.levelPred lv (fun x => (body.derivedAsserted O children joinN R).contains x)
+        ((body.binds j).reset y) =
+      (flatBody body children).levelPred lv (fun x =>
+        ((flatBody body children).derivedAsserted O (flatChildren children) joinF
+          ((Module.node body children).flatState O R)).contains x) ((body.binds j).reset y) := by
+  have hR : ∀ j, Module.StateAt O (flatChildren children)
+      ((Module.node body children).flatState O R) (children j)
+      (0 + Module.childStart children j) (R j) := fun j => by
+    rw [Nat.zero_add]; exact Module.stateAt_flatState O body children R j
+  simp only [Body.levelPred]
+  by_cases hz : body.isDerived ((body.binds j).reset y) = true
+  · obtain ⟨d, hd, hdn⟩ : ∃ d ∈ body.derived, d.name = (body.binds j).reset y := by
+      simpa [Body.isDerived] using hz
+    have hzF : (flatBody body children).isDerived ((body.binds j).reset y) = true := by
+      rw [Body.isDerived_eq_contains, List.contains_iff_mem]
+      exact List.mem_map.mpr ⟨_, hin d hd, by simp [DerivedReset.hoist, hdn]⟩
+    simp only [hz, hzF, ↓reduceIte]
+    have := derivedAsserted_agree ((Module.node body children).flatState O R)
+      (flatBody body children).derived hnd body children 0 (placed_children₀ children) R hR
+      .id [] hin hown joinN joinF (fun c k => hj c k) _ hz
+    rw [this]
+    simp only [List.nil_append, String.intercalate_dot_singleton]
+    rfl
+  · have hzF := hup _ (resetNamesUp_child j hy (by simpa using hz))
+    simp only [hz, hzF, Bool.false_eq_true, ↓reduceIte]
+
+/-- The top node presents a child the reset ports and derived resets named
+as the flattening does, through the child's binding: a reset the node
+derives is one the flattening derives, at the top's path, and another is
+none the flattening derives (`Body.resetPred`). -/
+theorem top_resetPred {S : Scope} (body : Body S) (children : (j : Fin S.length) → Module S[j].2)
+    (P D : String → Bool)
+    (hin : ∀ d ∈ body.derived, d.hoist (Module.childTr (flatScope children) children 0) .id [] ∈
+      (flatBody body children).derived)
+    (hup : ∀ x ∈ (Module.node body children).resetNamesUp,
+      (flatBody body children).isDerived x = false)
+    {j : Fin S.length} (y : String) (hy : y ∈ (children j).resetNamesUp) :
+    body.resetPred P D ((body.binds j).reset y) =
+      (flatBody body children).resetPred P D ((body.binds j).reset y) := by
+  simp only [Body.resetPred]
+  by_cases hz : body.isDerived ((body.binds j).reset y) = true
+  · obtain ⟨d, hd, hdn⟩ : ∃ d ∈ body.derived, d.name = (body.binds j).reset y := by
+      simpa [Body.isDerived] using hz
+    have hzF : (flatBody body children).isDerived ((body.binds j).reset y) = true := by
+      rw [Body.isDerived_eq_contains, List.contains_iff_mem]
+      exact List.mem_map.mpr ⟨_, hin d hd, by simp [DerivedReset.hoist, hdn]⟩
+    simp only [hz, hzF, ↓reduceIte]
+  · have hzF := hup _ (resetNamesUp_child j hy (by simpa using hz))
+    simp only [hz, hzF, Bool.false_eq_true, ↓reduceIte]
+
+/-- A reset of the flattening is the module's, the reset ports `rs` and the
+derived resets named `ds` asserted, when its derived resets are apart:
+the flattening has the module's registers and externs, and its derived
+resets at their paths. -/
+theorem Module.flatten_reset {I : Interface} (M : Module I) (O : Oracle) (rs ds : String → Bool)
+    (s : M.State O) (hap : M.DerivedApart) :
+    M.flatten.reset O rs ds (M.flatState O s) = M.flatState O (M.reset O rs ds s) := by
+  cases M with
+  | @node S body children =>
+    obtain ⟨hnd, -, hin, hup⟩ := flat_derived_facts body children hap
+    exact Module.eq_flatState O body children _ _ fun j =>
+      StateAt.reset (flatBody body children).binds _ ds _
+        (fun x hx => by
+          have hxd : (flatBody body children).isDerived x = true := by
+            rw [Body.isDerived_eq_contains]; exact List.contains_iff_mem.mpr hx
+          simp only [Body.resetPred, hxd, ↓reduceIte])
+        (children j) _ (body.binds j) [S[j].1] (placed_children children j)
+        (bindsAt_children body children j) (hoistedAt_flatten body children hnd j) _ (s j)
+        (Module.stateAt_flatState O body children s j) _ _
+        (fun y hy => top_resetPred body children rs ds hin hup y hy)
+        (fun y => by simp) _
+  | _ => rfl
+
+/-- Setting a reset's level in the flattening is setting it in the module,
+when its derived resets are apart: the flattening has the module's reset
+levels, at their places. -/
+theorem Module.flatten_level {I : Interface} (M : Module I) (O : Oracle) (rs : String → Bool)
+    (b : Bool) (s : M.State O) (hap : M.DerivedApart) :
+    M.flatten.level O rs b (M.flatState O s) = M.flatState O (M.level O rs b s) := by
+  cases M with
+  | @node S body children =>
+    obtain ⟨hnd, -, hin, hup⟩ := flat_derived_facts body children hap
+    exact Module.eq_flatState O body children _ _ fun j =>
+      StateAt.level (flatBody body children).binds _ b _
+        (fun x hx => by
+          have hxd : (flatBody body children).isDerived x = true := by
+            rw [Body.isDerived_eq_contains]; exact List.contains_iff_mem.mpr hx
+          simp only [Body.resetPred, hxd, ↓reduceIte])
+        (children j) _ (body.binds j) [S[j].1] (placed_children children j)
+        (bindsAt_children body children j) (hoistedAt_flatten body children hnd j) _ (s j)
+        (Module.stateAt_flatState O body children s j) _
+        (fun y hy => top_resetPred body children rs (fun _ => false) hin hup y hy)
+  | _ => rfl
+
+/-- A settle of the flattening is the module's, when its derived resets are
+apart: each hoisted condition is evaluated on the flattened state the
+settle starts from, as its node evaluates it on its own (`StateAt.settle`). -/
+theorem Module.flatten_settle {I : Interface} (M : Module I) (O : Oracle) (s₀ s : M.State O)
+    (hap : M.DerivedApart) :
+    M.flatten.settle O (fun _ => false) (fun _ => none) (M.flatState O s₀) (M.flatState O s) =
+      M.flatState O (M.settle O (fun _ => false) (fun _ => none) s₀ s) := by
+  cases M with
+  | @node S body children =>
+    obtain ⟨hnd, hown, hin, hup⟩ := flat_derived_facts body children hap
+    have hR : ∀ j, Module.StateAt O (flatChildren children)
+        ((Module.node body children).flatState O s₀) (children j)
+        (0 + Module.childStart children j) (s₀ j) := fun j => by
+      rw [Nat.zero_add]; exact Module.stateAt_flatState O body children s₀ j
+    refine Module.eq_flatState O body children _ _ fun j => ?_
+    refine StateAt.settle (flatBody body children).binds _ _ _ hnd _ _
+      (fun x hx => ?_) (fun x hx => ?_) (children j) _ (body.binds j) [S[j].1]
+      (placed_children children j) (bindsAt_children body children j)
+      (hoistedAt_flatten body children hnd j) (s₀ j) (s j)
+      (Module.stateAt_flatState O body children s₀ j) (Module.stateAt_flatState O body children s j)
+      _ _ (fun y hy => ?_) (fun y hy => ?_)
+    · have hxd : (flatBody body children).isDerived x = true := by
+        rw [Body.isDerived_eq_contains]; exact List.contains_iff_mem.mpr hx
+      simp only [Body.resetPred, hxd, ↓reduceIte]
+      rfl
+    · have hxd : (flatBody body children).isDerived x = true := by
+        rw [Body.isDerived_eq_contains]; exact List.contains_iff_mem.mpr hx
+      simp only [Body.levelPred, hxd, ↓reduceIte]
+      rfl
+    · exact top_commitResets O body children (fun _ => false) s₀ hnd hown hin hup _ _
+        (fun _ _ => rfl) y hy
+    · exact top_levelPred O body children (fun _ => none) s₀ hnd hown hin hup _ _
+        (fun _ _ => rfl) y hy
+  | _ => rfl
+
 /-! ## Ticks -/
 
 /-- One tick of a module's flattening is one tick of the module: the
 flattening's schedule from the flattened state ends with the flattened
 log, the same outputs and the same rules fired and failed (up to why they
-failed), and its commit is the flattened commit. -/
+failed), and its commit is the flattened commit, when the tree's derived
+resets are apart (`Module.DerivedApart`), as the flattening names them. -/
 theorem Module.flatten_tick {I : Interface} (M : Module I) (O : Oracle) (c : String)
-    (env : TickEnv I) (R : M.State O) (rdecls : List ResetDecl) (resets : String → Bool) :
+    (env : TickEnv I) (R : M.State O) (cs resets : String → Bool) (hap : M.DerivedApart) :
     (M.flatten.runSchedule .fjfj O c (some env) [] (M.flatState O R) (Log.empty M.flatten)).1 =
         M.flatLog (M.runSchedule .fjfj O c (some env) [] R (Log.empty M)).1 ∧
       (M.flatten.runSchedule .fjfj O c (some env) [] (M.flatState O R)
@@ -1556,14 +2250,14 @@ theorem Module.flatten_tick {I : Interface} (M : Module I) (O : Oracle) (c : Str
       (M.flatten.runSchedule .fjfj O c (some env) [] (M.flatState O R)
           (Log.empty M.flatten)).2.2.forget =
         (M.runSchedule .fjfj O c (some env) [] R (Log.empty M)).2.2.forget ∧
-      M.flatten.commit O c rdecls resets (M.flatState O R)
+      M.flatten.commit O cs resets (M.flatState O R)
           (M.flatten.runSchedule .fjfj O c (some env) [] (M.flatState O R)
             (Log.empty M.flatten)).1 =
         M.flatState O
-          (M.commit O c rdecls resets R
+          (M.commit O cs resets R
             (M.runSchedule .fjfj O c (some env) [] R (Log.empty M)).1) := by
   cases M with
-  | node body children =>
+  | @node S body children =>
     -- the top node's schedule (`topSched`), then the commit at every leaf
     have h := topSched O body children c env R (Log.empty (.node body children))
       (Log.empty (Module.node body children).flatten)
@@ -1573,8 +2267,18 @@ theorem Module.flatten_tick {I : Interface} (M : Module I) (O : Oracle) (c : Str
     refine ⟨Module.eq_flatLog body children _ _ hlog, h.out, h.fired, ?_⟩
     apply Module.eq_flatState
     intro j
-    exact StateAt.commit c rdecls resets (children j) _ (placed_children children j) _ _ (R j) _
-      (Module.stateAt_flatState O body children R j) (hlog j)
+    obtain ⟨hnd, hown, hin, hup⟩ := flat_derived_facts body children hap
+    exact StateAt.commit (flatBody body children).binds cs _ _ hnd _ _
+      (fun x hx => by
+        have hxd : (flatBody body children).isDerived x = true := by
+          rw [Body.isDerived_eq_contains]; exact List.contains_iff_mem.mpr hx
+        simp only [Module.commitResets, Body.resetPred, hxd, ↓reduceIte]
+        rfl)
+      (children j) _ (body.binds j) [S[j].1] (placed_children children j)
+      (bindsAt_children body children j) (hoistedAt_flatten body children hnd j) (R j) _
+      (Module.stateAt_flatState O body children R j) (hlog j) _ _ (fun _ => rfl)
+      (fun y hy => top_commitResets O body children resets R hnd hown hin hup
+        (fun c _ => cs c) (fun c _ => cs c) (fun _ _ => rfl) _ hy)
   | _ => exact ⟨rfl, rfl, rfl, rfl⟩
 
 end Tuna

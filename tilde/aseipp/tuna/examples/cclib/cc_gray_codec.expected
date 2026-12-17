@@ -1,0 +1,35 @@
+cc_gray_codec: 8 events of a stimulus on clk, mode fjfj
+initial: {}
+cycle 1 @clk
+  fired: nothing
+  outputs: encode = 0x00#8, decode = 0x00#8
+  state: {}
+cycle 2 @clk [encode=0x01#8]
+  fired: nothing
+  outputs: encode = 0x01#8, decode = 0x00#8
+  state: {}
+cycle 3 @clk [encode=0x02#8 decode=0x01#8]
+  fired: nothing
+  outputs: encode = 0x03#8, decode = 0x01#8
+  state: {}
+cycle 4 @clk [encode=0x03#8 decode=0x03#8]
+  fired: nothing
+  outputs: encode = 0x02#8, decode = 0x02#8
+  state: {}
+cycle 5 @clk [encode=0xff#8 decode=0x02#8]
+  fired: nothing
+  outputs: encode = 0x80#8, decode = 0x03#8
+  state: {}
+cycle 6 @clk [encode=0xa5#8 decode=0x80#8]
+  fired: nothing
+  outputs: encode = 0xf7#8, decode = 0xff#8
+  state: {}
+cycle 7 @clk [encode=0x7f#8 decode=0xf7#8]
+  fired: nothing
+  outputs: encode = 0x40#8, decode = 0xa5#8
+  state: {}
+cycle 8 @clk [decode=0x40#8]
+  fired: nothing
+  outputs: encode = 0x00#8, decode = 0x7f#8
+  state: {}
+final: {}

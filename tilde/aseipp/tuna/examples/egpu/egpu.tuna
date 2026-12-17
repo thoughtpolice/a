@@ -56,7 +56,6 @@
 // do nothing.
 
 design egpu
-clock clk
 // The opcodes (isa.md, section 5). IF.cc is 0x38 to 0x3d and WHILE.cc 0x1a
 // to 0x1f, the condition in the low three bits (minus 2 for WHILE): EQ, NE,
 // LT, LE, GT, GE.
@@ -164,7 +163,7 @@ type sto = { on : bool; ea : bits 16; v : bits 32 }
 type startarg = { d : bits 6; dxl : bits 4 }
 // A scalar processor: two lanes of every wavefront, with their registers,
 // their predicate stacks and the ALU.
-module sp() : {
+module sp() @(clk) : {
     value pred : unit -> pstate @clk;
     value lea : unit -> bits 16 @clk;
     value st : unit -> sto @clk;
@@ -177,11 +176,11 @@ module sp() : {
   extern rfa = bram : {
       value read_resp : unit -> bits 32 @clk;
       action read_req : bits 11 @clk;
-      action write : bits 43 @clk }
+      action write : bits 43 @clk } @(clk)
   extern rfb = bram : {
       value read_resp : unit -> bits 32 @clk;
       action read_req : bits 11 @clk;
-      action write : bits 43 @clk }
+      action write : bits 43 @clk } @(clk)
   // The predicate state of the 64 threads, every level 1 and depth 0.
   mem pstack : [bits 6] pstate @clk = 0xff0#12
   // The operands of the slot in execution, the register files' outputs
@@ -381,7 +380,7 @@ module sp() : {
     if due.we then
       rfa.write(due.rd ++ due.idx ++ due.val);
       rfb.write(due.rd ++ due.idx ++ due.val)
-module top : {
+module top @(clk) : {
     value halted : unit -> bool @clk;
     value cycles : unit -> bits 32 @clk;
     value pc : unit -> bits 16 @clk;
@@ -390,36 +389,36 @@ module top : {
     action host_mem : bits 44 @clk;
     action host_addr : bits 12 @clk;
     action host_start : startarg @clk }
-  inst sp0 = sp()
-  inst sp1 = sp()
-  inst sp2 = sp()
-  inst sp3 = sp()
-  inst sp4 = sp()
-  inst sp5 = sp()
-  inst sp6 = sp()
-  inst sp7 = sp()
+  inst sp0 = sp() @(clk)
+  inst sp1 = sp() @(clk)
+  inst sp2 = sp() @(clk)
+  inst sp3 = sp() @(clk)
+  inst sp4 = sp() @(clk)
+  inst sp5 = sp() @(clk)
+  inst sp6 = sp() @(clk)
+  inst sp7 = sp() @(clk)
   // The instruction memory, 1024 words, and the shared memory's four banks
   // of 4096 words.
   extern imem = bram : {
       value read_resp : unit -> bits 43 @clk;
       action read_req : bits 10 @clk;
-      action write : bits 53 @clk }
+      action write : bits 53 @clk } @(clk)
   extern bank0 = bram : {
       value read_resp : unit -> bits 32 @clk;
       action read_req : bits 12 @clk;
-      action write : bits 44 @clk }
+      action write : bits 44 @clk } @(clk)
   extern bank1 = bram : {
       value read_resp : unit -> bits 32 @clk;
       action read_req : bits 12 @clk;
-      action write : bits 44 @clk }
+      action write : bits 44 @clk } @(clk)
   extern bank2 = bram : {
       value read_resp : unit -> bits 32 @clk;
       action read_req : bits 12 @clk;
-      action write : bits 44 @clk }
+      action write : bits 44 @clk } @(clk)
   extern bank3 = bram : {
       value read_resp : unit -> bits 32 @clk;
       action read_req : bits 12 @clk;
-      action write : bits 44 @clk }
+      action write : bits 44 @clk } @(clk)
   // The sequencer: the configuration, the current instruction and its slot
   // counters, the stacks and the flag.
   reg running : bool @clk = 0

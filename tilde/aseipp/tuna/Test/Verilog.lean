@@ -207,10 +207,16 @@ endmodule
 /-- A design file whose registers are named by reserved words of
 SystemVerilog that are not Verilog's: `new`, `logic` and `this`. -/
 def keywordRegs : String :=
-  "design keywords\nclock clk\nmodule top : {}\n  reg new : bits 8 @clk = 0x01#8\n" ++
-    "  reg logic : bits 8 @clk = 0x02#8\n  reg this : bits 8 @clk = 0x00#8\n" ++
-    "  rule step @clk =\n    new.wr0(new.rd0 + logic.rd0);\n    logic.wr0(this.rd0);\n" ++
-    "    this.wr0(new.rd0)\n  schedule clk = [step]\n"
+  "design keywords\n" ++
+    "module top @(clk) : {}\n" ++
+    "  reg new : bits 8 @clk = 0x01#8\n" ++
+    "  reg logic : bits 8 @clk = 0x02#8\n" ++
+    "  reg this : bits 8 @clk = 0x00#8\n" ++
+    "  rule step @clk =\n" ++
+    "    new.wr0(new.rd0 + logic.rd0);\n" ++
+    "    logic.wr0(this.rd0);\n" ++
+    "    this.wr0(new.rd0)\n" ++
+    "  schedule clk = [step]\n"
 
 -- Every reserved word of IEEE 1800-2017 gets a `_` after it (`keywords`),
 -- so that `new` is `new_` and its next value `new__next`.
@@ -244,7 +250,7 @@ endmodule
 namespace accum
 
 /-- An accumulator: `peek` reads it, `add` adds to it. -/
-def iface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
+def iface : Interface := ⟨["clk"], [], [⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
 
 /-- Where `look` copies the accumulator. -/
 def seen : Reg := .mk' (.bits 8) 0
@@ -264,19 +270,20 @@ def body : Body scope :=
 /-- The rules over the accumulator and a register. -/
 def design : Design where
   name := "accum"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end accum
 
 namespace fifoTop
 
+/-- `fifo1`'s interface with a synchronous reset port, `rst`. -/
+def ports : Interface := { fifo1.iface with resets := [⟨"rst", "clk", .sync, .high⟩] }
+
 open fifo1 in
 /-- `fifo1`'s body, its schedule `[canDeq; first; deq; canEnq; enq]`. -/
 def body : Body scope where
-  iface := iface
+  iface := ports
   rules := []
   values := (ValueBodies.cons first (.cons canEnq (.cons canDeq .nil)) :
     ValueBodies scope iface.values).get
@@ -286,9 +293,7 @@ def body : Body scope where
 /-- The FIFO as a design, with a synchronous reset. -/
 def design : Design where
   name := "fifo"
-  clocks := ["clk"]
-  resets := [⟨"rst", "clk", .sync⟩]
-  iface := fifo1.iface
+  iface := ports
   top := .node' body
     (.cons "valid" (.reg { fifo1.valid with reset := some "rst" })
       (.cons "data" (.reg fifo1.data) .nil))
@@ -378,8 +383,10 @@ endmodule
 
 namespace resetAcc
 
-/-- An accumulator on `clk`: `peek` reads it, `add` adds to it. -/
-def iface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
+/-- An accumulator on `clk`, connected to `rst`: `peek` reads it, `add`
+adds to it. -/
+def iface : Interface :=
+  ⟨["clk"], [⟨"rst", "clk", .sync, .high⟩], [⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
 
 /-- Where `look` copies the accumulator. -/
 def seen : Reg := .mk' (.bits 8) 0
@@ -389,7 +396,7 @@ def scope : Scope := [("acc", iface), ("seen", seen.iface)]
 
 /-- `[look; add_one]` on `clk`. -/
 def body : Body scope :=
-  .noMethods
+  .noMethodsOn ["clk", "clk2"] [⟨"rst", "clk", .sync, .high⟩, ⟨"rst2", "clk2", .async, .high⟩]
     [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩, ⟨"add_one", "clk", .act 0 0 (.const 1)⟩]
     (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
 
@@ -397,17 +404,14 @@ def body : Body scope :=
 on `clk` and `rst2` on `clk2`. -/
 def design : Design where
   name := "resetAcc"
-  clocks := ["clk", "clk2"]
-  resets := [⟨"rst", "clk", .sync⟩, ⟨"rst2", "clk2", .async⟩]
-  iface := .empty
+  iface := .onClocks ["clk", "clk2"] [⟨"rst", "clk", .sync, .high⟩, ⟨"rst2", "clk2", .async, .high⟩]
   top := .node' body (.cons "acc" (.extern "accum" iface []) (.cons "seen" (.reg seen) .nil))
 
 end resetAcc
 
--- An extern instance gets a port for each reset on a clock of its methods,
--- as it gets one for each such clock: `rst`, and not `rst2`, a reset of
--- `clk2`, which reaches no extern without a method on `clk2` in the
--- semantics either.
+-- An extern instance gets a port for each of its reset ports, as it gets
+-- one for each of its clocks: `rst`, and not `rst2`, which it is not
+-- connected to and which reaches it in the semantics neither.
 #guard resetAcc.design.toVerilog.toOption == some r#"// The design resetAcc, compiled by Tuna. One tick of a clock is one rising edge.
 module resetAcc (
   input logic clk,
@@ -459,6 +463,47 @@ endmodule
       ports "accB" ==
         ["    .clk(clkB),", "    .rst(rstB),", "    .arst(arstB),", "    .add_rdy_arg(8'h02),"]
   | .error _ => false
+
+-- Resets read as values (`resetLevels`, flattened, as it compiles): a
+-- reset's level has no storage and no name of its own; every read of it,
+-- the top's and the former sub-module's (`q.rst`), is the design's port of
+-- the reset, which the environment holds at the level. `held`, on `slow`,
+-- reads `arst`'s across the domains.
+#guard resetLevels.design.flatten.toVerilog.toOption == some r#"// The design resetLevels, compiled by Tuna. One tick of a clock is one rising edge.
+module resetLevels (
+  input logic clk,
+  input logic slow,
+  input logic rst,
+  input logic arst,
+  output logic [1:0] levels_ret,
+  output logic levels_ok
+);
+
+  // State
+  logic [7:0] count = 8'h00;
+  logic inReset = 1'b0;
+  logic inAsync = 1'b0;
+  logic held = 1'b0;
+
+  // Logic
+  wire [7:0] count_next = count + 8'h01;
+  assign levels_ret = {rst, arst};
+  assign levels_ok = 1'b1;
+  wire tally_fired = 1'b1;
+  wire record_fired = 1'b1;
+  wire hold_fired = 1'b1;
+
+  // Updates
+  always_ff @(posedge clk)
+    if (rst) count <= 8'h00;
+    else count <= count_next;
+  always_ff @(posedge clk) begin
+    inReset <= rst;
+    inAsync <= arst;
+  end
+  always_ff @(posedge slow) held <= arst;
+endmodule
+"#
 
 /-! ## The library's externs
 
@@ -569,9 +614,12 @@ endmodule
 /-- A design file whose rules ask `rng.seed` of two arguments, `a` and
 `b`, from an instance of the extern `ext`. -/
 def twoSeeds (ext : String) : String :=
-  "design twoSeeds\nclock clk\nmodule top : {}\n  reg a : bits 32 @clk = 0x00000001#32\n" ++
+  "design twoSeeds\n" ++
+    "module top @(clk) : {}\n" ++
+    "  reg a : bits 32 @clk = 0x00000001#32\n" ++
     "  reg b : bits 32 @clk = 0x00000002#32\n" ++
-    s!"  extern rng = {ext} : \{ value value : unit -> bits 32 @clk; action seed : bits 32 @clk }\n" ++
+    s!"  extern rng = {ext} : \{ value value : unit -> bits 32 @clk; action seed : bits 32 @clk }" ++
+    " @(clk)\n" ++
     "  rule s1 @clk =\n    rng.seed(a.rd0)\n  rule s2 @clk =\n    rng.seed(b.rd0)\n" ++
     "  schedule clk = [s1; s2]\n"
 
@@ -591,8 +639,9 @@ def twoSeeds (ext : String) : String :=
 taking `arg`, has the name of the readiness of its action method `x`: `look`
 reads `x_rdy`, and `put` calls `x` with what `look` wrote. -/
 def rdyNamed (arg : String) : String :=
-  "design rdy\nclock clk\nmodule top : {}\n  reg seen : bits 8 @clk = 0x00#8\n" ++
-    s!"  extern e = myext : \{ value x_rdy : {arg} -> bits 8 @clk; action x : bits 8 @clk }\n" ++
+  "design rdy\nmodule top @(clk) : {}\n  reg seen : bits 8 @clk = 0x00#8\n" ++
+    s!"  extern e = myext : \{ value x_rdy : {arg} -> bits 8 @clk; action x : bits 8 @clk }" ++
+    " @(clk)\n" ++
     s!"  rule look @clk =\n    seen.wr0(e.x_rdy{if arg == "unit" then "" else "(0x01#8)"})\n" ++
     "  rule put @clk =\n    e.x(seen.rd1)\n  schedule clk = [look; put]\n"
 
@@ -666,9 +715,10 @@ def dmaAlone (l : String) : Bool :=
 def designs : List Design :=
   (all.map (·.design)) ++ [accum.design, fifoTop.design, resetAcc.design]
 
--- Every design compiles but the three whose top module has a sub-module.
+-- Every design compiles but the four whose top module has a sub-module.
 #guard designs.all fun D =>
-  D.toVerilog.toOption.isSome == !["fifoPipe", "fifoPipe2", "fjfjViolation"].contains D.name
+  D.toVerilog.toOption.isSome ==
+    !["fifoPipe", "fifoPipe2", "fjfjViolation", "resetLevels"].contains D.name
 
 /-- The identifiers of a line of SystemVerilog. -/
 def idents (line : String) : List String :=
@@ -714,9 +764,7 @@ process writes. -/
 proved by hand, since `decide` cannot see through a variable `m`. -/
 def memWith (m : Mem) : Design where
   name := "memWith"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
+  iface := .onClocks ["clk"]
   top :=
     .node' (S := [("m", m.iface)])
       (.noMethods [⟨"fill", "clk", .act 0 0 (.const 0) Nat.zero_lt_one (by simp [Mem.iface])⟩]
@@ -766,9 +814,13 @@ def sparse16 : Mem where
    "    m[12] = 8'h01; m[15] = 8'h01; m[18] = 8'h01; m[21] = 8'h01;",
    "    m[24] = 8'h01; m[27] = 8'h01; m[30] = 8'h01;", "  end"]
 -- The loop's variable is fresh, so that it hides no name of the design.
-#guard ((Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok ("design d\nclock clk\n" ++
-    "module top : {}\n  reg a : bits 8 @clk = 0\n  mem m : [bits 2] bits 8 @clk = 0x05#8\n" ++
-    "  rule r @clk =\n    a.wr0(m.rd0(slice[0,2](a.rd0)))\n  schedule clk = [r]\n"))]).out.splitOn "\n").contains
+#guard ((Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok ("design d\n" ++
+    "module top @(clk) : {}\n" ++
+    "  reg a : bits 8 @clk = 0\n" ++
+    "  mem m : [bits 2] bits 8 @clk = 0x05#8\n" ++
+    "  rule r @clk =\n" ++
+    "    a.wr0(m.rd0(slice[0,2](a.rd0)))\n" ++
+    "  schedule clk = [r]\n"))]).out.splitOn "\n").contains
   "  initial for (int a_1 = 0; a_1 < 4; a_1++) m[a_1] = 8'h05;"
 -- 0-bit entries have no state.
 #guard ((memWith (.mk' 3 0 0)).toVerilog.toOption.getD "").splitOn "\n" |>.contains
@@ -887,10 +939,12 @@ def benchLines (args : List String) : List String :=
     "      top.clk = 1;",
     "    std::printf(\"  %s = %s\\n\", \"v\", hex(uint64_t(r.io__DOT__v), 8).c_str());"].all
   (benchLines ["io"]).contains
--- `twoClocks`: the synchronous reset of `clkA` is set with the inputs, the
--- asynchronous one of `clkB` rises with its clock, and as an event alone.
-#guard ["    top.rstA = e.asserted[0];", "    top.rstB = 0;", "      top.rstB = e.asserted[1];",
-    "    if (i == 1) { top.rstB = 1; top.eval(); top.rstB = 0; top.eval(); }"].all
+-- `twoClocks`: the levels of a tick's resets are set before its circuits are
+-- read, the synchronous reset of `clkA` to whether the tick asserts it, the
+-- asynchronous one of `clkB` low unless it does; that one rises after the
+-- edge of its clock, and as an event alone, and stays high.
+#guard ["      top.rstA = e.asserted[0];", "      if (!e.asserted[1]) top.rstB = 0;",
+    "      top.rstB = e.asserted[1];", "    if (i == 1) { top.rstB = 1; top.eval(); }"].all
   (benchLines ["twoClocks"]).contains
 -- `dma`: the registers, and no line for the externs, whose modules keep
 -- their state in their own form.
