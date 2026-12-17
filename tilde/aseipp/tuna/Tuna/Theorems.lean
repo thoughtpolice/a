@@ -10,6 +10,7 @@ public import Tuna.Proofs.Refinement
 public import Tuna.Proofs.Spec
 public import Tuna.Proofs.Compile
 public import Tuna.Proofs.Certify
+public import Tuna.Proofs.NetlistWF
 public import Tuna.Proofs.Equiv
 public import Tuna.Proofs.KernelEquiv
 public import Tuna.Proofs.Schedule
@@ -54,6 +55,13 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   (`Tuna.Proofs.Certificate`); and so the compiler as it is used,
   `compile_step`, `compile_outputs`, `compile_fired`, and with every
   check kept, `compileDynamic_step`;
+- **The SystemVerilog emitter's netlist**: for a well-formed design, the
+  netlist the emitter prints is the cycle semantics, `netlist_step`,
+  `netlist_outputs`, `netlist_fired` (`Tuna.Proofs.NetlistWF`), because it
+  computes what the circuits do, `netlist_build_step`,
+  `netlist_build_outputs`, `netlist_build_fired`
+  (`Tuna.Proofs.NetlistBuild`), with nodes added by the peephole rules,
+  `mkNode_sound` (`Tuna.Proofs.NetlistRules`);
 - **Optimizations** (*Optimizations* in the notes): `rewrite_equiv`,
   `opt_tick_node`, `opt_tick`, `opt_fired`, `opt_compile`, `opt_denot`,
   `oraat_opt`, `itemsCommute_of_disjoint`, `itemsCommute_of_exclusive`,
@@ -667,6 +675,96 @@ theorem compileDynamic_step {D : Design} {C : Compiled D} (hC : D.compileDynamic
     (R : D.State O) :
     C.step O c env resets R = (D.tick .fjfj O c env R resets).1 :=
   Design.compileDynamic_step hC hO c env resets R
+
+/-! ## The netlist of the SystemVerilog emitter -/
+
+/-- **The netlist is the cycle semantics** (`Design.netlist_step_wf`): for
+a well-formed design that compiles (`Design.compile`), an oracle total on
+its externs and a declared clock `c`, the netlist that the SystemVerilog
+emitter prints (`Verilog.build`: one hash-consed netlist of the design's
+circuits, with nodes added by `mkNode`) steps, in a tick of `c`, each
+leaf as its root node says (`Built.step`: a register to the value of its
+next-state node, a memory and an extern by their port nodes), and the
+state it gives is the one a tick of the cycle semantics in `Mode.fjfj`
+commits. What is not proved is the printer: the names it gives the nodes
+and the text it prints of them. -/
+theorem netlist_step {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
+    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    (Verilog.build D C).step C O c env resets R = (D.tick .fjfj O c env R resets).1 :=
+  Design.netlist_step_wf hwf hC hO hc env resets R
+
+/-- **The netlist's outputs** (`Design.netlist_outputs_wf`): under
+`netlist_step`'s hypotheses, what the environment sees of the netlist's
+tick (`Built.outputs`: a value method's `ret` node if its `ok` node is
+`1`, and whether an action method's `ok` node is `1`) is what it sees of
+the cycle semantics', without the reasons of failures. -/
+theorem netlist_outputs {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
+    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    (Verilog.build D C).outputs C O c env resets R =
+      (D.tick .fjfj O c env R resets).2.out.observe :=
+  Design.netlist_outputs_wf hwf hC hO hc env resets R
+
+/-- **The netlist's fire nodes** (`Design.netlist_fired`): for a design
+that compiles, an oracle total on its externs and a declared clock `c`,
+the rules whose `fire` node is `1` in the netlist are the rules the tick
+fires, and the others those that fail, each in schedule order. Unlike
+`netlist_step` and `netlist_outputs`, this needs no well-formedness:
+each rule has its own `fire` node. -/
+theorem netlist_fired {D : Design} {C : Compiled D} (hC : D.compile = some C) {O : Oracle}
+    (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    (((Verilog.build D C).fired C O c env resets R).filter (·.2)).map (·.1) =
+        (D.tick .fjfj O c env R resets).2.fired.fired ∧
+      (((Verilog.build D C).fired C O c env resets R).filter (!·.2)).map (·.1) =
+        (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
+  Design.netlist_fired hC hO hc env resets R
+
+/-- **The netlist computes what the circuits do** (`Verilog.build_step`,
+with `Compiled.externsIdle_of_wf`): for a well-formed design compiled
+under any certificate and a declared clock `c`, on every oracle, the
+netlist's tick of `c` steps the state as the circuits do
+(`Compiled.step`). The netlist drives an extern's action port from its
+method's clock only, where the circuits of a tick present every port; a
+well-formed design calls an action method only from its clock's
+schedule, so that the two agree. -/
+theorem netlist_build_step {D : Design} {cert : Certificate} {C : Compiled D} (hwf : D.WF)
+    (hC : D.compileWith cert = some C) {c : String} (hc : c ∈ D.clocks) (O : Oracle)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    (Verilog.build D C).step C O c env resets R = C.step O c env resets R :=
+  Verilog.build_step hC hc (C.externsIdle_of_wf hwf hC hc) O env resets R
+
+/-- **The netlist's outputs are the circuits'** (`Verilog.build_outputs`,
+with `Compiled.methodsApart_of_wf`): under `netlist_build_step`'s
+hypotheses, what the environment sees of the netlist's tick is
+`Compiled.outputs`. The netlist has one port per method, converted from
+the first clock whose schedule calls it; a well-formed design puts a
+method in its clock's schedule only. -/
+theorem netlist_build_outputs {D : Design} {cert : Certificate} {C : Compiled D} (hwf : D.WF)
+    (hC : D.compileWith cert = some C) {c : String} (hc : c ∈ D.clocks) (O : Oracle)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    (Verilog.build D C).outputs C O c env resets R = C.outputs O c env resets R :=
+  Verilog.build_outputs hc (C.methodsApart_of_wf hwf hC hc) O env resets R
+
+/-- **The netlist's fire nodes are the circuits'** (`Verilog.build_fired`):
+for any compiled design and declared clock `c`, the rules of `c`'s
+schedule with whether each one's `fire` node is `1` are
+`Compiled.fired`'s. -/
+theorem netlist_build_fired {D : Design} {C : Compiled D} {c : String} (hc : c ∈ D.clocks)
+    (O : Oracle) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    (Verilog.build D C).fired C O c env resets R = C.fired O c env resets R :=
+  Verilog.build_fired hc O env resets R
+
+/-- **The peephole rules are sound** (`Verilog.mkNode_sound`): the way
+the emitter adds a node (`mkNode`: constant folding, algebraic identities
+and hash-consing, `simplify` with the nodes a rule builds simplified to
+depth four) gives, from a well-formed
+netlist and a node whose operands are in it, a well-formed netlist that
+extends it and the position of a node whose value, on every state,
+environment and resets, is the value the node would have had added as it
+is (`MkSound`). -/
+theorem mkNode_sound : Verilog.MkSound Verilog.mkNode := Verilog.mkNode_sound
 
 /-! ## Optimizations -/
 

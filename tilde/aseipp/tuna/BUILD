@@ -16,6 +16,7 @@ depot.lean.library(
     srcs = [
         "Tuna.lean",
         "Tuna/Backend/Cpp.lean",
+        "Tuna/Backend/Netlist.lean",
         "Tuna/Backend/Testbench.lean",
         "Tuna/Backend/Verilog.lean",
         "Tuna/Check/Lint.lean",
@@ -48,6 +49,10 @@ depot.lean.library(
         "Tuna/Proofs/Guard.lean",
         "Tuna/Proofs/IR.lean",
         "Tuna/Proofs/KernelEquiv.lean",
+        "Tuna/Proofs/Netlist.lean",
+        "Tuna/Proofs/NetlistBuild.lean",
+        "Tuna/Proofs/NetlistRules.lean",
+        "Tuna/Proofs/NetlistWF.lean",
         "Tuna/Proofs/Oraat.lean",
         "Tuna/Proofs/OraatTree.lean",
         "Tuna/Proofs/Reads.lean",
@@ -161,6 +166,8 @@ COMMON = [":test-common"] + EXAMPLES
         ("refinement", "Refinement.lean", COMMON),
         ("circuit", "Circuit.lean", LIB),
         ("compile", "Compile.lean", COMMON),
+        # The emitter's netlist evaluated against the circuits.
+        ("netlist", "Netlist.lean", COMMON),
         ("verilog", "Verilog.lean", DRIVER),
         ("theorems", "Theorems.lean", LIB),
         ("pretty", "Pretty.lean", EXAMPLES),

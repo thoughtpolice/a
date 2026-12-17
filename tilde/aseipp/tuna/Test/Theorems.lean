@@ -282,6 +282,46 @@ info: 'Tuna.Theorems.compileDynamic_step' depends on axioms: [propext, Classical
 #guard_msgs in
 #print axioms Theorems.compileDynamic_step
 
+/-! ## The netlist of the SystemVerilog emitter -/
+
+/-- info: 'Tuna.Theorems.netlist_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.netlist_step
+
+/--
+info: 'Tuna.Theorems.netlist_outputs' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.netlist_outputs
+
+/--
+info: 'Tuna.Theorems.netlist_fired' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.netlist_fired
+
+/--
+info: 'Tuna.Theorems.netlist_build_step' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.netlist_build_step
+
+/--
+info: 'Tuna.Theorems.netlist_build_outputs' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.netlist_build_outputs
+
+/--
+info: 'Tuna.Theorems.netlist_build_fired' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.netlist_build_fired
+
+/-- info: 'Tuna.Theorems.mkNode_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.mkNode_sound
+
 /-! ## Optimizations -/
 
 /-- info: 'Tuna.Theorems.rewrite_equiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/

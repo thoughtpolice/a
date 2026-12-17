@@ -595,20 +595,22 @@ them would differ is a bug in one of them, never a convention (an extern
 "expected to ignore" a signal, a module that "only sees" some), and it is
 fixed by one rule that all of them follow, as for the resets of externs
 (*Externs*). What enforces it differs by artifact. The proofs tie the
-kernel, the cycle semantics and the circuits (theorems 1 and 3). The
+kernel, the cycle semantics, the circuits and the netlist that the
+SystemVerilog emitter prints (theorems 1, 3 and 6). The
 `sim-*` comparisons tie the C++ simulator to the cycle semantics, trace
 for trace, on every example and on stimuli (*Simulator (C++)*). The
-SystemVerilog is printed from the proved circuits by an unverified
-emitter, and the library's modules are transcribed by hand from the
-specifications; the `rtl-*` comparisons tie both to the cycle semantics,
+SystemVerilog is printed from a netlist proved to compute what the
+circuits do (theorem 6) by an unverified printer, which names the nodes
+and writes them as text, and the library's modules are transcribed by
+hand from the specifications; the `rtl-*` comparisons tie both to the cycle semantics,
 trace for trace, on the same designs and stimuli as the `sim-*` ones,
 by simulating the SystemVerilog with Verilator (*SystemVerilog*), and the
 `synth-*` targets check that Yosys synthesizes it. The circuits it prints
 are the certified ones (`Design.compile`, *Certificates* under *The
 compiler*), the checks between conflict-free rules left out, which
 changes the logic and not the meaning (`Design.compile_step`); the
-`rtl-*` comparisons tie the emitter, which has no theorem, to the
-semantics.
+`rtl-*` comparisons tie the printer, which has no theorem, and the
+library's modules to the semantics.
 
 What ties each pair of artifacts, and what enforces it:
 
@@ -618,7 +620,8 @@ What ties each pair of artifacts, and what enforces it:
 | a design ↔ its flattening | `flatten_tick`, `flatten_denot` (and `flatten_isFlat`), so every backend can take flat designs only |
 | cycle semantics ↔ circuits | the compiler's theorems (`compile_step`, `compile_outputs`, `compile_fired`, theorem 3) |
 | cycle semantics ↔ C++ simulator | the `sim-*-trace` and `sim-*-stim` targets: the plain trace of `tuna run --plain` against the program's, line for line (rules fired and failed with why, outputs, every register, every memory's first 256 entries and the FNV-1a digest of all of them, every extern's state), on every example flattened, the designs of `Test/Cpp.lean` and the stimuli; `sim-stim-errors` for the stimulus reader's errors |
-| circuits ↔ SystemVerilog (the emitter is unverified, as Kôika's is), and so cycle semantics ↔ RTL | the `rtl-*-trace` and `rtl-*-stim` targets: the trace of `tuna run --plain --rtl` against Verilator's simulation of `tuna verilog --externs`, driven by the generated testbench, byte for byte (rules fired and failed, outputs, every register, every memory's first 256 entries and the digest of all of them), on every design the `sim-*` targets compare and every stimulus; the `synth-*` targets, Yosys synthesizing it for no device and checking the netlist, on all of them but four (*SystemVerilog*); Verilator's `-Wall`, every warning an error but four said spurious in `BUILD`; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
+| circuits ↔ the emitter's netlist | the netlist's theorems (`netlist_build_step`, `netlist_build_outputs`, `netlist_build_fired`, and with the compiler's `netlist_step`, `netlist_outputs`, `netlist_fired`, theorem 6), for well-formed designs; `Test/Netlist.lean` evaluates both on every example |
+| netlist ↔ SystemVerilog (the printer, its names and text, is unverified, as Kôika's emitter is), and so cycle semantics ↔ RTL | the `rtl-*-trace` and `rtl-*-stim` targets: the trace of `tuna run --plain --rtl` against Verilator's simulation of `tuna verilog --externs`, driven by the generated testbench, byte for byte (rules fired and failed, outputs, every register, every memory's first 256 entries and the digest of all of them), on every design the `sim-*` targets compare and every stimulus; the `synth-*` targets, Yosys synthesizing it for no device and checking the netlist, on all of them but four (*SystemVerilog*); Verilator's `-Wall`, every warning an error but four said spurious in `BUILD`; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
 | library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*`, `sim-clockDomains-*`, `sim-bramTest-*` and `sim-bram-trace` comparisons; modules: transcription, the `rtl-dma-*`, `rtl-clockDomains-*`, `rtl-bramTest-*` and `rtl-bram-trace` comparisons, cycle by cycle through the registers and outputs that read them, and the `verilog-externs` test of their ports and every instance's connections; `bram`'s three (`Bram.denot`, `tuna::ext::bram`, `tuna_bram`) compared on `bramTest`, its stimulus (a write that conflicts, a reset that reaches neither memory), `examples/bram.tuna` and the CPU of `examples/cpu.tuna` for 150 cycles, on all three sides |
 | a block RAM is a block RAM | `synth-bramTest-ice40` and `synth-cpu-ice40`: Yosys's `synth_ice40` maps `bram` to `SB_RAM40_4K` cells, with few flip-flops |
 | the certified and the dynamic circuits place and route | `timing-fsm` and `timing-decode`: each design's `tuna verilog` and `tuna verilog --dynamic` through `synth_ice40` and `nextpnr-ice40` for an HX8K, one seed, printing the maximum frequency and logic cells of each and asserting nothing of them (*Cost*) |
@@ -1410,7 +1413,19 @@ the design instantiates follow its module, so that the output elaborates
 by itself. The circuits are compiled under a certificate, the static one
 by default (*Certificates*), and every check with `--dynamic`
 (`Certificate.dynamic`).
-The typed circuits of every clock become one hash-consed netlist,
+The emitter has two phases. The first, `Verilog.Netlist.build`
+(`Tuna/Backend/Netlist.lean`), makes the typed circuits of every clock
+one hash-consed netlist with its roots and no names (`Verilog.Built`:
+what each leaf takes, a register's reset already peeled off its next
+value, the outputs, each rule's `fire`), and has a semantics,
+`Node.value` (`Tuna.Proofs.Netlist`): the conversion is proved in
+`Tuna.Proofs.NetlistBuild` (`build_step`, `build_outputs`,
+`build_fired`), the peepholes in `Tuna.Proofs.NetlistRules`
+(`mkNode_sound`), and the conditions of the conversion of a well-formed
+design in `Tuna.Proofs.NetlistWF` (`Design.netlist_step_wf`, theorem 6).
+The second, `Verilog.emitBuilt`, is
+syntactic: it names the ports, leaves and wires and prints the text from
+the roots and the design, never reading a circuit. The circuits are
 converted stage by stage as the roots (next states, outputs) reach them:
 a `prev*` wire is the node of the previous stage's wire, so each named
 log wire is one node. Peepholes: constant folding by the IR's own
@@ -1434,7 +1449,7 @@ other externs' clocks and resets, and absorption. Names are sanitized: a charact
 than a letter, a digit or `_` becomes `_`, a leading digit gets a `_`
 before it, and a reserved word, any of the 248 of IEEE 1800-2017's
 Annex B (`Verilog.keywords`, Verilog's and SystemVerilog's), a `_` after
-it (`input` becomes `input_`, `new` `new_`). The emitter is not
+it (`input` becomes `input_`, `new` `new_`). The printer is not
 verified, as Kôika's is not.
 
 **The testbench** (`Tuna/Backend/Testbench.lean`, `tuna testbench <design>`, and
@@ -1879,7 +1894,8 @@ the opcode's rule failing at `acc`, and a reset that wins over the rules
 and over the input). `sim-stim-errors` checks that both report
 every error alike, `cli-stimulus` runs `tuna run --stimulus`, and
 `Test/Stimulus.lean` checks the reader, `fit` and the driver. The
-simulator is not verified, as the SystemVerilog emitter is not.
+simulator is not verified, as the SystemVerilog printer is not (the
+netlist it prints is, theorem 6).
 
 ## Externs
 
@@ -2732,6 +2748,61 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
      the two rules in either order (`Body.ItemsCommute` says so); the
      failures by name, as a rule failing after one whose guard excludes
      its own may fail for another reason than before it.
+6. **The emitter's netlist**, proved in `Tuna/Proofs/NetlistBuild.lean`,
+   `Tuna/Proofs/NetlistRules.lean` and `Tuna/Proofs/NetlistWF.lean`: the
+   netlist that the SystemVerilog emitter prints (`Verilog.build`,
+   *SystemVerilog*) computes what the circuits do, so that what is left
+   unverified is the printer, its names and its text. A node's value
+   (`Node.value`, `Netlist.values`) is computed from the widths and values
+   of the nodes before it: a gate folds its operands as the IR's operators
+   do at the node's width (`fold`), a leaf read is `Circuit.eval`'s read
+   truncated to the width, an input the environment's. A way of adding a
+   node is sound (`MkSound`) when, from a well-formed netlist and a node
+   whose operands are in it, it gives a well-formed netlist that extends
+   it and the position of a node that has, on every state, environment
+   and resets, the value the node would have had added as it is; `insert`
+   (hash-consing) is, and so is `mkNode`, the peephole rules over it
+   (`mkNode_sound`, from `simplify_sound`: constant folding, the Boolean
+   identities, Kôika's §6.4 multiplexer rules, absorption, the halves of
+   a concatenation, shifts by a constant), each proved for the node's
+   width as well as its value (`Adder`, `mkNode_adder`), which the gates
+   above it read. The conversion (`addCircuitWith_correct`) keeps an
+   invariant (`Conv.Inv`): the netlist is well formed and every circuit
+   recorded as converted in a context is computed by its node in the
+   values of that context's `prev*` wires, which are, for stage `k` of a
+   clock, the values of the log after stage `k - 1` (`ClockConv.vals_eq`,
+   what `ClockCircuits.run` threads), so that a `prev*` wire of stage `k +
+   1` is the node of stage `k`'s log wire; the clocks' contexts follow each
+   other, and one assignment of values to contexts serves every clock
+   (`ChainFrom.reads`). Each phase of `buildM` keeps it and gives roots
+   that compute what they stand for (`buildM_correct`). Then, for a
+   compiled design and a declared clock `c`, the netlist's tick of `c`
+   (`Built.step`, `Built.outputs`, `Built.fired`, a register's reset
+   peeled off and taken where asserted) is the circuits' (`build_step`,
+   `build_outputs`, `build_fired`), under two conditions the emitter
+   relies on: the externs' action ports of `c`'s tick are enabled only for
+   methods on `c` (`Compiled.ExternsIdle`; the netlist drives a port from
+   its method's clock's circuits only, where a tick's circuits present
+   every port), and no other declared clock's schedule has a stage of a
+   method that `c`'s has (`Compiled.MethodsApart`; the netlist has one
+   port per method, converted from the first clock that calls it).
+   Well-formedness gives both, on every oracle
+   (`Compiled.externsIdle_of_wf`, `Compiled.methodsApart_of_wf`): a
+   compiled action leaves the write wire of a method it does not call as
+   it was (`compileAction_wr`), and the rules, inputs and outputs of `c`'s
+   schedule call action methods on `c` only (`Module.ActsOnClock`,
+   `Module.MethodsOn`), so every write wire of a method on another clock
+   stays `0` along the schedule (`compileItems_idle`); a method's stage
+   comes from its item (`compileItems_stages`), which is in its clock's
+   schedule only. With the compiler's theorems, for a well-formed design
+   that compiles and an oracle total on its externs:
+   `Design.netlist_step_wf`: `(build D C).step C O c env resets R =
+   (D.tick .fjfj O c env R resets).1`; `Design.netlist_outputs_wf`: its
+   `outputs` are `(D.tick …).2.out.observe`; and `Design.netlist_fired`,
+   which needs no well-formedness: the rules whose `fire` node is `1` are
+   `(D.tick …).2.fired.fired`, the others the names of `fired.failed`, in
+   schedule order. `Test/Netlist.lean` evaluates the netlist against the
+   circuits on every example, as they are and flattened.
 
 ## Optimizations
 
@@ -3048,7 +3119,11 @@ if the pattern matters. We keep the core honest about ORAAT first.
   before the rewrite for a quarter fewer lines; `simp_all only […]` is
   much cheaper than `simp_all […]`; `bv_decide` is not used, since its
   proofs add the axiom `Lean.ofReduceBool`, which `Test/Theorems.lean`
-  would report; neither `grind` nor `simp` identifies a method's type
+  would report, and since Lean 4.36 (whose `grind` has homomorphism
+  rules for the bit-vector operators) `grind` proves the identities that
+  were done by `ext` and cases, such as the sign extension of a sign bit
+  being an arithmetic shift past the width (`bv_ashr_out`), so try it
+  before a hand proof; neither `grind` nor `simp` identifies a method's type
   `iface.values[m].ret.denote` with the `BitVec n` it computes to, so a
   lemma about a method is stated at the goal's exact type.
 
@@ -3060,7 +3135,8 @@ flatten, with its theorems for both semantics; the ORAAT theorem for
 flat designs and, through flatten, for module trees; refinement and its
 congruence; the compiler of flat modules to circuits (Kôika §6), which
 every flattened design is, with its correctness proof (theorem 3), and a
-SystemVerilog emitter; the theorem index (`Tuna.Theorems`); the conflict
+SystemVerilog emitter, whose netlist is proved to compute what the
+circuits do for well-formed designs (theorem 6); the theorem index (`Tuna.Theorems`); the conflict
 rules of an extern's ports (a value call after an action call of an
 earlier rule aborts, and so does an action call after one of a later
 method), compiled; ORAAT with externs, for flat designs and through
