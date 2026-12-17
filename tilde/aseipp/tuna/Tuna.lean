@@ -19,7 +19,10 @@ public import Tuna.Verilog
 public import Tuna.Flatten
 public import Tuna.Proofs.Oraat
 public import Tuna.Proofs.Refinement
+public import Tuna.Spec
+public import Tuna.Proofs.Spec
 public import Tuna.Proofs.Flatten
+public import Tuna.Proofs.OraatTree
 public import Tuna.Proofs.Compile
 public import Tuna.Theorems
 

@@ -24,7 +24,8 @@ environments and resets), evaluating the compiled circuits from the state
 before the tick gives the state the cycle semantics reaches, the outputs
 the environment sees (`TickOut.observe`), and the rules that fire and
 fail. Also a few designs of `Test/Cycle.lean` that are not in the
-registry: externs with action methods, the ports of a memory, the
+registry: externs with action methods, an extern's ports called in and
+out of order, an extern sampling resets, the ports of a memory, the
 departures from the paper, a module with all its methods in its
 schedule. Then every design flattened (`Design.flatten`), which always
 compiles: the examples with sub-modules, and a design two levels deep.
@@ -258,7 +259,7 @@ def scope : Scope := [("acc", iface), ("seen", seen.iface)]
 `acc.add(seen.rd0)`, which the extern refuses while `seen` is 0, `look` is
 `seen.wr0(acc.peek())`, `add_one` is `acc.add(1)` and `add_two` is
 `acc.add(2)`: the first of the three `add`s that the extern accepts takes
-effect, and the others abort. -/
+effect, and the others abort, and so does `look` after `add_seen`. -/
 def body : Body scope :=
   .noMethods
     [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩, ⟨"add_seen", "clk", .act 0 0 (.rd .p0 1)⟩,
@@ -277,8 +278,8 @@ end accum
 
 #guard agrees accum.O accum.design (silent _ 6)
 -- `add_seen` is refused until `look` has copied a nonzero accumulator into
--- `seen`, at the end of the second tick; then it fires, and `add_one`
--- aborts.
+-- `seen`, at the end of the second tick; then it fires, `look`, a value
+-- call after its action call, aborts, and so does `add_one`.
 #guard match accum.design.compile with
   | some C =>
     let O := accum.O
@@ -286,7 +287,158 @@ end accum
     C.fired O "clk" (.silent _) (fun _ => false) (accum.design.init O) ==
         [("add_seen", false), ("look", true), ("add_one", true), ("add_two", false)] &&
       C.fired O "clk" (.silent _) (fun _ => false) R₂ ==
-        [("add_seen", true), ("look", true), ("add_one", false), ("add_two", false)]
+        [("add_seen", true), ("look", false), ("add_one", false), ("add_two", false)]
+  | none => false
+
+namespace ports
+
+/-- A byte: `peek` reads it, `add` adds to it, refusing to add 0, and
+`double` doubles it, in that order. `add` and `double` do not commute. -/
+def iface : Interface :=
+  ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩, ⟨"double", .unit, "clk"⟩]⟩
+
+/-- What the byte means; it starts at 3. -/
+def denot : Denot iface where
+  State := BitVec 8
+  init := 3
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok s
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  action
+    | ⟨0, _⟩, s, v => if v = 0 then .error .abort else .ok (BitVec.add s v)
+    | ⟨1, _⟩, s, _ => .ok (BitVec.add s s)
+    | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [iface])
+  reset _ s := s
+  tick _ s := s
+  format s := repr s
+
+/-- The oracle with the byte. -/
+def O : Oracle := .ofList [("byte", ⟨iface, denot⟩)]
+
+/-- Where `look` copies the byte. -/
+def seen : Reg := .mk' (.bits 8) 0
+
+/-- `x`, `seen`. -/
+def scope : Scope := [("x", iface), ("seen", seen.iface)]
+
+/-- `seen.wr0(x.peek())` -/
+def look : Rule scope := ⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩
+
+/-- `x.add(1)` -/
+def add : Rule scope := ⟨"add", "clk", .act 0 0 (.const 1)⟩
+
+/-- `x.add(seen.rd0)`, which the byte refuses while `seen` is 0. -/
+def addSeen : Rule scope := ⟨"addSeen", "clk", .act 0 0 (.rd .p0 1)⟩
+
+/-- `x.double()` -/
+def double : Rule scope := ⟨"double", "clk", .act 0 1 .skip⟩
+
+/-- `x.add(1); seen.wr0(x.peek())`: a value call after an action call in
+one rule. -/
+def addLook : Rule scope :=
+  ⟨"addLook", "clk", .seq (.act 0 0 (.const 1)) (.wr .p0 1 (.call 0 0 .skip))⟩
+
+/-- The rules `rules`, scheduled in order. -/
+def design (rules : List (Rule scope)) : Design where
+  name := "ports"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top :=
+    .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
+    (.cons "x" (.extern "byte" iface) (.cons "seen" (.reg seen) .nil))
+
+/-- Schedules over the byte: a value call after an action call of an
+earlier rule, before one, after one of the same rule; action calls in
+method order and out of it, twice the same method, and all of it. -/
+def schedules : List (List (Rule scope)) :=
+  [[add, look], [look, add], [addLook], [add, double], [double, add], [add, add],
+   [look, add, double], [double, look, add], [addSeen, look, double], [double, addSeen],
+   [look, addSeen, add, double], [addLook, double, look]]
+
+/-- Each rule of `rules` with whether its `fire` wire is `1` in the first
+tick. -/
+def firstFired (rules : List (Rule scope)) : List (String × Bool) :=
+  match (design rules).compile with
+  | some C => C.fired O "clk" (.silent _) (fun _ => false) ((design rules).init O)
+  | none => []
+
+end ports
+
+-- The order of an extern's ports, compiled: every schedule over the byte
+-- agrees with the cycle semantics for six ticks.
+#guard ports.schedules.all fun rules => agrees ports.O (ports.design rules) (silent _ 6)
+-- `add` after `double` does not fire, nor does `look` after `add`; in
+-- method order, and with `look` first, they all do.
+#guard ports.firstFired [ports.double, ports.add] == [("double", true), ("add", false)]
+#guard ports.firstFired [ports.add, ports.look, ports.double] ==
+  [("add", true), ("look", false), ("double", true)]
+#guard ports.firstFired [ports.look, ports.add, ports.double] ==
+  [("look", true), ("add", true), ("double", true)]
+
+namespace resetAcc
+
+/-- An accumulator: `peek` reads it and `add` adds to it. -/
+def iface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
+
+/-- The accumulator, from 0; any reset sets it to 16. -/
+def denot : Denot iface where
+  State := BitVec 8
+  init := 0
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok s
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  action
+    | ⟨0, _⟩, s, v => .ok (BitVec.add s v)
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  reset _ _ := 16
+  tick _ s := s
+  format s := repr s
+
+/-- The oracle with the accumulator. -/
+def O : Oracle := .ofList [("accum", ⟨iface, denot⟩)]
+
+/-- Where `look` copies the accumulator. -/
+def seen : Reg := .mk' (.bits 8) 0
+
+/-- `acc`, `seen`. -/
+def scope : Scope := [("acc", iface), ("seen", seen.iface)]
+
+/-- `[look; add_one]` on `clk`. -/
+def body : Body scope :=
+  .noMethods
+    [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩, ⟨"add_one", "clk", .act 0 0 (.const 1)⟩]
+    (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
+
+/-- The rules over the accumulator and a register, with the synchronous
+resets `rst` on `clk` and `rst2` on `clk2`. -/
+def design : Design where
+  name := "resetAcc"
+  clocks := ["clk", "clk2"]
+  resets := [⟨"rst", "clk", .sync⟩, ⟨"rst2", "clk2", .sync⟩]
+  iface := .empty
+  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+
+end resetAcc
+
+-- An extern sampling resets: the circuits apply the asserted resets of the
+-- tick's clock after the calls, as the commit does, and no others.
+#guard agrees resetAcc.O resetAcc.design
+  [.silent "clk", .tick "clk" (.silent _) (asserted ["rst"]),
+   .tick "clk" (.silent _) (asserted ["rst2"]), .tick "clk2" (.silent _) (asserted ["rst"]),
+   .silent "clk", .tick "clk2" (.silent _) (asserted ["rst2"]), .asyncReset "rst",
+   .tick "clk" (.silent _) (asserted ["rst", "rst2"]), .silent "clk"]
+-- The check sees the extern's reset: the circuits compiled without the
+-- design's resets agree when none is asserted, and not when `rst` is.
+#guard match resetAcc.design.compile with
+  | some C =>
+    let noResets : Compiled resetAcc.design := { C with clock := C.flat.compile [] }
+    let R := resetAcc.design.init resetAcc.O
+    runAgrees resetAcc.O resetAcc.design noResets [.silent "clk"] R == [true] &&
+      runAgrees resetAcc.O resetAcc.design noResets [.tick "clk" (.silent _) (asserted ["rst"])] R ==
+        [false]
   | none => false
 
 namespace memPorts
@@ -544,6 +696,63 @@ end twoLevel
   | some C => ((C.clock "clk").fired.map (·.1)) == ["tick", "q.step", "q.p.double"]
   | none => false
 
+/-! ## A chain of conflicting rules
+
+The chain of `Test/Chain.lean`, at 20 rules: rule `i` is `if r.rd0 == i
+then r.wr0(r.rd0 + 1)`, so that each wire of the log after a rule reads
+the same wire before it three times, and the circuits as trees would have
+some 10⁹ gates. The compiler names the log after each rule, and evaluating
+the stages one after the other takes time linear in the chain: from each
+value of `r`, the rule testing it fires and every other fails. -/
+
+namespace chain
+
+/-- The register every rule reads and writes. -/
+def r : Reg := .mk' (.bits 16) 0
+
+/-- `r`. -/
+def scope : Scope := [("r", r.iface)]
+
+/-- `if r.rd0 == i then r.wr0(r.rd0 + 1)`. -/
+def rule (i : Nat) : Rule scope where
+  name := s!"r{i}"
+  clock := "clk"
+  body :=
+    .when (.binop .eq (.rd .p0 0) (.const (BitVec.ofNat 16 i)))
+      (.wr .p0 0 (.binop .add (.rd .p0 0) (.const 1)))
+
+/-- Rules `0` to `k - 1` over `r`, in that order. -/
+def design (k : Nat) : Design where
+  name := s!"chain{k}"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' (.noMethods ((List.range k).map rule)
+      (Body.singleClock "clk" ((List.finRange _).map .rule)))
+    (.cons "r" (.reg r) .nil)
+
+end chain
+
+#guard [0, 1, 7, 17, 19, 20, 300].all fun v =>
+  agrees O₀ (chain.design 20) (silent _ 3)
+    (withReg O₀ (chain.design 20) ((chain.design 20).init O₀) 0 v)
+/-- The number of gates of a stage's circuits as trees: its log's wires
+and its output. -/
+def stageSize {S : Scope} {I : Interface} (s : Stage S I) : Nat :=
+  ((List.finRange S.length).map fun j =>
+    ((List.finRange S[j].2.values.length).map fun m => ((s.log j).rd m).size).sum +
+      ((List.finRange S[j].2.actions.length).map fun m =>
+        ((s.log j).wr m).size + ((s.log j).data m).size).sum).sum +
+  match s.out with
+  | .rule _ fire => fire.size
+  | .value _ o => o.ret.size + o.ok.size
+  | .action _ ok => ok.size
+
+-- One stage per rule, each of a few dozen gates.
+#guard match (chain.design 20).compile with
+  | some C => (C.clock "clk").stages.length == 20 && (C.clock "clk").stages.all (stageSize · < 100)
+  | none => false
+
 /-! ## The theorem
 
 What the checks above test on instances, `Design.compile_step` and its
@@ -579,7 +788,10 @@ in what the environment sees. -/
       { C with
         clock := fun c =>
           { C.clock c with
-            values := fun m => ((C.clock c).values m).map fun o => { o with ret := .const 0 } } }
+            stages := (C.clock c).stages.map fun s =>
+              match s.out with
+              | .value m o => { s with out := .value m { o with ret := .const 0 } }
+              | _ => s } }
     !(runAgrees O₀ io.design wrong [.tick "clk" (ioEnv (some 5)) fun _ => false]
       (io.design.init O₀)).all id
   | none => false

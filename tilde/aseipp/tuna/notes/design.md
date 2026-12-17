@@ -286,6 +286,25 @@ dynamically would make `flatten` unsound (see below). `Mode.strict`
 makes a repeated `(j, m)` abort, exactly as Fjfj's paper semantics. Both
 semantics take the mode, and it changes nothing else.
 
+**Relational children** (`Tuna/Spec.lean`). A relational specification
+`Spec I` is an axiomatic, possibly nondeterministic instance: a state
+type, a set of initial states, and relations for its internal steps, its
+value methods' results, its action methods' successor states and its
+resets; a call with no related result fails. `Spec.ofDenot` is a
+`Denot` as one. `Body.evalRel mode specs s a ρ α β o` is `Body.eval`
+over specifications, a relation to outcomes `o`: the same equations and
+failures, a value call returning any result `(specs j).value m (s j) v`
+allows, an action call recording in α any successor `(specs j).action m
+(s j) v` allows, and a child without one failing the call with
+`inMethod … abort`. `Body.denotRel mode body specs : Spec body.iface` is
+`Body.denot` with relations: it starts in any initial states of the
+children; a step is a rule run and committed (`runRuleRel`) or one
+child's step; `runValueRel` fails with `valueMethodWrites` as
+`runValue` does; resets are pointwise. Two calls of one nondeterministic
+value method in one invocation (well-formedness rejects them) choose
+independently. Over `Spec.ofDenot` children the outcomes of `evalRel`
+are exactly `eval`'s, up to why a child failed (`Body.evalRel_ofDenot`).
+
 ## Semantics 2: cycles (Kôika)
 
 The cycle semantics says what happens in one clock tick: which rules
@@ -316,8 +335,8 @@ as a whole is the unit of conflicts, so it is exact for the same reason,
 and it is what the circuit needs, one `(en, addr, data)` slot per write
 port. A module's log follows its state, `Module.Log : Module I → Type`:
 `RegLog` at a register, `MemLog` at a memory, `ExternLog I` at an extern
-(the argument of each action method called this cycle), one log per
-child at a node. Unlike the state it does not depend on the oracle.
+(`rd`, whether each value method was called, and `wr`, the argument of
+each action method called this cycle), one log per child at a node. Unlike the state it does not depend on the oracle.
 `empty` and `append` are pointwise, with `append_empty`, `empty_append`
 and `append_assoc`. `R` is the beginning-of-cycle state, `L` the log of
 the rules committed earlier in the cycle, `ℓ` the current rule's.
@@ -378,15 +397,33 @@ So two rules writing different addresses through one port conflict in a
 cycle (the `memConflict` example), though they would not as registers;
 this is the price of compiling to one write port.
 
-On an extern: a value call is the oracle's value method on the
-beginning-of-cycle state; an action call aborts (`externActionTwice`) if
-that method was already called in the cycle (`L ⊎ ℓ`), must be enabled
-on the beginning-of-cycle state, as in the kernel, and is recorded in
-`ℓ`. On a node child: run the child's method body against the child's
+On an extern, Kôika's rules with the extern's methods as its ports, in
+the order of its interface: every value method before every action
+method (as `rd0` before the writes), and the action methods in the order
+they are declared (as `wr0` before `wr1`). With `R` the
+beginning-of-cycle state:
+
+- a value call `m`: abort (`externValueAfterAction e m`) if `L` has an
+  action call, of any method (as Read0, `L` only: a rule's value calls
+  see the state the rule started in, in the kernel too, so one after an
+  action call of the same rule agrees already); mark `ℓ.rd m`; return the
+  oracle's value method on `R`;
+- an action call `m v`, with `M := L ⊎ ℓ`: abort if `M` has a call of `m`
+  (`externActionTwice e m`) or of a method `k` declared after `m`
+  (`externActionOrder e m k`); the oracle's action method must accept `v`
+  on `R`, as in the kernel; set `ℓ.wr m := v`.
+
+The commit applies a cycle's action calls in method order and the kernel
+in the order they are made, so an out-of-order call aborts, as `wr0`
+after `wr1` does on a register. `ℓ.rd` is recorded only for the
+circuit's `wf`, as `rd0` is: no rule checks it.
+
+On a node child: run the child's method body against the child's
 `(R j, L j, ℓ j)` with fresh α and β; a value method's body may not make
 an action call (`valueMethodWrites`). A register's or a memory's
-failures name it; an extern's or a node's are wrapped in `inMethod inst
-meth`, so diagnostics match the kernel's. `abort`, `let_`, `seq`, `ite`,
+failures name it, and so do an extern's port conflicts; the failures of
+an extern's oracle or of a node are wrapped in `inMethod inst meth`, so
+diagnostics match the kernel's. `abort`, `let_`, `seq`, `ite`,
 operators: as in Kôika.
 
 **Schedules.** `Module.runSchedule` runs a module's `schedule c` from a
@@ -403,28 +440,38 @@ optional argument for every action method; each call runs like a rule
 writes), and its result, or its failure unwrapped, is returned with the
 tick.
 
-**Commit** (`Module.commit`). After the schedule, for every register on
-clock `c`: if its reset is asserted in this tick, `init`; otherwise
-`wr1`, else `wr0`, else the old value. Registers on other clocks are
-unchanged. A memory on `c` applies `wr0`, then `wr1` (`MemLog.apply`):
+**Commit** (`Module.commit O c rdecls resets`, with the design's reset
+declarations `rdecls` and the resets asserted in the tick). After the
+schedule, for every register on clock `c`: if its reset is asserted in
+this tick, `init`; otherwise `wr1`, else `wr0`, else the old value.
+Registers on other clocks are unchanged; a register samples its own
+reset only. A memory on `c` applies `wr0`, then `wr1` (`MemLog.apply`):
 both take effect at different addresses, and `wr1` wins at the same one;
 a memory samples no reset, and one on another clock is unchanged
-(`commitMem_empty`: an empty log changes nothing). An extern applies its
-recorded action calls in method order,
-each to the state the previous one left (skipping a call that fails
-there), then the oracle's `tick c`, at every tick of every clock: the
-oracle decides what a clock means to it. Externs do not sample resets at
-ticks.
+(`commitMem_empty`: an empty log changes nothing). An extern
+(`Module.commitExtern`) applies its recorded action calls in method
+order, the order the conflict rules made them in, each to the state the
+previous one left (skipping a call that fails there), then the oracle's
+`tick c`, at every tick of every clock: the oracle decides what a clock
+means to it. Then it samples the resets: the oracle's `reset rs` for
+every reset `rs` that `rdecls` declares on `c` and that is asserted in
+the tick, in declaration order (`Module.sampledResets`), so that a reset
+wins over the cycle's calls, as a register's reset wins over its writes.
+A tick of `c` presents the asserted resets of `c` to every extern,
+whatever the clocks of its methods: what a reset means to an extern is
+the oracle's business, as `tick c` is, and an extern outside that clock
+domain is expected to ignore it.
 
 `Design.tick mode O D c env s (resets := none asserted)` is the schedule
-from an empty log, then the commit; it returns the new state and a
-`TickResult` (the cycle's log, `TickOut`, `Fired`). `Design.formatLog`
-prints a log one line per register, memory or extern touched (`q.valid:
-rd0, wr0 := 0x0#1`, `rf: rd1, wr0[0x0#2] := 0x2a#8`), the simulator's
-view of a cycle.
+from an empty log, then the commit with `D.resets`; it returns the new
+state and a `TickResult` (the cycle's log, `TickOut`, `Fired`).
+`Design.formatLog` prints a log one line per register, memory or extern
+touched (`q.valid: rd0, wr0 := 0x0#1`, `rf: rd1, wr0[0x0#2] := 0x2a#8`,
+`acc: peek, add(0x01#8)`), the simulator's view of a cycle.
 
 **Resets.** A `ResetDecl` is synchronous or asynchronous. Both are
-sampled at a tick of the reset's clock. An asynchronous reset is also an
+sampled at a tick of the reset's clock, by the registers with that reset
+and by every extern (see the commit). An asynchronous reset is also an
 event of its own, `Design.asyncReset rs`, which sets every register with
 that reset to `init` (and applies the oracle's `reset rs` to externs,
 as `Module.reset` does) without a tick; for a synchronous reset it does
@@ -567,8 +614,9 @@ so `tuna verilog --flatten fifoPipe` prints a design with a sub-module.
 ### Circuits
 
 A circuit is Kôika's minimal RTL with Tuna's operators as gates, typed
-like actions, over the leaves of a scope `S` and the inputs of the top
-interface `I`:
+like actions, over the leaves of a scope `S`, the inputs of the top
+interface `I`, and the log wires that the previous item of a schedule
+left:
 
 ```
 inductive Circuit (S : Scope) (I : Interface) : Ty → Type
@@ -577,16 +625,27 @@ inductive Circuit (S : Scope) (I : Interface) : Ty → Type
   | leafReady j m arg   -- whether action method m of leaf j accepts arg (1 for registers, memories)
   | inputArg m | inputEn m | inputActArg m   -- the TickEnv's value arguments and action calls
   | inputReset rs                            -- whether reset rs is asserted
-Circuit.eval O leaves R env resets : Circuit S I τ → τ.denote
+  | prevRd j m | prevWr j m | prevData j m   -- leaf j's rd, wr and data wires in the previous log
+structure LeafVals (J : Interface) where     -- the values of one leaf's log wires, as tables
+  rd : Table (fun _ => Bool) J.values
+  wr : Table (fun _ => Bool) J.actions
+  data : Table (fun sig => sig.arg.denote) J.actions
+abbrev LogVals (S : Scope) := Table (fun b => LeafVals b.2) S
+Circuit.eval O leaves R env resets vals : Circuit S I τ → τ.denote
 ```
 
 `eval` is structural; an extern whose oracle fails reads as `0` (the
-compiler's correctness assumes total externs). The compiler builds its
-glue with smart constructors (`notS`, `andS`, `orS`, `impliesS`, `allS`,
-`muxS`, and `muxB` for Booleans): the constant folding and multiplexer
-rules of Kôika §6.4 (`c ∧ 0 → 0`, `Mux(c, x, x) → x`, `Mux(c, Mux(c', x,
-y), y) → Mux(c ∧ c', x, y)`, …), plus `c ∧ c → c`, `c ∨ c → c` and, for the
-scheduler, `Mux(c, a ∨ b, a) → a ∨ (c ∧ b)`. Each comes with
+compiler's correctness assumes total externs). The `prev*` wires read
+`vals`, the values of the log after the previous item (`LogVals.empty`,
+all `0`, before the first), as data: the compiler names the log after
+each item rather than copying its circuits into the next item's (*The
+compiler*), and the next item's circuits are evaluated in its values.
+The compiler builds its glue with smart constructors (`notS`, `andS`,
+`orS`, `impliesS`, `allS`, `muxS`, and `muxB` for Booleans): the constant
+folding and multiplexer rules of Kôika §6.4 (`c ∧ 0 → 0`, `Mux(c, x, x)
+→ x`, `Mux(c, Mux(c', x, y), y) → Mux(c ∧ c', x, y)`, …), plus `c ∧ c →
+c`, `c ∨ c → c` and, for the scheduler, `Mux(c, a ∨ b, a) → a ∨ (c ∧
+b)`. Each comes with
 `eval (fooS …) = eval (foo …)`, so a proof rewrites them away first.
 Equality of circuits is decidable (`beq`, proved sound), comparing
 pointers first.
@@ -594,10 +653,10 @@ pointers first.
 ### The compiler (Figures 3–5)
 
 The hardware log of a leaf with interface `J` (`LeafLog`) is, per value
-method, whether it was called (`rd`: a register's `rd0`, `rd1`) and per
-action method whether it was called and with what (`wr`, `data`: `wr0`,
-`data0`, …; a memory's data is its argument, address above data; an
-extern's is its enable and argument). It is `RegLog`, `MemLog` or
+method, whether it was called (`rd`: a register's `rd0`, `rd1`, an
+extern's value methods) and per action method whether it was called and
+with what (`wr`, `data`: `wr0`, `data0`, …; a memory's data is its
+argument, address above data; an extern's is its enable and argument). It is `RegLog`, `MemLog` or
 `ExternLog` as circuits, `wr` and `data` being the `Option`. `HwLog S I`
 is one per leaf. Logs and α are `Table`s, data read as functions
 (`L j`, `ℓ.rd m`), so that each wire is built once and shared.
@@ -612,14 +671,17 @@ like `Body.cycleEval`. Adaptations of Figure 3, all from the semantics:
   L.data0, R[a])`.
 - `callAction j` requires `¬α j` and sets it (Fjfj's α); then the leaf's
   own condition: Write0's `¬(ℓ.wr0 ∨ ℓ.wr1 ∨ ℓ.rd1)`, Write1's `¬ℓ.wr1`,
-  for an extern `¬ℓ.en m ∧ leafReady j m arg` (the first conjunct is
-  implied by α, and kept so that each call compiles as its invoker
-  reads), and for a childless node its body's `ok`. A value call has a
-  condition too, `1` but for a childless node's body.
+  for an extern `¬ℓ.en k` for every `k ≥ m`, and `leafReady j m arg`
+  (the first conjunct is implied by α, and kept so that each call
+  compiles as its invoker reads), and for a childless node its body's
+  `ok`. A value call has a condition too, `1` but for a childless node's
+  body; an extern's marks `ℓ.rd m`, as a register's `rd0` does.
 - The checks against `L` are deferred to `wf` (Figure 5) per register
-  and memory; for an extern, `ℓ.en m ⟹ ¬L.en m`. Since `L` is fixed
-  during a rule and `ℓ`'s flags only rise on the paths that make the
-  calls, checking at the end is checking at the call.
+  and memory; for an extern, `ℓ.rd m ⟹ ¬L.en k` for every value method
+  `m` and action method `k`, and `ℓ.en m ⟹ ¬L.en k` for every action
+  method `m` and `k ≥ m`. Since `L` is fixed during a rule and `ℓ`'s
+  flags only rise on the paths that make the calls, checking at the end
+  is checking at the call.
 - `ite` compiles both branches from what the condition left and
   multiplexes every wire (value, log, α, `ok`) on the condition.
 
@@ -631,34 +693,57 @@ compiles the method body with `inputArg m`; its result is `ret`, its
 `valueMethodWrites`), and on success its log merges like a rule's. An
 `action m` item compiles the body with `inputActArg m`; its `ok` (`ok ∧
 wf`) says whether a call would succeed, and the log merges when
-`inputEn m ∧ ok`. `inst` items are a leaf's empty schedule. At the end,
-a register on the tick's clock takes `Mux(reset, init, Mux(L.wr1,
-L.data1, Mux(L.wr0, L.data0, R[r])))`, one on another clock `R[r]`; a
-memory on the clock gets two write ports `(en, addr, data)`; an extern
-gets `(en, arg)` per action method.
+`inputEn m ∧ ok`. `inst` items are a leaf's empty schedule.
+
+Every other item is a *stage* (`Stage`): the log after it, wire by wire,
+and what it gives (`StageOut`: a rule's `fire` wire with its name, a value
+method's `ret` and `ok`, an action method's `ok`), compiled over the log
+before it as the item reads it, `L.named`: each wire by its name
+(`prevRd j m`, …), but a constant as itself, so that the smart
+constructors still fold what is known statically (a register that no
+earlier rule wrote, a rule that always fires). The first item reads the
+empty log, all constants. A clock's circuits (`ClockCircuits`) are its
+stages in schedule order, the list built last first and reversed once,
+and the leaves' next states, which read the log after the last stage by
+name too. Evaluating them (`ClockCircuits.run`) evaluates each stage's
+log wires once, in the values of the log before it, to the values after
+it (`HwLog.vals`), and records the stage's output there.
+
+At the end, a register on the tick's clock takes `Mux(reset, init,
+Mux(L.wr1, L.data1, Mux(L.wr0, L.data0, R[r])))`, one on another clock
+`R[r]`; a memory on the clock gets two write ports `(en, addr, data)`; an
+extern gets `(en, arg)` per action method and, for each reset the design
+declares on the clock, its name and `inputReset` (`ExternNext`), so the
+compiler takes the design's reset declarations (`FlatModule.compile
+rdecls`, `D.resets` in `Design.compile`).
 
 ```
 structure Compiled (D : Design) where
   flat : FlatModule D.iface
   flat_eq : flat.toModule = D.top
-  clock : String → ClockCircuits ...  -- log, next per leaf, values, actions, fired
+  clock : String → ClockCircuits ...  -- stages (log, output), next per leaf
 Design.compile : (D : Design) → Option (Compiled D)
-Compiled.step C O c env resets R : D.State O    -- evaluate every leaf's next state
+Compiled.step C O c env resets R : D.State O    -- evaluate the stages, then every leaf's next state
 Compiled.outputs C O c env resets R : TickObs D.iface
 ```
 
-`step` evaluates the next-state circuits on `R`: a register takes its
+`step` evaluates the stages in order on `R`, then the next-state
+circuits in the values of the last stage's log: a register takes its
 circuit's value, a memory applies port 0 then port 1 (`MemLog.apply`),
-an extern applies its enabled calls in method order then `tick c`
-(`ExternLog.apply`). `outputs` is what the environment sees, a
-`TickOut` without the reasons of failures (`TickOut.observe`).
+an extern applies its enabled calls in method order (`ExternLog.apply`),
+then `tick c`, then the `reset` of each of its resets whose circuit is
+`1`, in order, as `Module.commitExtern`. `outputs` is what the
+environment sees, a `TickOut` without the reasons of failures
+(`TickOut.observe`).
 `Test/Compile.lean` checks `C.step … R` against `(D.tick .fjfj …).1`,
 `outputs` against `observe`, and the rules that fire against `Fired`, at
 every tick of runs of every flat example (the runs of `Test/Cycle.lean`,
-with their inputs, two clocks and both kinds of reset), of designs
-with an extern's action method, every memory port conflict, methods in
-the top schedule, and a value method that writes, and of every example
-flattened and a design two levels deep, flattened.
+with their inputs, two clocks and both kinds of reset), of designs with
+an extern's action method, an extern sampling resets, an extern's ports
+in and out of order, every memory port conflict, methods in the top
+schedule, a value method that writes, and a chain of 20 conflicting
+rules, and of every example flattened and a design two levels deep,
+flattened.
 
 ### SystemVerilog
 
@@ -672,65 +757,167 @@ declaration, read combinationally, written by its two ports in an
 `always_ff` (port 1 last, so it wins); an extern as an instance of a
 module of its name, with `<m>_arg`/`<m>_ret` per value call (numbered
 when one method is called with several arguments), `<m>_rdy_arg`/
-`<m>_rdy` per readiness query and `<m>_en`/`<m>_arg` per action method;
-a childless node (a token) as nothing at all.
-The typed circuits of every clock become one hash-consed netlist, with
-peepholes (constant folding by the IR's own operators, Boolean identities,
-the halves of a memory write's concatenation); nodes used once are
+`<m>_rdy` per readiness query, `<m>_en`/`<m>_arg` per action method,
+and a port for each clock of its methods and each reset the design
+declares on one of those clocks, named as the design's ports and
+connected to them (an extern does not see the ticks or the resets of
+other clocks, which it is expected to ignore); a childless node (a
+token) as nothing at all.
+The typed circuits of every clock become one hash-consed netlist,
+converted stage by stage as the roots (next states, outputs) reach them:
+a `prev*` wire is the node of the previous stage's wire, so each named
+log wire is one node. Peepholes: constant folding by the IR's own
+operators, Boolean identities, Boolean multiplexers as gates, Kôika's
+§6.4 rules for a multiplexer in a branch of another (which the compiler
+cannot apply across stages, reading the previous log by name; with them
+every example prints as it did when the compiler's circuits were trees),
+the halves of a memory write's concatenation. Nodes used once are
 printed inline, others as wires. Names are sanitized (`input` becomes
 `input_`). The emitter is not verified, as Kôika's is not.
 
 ### Cost
 
-Circuits are trees, as Kôika's are in Coq. The compiler shares their
-subcircuits in memory, but evaluation and structural comparison walk
-every path, and in a schedule where `k` rules conflict on one register
-each rule's `wf` reads the previous log twice, so the paths number
-`2^k`. Compilation itself is linear (logs are tables, equality compares
-pointers first), and so is the emitter for the examples; with a chain of
-`k` rules writing one register it takes milliseconds at `k = 14`, half a
-second at `k = 18`, doubling per rule, because a lookup that misses must
-tell circuits apart that share large parts. The cure is explicit
-sharing: a named wire per log wire after each schedule item, which the
-semantics of circuits would evaluate in order.
+Circuits are trees, as Kôika's are in Coq, and the compiler shares their
+subcircuits in memory. As trees, the logs of a schedule grew
+exponentially with its length when each item's log copied the one before
+it: with `k` rules that each read and write one register
+(`Test/Chain.lean`), each wire of the log after a rule reads the same
+wire before it three times, and the last rule's `fire` had 1.2 × 10⁷
+gates at `k = 14`. The log after each item is named instead (a stage,
+*The compiler*), so the circuits of a schedule grow with its length, and
+the compiler, the evaluation and the emitter take time linear in it:
+
+- Logs are tables, so each wire is built once, and so are their values;
+  the stages are kept last first and reversed once.
+- Evaluation (`Compiled.step`, `outputs`, `fired`) evaluates each stage's
+  circuits once, in the values of the previous stage's log. `step`
+  evaluates the stages before it builds the next state, a function of the
+  leaf (`FlatModule.stepFrom`, not inlined, and `step` itself without a
+  match on the flat module, whose alternative the compiler would take an
+  argument more and evaluate the stages at every read of a leaf).
+- Equality of circuits (`Circuit.decEq`, by `fastBeq`) compares pointers
+  at every level, not just at the top, so it never walks into one object
+  twice; it first compares the top two levels (`Circuit.shape`), so that
+  the scheduler's `Mux(fire, L ∨ ℓ, L)` tells `L ∨ ℓ` from `L` at once.
+- The emitter converts each stage's circuits in a context of their own,
+  looking a circuit up among those of its stage by a hash of its top five
+  levels and that equality, so it converts a shared subcircuit once and
+  finds it again without walking it; a `prev*` wire is the node of the
+  previous stage's wire. Its netlist is updated in place.
+
+On the chain, `Compiled.step` took 6.2 s at `k = 16` and 56 s at 18,
+three times as long per rule; it now takes 0.17 ms at 18, 0.8 ms at 100,
+6.6 ms at 800 and 32 ms at 3200. `Design.toVerilog` takes 0.5 ms at 18,
+1.9 ms at 100, 16 ms at 800 and 70 ms at 3200 (89 ms before), of which
+compiling is 0.6 ms at 100 and 28 ms at 3200 (47 ms when the list of
+`fire` wires was appended to rule by rule). Chains whose rules repeat
+every 64, whose wires the emitter told apart only by walking them to
+where the chain starts (0.8 s at `k = 1600`), take 31 ms at 1600.
+
+What remains: within a stage, circuits are still trees, which `eval`
+walks once per use of a subcircuit (an `ite`'s condition in every wire it
+multiplexes, a value bound by `let` and used twice, `fire` in every wire
+of the stage's log); a table is read in time linear in the position, so
+evaluating a stage takes its size times the length of the scope at
+worst; and `beq`, the specification of equality, walks circuits as trees,
+which only proofs and tests of small circuits use. Equality also walks two
+equal circuits built apart, as far as their copies go.
 
 ## Theorems
 
 `Tuna/Theorems.lean` is the index: every theorem below restated with its
 hypotheses and proved by reference (`Tuna.Theorems.oraat`, …,
-`compile_fired`), and the ones still to prove as propositions with what
-they wait for: `OraatTree` (ORAAT for module trees, under way),
-`OraatExterns` (ORAAT with externs, false until the extern conflict rule)
-and `SpecRefinement` (relational specifications, stated with a placeholder
-`Spec`). `Test/Theorems.lean` checks that the theorems use no axioms but
-`propext`, `Classical.choice` and `Quot.sound`.
+`compile_fired`). Nothing is left to prove: a theorem still to prove
+would be stated there as a proposition with what it waits for. `Test/Theorems.lean` checks that the theorems use no
+axioms but `propext`, `Classical.choice` and `Quot.sound`.
 
 1. **ORAAT** (Kôika Theorem 1 with its Lemma 1), proved for flat designs
-   in `Tuna/Proofs/Oraat.lean`: `Design.oraat`. A flat design's top module
-   is a node over registers and memories (`Module.flat`). For such a design
-   that is well formed, whose rules have distinct names, and a tick of a
-   declared clock `c` in which every asserted reset is a reset of `c`, in
-   either mode, from every state and with every environment:
+   in `Tuna/Proofs/Oraat.lean` (`Design.oraat_externs`, and `Design.oraat`
+   without externs) and for every design, whatever its nesting, in
+   `Tuna/Proofs/OraatTree.lean` (`Design.oraat_tree_externs`, and
+   `Design.oraat_tree` without externs). A flat design's top module is a
+   node over leaves (`Module.flatExt`, `Module.isFlatLeaf`): registers,
+   memories, externs, and nodes with neither children nor rules, such as a
+   flattening's tokens, whose methods only compute (`Module.flat` and
+   `Module.isPlainLeaf` without externs). It is `Module.IsFlat` without
+   rules below the top (`Module.flatExt_of_isFlat`): the kernel fires a
+   childless node's rule `r` as `q.r`, which the rule names of the flat
+   theorem's hypothesis do not keep apart from a top rule named `q.r` (the
+   `shadow` test). For such a design that is well formed, whose rules have
+   distinct names, whose externs are call-driven under the oracle (below;
+   nothing without externs), and a tick of a declared clock `c` in which
+   every asserted reset is a reset of `c`, in either mode, from every state
+   and with every environment:
    `D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick ...).1`.
-   `tickSteps` lists, in schedule order, `fire` for every rule that fired,
-   `action` for every input the environment drove successfully, a read
-   with its result for every output read successfully, and then `reset`
-   for every asserted reset; `Replays` says the kernel runs the events in
-   order to the state the tick commits, every read returning in the kernel
-   what it returned in the tick, in the state the events before it reach.
-   Corollaries: `oraat_run` (`D.run` of `tickEvents`), `oraat_value`, and
-   `tickSteps_fired`/`_value`/`_action` (the steps are the rules, outputs
-   and inputs the tick reports). The hypotheses are what is true: well-
-   formedness makes the rules and inputs of `c`'s schedule write only
-   registers and memories on `c`, the ones `c`'s commit changes; the tick
-   resets registers of `c` only, the kernel's `reset` every register with
-   that reset; kernel events name rules. Externs are excluded because the
-   theorem is false for stateful ones: an extern's value method reads the
-   beginning-of-cycle state in a tick but the state the earlier rules left
-   in the kernel, and the cycle semantics has no conflict rule that aborts
-   a value call after an action call on the same extern in one cycle (as
-   Read0 does for a register). Next: module trees, where a child's rules
-   run in the middle of its parent's schedule.
+   `tickSteps` is read off the tick, item by item of the top module's
+   schedule (`Body.itemSteps`): `fire` for every rule that fired while the
+   item ran (a rule item's, or a sub-module's wherever an `inst` item runs
+   its schedule, named with its path), `action` for an input the
+   environment drove successfully, a read with its result for an output
+   read successfully; then `reset` for every asserted reset. `Replays` says
+   the kernel runs the events in order to the state the tick commits,
+   every read returning in the kernel what it returned in the tick, in the
+   state the events before it reach. Corollaries: `oraat_run` (`D.run` of
+   `tickEvents`), `oraat_value`, each also with externs
+   (`oraat_externs_run`, `oraat_externs_value`) and for trees
+   (`oraat_tree_run`, …), and `tickSteps_fired`/`_value`/`_action` (the
+   steps are the rules, outputs and inputs the tick reports, for every flat
+   design and every oracle; `tickSteps_fired_tree`, …, for every design).
+   The hypotheses are what is true: well-formedness makes the rules and
+   inputs of `c`'s schedule write only registers and memories on `c`, the
+   ones `c`'s commit changes; the tick resets registers of `c` only, the
+   kernel's `reset` every register with that reset; kernel events name
+   rules. `Design.oraat_of` states the flat theorem under exactly the
+   consequences of well-formedness it uses (`Module.FlatOK`: flat, with
+   call-driven externs; `Module.ActsOnClock`: the rules and inputs of
+   `c`'s schedule act on `c`; `Module.ResetsDeclared`: a register's reset
+   is declared on its clock).
+
+   Externs. The cycle semantics has the conflict rules that make the two
+   semantics agree on them (an extern's ports, in Semantics 2): a value
+   call succeeds only if no earlier rule of the cycle made an action call
+   on the extern, so the state the tick reads, the beginning-of-cycle one,
+   is the one the kernel reads, the one the earlier rules left
+   (`ExternLog.apply_of_none`); and a cycle's action calls are made in
+   method order, the order the commit applies them in, so a call applied
+   last by the commit is the kernel's last (`ExternLog.foldl_applyStep_last`).
+   The commit then applies the oracle's `reset` of the asserted resets of
+   `c` to every extern, in declaration order, after its calls; since every
+   asserted reset is of `c`, these are all the asserted resets
+   (`Module.sampledResets_eq`), the kernel's reset steps, which come after
+   the rules, so an extern's resets may do anything. What the oracle must
+   add is `Oracle.CallDrivenOn` (`Denot.CallDriven` for each of the
+   design's externs): `tick c` is the identity, since a kernel run has no
+   cycles; and ordered readiness, a call of action method `m` that the
+   extern accepts on a state it still accepts after a successful call of
+   a method `m' < m` on that state, since a tick checks readiness on the
+   beginning-of-cycle state and `ExternLog.apply` skips a call that fails
+   at the commit, while the kernel makes the call on the state the earlier
+   rules left and aborts the rule if it fails. Chained along the earlier
+   calls of the cycle, all of earlier methods, it makes the kernel accept
+   every call the tick accepts, so the commit skips none
+   (`ExternLog.foldl_applyStep_ready`, `ExternLog.action_apply_markWrite`).
+
+   For trees, in `Mode.fjfj`, the flat theorem is applied to the design's
+   flattening and carried back along theorem 2. The flattening of every
+   design is flat (`Module.flatten_flatExt`: its children are the tree's
+   registers, memories and externs and its sub-modules' tokens), and its
+   externs are the tree's, call-driven when the tree's are
+   (`Module.flatten_flatOK`); it satisfies `oraat_of`'s hypotheses when the
+   design is well formed, without its own well-formedness being proved (an
+   inlined body acts on the clock its source acts on: a token's methods
+   are on the clocks of the methods they stand for, an inlined value
+   method makes no action call; the registers are the tree's; the rules
+   are the tree's, named with their paths, so the hypothesis is
+   `D.ruleNames.Nodup`, the names the kernel fires by). A tick of the
+   flattening stands for the same steps as the tree's
+   (`Module.flatten_tickSteps`: both runs are related item by item); the
+   kernel of the flattening replays them, so does the tree's kernel
+   (`Design.Replays.of_flatten`), to a state whose flattening is the
+   flattened tick's, hence the tree's tick's (`flatState` is injective).
+   The tree theorem with externs also asks that the design's externs have
+   no rules of their own, as `Design.flatten_fire` does: the flattening
+   lists them after the design's.
 2. **Flatten** (proved, `Tuna/Proofs/Flatten.lean`), in `Mode.fjfj`:
    - `Design.flatten_tick`: a tick of `D.flatten` from `D.flatState s`
      ends in the flattened state and log of `D`'s tick from `s`, fires and
@@ -742,7 +929,9 @@ and `SpecRefinement` (relational specifications, stated with a placeholder
      firing a rule, calling a method and resetting commute with
      `Design.flatState`, success and failure agreeing (`Agree`); the
      oracle's externs are assumed to have no rules of their own, which
-     would otherwise come last in the flattening.
+     would otherwise come last in the flattening (`Design.flatten_fire`
+     assumes it only of the design's own externs, so of none for a design
+     without externs).
 
    Failures' reasons may differ (a second action call on a former child
    is one on its token; a failure in an inlined method is not wrapped in
@@ -773,9 +962,10 @@ and `SpecRefinement` (relational specifications, stated with a placeholder
    a wire, which has a value whatever happens; whether an action call is
    accepted is a wire too (`leafReady`), so action methods may fail. The
    proof is Kôika's Appendix A over the aligned shapes: a hardware log
-   evaluates to a semantic log (`Leaf.evalLog`, `HwLog.eval`; `empty`,
-   `merge` and `mux` to `Log.empty`, `append` and the branch taken), and
-   `HwLog.wf` to `HwLog.Wf`, Figure 5 as a predicate on semantic logs.
+   evaluates to a semantic log (`Leaf.evalLog`, `HwLog.eval`, in the values
+   of the previous stage's log; `empty`, `merge` and `mux` to `Log.empty`,
+   `append` and the branch taken), and `HwLog.wf` to `HwLog.Wf`, Figure 5
+   as a predicate on semantic logs.
    `compileAction_mono`: along a rule, `ok` only falls and flags only rise
    (`Rises`), so `Wf` only falls. `compileAction_correct`, by induction on
    the action with one leaf call at a time (`Leaf.callValue_correct`,
@@ -784,8 +974,12 @@ and `SpecRefinement` (relational specifications, stated with a placeholder
    evaluate to its value, log and α, with `ok` unchanged and `Wf` as it
    was; if it fails, `ok` is `0` or `Wf` fails at the end, so `fire = ok ∧
    wf` is exactly success. The scheduler item by item
-   (`compileItem_correct`), the commit leaf by leaf (`Leaf.step_correct`),
-   then the design's state cast along `Compiled.flat_eq`. The compiler's
+   (`compileItem_correct`): an item is compiled over the log before it as
+   it reads it, which in the values of the previous stage's log evaluates
+   to the semantics' log (`HwLog.eval_named`), so the lemmas about rules
+   hold of it as of any log, in those values. Then the commit leaf by leaf
+   (`Leaf.step_correct`), in the values of the last stage's log, and the
+   design's state cast along `Compiled.flat_eq`. The compiler's
    circuits are typed by the leaves' interfaces (a register's data has
    type `r.iface.actions[k].arg`, `r.ty` only after unfolding
    `Reg.iface`), which `simp` and `rw` do not see through; the per-leaf
@@ -812,8 +1006,37 @@ and `SpecRefinement` (relational specifications, stated with a placeholder
    trace inclusion (Fjfj §6.3) is `Denot.Refines.behaviors`. The test
    proves Fjfj Theorem 6.1, `fifo1` refining a list queue written as a
    `Denot`, and instantiates the congruence on `fifoPipe`, with the
-   specification as a denotation and as an extern. Still to do: a
-   relational `Spec I` for axiomatic (nondeterministic) modules.
+   specification as a denotation and as an extern.
+
+   Relational specifications, proved in `Tuna/Proofs/Spec.lean`.
+   `Spec.Refines sp₁ sp₂` is `∃ φ, Spec.Simulation sp₁ sp₂ φ`, the
+   simulation of `Denot.Simulation` with relations: every initial state of
+   `sp₁` related to one of `sp₂`, every result and every successor of
+   `sp₁` one of `sp₂`'s up to `sp₂`'s steps, every reset matched. It is a
+   preorder with trace inclusion (`Spec.Refines.behaviors`). `RefinesSpec
+   impl spec` is `(Spec.ofDenot impl).Refines spec` (`refinesSpec_iff`
+   unfolds it), and `Spec.ofDenot` is faithful: `RefinesSpec impl
+   (Spec.ofDenot spec) ↔ impl.Refines spec`, `RefinesSpec d (Spec.ofDenot
+   d)`, and `RefinesSpec.behaviors` is trace inclusion from some initial
+   state of the specification. The congruence with relational children
+   (Fjfj Theorem 6.2 with axiomatic children) is `Body.denotRel_refines :
+   (∀ j, RefinesSpec (subs j) (specs j)) → RefinesSpec (body.denot mode
+   subs) (body.denotRel mode specs)`, in either mode, the composite of
+   `Body.denotRel_refines_denotRel` (specifications refining
+   specifications, pointwise simulation, `Body.evalRel_sim` and
+   `Body.commitRel_sim` as for denotations; initial states and resets
+   chosen child by child) and the agreement over deterministic children:
+   `Body.denot_refinesSpec_ofDenot` and its converse
+   `Body.denotRel_ofDenot_refines`, both with equality as the simulation.
+   `Module.denotRel_replace_refines` replaces a child of a tree by a
+   specification it refines. The test gives specifications no `Denot`
+   can write down (`anyByte_not_denot`, `anyQueue_not_denot`): an input
+   stream that may give any byte, so that the pipeline under every oracle
+   refines its body over that stream, and a queue of any capacity whose
+   `canEnq` may refuse at will, which `fifo1` refines through the list
+   queue, so that `fifoPipe` refines its body over that queue; it also
+   runs `produce` twice in the relational `fifoPipe` from a queue of
+   capacity 2.
 
 ## Why no wires
 
@@ -864,18 +1087,21 @@ if the pattern matters. We keep the core honest about ORAAT first.
 Done: memories (`Mem`, `Module.mem`), with per-address state and
 forwarding, whole-memory conflicts and one write per port per cycle;
 flatten, with its theorems for both semantics; the ORAAT theorem for
-flat designs; refinement and its congruence; the compiler of flat
-modules to circuits (Kôika §6), which every flattened design is, with its
-correctness proof (theorem 3), and a SystemVerilog emitter; the theorem
-index (`Tuna.Theorems`).
+flat designs and, through flatten, for module trees; refinement and its
+congruence; the compiler of flat modules to circuits (Kôika §6), which
+every flattened design is, with its correctness proof (theorem 3), and a
+SystemVerilog emitter; the theorem index (`Tuna.Theorems`); the conflict
+rules of an extern's ports (a value call after an action call of an
+earlier rule aborts, and so does an action call after one of a later
+method), compiled; ORAAT with externs, for flat designs and through
+flatten for trees, for oracles with `Oracle.CallDrivenOn`; externs
+sampling the resets of a tick's clock after their calls, compiled and
+emitted, so that ORAAT with externs holds whatever their resets do;
+relational specifications and the congruence with relational children
+(`Body.denotRel`, `Body.denotRel_refines`).
 
-In rough order: ORAAT for module trees (`Theorems.OraatTree`, under way);
-explicit sharing in circuits (named wires per schedule item, see
-*Cost*); the conflict rule for externs (a value call after an action call
-on the same extern in one cycle aborts), without which ORAAT fails for
-stateful externs (`Theorems.OraatExterns`); a relational `Spec`
-(`Theorems.SpecRefinement`), and the relational semantics of bodies over
-axiomatic children that its congruence needs; a Cuttlesim-style simulator
+In rough order: linear-time evaluation of circuits (named wires
+per schedule item, see *Cost*); a Cuttlesim-style simulator
 backend; a parser for the concrete syntax, so the driver can read designs
 from files (memories will need their initial contents written down, or
 read from a file); a clocked wire primitive if needed; the front end.

@@ -18,14 +18,23 @@ verified:
    netlist (`Node`, `Builder`): a node is a gate, a constant, a leaf read
    or an input, with its width and its operands' positions, and a
    structurally equal node is never added twice, so the copies that the
-   tree representation of circuits makes are shared again. A circuit is
-   looked up among those converted before (`withSeen`, by a hash of its
-   top levels, comparing pointers first) so that a subcircuit the
-   compiler shares in memory is converted once. A few
-   peephole rules apply as nodes are added: constant folding (with the
-   IR's own operators), multiplexers with equal branches, slices of a
-   concatenation (a memory's write port), shifts by zero; a value of
-   width 0 is the constant `0` of width 0, and is never printed.
+   tree representation of circuits makes are shared again. A clock's
+   circuits are converted stage by stage (`addIn`), as the roots (the
+   leaves' next states, the outputs) reach them: a `prev*` wire of a stage
+   is the node of the wire of the previous stage's log, so the netlist
+   has one node per named log wire, as the compiler's stages do. Within a
+   stage, a circuit is looked up among those converted before
+   (`withSeen`, by a hash of its top levels, comparing pointers first at
+   every level) so that a subcircuit the compiler shares in memory is
+   converted once, and the conversion takes time linear in the size of
+   the circuits as they are in memory, not as trees. A few peephole rules
+   apply as nodes are added: constant folding (with the IR's own
+   operators), multiplexers with equal branches, Boolean multiplexers as
+   gates, Kôika's §6.4 rules for a multiplexer in a branch of another
+   (which the compiler cannot apply across stages, reading the previous
+   log by name), slices of a concatenation (a memory's write port), shifts
+   by zero; a value of width 0 is the constant `0` of width 0, and is
+   never printed.
 2. Every node reachable from the outputs is printed: leaves and constants
    inline, other nodes inline if used once and as named wires otherwise.
 
@@ -40,9 +49,12 @@ combinational; an extern is an instance of a module named after it, with
 ports `<m>_arg`/`<m>_ret` per value call (numbered `_0`, `_1`… when one
 method is called with several arguments), `<m>_rdy_arg`/`<m>_rdy` per
 query of whether an action call would be accepted, `<m>_en`/`<m>_arg`
-per action method, and one port per clock of its methods. A childless
-node, such as the token of a flattened design's former sub-module, has no
-state and no ports, and is not printed.
+per action method, one port per clock of its methods, and one port per
+reset of the design on one of those clocks, which a tick of the reset's
+clock presents to it (`Module.commitExtern`); clock and reset ports are
+named as the design's and connected to them. A childless node, such as
+the token of a flattened design's former sub-module, has no state and no
+ports, and is not printed.
 -/
 
 @[expose] public section
@@ -194,8 +206,11 @@ def insert (n : Node) : StateM Builder Nat := do
   match b.index[n]? with
   | some i => return i
   | none =>
-    set { b with nodes := b.nodes.push n, index := b.index.insert n b.nodes.size }
-    return b.nodes.size
+    -- Nothing reads `b` after the update, so that the netlist is updated
+    -- in place rather than copied.
+    let i := b.nodes.size
+    set { b with nodes := b.nodes.push n, index := b.index.insert n i }
+    return i
 
 /-- All ones at width `w`. -/
 def ones (w : Nat) : Nat := 2 ^ w - 1
@@ -228,6 +243,42 @@ def simplify : Nat → Node → StateM Builder Nat
           let nc ← simplify fuel (.gate .not 1 [c])
           return ← simplify fuel (.gate .or 1 [nc, t])
         | _, _ => pure ()
+        -- A branch that is the condition: `Mux(c, c, e) → c ∨ e`,
+        -- `Mux(c, t, c) → c ∧ t`.
+        if t == c then return ← simplify fuel (.gate .or 1 [c, e])
+        if e == c then return ← simplify fuel (.gate .and 1 [c, t])
+        -- The scheduler's `Mux(c, e ∨ x, e) → e ∨ (c ∧ x)`.
+        if let .gate .or _ [p, q] := b.get t then
+          if p == e || q == e then
+            let cx ← simplify fuel (.gate .and 1 [c, if p == e then q else p])
+            return ← simplify fuel (.gate .or 1 [e, cx])
+      -- Kôika's §6.4 rules for a choice in a branch, as `Circuit.muxStep`
+      -- applies them to circuits: the compiler cannot apply them across
+      -- the items of a schedule, whose logs it reads by name.
+      if let .gate .mux _ [c', x₁, x₂] := b.get t then
+        -- `Mux(c, Mux(c, x₁, x₂), e) → Mux(c, x₁, e)`
+        if c' == c then return ← simplify fuel (.gate .mux w [c, x₁, e])
+        -- `Mux(c, Mux(c', x₁, e), e) → Mux(c ∧ c', x₁, e)`
+        if x₂ == e then
+          let cc ← simplify fuel (.gate .and 1 [c, c'])
+          return ← simplify fuel (.gate .mux w [cc, x₁, e])
+        -- `Mux(c, Mux(c', e, x₂), e) → Mux(c ∧ ¬c', x₂, e)`
+        if x₁ == e then
+          let nc ← simplify fuel (.gate .not 1 [c'])
+          let cc ← simplify fuel (.gate .and 1 [c, nc])
+          return ← simplify fuel (.gate .mux w [cc, x₂, e])
+      if let .gate .mux _ [c', y₁, y₂] := b.get e then
+        -- `Mux(c, t, Mux(c, y₁, y₂)) → Mux(c, t, y₂)`
+        if c' == c then return ← simplify fuel (.gate .mux w [c, t, y₂])
+        -- `Mux(c, t, Mux(c', t, y₂)) → Mux(c ∨ c', t, y₂)`
+        if y₁ == t then
+          let cc ← simplify fuel (.gate .or 1 [c, c'])
+          return ← simplify fuel (.gate .mux w [cc, t, y₂])
+        -- `Mux(c, t, Mux(c', y₁, t)) → Mux(c ∨ ¬c', t, y₁)`
+        if y₂ == t then
+          let nc ← simplify fuel (.gate .not 1 [c'])
+          let cc ← simplify fuel (.gate .or 1 [c, nc])
+          return ← simplify fuel (.gate .mux w [cc, t, y₁])
       insert n
     | .gate op w args =>
       let consts := args.filterMap fun a => (b.const? a).map fun v => (b.width a, v)
@@ -319,33 +370,17 @@ section Convert
 
 variable {S : Scope} {I : Interface}
 
-/-- A hash of a circuit's top `depth` levels: cheap, since it never looks
-deeper, and enough to tell most circuits apart. -/
-def shallowHash : Nat → {τ : Ty} → Circuit S I τ → UInt64
-  | 0, _, _ => 0
-  | d + 1, τ, c =>
-    match c with
-    | .const v => mixHash 1 (hash (τ.width, v.toNat))
-    | .unop op a => mixHash (mixHash 2 (hash (Op.ofUnop op, τ.width))) (shallowHash d a)
-    | .binop op a b =>
-      mixHash (mixHash 3 (hash (Op.ofBinop op))) (mixHash (shallowHash d a) (shallowHash d b))
-    | .mux c t e =>
-      mixHash (mixHash 4 (shallowHash d c)) (mixHash (shallowHash d t) (shallowHash d e))
-    | .leafValue j m a => mixHash (mixHash 5 (hash (j.val, m.val))) (shallowHash d a)
-    | .leafReady j m a => mixHash (mixHash 6 (hash (j.val, m.val))) (shallowHash d a)
-    | .inputArg m => mixHash 7 (hash m.val)
-    | .inputEn m => mixHash 8 (hash m.val)
-    | .inputActArg m => mixHash 9 (hash m.val)
-    | .inputReset rs => mixHash 10 (hash rs)
-
 /-- The state of the conversion of circuits to a netlist: the netlist, and
-the circuits converted so far with their nodes, by `shallowHash`. A
-circuit is a tree whose subcircuits the compiler shares in memory, and
-looking a circuit up here before converting it compares pointers first
+the circuits converted so far with their nodes, by the context they were
+converted in (a stage of a clock: what their `prev*` wires read) and a
+hash of their top five levels (`Circuit.shape`). A circuit is a tree whose
+subcircuits the compiler shares in memory, and looking a circuit up here
+before converting it compares pointers first, at every level
 (`Circuit.decEq`), so a shared subcircuit is converted once however many
-paths lead to it. -/
+paths lead to it, and found again at once. Telling two circuits of one
+hash apart takes a walk down to where they differ, within one stage. -/
 abbrev Conv (S : Scope) (I : Interface) : Type :=
-  Builder × HashMap UInt64 (List ((τ : Ty) × Circuit S I τ × Nat))
+  Builder × HashMap (Nat × UInt64) (List ((τ : Ty) × Circuit S I τ × Nat))
 
 /-- `mkNode` in the conversion. -/
 def node (n : Node) : StateM (Conv S I) Nat :=
@@ -353,15 +388,16 @@ def node (n : Node) : StateM (Conv S I) Nat :=
     | (i, b) => (i, (b, seen))
 
 /-- The node of a circuit converted before, if any. -/
-def findSeen {τ : Ty} (seen : HashMap UInt64 (List ((τ : Ty) × Circuit S I τ × Nat)))
-    (key : UInt64) (c : Circuit S I τ) : Option Nat :=
+def findSeen {τ : Ty} (seen : HashMap (Nat × UInt64) (List ((τ : Ty) × Circuit S I τ × Nat)))
+    (key : Nat × UInt64) (c : Circuit S I τ) : Option Nat :=
   (seen.getD key []).findSome? fun ⟨τ', c', i⟩ =>
     if h : τ' = τ then (if h ▸ c' = c then some i else none) else none
 
-/-- `build`'s node for `c`, unless `c` was converted before. -/
-def withSeen {τ : Ty} (c : Circuit S I τ) (build : StateM (Conv S I) Nat) :
+/-- `build`'s node for `c` in the context `ctx`, unless `c` was converted
+in it before. -/
+def withSeen {τ : Ty} (ctx : Nat) (c : Circuit S I τ) (build : StateM (Conv S I) Nat) :
     StateM (Conv S I) Nat := do
-  let key := shallowHash 3 c
+  let key := (ctx, Circuit.shape 5 c)
   match findSeen (← get).2 key c with
   | some i => return i
   | none =>
@@ -371,41 +407,78 @@ def withSeen {τ : Ty} (c : Circuit S I τ) (build : StateM (Conv S I) Nat) :
 
 variable (leaves : (j : Fin S.length) → Leaf S[j].2)
 
-/-- Adds a circuit to the netlist; the position of its node. A
+/-- Adds a circuit to the netlist, in the context `ctx`, reading each of
+its `prev*` wires as `prev` converts it; the position of its node. A
 register's read ignores its argument (unit), a register's or memory's
 `leafReady` is `1`. The compiler reads nothing of a childless node, whose
 `Leaf.value` is `0`. -/
-def addCircuit {τ : Ty} (c : Circuit S I τ) : StateM (Conv S I) Nat :=
-  withSeen c <|
-    match τ, c with
-    | τ, .const v => node (.const τ.width v.toNat)
-    | τ, .unop op a => do
-      let a ← addCircuit a
-      node (.gate (Op.ofUnop op) τ.width [a])
-    | τ, .binop op a b => do
-      let a ← addCircuit a
-      let b ← addCircuit b
-      node (.gate (Op.ofBinop op) τ.width [a, b])
-    | τ, .mux x t e => do
-      let x ← addCircuit x
-      let t ← addCircuit t
-      let e ← addCircuit e
-      node (.gate .mux τ.width [x, t, e])
-    | _, .leafValue j m arg => do
-      let w := S[j].2.values[m].ret.width
-      match (leaves j).kind with
-      | .reg => node (.reg j w)
-      | .mem => node (.memRead j w (← addCircuit arg))
-      | .extern => node (.extValue j m w (← addCircuit arg))
-      | .childless => node (.const w 0)
-    | _, .leafReady j m arg => do
-      match (leaves j).kind with
-      | .extern => node (.extReady j m (← addCircuit arg))
-      | _ => node (.const 1 1)
-    | _, .inputArg m => node (.inputArg m I.values[m].arg.width)
-    | _, .inputEn m => node (.inputEn m)
-    | _, .inputActArg m => node (.inputActArg m I.actions[m].arg.width)
-    | _, .inputReset rs => node (.inputReset rs)
+def addCircuitWith (ctx : Nat) (prev : {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat) :
+    {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat
+  | τ, c =>
+    withSeen ctx c <|
+      match τ, c with
+      | τ, .const v => node (.const τ.width v.toNat)
+      | τ, .unop op a => do
+        let a ← addCircuitWith ctx prev a
+        node (.gate (Op.ofUnop op) τ.width [a])
+      | τ, .binop op a b => do
+        let a ← addCircuitWith ctx prev a
+        let b ← addCircuitWith ctx prev b
+        node (.gate (Op.ofBinop op) τ.width [a, b])
+      | τ, .mux x t e => do
+        let x ← addCircuitWith ctx prev x
+        let t ← addCircuitWith ctx prev t
+        let e ← addCircuitWith ctx prev e
+        node (.gate .mux τ.width [x, t, e])
+      | _, .leafValue j m arg => do
+        let w := S[j].2.values[m].ret.width
+        match (leaves j).kind with
+        | .reg => node (.reg j w)
+        | .mem => node (.memRead j w (← addCircuitWith ctx prev arg))
+        | .extern => node (.extValue j m w (← addCircuitWith ctx prev arg))
+        | .childless => node (.const w 0)
+      | _, .leafReady j m arg => do
+        match (leaves j).kind with
+        | .extern => node (.extReady j m (← addCircuitWith ctx prev arg))
+        | _ => node (.const 1 1)
+      | _, .inputArg m => node (.inputArg m I.values[m].arg.width)
+      | _, .inputEn m => node (.inputEn m)
+      | _, .inputActArg m => node (.inputActArg m I.actions[m].arg.width)
+      | _, .inputReset rs => node (.inputReset rs)
+      | _, c@(.prevRd _ _) | _, c@(.prevWr _ _) | _, c@(.prevData _ _) => prev c
+
+/-- The circuits of one clock as the emitter converts them: the logs of
+its stages, in order, and the first of its contexts. The circuits of stage
+`k` are converted in the context `base + k`, the leaves' next states in
+`base + logs.size`, so that the contexts of two clocks are apart. -/
+structure ClockConv (S : Scope) (I : Interface) where
+  logs : Array (HwLog S I)
+  base : Nat
+
+/-- Adds a circuit of stage `k` of a clock (of its leaves' next states if
+`k` is the number of stages) to the netlist; the position of its node. A
+`prev*` wire of stage `k + 1` reads the log of stage `k`: it is the node of
+the wire's circuit there, converted in stage `k`'s context as the
+circuits that read it are met; one of stage `0` (which reads none) is
+`0`. -/
+def addIn (cv : ClockConv S I) : Nat → {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat
+  | 0, _, c => addCircuitWith leaves cv.base (fun {τ} _ => node (.const τ.width 0)) c
+  | k + 1, _, c =>
+    match cv.logs[k]? with
+    | none => addCircuitWith leaves (cv.base + k + 1) (fun {τ} _ => node (.const τ.width 0)) c
+    | some log =>
+      addCircuitWith leaves (cv.base + k + 1)
+        (fun {τ} w =>
+          match τ, w with
+          | _, .prevRd j m => addIn cv k ((log j).rd m)
+          | _, .prevWr j m => addIn cv k ((log j).wr m)
+          | _, .prevData j m => addIn cv k ((log j).data m)
+          | τ, _ => node (.const τ.width 0))
+        c
+
+/-- Adds a circuit of the leaves' next states of a clock. -/
+def addNext (cv : ClockConv S I) {τ : Ty} (c : Circuit S I τ) : StateM (Conv S I) Nat :=
+  addIn leaves cv cv.logs.size c
 
 end Convert
 
@@ -587,13 +660,15 @@ structure MemPlan where
   clock : String
   ports : List (Nat × Nat × Nat)
 
-/-- An extern instance: its name, module, the clocks of its methods, and
-the nodes of its action ports: the method's name, enable, argument and
-argument width. -/
+/-- An extern instance: its name, module, the clocks of its methods, the
+design's resets on those clocks (in declaration order), all as the
+design's port names, and the nodes of its action ports: the method's
+name, enable, argument and argument width. -/
 structure ExternPlan where
   inst : String
   module : String
   clocks : List String
+  resets : List String
   actions : List (String × Nat × Nat × Nat)
 
 /-- The plans of a design's leaves. A childless node has nothing to
@@ -609,33 +684,39 @@ section Plan
 variable {S : Scope} {I : Interface} (leaves : (j : Fin S.length) → Leaf S[j].2)
 
 /-- The plan of leaf `j`, `l`, called `name`, given its next-state circuits
-on each clock of the design (`none` for another clock). -/
-def planLeaf (j : Nat) (name : String) (clockName : String → String) :
-    {J : Interface} → (l : Leaf J) → (String → Option (l.Next S I)) → StateM (Conv S I) LeafPlan
+on each clock of the design (`none` for another clock) with how to convert
+them (`addNext` of the clock), the design's reset declarations `rdecls`,
+and the port names of clocks and resets. -/
+def planLeaf (j : Nat) (name : String) (clockName : String → String)
+    (rdecls : List ResetDecl) (resetName : String → String) :
+    {J : Interface} → (l : Leaf J) →
+      (String → Option (l.Next S I × ({τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat))) →
+      StateM (Conv S I) LeafPlan
   | _, .reg r, nextOf =>
     match nextOf r.clock with
     | none => do
       -- On a clock the design does not declare: it never changes.
       return .reg ⟨name, r.ty.width, r.init.toNat, clockName r.clock, none,
         ← node (.reg j r.ty.width), false⟩
-    | some next => do
+    | some (next, add) => do
       -- The reset is the `always_ff`'s; the next value is what is left.
       let (reset, next) := match r.reset, next.asMux? with
         | some rs, some (c, t, e) =>
           if c.asReset? = some rs ∧ t.isConst? = some r.init then (some rs, e) else (none, next)
         | _, _ => (none, next)
-      let n ← addCircuit leaves next
+      let n ← add next
       let b := (← get).1
       let changes := match b.get n with
         | .reg k _ => k != j
         | _ => true
       return .reg ⟨name, r.ty.width, r.init.toNat, clockName r.clock, reset, n, changes⟩
   | _, .mem m, nextOf => do
-    let port (p : WritePort S I m) : StateM (Conv S I) (Nat × Nat × Nat) := do
-      return (← addCircuit leaves p.en, ← addCircuit leaves p.addr, ← addCircuit leaves p.data)
+    let port (add : {τ : Ty} → Circuit S I τ → StateM (Conv S I) Nat) (p : WritePort S I m) :
+        StateM (Conv S I) (Nat × Nat × Nat) := do
+      return (← add p.en, ← add p.addr, ← add p.data)
     -- On a clock the design does not declare, it is never written.
     let ports ← match nextOf m.clock with
-      | some (p0, p1) => do pure [← port p0, ← port p1]
+      | some ((p0, p1), add) => do pure [← port add p0, ← port add p1]
       | none => pure []
     let init := if m.addr ≤ 8 then
         some ((List.range (2 ^ m.addr)).map fun a => (m.init (BitVec.ofNat m.addr a)).toNat)
@@ -644,12 +725,13 @@ def planLeaf (j : Nat) (name : String) (clockName : String → String) :
   | _, .extern e J, nextOf => do
     let actions ← (List.finRange J.actions.length).mapM fun k => do
       match nextOf J.actions[k].clock with
-      | some ports =>
-        return (J.actions[k].name, ← addCircuit leaves (ports k).en,
-          ← addCircuit leaves (ports k).arg, J.actions[k].arg.width)
+      | some (next, add) =>
+        return (J.actions[k].name, ← add (next.ports k).en, ← add (next.ports k).arg,
+          J.actions[k].arg.width)
       | none => return (J.actions[k].name, ← node (.const 1 0), ← node (.const 0 0), 0)
     let clocks := ((J.values.map (·.clock)) ++ (J.actions.map (·.clock))).eraseDups
-    return .extern ⟨name, sanitize e, clocks.map clockName, actions⟩
+    let resets := (rdecls.filter fun d => clocks.contains d.clock).map (·.name)
+    return .extern ⟨name, sanitize e, clocks.map clockName, resets.map resetName, actions⟩
   | _, .childless _ _, _ => return .childless
 
 end Plan
@@ -684,22 +766,40 @@ def emit (D : Design) (C : Compiled D) : String := Id.run do
     return (clockPorts, resetPorts, valuePorts, actionPorts, leafNames)
   let ((clockPorts, resetPorts, valuePorts, actionPorts, leafNames), taken) := names.run {}
   let clockName (c : String) : String := ((clockPorts.lookup c).getD (sanitize c))
+  let resetName (rs : String) : String := ((resetPorts.lookup rs).getD (sanitize rs))
   let leafName (j : Nat) : String := leafNames[j]?.getD s!"leaf{j}"
   -- The netlist: every leaf's plan, then the outputs, from each clock's
   -- circuits compiled once (circuits of two compilations share nothing in
-  -- memory).
-  let circuits := clocks.map fun c => (c, C.clock c)
+  -- memory), each clock's stages in contexts of their own.
+  let circuits := (clocks.foldl (fun (acc : List _ × Nat) c =>
+      let cc := C.clock c
+      let cv : ClockConv F.S I := ⟨(cc.stages.map (·.log)).toArray, acc.2⟩
+      (acc.1 ++ [(c, (cc, cv))], acc.2 + cc.stages.length + 1)) ([], 0)).1
+  -- The last stage of a clock that gives an output, with its position.
+  let lastOut {α : Type} (stages : List (Stage F.S I)) (f : StageOut F.S I → Option α) :
+      Option (Nat × α) :=
+    (stages.foldl (fun (acc : Option (Nat × α) × Nat) s =>
+      ((f s.out).map (acc.2, ·) |>.orElse fun _ => acc.1, acc.2 + 1)) (none, 0)).1
   let build : StateM (Conv F.S I) _ := do
     let plans ← (List.finRange n).mapM fun (j : Fin n) =>
-      planLeaf F.leaves j.val (leafName j.val) clockName (F.leaves j) fun c =>
-        (circuits.lookup c).map (·.next j)
+      planLeaf j.val (leafName j.val) clockName D.resets resetName (F.leaves j) fun c =>
+        (circuits.lookup c).map fun (cc, cv) => (cc.next j, addNext F.leaves cv)
     let values ← (List.finRange I.values.length).mapM fun m => do
-      match circuits.findSome? fun (_, cc) => cc.values m with
-      | some o => return some (← addCircuit F.leaves o.ret, ← addCircuit F.leaves o.ok)
+      let found := circuits.findSome? fun (_, cc, cv) =>
+        (lastOut cc.stages fun
+          | .value m' o => if h : m' = m then some (h ▸ o) else none
+          | _ => none).map (cv, ·)
+      match found with
+      | some (cv, k, o) =>
+        return some (← addIn F.leaves cv k o.ret, ← addIn F.leaves cv k o.ok)
       | none => return none
     let actions ← (List.finRange I.actions.length).mapM fun m => do
-      match circuits.findSome? fun (_, cc) => cc.actions m with
-      | some ok => return some (← addCircuit F.leaves ok)
+      let found := circuits.findSome? fun (_, cc, cv) =>
+        (lastOut cc.stages fun
+          | .action m' ok => if m' = m then some ok else none
+          | _ => none).map (cv, ·)
+      match found with
+      | some (cv, k, ok) => return some (← addIn F.leaves cv k ok)
       | none => return none
     return (plans, values, actions)
   let ((plans, values, actions), (b, _)) := build.run ({}, {})
@@ -814,7 +914,7 @@ def emit (D : Design) (C : Compiled D) : String := Id.run do
       inputArg := fun m => ((valuePorts[m]?.bind (·.1)).getD s!"value{m}_arg")
       inputEn := fun m => ((actionPorts[m]?.map (·.1)).getD s!"action{m}_en")
       inputActArg := fun m => ((actionPorts[m]?.bind (·.2.1)).getD s!"action{m}_arg")
-      reset := fun rs => ((resetPorts.lookup rs).getD (sanitize rs))
+      reset := resetName
       extResult := fun i => (extResults[i]?).getD s!"ext{i}" }
   let p : Printer := ⟨b, env, nodeNames⟩
   let fuel := 2 * b.nodes.size + 2
@@ -888,7 +988,8 @@ def emit (D : Design) (C : Compiled D) : String := Id.run do
   let instances := (List.range n).zip plans |>.flatMap fun (j, plan) =>
     match plan with
     | .extern e =>
-      let conns := (e.clocks.map fun c => (c, c)) ++ (extPorts[j]!.map fun (port, x) =>
+      let conns := (e.clocks.map fun c => (c, c)) ++ (e.resets.map fun r => (r, r)) ++
+        (extPorts[j]!.map fun (port, x) =>
           (port, match x with
             | .inl a => ref a
             | .inr wire => wire)) ++

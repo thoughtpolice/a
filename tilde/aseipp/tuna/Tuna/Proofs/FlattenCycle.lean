@@ -579,7 +579,8 @@ theorem invoker_value_name {O : Oracle} {I : Interface} (M : Module I) (n n' : S
     · simp [Mem.iface] at hk; omega
   | extern e I =>
     simp only [Module.invoker, Module.externInvoker]
-    split <;> first | trivial | exact rfl
+    repeat' split
+    all_goals first | trivial | exact rfl
   | node body children =>
     simp only [Module.invoker]
     split <;> first | trivial | exact rfl
@@ -607,9 +608,8 @@ theorem invoker_action_name {O : Oracle} {I : Interface} (M : Module I) (n n' : 
     · simp [Mem.iface] at hk; omega
   | extern e I =>
     simp only [Module.invoker, Module.externInvoker]
-    split
-    · trivial
-    · split <;> first | trivial | exact rfl
+    repeat' split
+    all_goals first | trivial | exact rfl
   | node body children =>
     simp only [Module.invoker]
     split <;> first | trivial | exact rfl
@@ -1479,16 +1479,18 @@ theorem LogAt.append {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {I 
         (hb' q hq)
 
 theorem StateAt.commit {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
-    (c : String) (resets : String → Bool) {I : Interface} (M : Module I) (o : Nat)
+    (c : String) (rdecls : List ResetDecl) (resets : String → Bool) {I : Interface}
+    (M : Module I) (o : Nat)
     (hpl : Placed ch M o) (RT : Body.ChildState O ch) (LT : Body.ChildLog ch) (s : M.State O)
     (l : M.Log) (hs : Module.StateAt O ch RT M o s) (hl : Module.LogAt ch LT M o l) :
-    Module.StateAt O ch (fun p => (ch p).commit O c resets (RT p) (LT p)) M o
-      (M.commit O c resets s l) := by
+    Module.StateAt O ch (fun p => (ch p).commit O c rdecls resets (RT p) (LT p)) M o
+      (M.commit O c rdecls resets s l) := by
   cases hM : M.isLeaf
   · cases M with
     | node body children =>
       intro j
-      exact StateAt.commit c resets (children j) _ (hpl.1 j) RT LT (s j) (l j) (hs j) (hl j)
+      exact StateAt.commit c rdecls resets (children j) _ (hpl.1 j) RT LT (s j) (l j) (hs j)
+        (hl j)
     | _ => cases hM
   · have hp := placed_leaf M hM o hpl
     have hs' := (valAt_leaf M hM o s).mp hs
@@ -1496,7 +1498,8 @@ theorem StateAt.commit {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {
     exact (valAt_leaf M hM o _).mpr fun q hq =>
       heq_of_leaf_eq₂ (F := fun x => x.2.State O) (G := fun x => x.2.Log)
         (H := fun x => x.2.State O)
-        (fun x s l => x.2.commit O c resets s l) (leaf_eq_of_val hp q hq) (hs' q hq) (hl' q hq)
+        (fun x s l => x.2.commit O c rdecls resets s l) (leaf_eq_of_val hp q hq) (hs' q hq)
+        (hl' q hq)
 
 theorem StateAt.reset {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (rs : String) {I : Interface} (M : Module I) (o : Nat)
@@ -2128,7 +2131,7 @@ flattening's schedule from the flattened state ends with the flattened
 log, the same outputs and the same rules fired and failed (up to why they
 failed), and its commit is the flattened commit. -/
 theorem Module.flatten_tick {I : Interface} (M : Module I) (O : Oracle) (c : String)
-    (env : TickEnv I) (R : M.State O) (resets : String → Bool) :
+    (env : TickEnv I) (R : M.State O) (rdecls : List ResetDecl) (resets : String → Bool) :
     (M.flatten.runSchedule .fjfj O c (some env) [] (M.flatState O R) (Log.empty M.flatten)).1 =
         M.flatLog (M.runSchedule .fjfj O c (some env) [] R (Log.empty M)).1 ∧
       (M.flatten.runSchedule .fjfj O c (some env) [] (M.flatState O R)
@@ -2137,11 +2140,12 @@ theorem Module.flatten_tick {I : Interface} (M : Module I) (O : Oracle) (c : Str
       (M.flatten.runSchedule .fjfj O c (some env) [] (M.flatState O R)
           (Log.empty M.flatten)).2.2.forget =
         (M.runSchedule .fjfj O c (some env) [] R (Log.empty M)).2.2.forget ∧
-      M.flatten.commit O c resets (M.flatState O R)
+      M.flatten.commit O c rdecls resets (M.flatState O R)
           (M.flatten.runSchedule .fjfj O c (some env) [] (M.flatState O R)
             (Log.empty M.flatten)).1 =
         M.flatState O
-          (M.commit O c resets R (M.runSchedule .fjfj O c (some env) [] R (Log.empty M)).1) := by
+          (M.commit O c rdecls resets R
+            (M.runSchedule .fjfj O c (some env) [] R (Log.empty M)).1) := by
   cases M with
   | reg r => exact ⟨rfl, rfl, rfl, rfl⟩
   | mem m => exact ⟨rfl, rfl, rfl, rfl⟩
@@ -2161,7 +2165,7 @@ theorem Module.flatten_tick {I : Interface} (M : Module I) (O : Oracle) (c : Str
     refine ⟨Module.eq_flatLog body children _ _ hlog, h.out, h.fired, ?_⟩
     apply Module.eq_flatState
     intro j
-    exact StateAt.commit c resets (children j) _ (placed_children children j) _ _ (R j) _
+    exact StateAt.commit c rdecls resets (children j) _ (placed_children children j) _ _ (R j) _
       (Module.stateAt_flatState O body children R j) (hlog j)
 
 

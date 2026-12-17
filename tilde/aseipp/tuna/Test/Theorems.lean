@@ -30,6 +30,32 @@ open Tuna
 #guard_msgs in
 #print axioms Theorems.oraat_value
 
+/-- info: 'Tuna.Theorems.oraat_tree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.oraat_tree
+
+/-- info: 'Tuna.Theorems.oraat_externs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.oraat_externs
+
+/--
+info: 'Tuna.Theorems.oraat_externs_run' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.oraat_externs_run
+
+/--
+info: 'Tuna.Theorems.oraat_externs_value' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.oraat_externs_value
+
+/--
+info: 'Tuna.Theorems.oraat_tree_externs' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.oraat_tree_externs
+
 /-! ## Flattening -/
 
 /-- info: 'Tuna.Theorems.flatten_tick' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -71,6 +97,80 @@ info: 'Tuna.Theorems.refines_behaviors' depends on axioms: [propext, Classical.c
 -/
 #guard_msgs in
 #print axioms Theorems.refines_behaviors
+
+/-! ## Relational specifications -/
+
+/--
+info: 'Tuna.Theorems.refinesSpec_ofDenot' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.refinesSpec_ofDenot
+
+/--
+info: 'Tuna.Theorems.refinesSpec_refl' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.refinesSpec_refl
+
+/--
+info: 'Tuna.Theorems.spec_refines_refl' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.spec_refines_refl
+
+/--
+info: 'Tuna.Theorems.spec_refines_trans' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.spec_refines_trans
+
+/--
+info: 'Tuna.Theorems.refinesSpec_trans' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.refinesSpec_trans
+
+/--
+info: 'Tuna.Theorems.refinesSpec_behaviors' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.refinesSpec_behaviors
+
+/--
+info: 'Tuna.Theorems.spec_behaviors' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.spec_behaviors
+
+/--
+info: 'Tuna.Theorems.body_refinesSpec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.body_refinesSpec
+
+/--
+info: 'Tuna.Theorems.body_spec_refines' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.body_spec_refines
+
+/--
+info: 'Tuna.Theorems.evalRel_ofDenot' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.evalRel_ofDenot
+
+/--
+info: 'Tuna.Theorems.body_denotRel_ofDenot' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.body_denotRel_ofDenot
+
+/--
+info: 'Tuna.Theorems.replace_refinesSpec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.replace_refinesSpec
 
 /-! ## The compiler -/
 

@@ -4,9 +4,11 @@
 module
 
 public import Tuna.Proofs.Oraat
+public import Tuna.Proofs.OraatTree
 public import Tuna.Examples
 -- Lets `#guard` run both semantics on the examples while this module elaborates.
 meta import Tuna.Proofs.Oraat
+meta import Tuna.Proofs.OraatTree
 meta import Tuna.Examples
 
 /-!
@@ -16,7 +18,11 @@ meta import Tuna.Examples
 memories, inputs, outputs and resets: each instance is the theorem
 applied, its hypotheses discharged by `decide`, and the `#guard`s compute
 both sides on a concrete state, the kernel run of the tick's events and the
-tick itself, and the events the tick stands for.
+tick itself, and the events the tick stands for. Then `Design.oraat_tree`
+on the designs with sub-modules, `fifoPipe`, `fjfjViolation` and a design
+two levels deep, whose steps include their sub-modules' rules; and
+`Design.oraat_externs` and `Design.oraat_tree_externs` on designs with a
+stateful extern, whose port conflicts make rules abort.
 -/
 
 -- Exposed so that the code generator sees the designs defined here as other
@@ -236,5 +242,587 @@ example (mode : Mode) (O : Oracle) (env : TickEnv oraat.design.iface) (R : oraat
     (oraat.design.tickSteps mode O "clk" env R).filterMap TickStep.rule? =
       (oraat.design.tick mode O "clk" env R).2.fired.fired :=
   Design.tickSteps_fired mode O oraat.design (by decide) "clk" env R _
+
+/-! ## Module trees: `oraat_tree`
+
+Kôika's Theorem 1 for designs with sub-modules, in `Mode.fjfj`: the steps
+of a tick are read off the tick, so they include the rules of the
+sub-modules wherever their parents' schedules run them, named with their
+paths, and the kernel fires them by those names. The hypotheses are the
+flat theorem's without flatness: no externs, well-formedness and distinct
+rule names (by `decide`). -/
+
+/-- The names the kernel gives a design's rules, `Design.ruleNames`, are
+distinct if they are, spelled out from the design's rules: `decide` cannot
+run `String.intercalate`, so a design's names are computed by `simp` and
+compared as literals. -/
+theorem ruleNames_nodup (D : Design) (rules : List (List String × String × String))
+    (h : D.rules = rules)
+    (hn : (rules.map fun x => String.intercalate "." (x.1 ++ [x.2.1])).Nodup) :
+    D.ruleNames.Nodup := by
+  have e : D.ruleNames = rules.map fun x => String.intercalate "." (x.1 ++ [x.2.1]) := by
+    rw [Design.ruleNames, h]
+  rw [e]; exact hn
+
+/-- The steps of a tick of a design's flattening from the flattened state,
+printed: they are the design's (`Module.flatten_tickSteps`). -/
+def flatSteps (D : Design) (c : String) (env : TickEnv D.iface) (s : D.State O₀) : List String :=
+  (D.flatten.tickSteps .fjfj O₀ c env (D.flatState O₀ s)).map (describe (D := D.flatten))
+
+theorem oraat_tree_fifoPipe (O : Oracle) (env : TickEnv fifoPipe.design.iface)
+    (R : fifoPipe.design.State O) :
+    fifoPipe.design.Replays .fjfj O (fifoPipe.design.tickSteps .fjfj O "clk" env R) R
+      (fifoPipe.design.tick .fjfj O "clk" env R).1 :=
+  Design.oraat_tree O fifoPipe.design rfl (by decide)
+    (ruleNames_nodup _ [([], "produce", "clk"), ([], "consume", "clk")] (by decide)
+      (by simp only [List.map_cons, List.map_nil, List.nil_append, String.intercalate_singleton]
+          decide))
+    (by decide) (noResets _ _) env R
+
+/-- `fifoPipe` after one cycle, with a full FIFO. -/
+def fullFifo : fifoPipe.design.State O₀ :=
+  (fifoPipe.design.cycles .fjfj O₀ 1 (fifoPipe.design.init O₀)).1
+
+-- From the start only `produce` fires (`consume` finds the FIFO empty); then
+-- both, `consume` first, through the FIFO's methods.
+#guard steps fifoPipe.design "clk" (.silent _) (fifoPipe.design.init O₀) == ["fire produce"]
+#guard bothSides fifoPipe.design "clk" (.silent _) (fifoPipe.design.init O₀) ==
+  (.ok [("q.valid", 1), ("q.data", 0), ("counter", 1), ("sink", 0)],
+    [("q.valid", 1), ("q.data", 0), ("counter", 1), ("sink", 0)])
+#guard steps fifoPipe.design "clk" (.silent _) fullFifo == ["fire consume", "fire produce"]
+#guard bothSides fifoPipe.design "clk" (.silent _) fullFifo ==
+  (.ok [("q.valid", 1), ("q.data", 1), ("counter", 2), ("sink", 0)],
+    [("q.valid", 1), ("q.data", 1), ("counter", 2), ("sink", 0)])
+#guard flatSteps fifoPipe.design "clk" (.silent _) fullFifo ==
+  steps fifoPipe.design "clk" (.silent _) fullFifo
+-- Four cycles, each explained by the kernel.
+#guard (List.range 4).all fun n =>
+  let s := (fifoPipe.design.cycles .fjfj O₀ n (fifoPipe.design.init O₀)).1
+  (bothSides fifoPipe.design "clk" (.silent _) s).1 ==
+    .ok (bothSides fifoPipe.design "clk" (.silent _) s).2
+
+/-! `fjfjViolation`: `enq_deq` calls two action methods of `q` and fails,
+in the tick and in the kernel; it is simply not among the steps, and the
+tick changes nothing. -/
+
+theorem oraat_tree_fjfjViolation (O : Oracle) (env : TickEnv fjfjViolation.design.iface)
+    (R : fjfjViolation.design.State O) :
+    fjfjViolation.design.Replays .fjfj O (fjfjViolation.design.tickSteps .fjfj O "clk" env R) R
+      (fjfjViolation.design.tick .fjfj O "clk" env R).1 :=
+  Design.oraat_tree O fjfjViolation.design rfl (by decide) (by decide) (by decide) (noResets _ _)
+    env R
+
+#guard steps fjfjViolation.design "clk" (.silent _) (fjfjViolation.design.init O₀) == []
+#guard ((fjfjViolation.design.tick .fjfj O₀ "clk" (.silent _)
+    (fjfjViolation.design.init O₀)).2.fired.failed.map (·.1)) == ["enq_deq"]
+#guard bothSides fjfjViolation.design "clk" (.silent _) (fjfjViolation.design.init O₀) ==
+  (.ok [("q.valid", 0), ("q.data", 0)], [("q.valid", 0), ("q.data", 0)])
+
+/-! A design two levels deep, as in `Test/Flatten.lean`: `top` has a
+sub-module `q`, which has a sub-module `p`, a counter with a rule of its
+own. `q`'s methods call `p`'s, and `top`'s rule calls `q`'s. -/
+
+namespace twoLevel
+
+/-- `p`'s counter. -/
+def c : Reg := .mk' (.bits 8) 1
+
+/-- `c`. -/
+def pScope : Scope := [("c", c.iface)]
+
+/-- `p`'s interface: read the counter, bump it. -/
+def pIface : Interface := ⟨[⟨"get", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
+
+/-- `get() = c.rd0`, `bump() = c.wr0(c.rd0 + 1)`, and `rule double =
+c.wr1(c.rd1 + c.rd1)`, which sees `bump`'s write through port 1. -/
+def pBody : Body pScope where
+  iface := pIface
+  rules := [⟨"double", "clk", .wr .p1 0 (.binop .add (.rd .p1 0) (.rd .p1 0))⟩]
+  values := (ValueBodies.cons (.rd .p0 0) .nil : ValueBodies pScope pIface.values).get
+  actions := (ActionBodies.cons (.wr .p0 0 (.binop .add (.rd .p0 0) (.const 1))) .nil :
+    ActionBodies pScope pIface.actions).get
+  schedule := Body.singleClock "clk" [.ruleAt 0]
+
+/-- `p`. -/
+def p : Module pIface := .node' pBody (.cons "c" (.reg c) .nil)
+
+/-- `q`'s register. -/
+def x : Reg := .mk' (.bits 8) 0
+
+/-- `p`, `x`. -/
+def qScope : Scope := [("p", pIface), ("x", x.iface)]
+
+/-- `q`'s interface: peek at `p` and `x`, push a value. -/
+def qIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"push", .bits 8, "clk"⟩]⟩
+
+/-- `peek() = p.get() + x.rd0`, `push(v) = x.wr0(v); p.bump()`, and `rule
+step = x.wr1(x.rd1 + 1)`; `p`'s schedule after `step`. -/
+def qBody : Body qScope where
+  iface := qIface
+  rules := [⟨"step", "clk", .wr .p1 1 (.binop .add (.rd .p1 1) (.const 1))⟩]
+  values := (ValueBodies.cons (.binop .add (.call 0 0 .skip) (.rd .p0 1)) .nil :
+    ValueBodies qScope qIface.values).get
+  actions := (ActionBodies.cons (.seq (.wr .p0 1 (.var .here)) (.act 0 0 .skip)) .nil :
+    ActionBodies qScope qIface.actions).get
+  schedule := Body.singleClock "clk" [.ruleAt 0, .instAt 0]
+
+/-- `q`. -/
+def q : Module qIface := .node' qBody (.cons "p" p (.cons "x" (.reg x) .nil))
+
+/-- The top's register. -/
+def out : Reg := .mk' (.bits 8) 0
+
+/-- `q`, `out`. -/
+def scope : Scope := [("q", qIface), ("out", out.iface)]
+
+/-- `rule tick = out.wr0(q.peek()); q.push(out.rd0)`, then `q`'s schedule. -/
+def body : Body scope :=
+  .noMethods [⟨"tick", "clk", .seq (.wr .p0 1 (.call 0 0 .skip)) (.act 0 0 (.rd .p0 1))⟩]
+    (Body.singleClock "clk" [.ruleAt 0, .instAt 0])
+
+/-- The design. -/
+def design : Design where
+  name := "twoLevel"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' body (.cons "q" q (.cons "out" (.reg out) .nil))
+
+end twoLevel
+
+theorem oraat_tree_twoLevel (O : Oracle) (env : TickEnv twoLevel.design.iface)
+    (R : twoLevel.design.State O) :
+    twoLevel.design.Replays .fjfj O (twoLevel.design.tickSteps .fjfj O "clk" env R) R
+      (twoLevel.design.tick .fjfj O "clk" env R).1 :=
+  Design.oraat_tree O twoLevel.design rfl (by decide)
+    (ruleNames_nodup _ [([], "tick", "clk"), (["q"], "step", "clk"), (["q", "p"], "double", "clk")]
+      (by decide)
+      (by simp only [List.map_cons, List.map_nil, List.nil_append, List.cons_append,
+            String.intercalate_singleton, String.intercalate_cons_cons]
+          decide))
+    (by decide) (noResets _ _) env R
+
+/-- `twoLevel` after `n` cycles. -/
+def twoLevelAfter (n : Nat) : twoLevel.design.State O₀ :=
+  (twoLevel.design.cycles .fjfj O₀ n (twoLevel.design.init O₀)).1
+
+-- Every cycle fires `tick`, then `q`'s `step`, then `p`'s `double`, which the
+-- kernel fires by their paths; `c` goes 1, 4, 10, 22.
+#guard steps twoLevel.design "clk" (.silent _) (twoLevelAfter 0) ==
+  ["fire tick", "fire q.step", "fire q.p.double"]
+#guard flatSteps twoLevel.design "clk" (.silent _) (twoLevelAfter 0) ==
+  steps twoLevel.design "clk" (.silent _) (twoLevelAfter 0)
+#guard (List.range 3).map
+    (fun n => bothSides twoLevel.design "clk" (.silent _) (twoLevelAfter n)) ==
+  [(.ok [("q.p.c", 4), ("q.x", 1), ("out", 1)], [("q.p.c", 4), ("q.x", 1), ("out", 1)]),
+   (.ok [("q.p.c", 10), ("q.x", 2), ("out", 5)], [("q.p.c", 10), ("q.x", 2), ("out", 5)]),
+   (.ok [("q.p.c", 22), ("q.x", 6), ("out", 12)], [("q.p.c", 22), ("q.x", 6), ("out", 12)])]
+-- The kernel's events, by name, are the rules the tick reports as fired, as
+-- `Design.tickSteps_fired_tree` says of every tick.
+#guard (twoLevel.design.tickEvents .fjfj O₀ "clk" (.silent _) (twoLevelAfter 1)).map
+    (fun | .fire r => r | _ => "") == ["tick", "q.step", "q.p.double"]
+#guard (twoLevel.design.tick .fjfj O₀ "clk" (.silent _) (twoLevelAfter 1)).2.fired.fired ==
+  ["tick", "q.step", "q.p.double"]
+
+example (O : Oracle) (env : TickEnv twoLevel.design.iface) (R : twoLevel.design.State O) :
+    (twoLevel.design.tickSteps .fjfj O "clk" env R).filterMap TickStep.rule? =
+      (twoLevel.design.tick .fjfj O "clk" env R).2.fired.fired :=
+  Design.tickSteps_fired_tree O twoLevel.design "clk" env R _
+
+/-! ## Why `flatExt` rather than `IsFlat`
+
+`Module.IsFlat` allows a childless node with rules, whose rule `r` the
+kernel fires by its path, `q.r`; with only the rules' own names distinct,
+as the flat theorem asks, a rule of the top may be called `q.r` too. Here
+the top's `q.r` aborts and `q`'s `r` fires, so the tick's step is `fire
+q.r`, which the kernel looks up among the top's rules first, and fails.
+`Module.flatExt` excludes such nodes (`Module.flatExt_of_isFlat`); for
+trees, the hypothesis is on the names with their paths. -/
+
+namespace shadow
+
+/-- A childless node with a rule `r` that does nothing. -/
+def q : Module .empty :=
+  .node' (.noMethods [⟨"r", "clk", .skip⟩] (Body.singleClock "clk" [.ruleAt 0]) : Body []) .nil
+
+/-- `q`. -/
+def scope : Scope := [("q", .empty)]
+
+/-- A rule `q.r` that aborts, then `q`'s schedule. -/
+def design : Design where
+  name := "shadow"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' (.noMethods [⟨"q.r", "clk", .abort⟩]
+    (Body.singleClock "clk" [.ruleAt 0, .instAt 0]) : Body scope) (.cons "q" q .nil)
+
+end shadow
+
+#guard shadow.design.wf && decide shadow.design.top.IsFlat && !shadow.design.top.flatExt &&
+  decide (shadow.design.rules.map (·.2.1)).Nodup
+#guard steps shadow.design "clk" (.silent _) (shadow.design.init O₀) == ["fire q.r"]
+#guard match (bothSides shadow.design "clk" (.silent _) (shadow.design.init O₀)).1 with
+  | .error .abort => true
+  | _ => false
+
+/-! ## Externs: `byte`
+
+One rule at a time with externs (`Design.oraat_externs`): a byte `x` with a
+value method `peek` and the action methods `add` and `double`, in that
+order, which do not commute, and a register `seen`. In a tick a value call
+after an action call of an earlier rule aborts (`externValueAfterAction`),
+and so does an action call after an earlier call of a later method
+(`externActionOrder`); the rules that fire, fired one at a time in the
+kernel, reach the state the tick commits. The design declares a reset
+`rst` on `clk`, which puts the byte back to 3: a tick with `rst` asserted
+applies it after the byte's calls, and the kernel after the rules. -/
+
+namespace byte
+
+/-- `peek`, then `add`, then `double`. -/
+def iface : Interface :=
+  ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩, ⟨"double", .unit, "clk"⟩]⟩
+
+/-- The byte, starting at 3, and back to 3 at every reset. `add` refuses
+to add nothing, whatever the state, so it is ready after a `double` as
+before it. -/
+def denot : Denot iface where
+  State := BitVec 8
+  init := 3
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok s
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  action
+    | ⟨0, _⟩, s, v => if v = 0 then .error .abort else .ok (BitVec.add s v)
+    | ⟨1, _⟩, s, _ => .ok (BitVec.add s s)
+    | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [iface])
+  reset _ _ := 3
+  tick _ s := s
+  format s := repr s
+
+/-- The byte changes between resets only through its calls, and a
+`double` it accepts it still accepts after an `add` (it accepts every
+one). -/
+theorem denot_callDriven : denot.CallDriven where
+  tick _ _ := rfl
+  ready m' m hlt _ _ _ _ _ _ := by
+    match m', m with
+    | _, ⟨0, _⟩ => exact (Nat.not_lt_zero _ hlt).elim
+    | _, ⟨1, _⟩ => exact ⟨_, rfl⟩
+    | _, ⟨_ + 2, h⟩ => exact absurd h (by simp [iface])
+
+/-- The oracle with the byte. -/
+def O : Oracle := .ofList [("byte", ⟨iface, denot⟩)]
+
+theorem O_byte : O.denot "byte" iface = denot := by
+  show Oracle.ofList.find "byte" iface [("byte", ⟨iface, denot⟩)] = denot
+  unfold Oracle.ofList.find
+  split
+  · rfl
+  · rename_i h
+    exact absurd ⟨rfl, rfl⟩ h
+
+/-- Where `look` copies the byte. -/
+def seen : Reg := .mk' (.bits 8) 0
+
+/-- `x`, `seen`. -/
+def scope : Scope := [("x", iface), ("seen", seen.iface)]
+
+/-- `seen.wr0(x.peek())` -/
+def look : Rule scope := ⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩
+
+/-- `x.add(1)` -/
+def add : Rule scope := ⟨"add", "clk", .act 0 0 (.const 1)⟩
+
+/-- `x.add(0)`, which the byte refuses. -/
+def addZero : Rule scope := ⟨"addZero", "clk", .act 0 0 (.const 0)⟩
+
+/-- `x.double()` -/
+def double : Rule scope := ⟨"double", "clk", .act 0 1 .skip⟩
+
+/-- `x.add(1); seen.wr0(x.peek())`: the read sees the state the rule
+started in. -/
+def addLook : Rule scope :=
+  ⟨"addLook", "clk", .seq (.act 0 0 (.const 1)) (.wr .p0 1 (.call 0 0 .skip))⟩
+
+/-- The rules `rules`, scheduled in order, with a synchronous reset `rst`
+that only the byte samples. -/
+def design (rules : List (Rule scope)) : Design where
+  name := "byte"
+  clocks := ["clk"]
+  resets := [⟨"rst", "clk", .sync⟩]
+  iface := .empty
+  top :=
+    .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
+    (.cons "x" (.extern "byte" iface) (.cons "seen" (.reg seen) .nil))
+
+/-- The design's one extern is the byte, which is call-driven. -/
+theorem callDrivenOn (rules : List (Rule scope)) : O.CallDrivenOn (design rules) := by
+  intro p name I h
+  have he : (design rules).externs = [(["x"], "byte", iface)] := rfl
+  rw [he, List.mem_singleton] at h
+  cases h
+  rw [O_byte]
+  exact denot_callDriven
+
+/-- Both sides of the theorem from `s`, with the resets `resets`
+asserted, printed: the kernel run of the tick's events, and the state the
+tick commits. -/
+def sides (rules : List (Rule scope)) (s : (design rules).State O)
+    (resets : String → Bool := fun _ => false) : Except Failure String × String :=
+  (((design rules).run .fjfj O ((design rules).tickEvents .fjfj O "clk" (.silent _) s resets)
+        s).map
+      fun s' => toString ((design rules).formatState O s'),
+    toString ((design rules).formatState O
+      ((design rules).tick .fjfj O "clk" (.silent _) s resets).1))
+
+/-- The steps of a tick from `s`, with the resets `resets` asserted,
+printed. -/
+def steps (rules : List (Rule scope)) (s : (design rules).State O)
+    (resets : String → Bool := fun _ => false) : List String :=
+  ((design rules).tickSteps .fjfj O "clk" (.silent _) s resets).map describe
+
+/-- The rules that failed in a tick from `s`, and why. -/
+def failed (rules : List (Rule scope)) (s : (design rules).State O) :
+    List (String × Failure) :=
+  ((design rules).tick .fjfj O "clk" (.silent _) s).2.fired.failed
+
+end byte
+
+/-- `Design.oraat_externs_run` for every list of rules over the byte that
+satisfies the theorem's hypotheses on the design, which `decide` checks. -/
+theorem oraat_byte (rules : List (Rule byte.scope)) (hflat : (byte.design rules).top.flatExt)
+    (hwf : (byte.design rules).WF) (hnames : ((byte.design rules).rules.map (·.2.1)).Nodup)
+    (mode : Mode) (env : TickEnv (byte.design rules).iface)
+    (R : (byte.design rules).State byte.O) :
+    (byte.design rules).run mode byte.O ((byte.design rules).tickEvents mode byte.O "clk" env R) R =
+      .ok ((byte.design rules).tick mode byte.O "clk" env R).1 :=
+  Design.oraat_externs_run mode byte.O _ hflat hwf hnames (byte.callDrivenOn rules)
+    (List.mem_singleton_self _) (noResets _ _) env R
+
+open byte in
+example (mode : Mode) (env : TickEnv (design [look, add, double]).iface)
+    (R : (design [look, add, double]).State O) :
+    (design [look, add, double]).run mode O
+        ((design [look, add, double]).tickEvents mode O "clk" env R) R =
+      .ok ((design [look, add, double]).tick mode O "clk" env R).1 :=
+  oraat_byte _ (by decide) (by decide) (by decide) mode env R
+
+/-- `Design.oraat_externs` with the reset `rst` asserted, for every list of
+rules over the byte that satisfies the theorem's hypotheses on the design:
+the kernel's reset step after the rules resets the byte as the tick does
+after its calls. -/
+theorem oraat_byte_reset (rules : List (Rule byte.scope)) (hflat : (byte.design rules).top.flatExt)
+    (hwf : (byte.design rules).WF) (hnames : ((byte.design rules).rules.map (·.2.1)).Nodup)
+    (mode : Mode) (env : TickEnv (byte.design rules).iface)
+    (R : (byte.design rules).State byte.O) :
+    (byte.design rules).Replays mode byte.O
+      ((byte.design rules).tickSteps mode byte.O "clk" env R (· == "rst")) R
+      ((byte.design rules).tick mode byte.O "clk" env R (· == "rst")).1 :=
+  Design.oraat_externs mode byte.O _ hflat hwf hnames (byte.callDrivenOn rules)
+    (List.mem_singleton_self _)
+    (fun d hd _ => by
+      rw [show (byte.design rules).resets = [⟨"rst", "clk", .sync⟩] from rfl,
+        List.mem_singleton] at hd
+      subst hd; rfl)
+    env R
+
+open byte in
+example (mode : Mode) (env : TickEnv (design [look, add, double]).iface)
+    (R : (design [look, add, double]).State O) :
+    (design [look, add, double]).run mode O
+        ((design [look, add, double]).tickEvents mode O "clk" env R (· == "rst")) R =
+      .ok ((design [look, add, double]).tick mode O "clk" env R (· == "rst")).1 :=
+  (oraat_byte_reset _ (by decide) (by decide) (by decide) mode env R).run
+
+open byte in
+example (mode : Mode) (env : TickEnv (design [double, add, look]).iface)
+    (R : (design [double, add, look]).State O) :
+    (design [double, add, look]).run mode O
+        ((design [double, add, look]).tickEvents mode O "clk" env R) R =
+      .ok ((design [double, add, look]).tick mode O "clk" env R).1 :=
+  oraat_byte _ (by decide) (by decide) (by decide) mode env R
+
+open byte in
+-- In method order every rule fires: `look` reads 3, then (3 + 1) · 2.
+#guard steps [look, add, double] ((design _).init O) == ["fire look", "fire add", "fire double"]
+open byte in
+#guard sides [look, add, double] ((design _).init O) ==
+  (.ok "{ x := 0x08#8, seen := 0x03#8 }", "{ x := 0x08#8, seen := 0x03#8 }")
+open byte in
+-- `look` after `add` aborts: the tick would read 3 where the kernel reads 4.
+#guard steps [add, look] ((design _).init O) == ["fire add"]
+open byte in
+#guard failed [add, look] ((design _).init O) == [("look", .externValueAfterAction "x" "peek")]
+open byte in
+#guard sides [add, look] ((design _).init O) ==
+  (.ok "{ x := 0x04#8, seen := 0x00#8 }", "{ x := 0x04#8, seen := 0x00#8 }")
+open byte in
+-- `add` after `double` aborts: the commit would apply it first, (3 + 1) · 2,
+-- where the kernel, firing both, gives 3 · 2 + 1.
+#guard steps [double, add] ((design _).init O) == ["fire double"]
+open byte in
+#guard failed [double, add] ((design _).init O) ==
+  [("add", .externActionOrder "x" "add" "double")]
+open byte in
+#guard sides [double, add] ((design _).init O) ==
+  (.ok "{ x := 0x06#8, seen := 0x00#8 }", "{ x := 0x06#8, seen := 0x00#8 }")
+open byte in
+#guard ((design [double, add]).run .fjfj O [.fire "double", .fire "add"] ((design _).init O)).map
+    (fun s => toString ((design [double, add]).formatState O s)) ==
+  .ok "{ x := 0x07#8, seen := 0x00#8 }"
+open byte in
+-- Both conflicts in one tick.
+#guard steps [double, add, look] ((design _).init O) == ["fire double"]
+open byte in
+#guard failed [double, add, look] ((design _).init O) ==
+  [("add", .externActionOrder "x" "add" "double"), ("look", .externValueAfterAction "x" "peek")]
+open byte in
+#guard sides [double, add, look] ((design _).init O) ==
+  (.ok "{ x := 0x06#8, seen := 0x00#8 }", "{ x := 0x06#8, seen := 0x00#8 }")
+open byte in
+-- A call the byte refuses aborts its rule in both semantics, and leaves no
+-- call behind for the rules after it.
+#guard steps [addZero, look, double] ((design _).init O) == ["fire look", "fire double"]
+open byte in
+#guard failed [addZero, look, double] ((design _).init O) ==
+  [("addZero", .inMethod "x" "add" .abort)]
+open byte in
+#guard sides [addZero, look, double] ((design _).init O) ==
+  (.ok "{ x := 0x06#8, seen := 0x03#8 }", "{ x := 0x06#8, seen := 0x03#8 }")
+open byte in
+-- A read after an action call of the same rule sees the state the rule
+-- started in, in both semantics.
+#guard sides [addLook, double] ((design _).init O) ==
+  (.ok "{ x := 0x08#8, seen := 0x03#8 }", "{ x := 0x08#8, seen := 0x03#8 }")
+open byte in
+-- With `rst` asserted, the byte is reset after its calls: `look` read 3 and
+-- the calls made 8, then the reset wins, in the tick and in the kernel,
+-- whose reset step comes after the rules.
+#guard steps [look, add, double] ((design _).init O) (· == "rst") ==
+  ["fire look", "fire add", "fire double", "reset rst"]
+open byte in
+#guard sides [look, add, double] ((design _).init O) (· == "rst") ==
+  (.ok "{ x := 0x03#8, seen := 0x03#8 }", "{ x := 0x03#8, seen := 0x03#8 }")
+open byte in
+#guard sides [double, add, look] (((design _).cycles .fjfj O 2 ((design _).init O)).1)
+    (· == "rst") ==
+  (.ok "{ x := 0x03#8, seen := 0x00#8 }", "{ x := 0x03#8, seen := 0x00#8 }")
+open byte in
+-- Four cycles of every schedule above, each explained by the kernel, with
+-- and without `rst`.
+#guard [[look, add, double], [add, look], [double, add], [double, add, look],
+    [addZero, look, double], [addLook, double]].all fun rules =>
+  (List.range 4).all fun n =>
+    let s := ((design rules).cycles .fjfj O n ((design rules).init O)).1
+    (sides rules s).1 == .ok (sides rules s).2 &&
+      (sides rules s (· == "rst")).1 == .ok (sides rules s (· == "rst")).2
+
+/-! The byte below a sub-module, `Design.oraat_tree_externs`: `q` owns the
+byte and offers `peek` and `bump` (`x.add(1)`), and has a rule `dbl` of its
+own (`x.double()`); the top's `look` copies `q.peek()` into `seen` and its
+`bump` calls `q.bump()`. In the schedule `[look, bump, q]` all three fire;
+in `[q, bump, look]`, `bump` and `look` abort after `q.dbl`
+(`externActionOrder`, `externValueAfterAction`, from inside `q`'s
+methods). -/
+
+namespace wrapped
+
+/-- `q`'s interface. -/
+def qIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
+
+/-- The byte. -/
+def qScope : Scope := [("x", byte.iface)]
+
+/-- `peek() = x.peek()`, `bump() = x.add(1)`, `rule dbl = x.double()`. -/
+def qBody : Body qScope where
+  iface := qIface
+  rules := [⟨"dbl", "clk", .act 0 1 .skip⟩]
+  values := (ValueBodies.cons (.call 0 0 .skip) .nil : ValueBodies qScope qIface.values).get
+  actions := (ActionBodies.cons (.act 0 0 (.const 1)) .nil :
+    ActionBodies qScope qIface.actions).get
+  schedule := Body.singleClock "clk" [.ruleAt 0]
+
+/-- `q`. -/
+def q : Module qIface := .node' qBody (.cons "x" (.extern "byte" byte.iface) .nil)
+
+/-- `q`, `seen`. -/
+def scope : Scope := [("q", qIface), ("seen", byte.seen.iface)]
+
+/-- `rule look = seen.wr0(q.peek())`, `rule bump = q.bump()`, scheduled
+with `q` as `items` says. -/
+def design (items : List (SchedItem scope Interface.empty 2)) : Design where
+  name := "wrapped"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' (.noMethods [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩,
+      ⟨"bump", "clk", .act 0 0 .skip⟩] (Body.singleClock "clk" items))
+    (.cons "q" q (.cons "seen" (.reg byte.seen) .nil))
+
+/-- `look`, `bump`, then `q`'s schedule. -/
+def inOrder : List (SchedItem scope Interface.empty 2) := [.ruleAt 0, .ruleAt 1, .instAt 0]
+
+/-- `q`'s schedule, then `bump`, then `look`. -/
+def outOfOrder : List (SchedItem scope Interface.empty 2) := [.instAt 0, .ruleAt 1, .ruleAt 0]
+
+theorem callDrivenOn (items : List (SchedItem scope Interface.empty 2)) :
+    byte.O.CallDrivenOn (design items) ∧
+      ∀ p e J, (p, e, J) ∈ (design items).externs → (byte.O.denot e J).rules = [] := by
+  have he : (design items).externs = [(["q", "x"], "byte", byte.iface)] := rfl
+  refine ⟨fun p name I h => ?_, fun p name I h => ?_⟩
+  all_goals
+    rw [he, List.mem_singleton] at h
+    cases h
+    rw [byte.O_byte]
+  · exact byte.denot_callDriven
+  · rfl
+
+/-- Both sides of the theorem from `s`, printed. -/
+def sides (items : List (SchedItem scope Interface.empty 2)) (s : (design items).State byte.O) :
+    Except Failure String × String :=
+  (((design items).run .fjfj byte.O ((design items).tickEvents .fjfj byte.O "clk" (.silent _) s)
+      s).map fun s' => toString ((design items).formatState byte.O s'),
+    toString ((design items).formatState byte.O
+      ((design items).tick .fjfj byte.O "clk" (.silent _) s).1))
+
+/-- The steps of a tick from `s`, printed. -/
+def steps (items : List (SchedItem scope Interface.empty 2)) (s : (design items).State byte.O) :
+    List String :=
+  ((design items).tickSteps .fjfj byte.O "clk" (.silent _) s).map describe
+
+end wrapped
+
+theorem oraat_tree_wrapped (env : TickEnv (wrapped.design wrapped.outOfOrder).iface)
+    (R : (wrapped.design wrapped.outOfOrder).State byte.O) :
+    (wrapped.design wrapped.outOfOrder).Replays .fjfj byte.O
+      ((wrapped.design wrapped.outOfOrder).tickSteps .fjfj byte.O "clk" env R) R
+      ((wrapped.design wrapped.outOfOrder).tick .fjfj byte.O "clk" env R).1 :=
+  Design.oraat_tree_externs byte.O _ (wrapped.callDrivenOn _).1 (wrapped.callDrivenOn _).2
+    (by decide)
+    (ruleNames_nodup _ [([], "look", "clk"), ([], "bump", "clk"), (["q"], "dbl", "clk")]
+      (by decide)
+      (by simp only [List.map_cons, List.map_nil, List.nil_append, List.cons_append,
+            String.intercalate_singleton, String.intercalate_cons_cons]
+          decide))
+    (by decide) (noResets _ _) env R
+
+open wrapped in
+#guard steps inOrder ((design inOrder).init byte.O) == ["fire look", "fire bump", "fire q.dbl"]
+open wrapped in
+#guard sides inOrder ((design inOrder).init byte.O) ==
+  (.ok "{ q := { x := 0x08#8 }, seen := 0x03#8 }", "{ q := { x := 0x08#8 }, seen := 0x03#8 }")
+open wrapped in
+#guard steps outOfOrder ((design outOfOrder).init byte.O) == ["fire q.dbl"]
+open wrapped in
+#guard ((design outOfOrder).tick .fjfj byte.O "clk" (.silent _)
+    ((design outOfOrder).init byte.O)).2.fired.failed ==
+  [("bump", .inMethod "q" "bump" (.externActionOrder "x" "add" "double")),
+   ("look", .inMethod "q" "peek" (.externValueAfterAction "x" "peek"))]
+open wrapped in
+#guard sides outOfOrder ((design outOfOrder).init byte.O) ==
+  (.ok "{ q := { x := 0x06#8 }, seen := 0x00#8 }", "{ q := { x := 0x06#8 }, seen := 0x00#8 }")
 
 end

@@ -189,15 +189,16 @@ theorem state_eq (O : Oracle) {S : Scope} (body : Body S)
     (mk body leaves).State O = ((j : Fin S.length) → (leaves j).State O) := rfl
 
 /-- One tick of clock `c` of the flat module from the state `R`, with the
-environment `env` and the resets `resets` asserted: its schedule from the
-empty log, then the commit, as `Design.tick` does for a design's top
-module. Returns the state after the tick, the cycle's log, the
+environment `env` and the resets `resets` of the reset declarations
+`rdecls` asserted: its schedule from the empty log, then the commit, as
+`Design.tick` does for a design's top module with the design's
+declarations. Returns the state after the tick, the cycle's log, the
 environment's results and the rules that fired and failed. -/
-def tick (mode : Mode) (O : Oracle) (F : FlatModule I) (c : String) (env : TickEnv I)
-    (R : F.State O) (resets : String → Bool := fun _ => false) :
+def tick (mode : Mode) (O : Oracle) (F : FlatModule I) (c : String) (rdecls : List ResetDecl)
+    (env : TickEnv I) (R : F.State O) (resets : String → Bool := fun _ => false) :
     F.State O × F.Log × TickOut I × Fired :=
   match F.toModule.runSchedule mode O c (some env) [] R (Module.Log.empty F.toModule) with
-  | (L, out, fired) => (F.toModule.commit O c resets R L, L, out, fired)
+  | (L, out, fired) => (F.toModule.commit O c rdecls resets R L, L, out, fired)
 
 end FlatModule
 

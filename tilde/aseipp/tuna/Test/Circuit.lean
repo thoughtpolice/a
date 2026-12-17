@@ -10,9 +10,10 @@ meta import Tuna.Circuit
 /-!
 # Circuits
 
-The denotation of circuits on a small scope, a register and a memory, and
-the inputs of a small interface; and the smart constructors: what they
-simplify, and that they evaluate as the gates they replace.
+The denotation of circuits on a small scope, a register and a memory, the
+inputs of a small interface, and the log of a previous item of a schedule;
+and the smart constructors: what they simplify, and that they evaluate as
+the gates they replace.
 -/
 
 -- Exposed so that the code generator sees the definitions here as other
@@ -54,10 +55,24 @@ def env : TickEnv I where
     | ⟨0, _⟩ => some 0x42#8
     | ⟨_ + 1, h⟩ => absurd h (by simp [I])
 
+/-- The log a previous item left: `r` read through port 0 and written
+through port 1 with `0x21`, `m` written through port 0 with `0x37` at
+address 2. -/
+def vals : LogVals S :=
+  .cons ⟨.cons true (.cons false .nil), .cons false (.cons true .nil),
+      .cons (0#8 : BitVec 8) (.cons (0x21#8 : BitVec 8) .nil)⟩
+    (.cons ⟨.cons false (.cons false .nil), .cons true (.cons false .nil),
+      .cons (2#2 ++ 0x37#8 : BitVec 10) (.cons (0#10 : BitVec 10) .nil)⟩ .nil)
+
 /-- The value of a circuit on `R` and `env`, with the reset `rst`
-asserted. -/
+asserted, after an item that left the empty log. -/
 def ev {τ : Ty} (c : Circuit S I τ) : τ.denote :=
-  c.eval .empty leaves R env (· == "rst")
+  c.eval .empty leaves R env (· == "rst") .empty
+
+/-- The value of a circuit as `ev` gives it, but after an item that left
+`vals`. -/
+def evv {τ : Ty} (c : Circuit S I τ) : τ.denote :=
+  c.eval .empty leaves R env (· == "rst") vals
 
 /-- `r.rd0`. -/
 def rd0 : Circuit S I (.bits 8) := .leafValue ⟨0, by decide⟩ ⟨0, by decide⟩ (.const 0)
@@ -71,6 +86,19 @@ def getArg : Circuit S I (.bits 8) := .inputArg ⟨0, by decide⟩
 
 /-- Whether `put` is called. -/
 def putEn : Circuit S I .bool := .inputEn ⟨0, by decide⟩
+
+/-- Whether the previous item read `r` through port `p`. -/
+def prd (p : Nat) (h : p < 2 := by decide) : Circuit S I .bool := .prevRd ⟨0, by decide⟩ ⟨p, h⟩
+
+/-- Whether the previous item wrote `r` through port `p`. -/
+def pwr (p : Nat) (h : p < 2 := by decide) : Circuit S I .bool := .prevWr ⟨0, by decide⟩ ⟨p, h⟩
+
+/-- What the previous item wrote to `r` through port 1. -/
+def pdata : Circuit S I (.bits 8) := .prevData ⟨0, by decide⟩ ⟨1, by decide⟩
+
+/-- What the previous item wrote to `m` through port 0, address above
+data. -/
+def pmem : Circuit S I (.bits 10) := .prevData ⟨1, by decide⟩ ⟨0, by decide⟩
 
 /-! ## Denotation -/
 
@@ -90,6 +118,16 @@ def putEn : Circuit S I .bool := .inputEn ⟨0, by decide⟩
 -- Every operator is the IR's own.
 #guard ev (.binop .concat (.unop (.slice 4 4) rd0) (.unop (.slice 0 4) rd0)) == 9#8
 #guard ev (.binop .ashr (.unop .not rd0) (.const 1#3)) == 0xfb#8
+-- The log of the previous item: its flags and data, `0` in the empty log.
+#guard evv (prd 0) == 1#1 && evv (prd 1) == 0#1 && evv (pwr 0) == 0#1 && evv (pwr 1) == 1#1
+#guard evv pdata == 0x21#8 && evv pmem == 2#2 ++ 0x37#8
+#guard ev (prd 0) == 0#1 && ev (pwr 1) == 0#1 && ev pdata == 0#8 && ev pmem == 0#10
+#guard evv (.prevWr (S := S) (I := I) ⟨1, by decide⟩ ⟨0, by decide⟩) == 1#1
+-- A port-1 read forwarding the previous item's port-1 write, and the
+-- entry of `m` it wrote, read back through its address.
+#guard evv (.mux (pwr 1) pdata rd0) == 0x21#8 && ev (.mux (pwr 1) pdata rd0) == 9#8
+#guard evv (.unop (.slice 8 2) pmem) == 2#2 && evv (.unop (.zext 8) pmem) == 0x37#8
+#guard evv (.binop .add pdata rd0) == 0x2a#8
 
 /-! ## Smart constructors
 
@@ -126,27 +164,54 @@ also turns Boolean multiplexers with a constant branch into gates. -/
 -- Structural equality tells types and leaves apart.
 #guard !(rd0.beq getArg) && !(mrd (.const 0)).beq (mrd (.const 1)) && rd0.beq rd0
 #guard !((.const 0#8 : Circuit S I (.bits 8)).beq (.const 0#4 : Circuit S I (.bits 4)))
+-- And the wires of the previous log: by leaf, method and kind.
+#guard (prd 0).beq (prd 0) && !(prd 0).beq (prd 1) && !(prd 0).beq (pwr 0) && pdata.beq pdata
+#guard !pdata.beq pmem && !pdata.beq rd0 && !(pwr 1).beq (.prevRd ⟨0, by decide⟩ ⟨1, by decide⟩)
+#guard decide (prd 1 = prd 1) && !decide (pwr 0 = pwr 1)
+-- A wire of the previous log is no constant: the smart constructors keep
+-- it, and fold it as any other circuit.
+#guard (prd 0).isConst?.isNone && (pdata.isConst? == none)
+#guard (andS (pwr 0) one).beq (pwr 0) && (andS (pwr 0) (pwr 0)).beq (pwr 0)
+#guard (orS (pwr 0) (pwr 1)).beq (or (pwr 0) (pwr 1)) && (notS (notS (prd 1))).beq (prd 1)
+#guard (muxB putEn (orS (pwr 0) (prd 0)) (pwr 0)).beq (or (pwr 0) (and putEn (prd 0)))
+#guard (muxS (pwr 1) (mux (pwr 1) pdata rd0) (.const 0)).beq (mux (pwr 1) pdata (.const 0))
+#guard (muxS putEn pdata pdata).beq pdata
 
--- Each smart constructor evaluates as its gate, whatever the circuits and
--- the state.
+-- Each smart constructor evaluates as its gate, whatever the circuits, the
+-- state and the previous log.
 example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
     (st : (j : Fin S.length) → (lv j).State O)
-    (e : TickEnv I) (rs : String → Bool) (a b : Circuit S I .bool) :
-    (andS a b).eval O lv st e rs = a.eval O lv st e rs &&& b.eval O lv st e rs := by
+    (e : TickEnv I) (rs : String → Bool) (vs : LogVals S) (a b : Circuit S I .bool) :
+    (andS a b).eval O lv st e rs vs = a.eval O lv st e rs vs &&& b.eval O lv st e rs vs := by
   rw [eval_andS, eval_and]
 
 example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
     (st : (j : Fin S.length) → (lv j).State O)
-    (e : TickEnv I) (rs : String → Bool) (c : Circuit S I .bool) (t u : Circuit S I (.bits 8)) :
-    (muxS c t u).eval O lv st e rs =
-      if c.eval O lv st e rs = 1#1 then t.eval O lv st e rs else u.eval O lv st e rs := by
+    (e : TickEnv I) (rs : String → Bool) (vs : LogVals S) (c : Circuit S I .bool)
+    (t u : Circuit S I (.bits 8)) :
+    (muxS c t u).eval O lv st e rs vs =
+      if c.eval O lv st e rs vs = 1#1 then t.eval O lv st e rs vs else u.eval O lv st e rs vs := by
   rw [eval_muxS, eval_mux]
 
 example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
     (st : (j : Fin S.length) → (lv j).State O)
-    (e : TickEnv I) (rs : String → Bool) (c t u : Circuit S I .bool) :
-    (muxB c t u).eval O lv st e rs = (mux c t u).eval O lv st e rs :=
+    (e : TickEnv I) (rs : String → Bool) (vs : LogVals S) (c t u : Circuit S I .bool) :
+    (muxB c t u).eval O lv st e rs vs = (mux c t u).eval O lv st e rs vs :=
   eval_muxB c t u
+
+-- A wire of the previous log reads its value there.
+example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
+    (st : (j : Fin S.length) → (lv j).State O) (e : TickEnv I) (rs : String → Bool) :
+    (pdata.eval O lv st e rs vals, (pwr 1).eval O lv st e rs vals) = (0x21#8, 1#1) := rfl
+
+-- The scheduler's `Mux(fire, L ∨ ℓ, L)` over a wire of the previous log
+-- evaluates as the multiplexer, whatever that log.
+example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
+    (st : (j : Fin S.length) → (lv j).State O) (e : TickEnv I) (rs : String → Bool)
+    (vs : LogVals S) (fire ℓ : Circuit S I .bool) :
+    (muxB fire (orS (pwr 0) ℓ) (pwr 0)).eval O lv st e rs vs =
+      (mux fire (or (pwr 0) ℓ) (pwr 0)).eval O lv st e rs vs := by
+  rw [eval_muxB, eval_mux, eval_mux, eval_orS]
 
 -- `c ∧ 0 → 0` for every `c`, by cases on what `c` is.
 example (a : Circuit S I .bool) : andS a zero = zero := by
@@ -156,8 +221,8 @@ example (a : Circuit S I .bool) : andS a zero = zero := by
 -- `¬¬c → c` holds of the gate's value for every `c`.
 example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
     (st : (j : Fin S.length) → (lv j).State O)
-    (e : TickEnv I) (rs : String → Bool) (a : Circuit S I .bool) :
-    (notS (notS a)).eval O lv st e rs = a.eval O lv st e rs := by
+    (e : TickEnv I) (rs : String → Bool) (vs : LogVals S) (a : Circuit S I .bool) :
+    (notS (notS a)).eval O lv st e rs vs = a.eval O lv st e rs vs := by
   simp [eval_notS]
 
 -- `beq` is equality.

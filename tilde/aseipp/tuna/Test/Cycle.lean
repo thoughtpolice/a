@@ -19,8 +19,9 @@ claim of the paper (Bourgeat et al., *The Essence of Bluespec*, PLDI 2020)
 it reproduces: which rules of a schedule fire together in a cycle, which
 abort and why, how values forward between rules through the ports, and
 what the registers hold after the cycle. Also: modules with methods,
-externs, inputs and outputs, two clocks with their resets, the modes, the
-printed log, and a few facts proved for every state.
+externs, inputs and outputs, two clocks with their resets, externs
+sampling resets, the modes, the printed log, and a few facts proved for
+every state.
 -/
 
 -- Exposed so that the code generator sees the designs defined here as other
@@ -361,7 +362,8 @@ end nested
 
 An extern's action method may be called once per cycle; the call must be
 enabled on the state the cycle started in, and takes effect at the end of
-the cycle. Its value methods read the state the cycle started in. -/
+the cycle. Its value methods read the state the cycle started in. The log
+shows the value methods called, then the action calls. -/
 
 namespace accum
 
@@ -420,7 +422,143 @@ def accumStates (n : Nat) : List String :=
 #guard (tick₁ accum.O accum.design (accum.design.init accum.O)).2 ==
   fired ["look", "add_one"] [("add_two", .externActionTwice "acc" "add")]
 #guard tickLog accum.O accum.design (accum.design.init accum.O) ==
-  "acc: add(0x01#8)\nseen: wr0 := 0x00#8"
+  "acc: peek, add(0x01#8)\nseen: wr0 := 0x00#8"
+
+/-! ### The order of an extern's ports
+
+An extern's methods are ports in the order of its interface: its value
+methods before its action methods, as a register's `rd0` before its
+writes, and its action methods in the order they are declared, as `wr0`
+before `wr1`. A value call aborts after an action call of an earlier rule
+of the cycle (Kôika's Read0), and an action call after a call of a later
+action method (Write0): the commit applies a cycle's action calls in
+method order, so they must have been made in that order, the order in
+which running the rules one at a time applies them. -/
+
+namespace ports
+
+/-- A byte: `peek` reads it, `add` adds to it and `double` doubles it, in
+that order. `add` and `double` do not commute. -/
+def iface : Interface :=
+  ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩, ⟨"double", .unit, "clk"⟩]⟩
+
+/-- What the byte means; it starts at 3. -/
+def denot : Denot iface where
+  State := BitVec 8
+  init := 3
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok s
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  action
+    | ⟨0, _⟩, s, v => .ok (BitVec.add s v)
+    | ⟨1, _⟩, s, _ => .ok (BitVec.add s s)
+    | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [iface])
+  reset _ s := s
+  tick _ s := s
+  format s := repr s
+
+/-- The oracle with the byte. -/
+def O : Oracle := .ofList [("byte", ⟨iface, denot⟩)]
+
+/-- Where `look` copies the byte. -/
+def seen : Reg := .mk' (.bits 8) 0
+
+/-- `x`, `seen`. -/
+def scope : Scope := [("x", iface), ("seen", seen.iface)]
+
+/-- `seen.wr0(x.peek())` -/
+def look : Rule scope := ⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩
+
+/-- `x.add(1)` -/
+def add : Rule scope := ⟨"add", "clk", .act 0 0 (.const 1)⟩
+
+/-- `x.double()` -/
+def double : Rule scope := ⟨"double", "clk", .act 0 1 .skip⟩
+
+/-- `x.add(1); seen.wr0(x.peek())`: a value call after an action call in
+one rule, which reads the state the rule started in. -/
+def addLook : Rule scope :=
+  ⟨"addLook", "clk", .seq (.act 0 0 (.const 1)) (.wr .p0 1 (.call 0 0 .skip))⟩
+
+/-- The rules `rules`, scheduled in order. -/
+def design (rules : List (Rule scope)) : Design where
+  name := "ports"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top :=
+    .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
+    (.cons "x" (.extern "byte" iface) (.cons "seen" (.reg seen) .nil))
+
+/-- One tick of the rules from the initial state: the state after it,
+printed, and the rules that fired and failed. -/
+def run (rules : List (Rule scope)) : String × Fired :=
+  match (design rules).tick .fjfj O "clk" (.silent _) ((design rules).init O) with
+  | (s, r) => (toString ((design rules).formatState O s), r.fired)
+
+/-- The kernel firing `names` in order from the initial state: the state
+after them, printed. -/
+def kernel (rules : List (Rule scope)) (names : List String) : Except Failure String :=
+  ((design rules).run .fjfj O (names.map .fire) ((design rules).init O)).map fun s =>
+    toString ((design rules).formatState O s)
+
+end ports
+
+open ports in
+-- A value call after an action call of an earlier rule aborts: in the
+-- kernel, `look` would see 4, the state `add` left, but in the cycle it
+-- reads 3, the state the cycle started in.
+#guard run [add, look] ==
+  ("{ x := 0x04#8, seen := 0x00#8 }", fired ["add"] [("look", .externValueAfterAction "x" "peek")])
+open ports in
+-- Before the action call it reads the state the cycle started in, as
+-- the kernel does.
+#guard run [look, add] == ("{ x := 0x04#8, seen := 0x03#8 }", fired ["look", "add"])
+open ports in
+#guard kernel [look, add] ["look", "add"] == .ok "{ x := 0x04#8, seen := 0x03#8 }"
+open ports in
+-- After an action call of the same rule it reads the state the rule
+-- started in, in both semantics.
+#guard run [addLook] == ("{ x := 0x04#8, seen := 0x03#8 }", fired ["addLook"])
+open ports in
+#guard kernel [addLook] ["addLook"] == .ok "{ x := 0x04#8, seen := 0x03#8 }"
+open ports in
+-- Action calls in method order take effect in that order: (3 + 1) · 2,
+-- as in the kernel.
+#guard run [add, double] == ("{ x := 0x08#8, seen := 0x00#8 }", fired ["add", "double"])
+open ports in
+#guard kernel [add, double] ["add", "double"] == .ok "{ x := 0x08#8, seen := 0x00#8 }"
+open ports in
+-- Out of method order, the later call aborts: the commit would apply
+-- `add` first, (3 + 1) · 2, where the kernel gives 3 · 2 + 1.
+#guard run [double, add] ==
+  ("{ x := 0x06#8, seen := 0x00#8 }",
+    fired ["double"] [("add", .externActionOrder "x" "add" "double")])
+open ports in
+#guard kernel [double, add] ["double", "add"] == .ok "{ x := 0x07#8, seen := 0x00#8 }"
+open ports in
+-- All of it in one cycle, and the log: value calls first, then the action
+-- calls in method order.
+#guard run [look, add, double] ==
+  ("{ x := 0x08#8, seen := 0x03#8 }", fired ["look", "add", "double"])
+open ports in
+#guard tickLog O (design [look, add, double]) ((design [look, add, double]).init O) ==
+  "x: peek, add(0x01#8), double(0x0#0)\nseen: wr0 := 0x03#8"
+open ports in
+-- A second call of one method aborts as before.
+#guard (run [add, add]).2 == fired ["add"] [("add", .externActionTwice "x" "add")]
+
+/-- The byte changes only through its calls, which it always accepts: it is
+what one rule at a time with externs asks of an extern
+(`Design.oraat_externs`). -/
+theorem ports_callDriven : ports.denot.CallDriven where
+  tick _ _ := rfl
+  ready _ m _ _ _ _ _ _ _ := by
+    match m with
+    | ⟨0, _⟩ => exact ⟨_, rfl⟩
+    | ⟨1, _⟩ => exact ⟨_, rfl⟩
+    | ⟨_ + 2, h⟩ => exact absurd h (by simp [ports.iface])
 
 /-! ## Inputs and outputs: `io`
 
@@ -498,6 +636,94 @@ def asserted (rs : List String) : String → Bool := fun r => rs.contains r
 -- An asynchronous reset is no tick.
 #guard (twoClocks.design.runCycles .fjfj O₀ [.asyncReset "rstB"]
     (twoClocks.design.init O₀)).2.map (fun step => (step.result.map (·.fired)).isNone) == [true]
+
+/-! ### Externs sample resets
+
+A tick of clock `c` presents the asserted resets of `c` to every extern,
+after its action calls and `tick c` (`Module.commitExtern`), so a reset
+wins over the cycle's calls, as a register's reset wins over its writes.
+What a reset means to an extern is the oracle's business: this
+accumulator goes to 16 at every reset it is presented, including one of a
+clock its methods are not on, which an extern outside that clock domain
+would be expected to ignore. -/
+
+namespace resetAcc
+
+/-- An accumulator: `peek` reads it and `add` adds to it. -/
+def iface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
+
+/-- The accumulator, from 0; any reset sets it to 16. -/
+def denot : Denot iface where
+  State := BitVec 8
+  init := 0
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok s
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  action
+    | ⟨0, _⟩, s, v => .ok (BitVec.add s v)
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  reset _ _ := 16
+  tick _ s := s
+  format s := repr s
+
+/-- The oracle with the accumulator. -/
+def O : Oracle := .ofList [("accum", ⟨iface, denot⟩)]
+
+/-- Where `look` copies the accumulator; it has no reset. -/
+def seen : Reg := .mk' (.bits 8) 0
+
+/-- `acc`, `seen`. -/
+def scope : Scope := [("acc", iface), ("seen", seen.iface)]
+
+/-- `[look; add_one]` on `clk`: `look` is `seen.wr0(acc.peek())` and
+`add_one` is `acc.add(1)`. -/
+def body : Body scope :=
+  .noMethods
+    [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩, ⟨"add_one", "clk", .act 0 0 (.const 1)⟩]
+    (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
+
+/-- The rules over the accumulator and a register, with the synchronous
+resets `rst` on `clk` and `rst2` on `clk2`, a clock without rules. -/
+def design : Design where
+  name := "resetAcc"
+  clocks := ["clk", "clk2"]
+  resets := [⟨"rst", "clk", .sync⟩, ⟨"rst2", "clk2", .sync⟩]
+  iface := .empty
+  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+
+/-- The states after each event, from the initial state, printed. -/
+def run (events : List (Design.CycleEvent design)) : List String :=
+  (design.runCycles .fjfj O events (design.init O)).2.map fun step =>
+    toString (design.formatState O step.state)
+
+end resetAcc
+
+#guard resetAcc.run
+    [.silent "clk", .tick "clk" (.silent _) (asserted ["rst"]),
+     .tick "clk" (.silent _) (asserted ["rst2"]), .tick "clk2" (.silent _) (asserted ["rst"]),
+     .silent "clk", .tick "clk2" (.silent _) (asserted ["rst2"]), .asyncReset "rst",
+     .silent "clk"] ==
+  ["{ acc := 0x01#8, seen := 0x00#8 }",
+   -- `rst` is sampled after the cycle's calls: `look` read 1 and `add_one`
+   -- added 1, then the reset wins.
+   "{ acc := 0x10#8, seen := 0x01#8 }",
+   -- A tick of `clk` does not present `rst2`, a reset of `clk2`.
+   "{ acc := 0x11#8, seen := 0x10#8 }",
+   -- A tick of `clk2` does not present `rst`, a reset of `clk`.
+   "{ acc := 0x11#8, seen := 0x10#8 }",
+   -- Nothing asserted: the calls only.
+   "{ acc := 0x12#8, seen := 0x11#8 }",
+   -- A tick of `clk2` presents `rst2` to every extern, and this one does
+   -- not ignore it.
+   "{ acc := 0x10#8, seen := 0x11#8 }",
+   -- `rst` is synchronous: nothing happens between ticks.
+   "{ acc := 0x10#8, seen := 0x11#8 }",
+   "{ acc := 0x11#8, seen := 0x10#8 }"]
+-- Both rules fire in a tick with the reset asserted: the reset does not
+-- stop the extern's calls, it follows them.
+#guard (resetAcc.design.tick .fjfj resetAcc.O "clk" (.silent _) (resetAcc.design.init resetAcc.O)
+    (asserted ["rst"])).2.fired == fired ["look", "add_one"]
 
 /-! ## Departures from the paper
 
@@ -752,9 +978,9 @@ example (m : Mem) (ℓ : MemLog m) : MemLog.empty.append ℓ = ℓ := MemLog.emp
 
 -- Committing a memory's empty log changes nothing, on every clock and
 -- whatever the resets.
-example (O : Oracle) (c : String) (resets : String → Bool) (m : Mem) (R : m.Contents) :
-    (Module.mem m).commit O c resets R (Module.Log.empty _) = R :=
-  Module.commit_mem_empty O c resets m R
+example (O : Oracle) (c : String) (rdecls : List ResetDecl) (resets : String → Bool) (m : Mem)
+    (R : m.Contents) : (Module.mem m).commit O c rdecls resets R (Module.Log.empty _) = R :=
+  Module.commit_mem_empty O c rdecls resets m R
 
 /-- A port-1 read forwards a port-0 write at its address, for every memory,
 contents, address and entry. -/

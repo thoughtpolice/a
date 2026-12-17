@@ -11,8 +11,9 @@ public import Tuna.Flat
 The target language of the compiler (`Tuna.Compile`), Kôika's minimal RTL
 (§6.1) with Tuna's operators as gates: a combinational circuit computing a
 value of a Tuna type from the beginning-of-cycle state of the leaves of a
-flat module's scope `S` and from the inputs of the design's interface `I`.
-A circuit is a tree, intrinsically typed as actions are, so its
+flat module's scope `S`, from the inputs of the design's interface `I`,
+and from the values of the cycle's log after the previous item of the
+schedule. A circuit is a tree, intrinsically typed as actions are, so its
 denotation (`Circuit.eval`) is a total function, structural like the cycle
 semantics it is compared with.
 
@@ -26,12 +27,19 @@ What a circuit can read:
 - the environment of the tick (`TickEnv`): the argument of each top-level
   value method (`inputArg`), whether each action method is called and with
   what (`inputEn`, `inputActArg`), and whether each reset is asserted
-  (`inputReset`).
+  (`inputReset`);
+- a wire of the log the previous item of the schedule left (`prevRd`,
+  `prevWr`, `prevData`), whose values `eval` takes as an argument
+  (`LogVals`): the compiler names the log after each item, so that the
+  next item reads it by name instead of copying its circuits.
 
-Sharing is implicit, as in Kôika's Coq development: as a value, a
-circuit used twice is two copies of the tree. The program shares them in
-memory, and the Verilog emitter (`Tuna.Verilog`) hash-conses them back
-into one netlist node; `eval` walks each copy.
+Sharing within an item is implicit, as in Kôika's Coq development: as a
+value, a circuit used twice is two copies of the tree. The program shares
+them in memory, and the Verilog emitter (`Tuna.Verilog`) hash-conses them
+back into one netlist node; `eval` walks each copy. Sharing between items
+is explicit: an item's circuits read the previous item's log through its
+names, and evaluating the items in order (`Compiled.step`) evaluates each
+log once.
 
 The compiler builds its Boolean glue with smart constructors (`notS`,
 `andS`, `orS`, `impliesS`, `muxS`, `muxB`) that perform the constant
@@ -47,8 +55,89 @@ which is what lets `Mux(c, x, x) → x` and the nested rules fire.
 
 namespace Tuna
 
-/-- A combinational circuit of type `τ` over the leaves of the scope `S`
-and the inputs of the interface `I`. -/
+/-! ## Tables
+
+The logs the compiler threads, and their values, are tables, data rather
+than functions: a function built from older functions (as `fun j => mux c
+(A j) (B j)`) recomputes them at every lookup, exponentially many times in
+the number of steps that built it, and its circuits come out as fresh
+copies that no longer share their subcircuits. A table is computed once,
+and is read as the function it tabulates (`Table.get`, also a coercion),
+so the compiler reads `L j` and `ℓ.rd m` as the semantics reads its
+logs. -/
+
+/-- A value of `β a` for each `a` of a list, as data. -/
+inductive Table {α : Type} (β : α → Type) : List α → Type
+  | nil : Table β []
+  | cons {a : α} {as : List α} (x : β a) (xs : Table β as) : Table β (a :: as)
+
+namespace Table
+
+variable {α : Type} {β : α → Type}
+
+/-- The entry at position `i`. -/
+def get : {as : List α} → Table β as → (i : Fin as.length) → β as[i]
+  | _ :: _, cons x _, ⟨0, _⟩ => x
+  | _ :: _, cons _ xs, ⟨i + 1, h⟩ => xs.get ⟨i, Nat.lt_of_succ_lt_succ h⟩
+
+instance {as : List α} : CoeFun (Table β as) (fun _ => (i : Fin as.length) → β as[i]) := ⟨get⟩
+
+/-- The table of `f`. -/
+def ofFn : {as : List α} → ((i : Fin as.length) → β as[i]) → Table β as
+  | [], _ => nil
+  | _ :: _, f => cons (f ⟨0, Nat.zero_lt_succ _⟩) (ofFn fun i => f i.succ)
+
+/-- The table with the entry at `i` replaced by `v`. -/
+def set {as : List α} (t : Table β as) (i : Fin as.length) (v : β as[i]) : Table β as :=
+  ofFn (updateAt t.get i v)
+
+/-- `f` applied to every entry, in one pass. -/
+def map {γ : α → Type} (f : {a : α} → β a → γ a) : {as : List α} → Table β as → Table γ as
+  | _, nil => nil
+  | _, cons x xs => cons (f x) (map f xs)
+
+@[simp] theorem get_ofFn : {as : List α} → (f : (i : Fin as.length) → β as[i]) →
+    (ofFn f).get = f
+  | [], _ => funext fun i => i.elim0
+  | _ :: _, f => funext fun
+    | ⟨0, _⟩ => rfl
+    | ⟨i + 1, h⟩ => congrFun (get_ofFn (fun i => f i.succ)) ⟨i, Nat.lt_of_succ_lt_succ h⟩
+
+@[simp] theorem get_set {as : List α} (t : Table β as) (i : Fin as.length) (v : β as[i]) :
+    (t.set i v).get = updateAt t.get i v := by
+  simp [set]
+
+@[simp] theorem get_map {γ : α → Type} (f : {a : α} → β a → γ a) :
+    {as : List α} → (t : Table β as) → (i : Fin as.length) → (t.map f).get i = f (t.get i)
+  | _ :: _, cons _ _, ⟨0, _⟩ => rfl
+  | _ :: _, cons _ xs, ⟨i + 1, h⟩ => get_map f xs ⟨i, Nat.lt_of_succ_lt_succ h⟩
+
+end Table
+
+/-! ## The values of a log -/
+
+/-- The values of the log wires of one leaf with interface `J` after an
+item of a schedule: for each value method whether it was called (`rd`),
+for each action method whether it was called (`wr`) and with what
+(`data`). What `LeafLog`'s circuits evaluate to. -/
+structure LeafVals (J : Interface) where
+  rd : Table (fun _ => Bool) J.values
+  wr : Table (fun _ => Bool) J.actions
+  data : Table (fun (sig : ActionSig) => sig.arg.denote) J.actions
+
+/-- The values of the log wires of every leaf of the scope `S`: what the
+`prev*` wires of a circuit read. -/
+abbrev LogVals (S : Scope) : Type := Table (fun b => LeafVals b.2) S
+
+/-- Nothing read or written: every value `0`. -/
+def LogVals.empty {S : Scope} : LogVals S :=
+  .ofFn fun _ => ⟨.ofFn fun _ => false, .ofFn fun _ => false, .ofFn fun _ => 0⟩
+
+/-! ## Circuits -/
+
+/-- A combinational circuit of type `τ` over the leaves of the scope `S`,
+the inputs of the interface `I`, and the log wires of the previous item of
+a schedule. -/
 inductive Circuit (S : Scope) (I : Interface) : Ty → Type
   /-- A constant. -/
   | const {τ : Ty} (v : τ.denote) : Circuit S I τ
@@ -77,6 +166,15 @@ inductive Circuit (S : Scope) (I : Interface) : Ty → Type
   | inputActArg (m : Fin I.actions.length) : Circuit S I I.actions[m].arg
   /-- Whether the reset `rs` is asserted this tick. -/
   | inputReset (rs : String) : Circuit S I .bool
+  /-- Whether the log the previous item of the schedule left records a call
+  of value method `m` of leaf `j` (its `rd` wire). -/
+  | prevRd (j : Fin S.length) (m : Fin S[j].2.values.length) : Circuit S I .bool
+  /-- Whether that log records a call of action method `m` of leaf `j` (its
+  `wr` wire). -/
+  | prevWr (j : Fin S.length) (m : Fin S[j].2.actions.length) : Circuit S I .bool
+  /-- The argument of that call, if any (its `data` wire). -/
+  | prevData (j : Fin S.length) (m : Fin S[j].2.actions.length) :
+      Circuit S I S[j].2.actions[m].arg
 
 namespace Circuit
 
@@ -85,25 +183,30 @@ variable {S : Scope} {I : Interface}
 /-! ## Denotation -/
 
 /-- The value of a circuit, given the oracle `O`, the leaves of the scope,
-their beginning-of-cycle state `R`, the environment `env` of the tick and
-the resets asserted in it. An extern whose oracle fails reads as `0`
+their beginning-of-cycle state `R`, the environment `env` of the tick, the
+resets asserted in it, and the values `vals` of the log wires of the
+previous item of the schedule. An extern whose oracle fails reads as `0`
 (`Leaf.value`). -/
 def eval (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
-    (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool) :
-    {τ : Ty} → Circuit S I τ → τ.denote
+    (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+    (vals : LogVals S) : {τ : Ty} → Circuit S I τ → τ.denote
   | _, const v => v
-  | _, unop op a => op.eval (a.eval O leaves R env resets)
-  | _, binop op a b => op.eval (a.eval O leaves R env resets) (b.eval O leaves R env resets)
+  | _, unop op a => op.eval (a.eval O leaves R env resets vals)
+  | _, binop op a b =>
+    op.eval (a.eval O leaves R env resets vals) (b.eval O leaves R env resets vals)
   | _, mux c t e =>
-    if c.eval O leaves R env resets = 1#1 then t.eval O leaves R env resets
-    else e.eval O leaves R env resets
-  | _, leafValue j m arg => (leaves j).value O (R j) m (arg.eval O leaves R env resets)
+    if c.eval O leaves R env resets vals = 1#1 then t.eval O leaves R env resets vals
+    else e.eval O leaves R env resets vals
+  | _, leafValue j m arg => (leaves j).value O (R j) m (arg.eval O leaves R env resets vals)
   | _, leafReady j m arg =>
-    BitVec.ofBool ((leaves j).ready O (R j) m (arg.eval O leaves R env resets))
+    BitVec.ofBool ((leaves j).ready O (R j) m (arg.eval O leaves R env resets vals))
   | _, inputArg m => env.values m
   | _, inputEn m => BitVec.ofBool (env.actions m).isSome
   | _, inputActArg m => (env.actions m).getD 0
   | _, inputReset rs => BitVec.ofBool (resets rs)
+  | _, prevRd j m => BitVec.ofBool ((vals.get j).rd.get m)
+  | _, prevWr j m => BitVec.ofBool ((vals.get j).wr.get m)
+  | _, prevData j m => (vals.get j).data.get m
 
 /-- The number of gates and inputs in the circuit, counting shared
 subcircuits once per use. -/
@@ -118,6 +221,9 @@ def size : {τ : Ty} → Circuit S I τ → Nat
   | _, inputEn _ => 1
   | _, inputActArg _ => 1
   | _, inputReset _ => 1
+  | _, prevRd _ _ => 1
+  | _, prevWr _ _ => 1
+  | _, prevData _ _ => 1
 
 /-! ## Boolean gates -/
 
@@ -221,6 +327,18 @@ def beq : {τ τ' : Ty} → Circuit S I τ → Circuit S I τ' → Bool
     match b with
     | inputReset rs' => rs == rs'
     | _ => false
+  | _, _, prevRd j m, b =>
+    match b with
+    | prevRd j' m' => j == j' && m.val == m'.val
+    | _ => false
+  | _, _, prevWr j m, b =>
+    match b with
+    | prevWr j' m' => j == j' && m.val == m'.val
+    | _ => false
+  | _, _, prevData j m, b =>
+    match b with
+    | prevData j' m' => j == j' && m.val == m'.val
+    | _ => false
 
 /-- Two types of the same width are the same type. -/
 theorem _root_.Tuna.Ty.eq_of_width_eq {τ τ' : Ty} (h : τ.width = τ'.width) : τ = τ' := by
@@ -299,6 +417,20 @@ theorem eq_of_beq : {τ τ' : Ty} → (a : Circuit S I τ) → (b : Circuit S I 
     cases b <;> simp only [beq, Bool.false_eq_true, beq_iff_eq] at h
     subst h
     exact ⟨rfl, HEq.rfl⟩
+  | _, _, prevRd j m, b, h | _, _, prevWr j m, b, h => by
+    cases b <;> simp only [beq, Bool.false_eq_true] at h
+    rename_i j' m'
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, hm⟩ := h
+    obtain rfl := Fin.ext hm
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, prevData j m, b, h => by
+    cases b <;> simp only [beq, Bool.false_eq_true] at h
+    rename_i j' m'
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, hm⟩ := h
+    obtain rfl := Fin.ext hm
+    exact ⟨rfl, HEq.rfl⟩
 
 /-- `beq` at one type is equality. -/
 theorem eq_of_beq' {τ : Ty} {a b : Circuit S I τ} (h : a.beq b = true) : a = b :=
@@ -319,6 +451,75 @@ theorem beq_self : {τ : Ty} → (a : Circuit S I τ) → a.beq a = true
   | _, inputEn _ => by simp [beq]
   | _, inputActArg _ => by simp [beq]
   | _, inputReset _ => by simp [beq]
+  | _, prevRd _ _ => by simp [beq]
+  | _, prevWr _ _ => by simp [beq]
+  | _, prevData _ _ => by simp [beq]
+
+/-! ## Comparing shared circuits
+
+A circuit is a tree, but the compiler shares its subcircuits in memory,
+so that two circuits it compares (two wires of one log, or a wire and the
+same wire one rule later) are mostly one object below their tops. `beq`
+would visit a shared subcircuit once per path to it, exponentially many
+times in the length of a schedule. The program compares circuits with
+`fastBeq` instead, which is `beq` by its type but takes two subcircuits
+that are one object in memory for equal at once (`withPtrEqDecEq`): it
+walks two circuits only down to where they meet or differ. `decEq` also
+compares the top levels of the two first (`shape`), which tells most
+different circuits apart at once. -/
+
+/-- A unary operator, as a hash: which one, and the start of a slice, which
+its types do not give. -/
+def _root_.Tuna.Unop.hash {σ τ : Ty} : Unop σ τ → UInt64
+  | .not => 0
+  | .zext _ => 1
+  | .sext _ => 2
+  | .slice lo _ => mixHash 3 (Hashable.hash lo)
+  | .repeat _ => 4
+
+/-- A hash of the top `d` levels of a circuit: its constructors, the widths
+of its type and of its gates, its operators, constants, leaves, methods and
+inputs. Equal circuits have equal shapes (`shape_eq_of_beq`), so two
+circuits of different shapes differ. -/
+def shape : Nat → {τ : Ty} → Circuit S I τ → UInt64
+  | 0, _, _ => 0
+  | d + 1, τ, c =>
+    match c with
+    | const v => mixHash 1 (Hashable.hash (τ.width, v.toNat))
+    | unop op a => mixHash (mixHash 2 (mixHash op.hash (Hashable.hash τ.width))) (shape d a)
+    | binop op a b =>
+      mixHash (mixHash 3 (Hashable.hash (op.tag, τ.width))) (mixHash (shape d a) (shape d b))
+    | mux c t e => mixHash (mixHash 4 (shape d c)) (mixHash (shape d t) (shape d e))
+    | leafValue j m a => mixHash (mixHash 5 (Hashable.hash (j.val, m.val))) (shape d a)
+    | leafReady j m a => mixHash (mixHash 6 (Hashable.hash (j.val, m.val))) (shape d a)
+    | inputArg m => mixHash 7 (Hashable.hash m.val)
+    | inputEn m => mixHash 8 (Hashable.hash m.val)
+    | inputActArg m => mixHash 9 (Hashable.hash m.val)
+    | inputReset rs => mixHash 10 (Hashable.hash rs)
+    | prevRd j m => mixHash 11 (Hashable.hash (j.val, m.val))
+    | prevWr j m => mixHash 12 (Hashable.hash (j.val, m.val))
+    | prevData j m => mixHash 13 (Hashable.hash (j.val, m.val))
+
+/-- Circuits built alike have equal shapes. -/
+theorem shape_eq_of_beq {τ τ' : Ty} {a : Circuit S I τ} {b : Circuit S I τ'} (h : a.beq b = true)
+    (d : Nat) : shape d a = shape d b := by
+  obtain ⟨rfl, h⟩ := eq_of_beq a b h
+  cases h
+  rfl
+
+/-- `beq` at one type is equality. -/
+theorem beq_eq_true_iff {τ : Ty} {a b : Circuit S I τ} : a.beq b = true ↔ a = b :=
+  ⟨eq_of_beq', fun e => e ▸ beq_self a⟩
+
+/-- `k ()`, which is `a.beq b`, unless the top two levels of `a` and `b`
+differ (`shape`): then `false` at once. -/
+@[inline] def shapeBeq {τ τ' : Ty} (a : Circuit S I τ) (b : Circuit S I τ')
+    (k : Unit → {r : Bool // r = a.beq b}) : {r : Bool // r = a.beq b} :=
+  if hs : shape 2 a = shape 2 b then k ()
+  else ⟨false, by
+    cases h : a.beq b with
+    | false => rfl
+    | true => exact absurd (shape_eq_of_beq h 2) hs⟩
 
 /-- `k ()`, unless `a` and `b` are one object in memory: then `true` at
 once (`ptrEq`). Core asks each type for its own such function, since the
@@ -348,14 +549,58 @@ def withPtrEq {τ : Ty} (a b : Circuit S I τ) (k : Unit → Bool) (_h : a = b �
     Bool :=
   k ()
 
-/-- Equality of circuits is decidable, by `beq`, except that the program
-first compares the two pointers (`withPtrEqDecEq`). The smart constructors
-ask this of a circuit and itself far more often than of two copies, and a
-circuit is a tree whose shared subcircuits `beq` would visit once per path
-to them, exponentially many times in the length of a schedule. -/
-instance decEq {τ : Ty} : DecidableEq (Circuit S I τ) := fun a b =>
+/-- Whether `a = b`, by `k ()`, which computes `a.beq b`, unless `a` and
+`b` are one object in memory: then at once (`withPtrEqDecEq`). -/
+@[inline] def decEqBy {τ : Ty} (a b : Circuit S I τ) (k : Unit → {r : Bool // r = a.beq b}) :
+    Decidable (a = b) :=
   withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b fun _ =>
-    if h : a.beq b then isTrue (eq_of_beq' h) else isFalse fun e => h (e ▸ beq_self a)
+    decidable_of_iff ((k ()).1 = true) (by rw [(k ()).2]; exact beq_eq_true_iff)
+
+/-- `k ()`, which is `a.beq b`, unless `a` and `b` have one type and are
+one object in memory: then `true` at once (`decEqBy`). -/
+@[inline] def withPtrBeq {τ τ' : Ty} (a : Circuit S I τ) (b : Circuit S I τ')
+    (k : Unit → {r : Bool // r = a.beq b}) : {r : Bool // r = a.beq b} :=
+  if h : τ = τ' then
+    match τ', h, b, k with
+    | _, rfl, b, k =>
+      ⟨@decide (a = b) (decEqBy a b k), by
+        rw [Bool.eq_iff_iff, @decide_eq_true_iff _ (decEqBy a b k), beq_eq_true_iff]⟩
+  else k ()
+
+/-- `p && q` from `p` and `q`, `q` computed only if `p` holds. -/
+@[inline] def andBeq {p q : Bool} (x : {r : Bool // r = p}) (y : Unit → {r : Bool // r = q}) :
+    {r : Bool // r = (p && q)} :=
+  ⟨x.1 && (y ()).1, by rw [x.2, (y ()).2]⟩
+
+/-- `beq` (by its type), comparing each pair of subcircuits by pointer
+first (`withPtrBeq`), so that it never descends into one object. -/
+def fastBeq : {τ τ' : Ty} → (a : Circuit S I τ) → (b : Circuit S I τ') → {r : Bool // r = a.beq b}
+  | _, _, unop op a, unop op' a' =>
+    andBeq ⟨op.beq op', rfl⟩ fun _ => withPtrBeq a a' fun _ => fastBeq a a'
+  | _, _, binop op a₁ a₂, binop op' b₁ b₂ =>
+    andBeq (andBeq ⟨op.beq op', rfl⟩ fun _ => withPtrBeq a₁ b₁ fun _ => fastBeq a₁ b₁)
+      fun _ => withPtrBeq a₂ b₂ fun _ => fastBeq a₂ b₂
+  | _, _, mux c t e, mux c' t' e' =>
+    andBeq (andBeq (withPtrBeq c c' fun _ => fastBeq c c')
+        fun _ => withPtrBeq t t' fun _ => fastBeq t t')
+      fun _ => withPtrBeq e e' fun _ => fastBeq e e'
+  | _, _, leafValue j m a, leafValue j' m' a' =>
+    andBeq ⟨j == j' && m.val == m'.val, rfl⟩ fun _ => withPtrBeq a a' fun _ => fastBeq a a'
+  | _, _, leafReady j m a, leafReady j' m' a' =>
+    andBeq ⟨j == j' && m.val == m'.val, rfl⟩ fun _ => withPtrBeq a a' fun _ => fastBeq a a'
+  -- No subcircuits, or different constructors: `beq` decides at the top.
+  | _, _, a, b => ⟨a.beq b, rfl⟩
+
+/-- Equality of circuits is decidable: at once if the two are one object
+in memory (`decEqBy`) or if their top two levels differ (`shapeBeq`), and
+otherwise by `beq` as `fastBeq` computes it. The smart constructors ask
+this of a circuit and itself, of a circuit and another that shares most
+of it (`Mux(fire, L ∨ ℓ, L)`), and seldom of two copies; the emitter
+(`Tuna.Verilog`) of a circuit and those it has converted. Two circuits
+that differ only deep down, or a circuit and a copy of it built apart,
+are still walked as trees down to where they differ or meet. -/
+instance decEq {τ : Ty} : DecidableEq (Circuit S I τ) := fun a b =>
+  decEqBy a b fun _ => shapeBeq a b fun _ => fastBeq a b
 
 /-! ## Views
 
@@ -393,7 +638,8 @@ theorem eq_of_isConst? : {τ : Ty} → {a : Circuit S I τ} → {v : τ.denote} 
   | _, const _, _, h => by cases h; rfl
   | _, unop _ _, _, h | _, binop _ _ _, _, h | _, mux _ _ _, _, h | _, leafValue _ _ _, _, h
   | _, leafReady _ _ _, _, h | _, inputArg _, _, h | _, inputEn _, _, h
-  | _, inputActArg _, _, h | _, inputReset _, _, h => by cases h
+  | _, inputActArg _, _, h | _, inputReset _, _, h | _, prevRd _ _, _, h | _, prevWr _ _, _, h
+  | _, prevData _ _, _, h => by cases h
 
 theorem eq_of_asNot? : {τ : Ty} → {a b : Circuit S I τ} →
     a.asNot? = some b → a = unop (Unop.not (σ := .bits τ.width)) b
@@ -402,7 +648,8 @@ theorem eq_of_asNot? : {τ : Ty} → {a b : Circuit S I τ} →
     cases h; rfl
   | _, const _, _, h | _, binop _ _ _, _, h | _, mux _ _ _, _, h | _, leafValue _ _ _, _, h
   | _, leafReady _ _ _, _, h | _, inputArg _, _, h | _, inputEn _, _, h
-  | _, inputActArg _, _, h | _, inputReset _, _, h => by cases h
+  | _, inputActArg _, _, h | _, inputReset _, _, h | _, prevRd _ _, _, h | _, prevWr _ _, _, h
+  | _, prevData _ _, _, h => by cases h
 
 theorem eq_of_asOr? : {τ : Ty} → {a b c : Circuit S I τ} →
     a.asOr? = some (b, c) → a = binop (Binop.or (σ := .bits τ.width)) b c
@@ -411,14 +658,16 @@ theorem eq_of_asOr? : {τ : Ty} → {a b c : Circuit S I τ} →
     obtain ⟨rfl, rfl⟩ := h; rfl
   | _, const _, _, _, h | _, unop _ _, _, _, h | _, mux _ _ _, _, _, h
   | _, leafValue _ _ _, _, _, h | _, leafReady _ _ _, _, _, h | _, inputArg _, _, _, h
-  | _, inputEn _, _, _, h | _, inputActArg _, _, _, h | _, inputReset _, _, _, h => by cases h
+  | _, inputEn _, _, _, h | _, inputActArg _, _, _, h | _, inputReset _, _, _, h
+  | _, prevRd _ _, _, _, h | _, prevWr _ _, _, _, h | _, prevData _ _, _, _, h => by cases h
 
 theorem eq_of_asMux? : {τ : Ty} → {a : Circuit S I τ} → {c : Circuit S I .bool} →
     {t e : Circuit S I τ} → a.asMux? = some (c, t, e) → a = mux c t e
   | _, mux _ _ _, _, _, _, h => by cases h; rfl
   | _, const _, _, _, _, h | _, unop _ _, _, _, _, h | _, binop _ _ _, _, _, _, h
   | _, leafValue _ _ _, _, _, _, h | _, leafReady _ _ _, _, _, _, h | _, inputArg _, _, _, _, h
-  | _, inputEn _, _, _, _, h | _, inputActArg _, _, _, _, h | _, inputReset _, _, _, _, h => by
+  | _, inputEn _, _, _, _, h | _, inputActArg _, _, _, _, h | _, inputReset _, _, _, _, h
+  | _, prevRd _ _, _, _, _, h | _, prevWr _ _, _, _, _, h | _, prevData _ _, _, _, _, h => by
     cases h
 
 /-! ## Smart constructors (Kôika §6.4)
@@ -531,6 +780,7 @@ section Lemmas
 
 variable {O : Oracle} {leaves : (j : Fin S.length) → Leaf S[j].2}
   {R : (j : Fin S.length) → (leaves j).State O} {env : TickEnv I} {resets : String → Bool}
+  {vals : LogVals S}
 
 /-- A Boolean is one of the two. -/
 theorem bool_cases (x : BitVec 1) : x = 0#1 ∨ x = 1#1 := by
@@ -541,30 +791,30 @@ theorem bool_cases (x : BitVec 1) : x = 0#1 ∨ x = 1#1 := by
   · simp at this; omega
 
 @[simp] theorem eval_const {τ : Ty} (v : τ.denote) :
-    (const v : Circuit S I τ).eval O leaves R env resets = v := rfl
+    (const v : Circuit S I τ).eval O leaves R env resets vals = v := rfl
 
 @[simp] theorem eval_mux {τ : Ty} (c : Circuit S I .bool) (t e : Circuit S I τ) :
-    (mux c t e).eval O leaves R env resets =
-      if c.eval O leaves R env resets = 1#1 then t.eval O leaves R env resets
-      else e.eval O leaves R env resets := rfl
+    (mux c t e).eval O leaves R env resets vals =
+      if c.eval O leaves R env resets vals = 1#1 then t.eval O leaves R env resets vals
+      else e.eval O leaves R env resets vals := rfl
 
 @[simp] theorem eval_not (a : Circuit S I .bool) :
-    (not a).eval O leaves R env resets = ~~~a.eval O leaves R env resets := rfl
+    (not a).eval O leaves R env resets vals = ~~~a.eval O leaves R env resets vals := rfl
 
 @[simp] theorem eval_and (a b : Circuit S I .bool) :
-    (and a b).eval O leaves R env resets =
-      a.eval O leaves R env resets &&& b.eval O leaves R env resets := rfl
+    (and a b).eval O leaves R env resets vals =
+      a.eval O leaves R env resets vals &&& b.eval O leaves R env resets vals := rfl
 
 @[simp] theorem eval_or (a b : Circuit S I .bool) :
-    (or a b).eval O leaves R env resets =
-      a.eval O leaves R env resets ||| b.eval O leaves R env resets := rfl
+    (or a b).eval O leaves R env resets vals =
+      a.eval O leaves R env resets vals ||| b.eval O leaves R env resets vals := rfl
 
 @[simp] theorem eval_implies (a b : Circuit S I .bool) :
-    (implies a b).eval O leaves R env resets =
-      ~~~a.eval O leaves R env resets ||| b.eval O leaves R env resets := rfl
+    (implies a b).eval O leaves R env resets vals =
+      ~~~a.eval O leaves R env resets vals ||| b.eval O leaves R env resets vals := rfl
 
 theorem eval_notS (a : Circuit S I .bool) :
-    (notS a).eval O leaves R env resets = (not a).eval O leaves R env resets := by
+    (notS a).eval O leaves R env resets vals = (not a).eval O leaves R env resets vals := by
   unfold notS
   split
   · rename_i h; rw [eq_of_isConst? h]; rfl
@@ -573,51 +823,53 @@ theorem eval_notS (a : Circuit S I .bool) :
     · rfl
 
 theorem eval_andS (a b : Circuit S I .bool) :
-    (andS a b).eval O leaves R env resets = (and a b).eval O leaves R env resets := by
+    (andS a b).eval O leaves R env resets vals = (and a b).eval O leaves R env resets vals := by
   unfold andS
   split
   · rename_i v h
     rw [eq_of_isConst? h]
     rcases bool_cases v with rfl | rfl <;>
-      rcases bool_cases (b.eval O leaves R env resets) with hb | hb <;> simp [hb]
+      rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;> simp [hb]
   · rename_i w _ h
     rw [eq_of_isConst? h]
     rcases bool_cases w with rfl | rfl <;>
-      rcases bool_cases (a.eval O leaves R env resets) with ha | ha <;> simp [ha]
+      rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;> simp [ha]
   · split
     · rename_i h; rw [← h]; simp
     · rfl
 
 theorem eval_orS (a b : Circuit S I .bool) :
-    (orS a b).eval O leaves R env resets = (or a b).eval O leaves R env resets := by
+    (orS a b).eval O leaves R env resets vals = (or a b).eval O leaves R env resets vals := by
   unfold orS
   split
   · rename_i v h
     rw [eq_of_isConst? h]
     rcases bool_cases v with rfl | rfl <;>
-      rcases bool_cases (b.eval O leaves R env resets) with hb | hb <;> simp [hb]
+      rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;> simp [hb]
   · rename_i w _ h
     rw [eq_of_isConst? h]
     rcases bool_cases w with rfl | rfl <;>
-      rcases bool_cases (a.eval O leaves R env resets) with ha | ha <;> simp [ha]
+      rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;> simp [ha]
   · split
     · rename_i h; rw [← h]; simp
     · rfl
 
 theorem eval_impliesS (a b : Circuit S I .bool) :
-    (impliesS a b).eval O leaves R env resets = (implies a b).eval O leaves R env resets := by
+    (impliesS a b).eval O leaves R env resets vals =
+      (implies a b).eval O leaves R env resets vals := by
   simp [impliesS, implies, eval_orS, eval_notS]
 
 theorem eval_allS {α : Type} (xs : List α) (f : α → Circuit S I .bool) :
-    (allS xs f).eval O leaves R env resets =
-      xs.foldr (fun x acc => (f x).eval O leaves R env resets &&& acc) 1#1 := by
+    (allS xs f).eval O leaves R env resets vals =
+      xs.foldr (fun x acc => (f x).eval O leaves R env resets vals &&& acc) 1#1 := by
   induction xs with
   | nil => rfl
   | cons x xs ih => simp only [allS, List.foldr] at ih ⊢; rw [eval_andS, eval_and, ih]
 
 theorem eval_muxThenStep {τ : Ty} {c c' : Circuit S I .bool} {x₁ x₂ e r : Circuit S I τ}
     (h : muxThenStep c c' x₁ x₂ e = some r) :
-    r.eval O leaves R env resets = (mux c (mux c' x₁ x₂) e).eval O leaves R env resets := by
+    r.eval O leaves R env resets vals =
+      (mux c (mux c' x₁ x₂) e).eval O leaves R env resets vals := by
   unfold muxThenStep at h
   split at h
   · rename_i hc
@@ -626,19 +878,20 @@ theorem eval_muxThenStep {τ : Ty} {c c' : Circuit S I .bool} {x₁ x₂ e r : C
     · rename_i hx
       cases h; rw [← hx]
       simp only [eval_mux, eval_andS, eval_and]
-      rcases bool_cases (c.eval O leaves R env resets) with hc | hc <;>
-        rcases bool_cases (c'.eval O leaves R env resets) with hc' | hc' <;> simp [hc, hc']
+      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+        rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;> simp [hc, hc']
     · split at h
       · rename_i hx
         cases h; rw [← hx]
         simp only [eval_mux, eval_andS, eval_and, eval_notS, eval_not]
-        rcases bool_cases (c.eval O leaves R env resets) with hc | hc <;>
-          rcases bool_cases (c'.eval O leaves R env resets) with hc' | hc' <;> simp [hc, hc']
+        rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+          rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;> simp [hc, hc']
       · cases h
 
 theorem eval_muxElseStep {τ : Ty} {c c' : Circuit S I .bool} {t y₁ y₂ r : Circuit S I τ}
     (h : muxElseStep c c' t y₁ y₂ = some r) :
-    r.eval O leaves R env resets = (mux c t (mux c' y₁ y₂)).eval O leaves R env resets := by
+    r.eval O leaves R env resets vals =
+      (mux c t (mux c' y₁ y₂)).eval O leaves R env resets vals := by
   unfold muxElseStep at h
   split at h
   · rename_i hc
@@ -647,19 +900,19 @@ theorem eval_muxElseStep {τ : Ty} {c c' : Circuit S I .bool} {t y₁ y₂ r : C
     · rename_i hy
       cases h; rw [← hy]
       simp only [eval_mux, eval_orS, eval_or]
-      rcases bool_cases (c.eval O leaves R env resets) with hc | hc <;>
-        rcases bool_cases (c'.eval O leaves R env resets) with hc' | hc' <;> simp [hc, hc']
+      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+        rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;> simp [hc, hc']
     · split at h
       · rename_i hy
         cases h; rw [← hy]
         simp only [eval_mux, eval_orS, eval_or, eval_notS, eval_not]
-        rcases bool_cases (c.eval O leaves R env resets) with hc | hc <;>
-          rcases bool_cases (c'.eval O leaves R env resets) with hc' | hc' <;> simp [hc, hc']
+        rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+          rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;> simp [hc, hc']
       · cases h
 
 theorem eval_muxStep {τ : Ty} {c : Circuit S I .bool} {t e r : Circuit S I τ}
     (h : muxStep c t e = some r) :
-    r.eval O leaves R env resets = (mux c t e).eval O leaves R env resets := by
+    r.eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by
   unfold muxStep at h
   split at h
   · rename_i v hc
@@ -679,29 +932,29 @@ theorem eval_muxStep {τ : Ty} {c : Circuit S I .bool} {t e r : Circuit S I τ}
       · cases h
 
 theorem eval_muxS {τ : Ty} (c : Circuit S I .bool) (t e : Circuit S I τ) :
-    (muxS c t e).eval O leaves R env resets = (mux c t e).eval O leaves R env resets := by
+    (muxS c t e).eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by
   unfold muxS
   cases h : muxStep c t e with
   | none => rfl
   | some r => exact eval_muxStep h
 
 theorem eval_muxBoolStep {c t e r : Circuit S I .bool} (h : muxBoolStep c t e = some r) :
-    r.eval O leaves R env resets = (mux c t e).eval O leaves R env resets := by
+    r.eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by
   unfold muxBoolStep at h
   split at h
   · rename_i v ht
     rw [eq_of_isConst? ht]
     cases h
     rcases bool_cases v with rfl | rfl <;>
-      rcases bool_cases (c.eval O leaves R env resets) with hc | hc <;>
-      rcases bool_cases (e.eval O leaves R env resets) with he | he <;>
+      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases bool_cases (e.eval O leaves R env resets vals) with he | he <;>
       simp [hc, he, eval_andS, eval_orS, eval_notS]
   · rename_i w _ he
     rw [eq_of_isConst? he]
     cases h
     rcases bool_cases w with rfl | rfl <;>
-      rcases bool_cases (c.eval O leaves R env resets) with hc | hc <;>
-      rcases bool_cases (t.eval O leaves R env resets) with ht | ht <;>
+      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases bool_cases (t.eval O leaves R env resets vals) with ht | ht <;>
       simp [hc, ht, eval_andS, eval_orS, eval_notS]
   · split at h
     · rename_i a b ho
@@ -709,15 +962,15 @@ theorem eval_muxBoolStep {c t e r : Circuit S I .bool} (h : muxBoolStep c t e = 
       · rename_i hae
         cases h
         rw [eq_of_asOr? ho, ← hae]
-        rcases bool_cases (c.eval O leaves R env resets) with hc | hc <;>
-          rcases bool_cases (a.eval O leaves R env resets) with ha | ha <;>
-          rcases bool_cases (b.eval O leaves R env resets) with hb | hb <;>
+        rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+          rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+          rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
           simp [hc, ha, hb, eval_andS, eval_orS, eval, Binop.eval]
       · cases h
     · cases h
 
 theorem eval_muxB (c t e : Circuit S I .bool) :
-    (muxB c t e).eval O leaves R env resets = (mux c t e).eval O leaves R env resets := by
+    (muxB c t e).eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by
   unfold muxB
   split
   · exact eval_muxS c t e

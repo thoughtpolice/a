@@ -309,6 +309,10 @@ else abort"#
   "in q.enq: in valid.wr1: abort"
 #guard toString (Failure.externActionTwice "acc" "add").format ==
   "acc.add called twice in the cycle"
+#guard toString (Failure.externValueAfterAction "x" "peek").format ==
+  "x.peek after an action call earlier in the cycle"
+#guard toString (Failure.externActionOrder "x" "add" "double").format ==
+  "x.add after x.double in the cycle"
 #guard toString (Failure.repeatedActionCall "q").format == "a second action call on q"
 #guard toString (Failure.noSuchRule "nope").format == "no rule named nope"
 

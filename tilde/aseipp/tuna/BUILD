@@ -23,7 +23,10 @@ depot.lean.library(
         "Tuna/Proofs/FlattenCycle.lean",
         "Tuna/Proofs/FlattenKernel.lean",
         "Tuna/Proofs/Oraat.lean",
+        "Tuna/Proofs/OraatTree.lean",
         "Tuna/Proofs/Refinement.lean",
+        "Tuna/Proofs/Spec.lean",
+        "Tuna/Spec.lean",
         "Tuna/State.lean",
         "Tuna/Syntax.lean",
         "Tuna/Theorems.lean",
@@ -191,6 +194,22 @@ depot.lean.test(
         ":tuna-examples",
         ":tuna-lib",
     ],
+)
+
+# A chain of conflicting rules, compiled and printed: checks while it
+# elaborates, then times the compiler and the emitter on longer chains. Run
+# `:chain--bin -- <k>...` to time other lengths.
+depot.lean.test(
+    name = "chain",
+    srcs = ["Test/Chain.lean"],
+    args = [
+        "28",
+        "400",
+    ],
+    executable = True,
+    options = {"autoImplicit": False},
+    warnings_as_errors = True,
+    deps = [":tuna-lib"],
 )
 
 depot.lean.test(

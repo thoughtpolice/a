@@ -76,8 +76,20 @@ inductive Failure where
   write, earlier in the cycle or in the same rule (Kôika's Write1). -/
   | write1Conflict (reg : String)
   /-- A second call of action method `meth` of the extern `inst` in one
-  cycle. -/
+  cycle, earlier in the cycle or in the same rule. -/
   | externActionTwice (inst meth : String)
+  /-- A call of value method `meth` of the extern `inst` after a rule
+  earlier in the cycle called one of its action methods. An extern's value
+  methods come before its action methods in a cycle, as a register's
+  port-0 read comes before its writes (Kôika's Read0). -/
+  | externValueAfterAction (inst meth : String)
+  /-- A call of action method `meth` of the extern `inst` after a call of
+  its action method `later`, which the interface declares after `meth`,
+  earlier in the cycle or in the same rule. A cycle applies an extern's
+  action calls in the order of its interface, so they must be made in that
+  order, as a register's port-0 write must come before its port-1 write
+  (Kôika's Write0). -/
+  | externActionOrder (inst meth later : String)
   deriving DecidableEq, Repr
 
 /-! ## Denotations -/
@@ -104,7 +116,9 @@ structure Denot (I : Interface) where
   a failure. -/
   action : (m : Fin I.actions.length) → State → I.actions[m].arg.denote → Except Failure State
   /-- The effect of the reset signal with the given name: registers with
-  that reset go back to their initial values. -/
+  that reset go back to their initial values. An extern's is the oracle's
+  business; the cycle semantics applies it at every tick of the reset's
+  clock in which the reset is asserted (`Module.commitExtern`). -/
   reset : String → State → State
   /-- The effect of the end of a cycle of the given clock on the state an
   extern keeps itself. The kernel has no cycles and never uses it; for a
@@ -185,6 +199,30 @@ def ofFunction {sig : ValueSig} (f : sig.arg.denote → sig.ret.denote) : Denot 
   reset _ s := s
   tick _ s := s
   format _ := "()"
+
+/-- The instance with meaning `d` changes its state between resets only
+through its action calls, and a call of an earlier action method never
+makes it refuse a call of a later one. It is what one rule at a time with
+externs (`Design.oraat_externs`) needs of an extern beyond the cycle
+semantics' conflict rules (`Module.externInvoker`), which order a cycle's
+calls of an extern as its interface does: value calls first, then the
+action calls in method order. Its resets may do anything: a tick applies
+the asserted resets of its clock to every extern after its calls
+(`Module.commitExtern`), as the kernel's reset steps after the rules do. -/
+structure CallDriven (d : Denot I) : Prop where
+  /-- The end of a cycle changes nothing, at every clock: a kernel run has
+  no cycles, so it has no step that such a change could stand for. -/
+  tick : ∀ (c : String) (s : d.State), d.tick c s = s
+  /-- Ordered readiness: a call of action method `m` that the instance
+  accepts on a state, it still accepts after a successful call of an
+  action method `m'` declared before `m` on that state. A tick checks
+  every call against the state the cycle started in and applies the
+  cycle's calls at its end in method order, skipping one that fails
+  there; the kernel makes each call on the state the earlier rules left,
+  and a call that fails aborts its rule. -/
+  ready : ∀ (m' m : Fin I.actions.length), m' < m → ∀ (s s' : d.State)
+    (a' : I.actions[m'].arg.denote) (a : I.actions[m].arg.denote),
+    d.action m' s a' = .ok s' → (∃ t, d.action m s a = .ok t) → ∃ t, d.action m s' a = .ok t
 
 end Denot
 
@@ -289,6 +327,14 @@ where
   find (name : String) (I : Interface) : List (String × (Σ I : Interface, Denot I)) → Denot I
     | [] => Denot.stuck I
     | (n, ⟨J, d⟩) :: rest => if h : n = name ∧ J = I then h.2 ▸ d else find name I rest
+
+/-- Every extern of the design `D` (`Design.externs`) changes its state
+between resets only through its action calls under the oracle
+(`Denot.CallDriven`): what one rule at a time with externs needs of the
+oracle (`Design.oraat_externs`). -/
+def CallDrivenOn (O : Oracle) (D : Design) : Prop :=
+  ∀ (p : List String) (name : String) (I : Interface), (p, name, I) ∈ D.externs →
+    (O.denot name I).CallDriven
 
 end Oracle
 

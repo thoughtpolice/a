@@ -19,8 +19,9 @@ read as: these goldens are where the emitter's output is judged. Kôika's
 `collatzEhr` is one register and its two rules' data path; `io` shows
 the ports of methods; `twoClocks` a synchronous and an asynchronous
 reset; `pipeline` externs, and a register whose name is a reserved word;
-and two designs of this file an extern with an action method and a
-module with all its methods in its schedule. Then checks of every design:
+and three designs of this file an extern with an action method, a module
+with all its methods in its schedule, and an extern with a port for a
+reset of its clock. Then checks of every design:
 which compile, and that every wire declared is used; and the designs with
 sub-modules, flattened.
 -/
@@ -292,10 +293,78 @@ module fifo (
 endmodule
 "#
 
+namespace resetAcc
+
+/-- An accumulator on `clk`: `peek` reads it, `add` adds to it. -/
+def iface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
+
+/-- Where `look` copies the accumulator. -/
+def seen : Reg := .mk' (.bits 8) 0
+
+/-- `acc`, `seen`. -/
+def scope : Scope := [("acc", iface), ("seen", seen.iface)]
+
+/-- `[look; add_one]` on `clk`. -/
+def body : Body scope :=
+  .noMethods
+    [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩, ⟨"add_one", "clk", .act 0 0 (.const 1)⟩]
+    (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1])
+
+/-- The rules over the accumulator and a register, with the resets `rst`
+on `clk` and `rst2` on `clk2`. -/
+def design : Design where
+  name := "resetAcc"
+  clocks := ["clk", "clk2"]
+  resets := [⟨"rst", "clk", .sync⟩, ⟨"rst2", "clk2", .async⟩]
+  iface := .empty
+  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+
+end resetAcc
+
+-- An extern instance gets a port for each reset on a clock of its methods,
+-- as it gets one for each such clock: `rst`, and not `rst2`, a reset of
+-- `clk2`, which a tick of `clk2` presents to every extern in the semantics
+-- but which an extern outside that clock domain is expected to ignore, as
+-- it ignores the ticks of `clk2`.
+#guard resetAcc.design.toVerilog == some r#"// The design resetAcc, compiled by Tuna. One tick of a clock is one rising edge.
+module resetAcc (
+  input logic clk,
+  input logic clk2,
+  input logic rst,
+  input logic rst2
+);
+
+  // State
+  logic [7:0] seen = 8'h00;
+
+  // Extern results
+  wire acc_add_rdy;
+  wire [7:0] acc_peek_ret;
+
+  // Logic
+  wire [7:0] acc_add_arg = acc_add_rdy ? 8'h01 : 8'h00;
+
+  // Externs
+  accum acc (
+    .clk(clk),
+    .rst(rst),
+    .add_rdy_arg(8'h01),
+    .add_rdy(acc_add_rdy),
+    .peek_ret(acc_peek_ret),
+    .add_en(acc_add_rdy),
+    .add_arg(acc_add_arg)
+  );
+
+  // Updates
+  always_ff @(posedge clk) seen <= acc_peek_ret;
+endmodule
+"#
+
 /-! ## Every design -/
 
 /-- Every design of the registry and of this file. -/
-def designs : List Design := (all.map (·.design)) ++ [accum.design, fifoTop.design]
+def designs : List Design :=
+  (all.map (·.design)) ++ [accum.design, fifoTop.design, resetAcc.design]
 
 -- Every design compiles but the two whose top module has a sub-module.
 #guard designs.all fun D => D.toVerilog.isSome == !["fifoPipe", "fjfjViolation"].contains D.name

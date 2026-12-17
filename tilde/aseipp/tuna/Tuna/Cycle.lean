@@ -18,7 +18,8 @@ did counts (Kôika's Figures 1 and 2). At the end of the tick, every
 register on the clock takes the latest value written to it, or its initial
 value if its reset is asserted, every memory on the clock applies its
 port-0 write and then its port-1 write, and every extern applies the
-action calls it received.
+action calls it received, then the end of the cycle and the asserted
+resets of the clock, as the oracle says.
 
 The semantics is compositional, like the kernel's: a node evaluates its
 code against its children's *invokers* (`Invoker`), which say what a call
@@ -258,43 +259,91 @@ end MemLog
 
 /-! ## Extern logs -/
 
-/-- What the rules of a cycle did to an extern: the argument of each of its
-action methods they called, by method. An extern's action method can be
-called at most once per cycle; the calls take effect at the end of the
-cycle (`Module.commit`). Value calls are not recorded, since they read the
-state the cycle started in and can never conflict. -/
-def ExternLog (I : Interface) : Type :=
-  (m : Fin I.actions.length) → Option I.actions[m].arg.denote
+/-- What the rules of a cycle did to an extern: which of its value methods
+they called (`rd`), and the argument of each of its action methods they
+called (`wr`), by method. An extern's methods are its ports, in the order
+of its interface: its value methods come before its action methods, as a
+register's `rd0` comes before its writes, and its action methods in the
+order they are declared, as `wr0` comes before `wr1`. So a value call
+aborts after an action call of an earlier rule of the cycle, and an action
+call after a call of the same or a later action method, in an earlier
+rule or the same one (`Module.externInvoker`): the calls of a cycle are
+made in method order, the order in which they take effect at its end
+(`Module.commit`). As with Kôika's `rd0`, the value calls are recorded for
+the circuits only, which check them at the end of the rule (`Leaf.wf`); no
+conflict rule asks for them. -/
+@[ext] structure ExternLog (I : Interface) where
+  rd : (m : Fin I.values.length) → Bool
+  wr : (m : Fin I.actions.length) → Option I.actions[m].arg.denote
 
 namespace ExternLog
 
 variable {I : Interface}
 
 /-- No calls. -/
-def empty : ExternLog I := fun _ => none
+def empty : ExternLog I := ⟨fun _ => false, fun _ => none⟩
 
-/-- The calls of `older` and then `newer`; a call in `newer` hides one of
-the same method in `older`. -/
-def append (older newer : ExternLog I) : ExternLog I := fun m => (newer m).or (older m)
+/-- The calls of `older` and then `newer`: a value method was called if it
+was in either, and an action call in `newer` hides one of the same method
+in `older`. -/
+def append (older newer : ExternLog I) : ExternLog I :=
+  ⟨fun m => older.rd m || newer.rd m, fun m => (newer.wr m).or (older.wr m)⟩
 
-/-- Prints the calls as `meth(arg)`, in method order. -/
+/-- `l` with value method `m` called. -/
+def markRead (l : ExternLog I) (m : Fin I.values.length) : ExternLog I :=
+  { l with rd := updateAt l.rd m true }
+
+/-- `l` with action method `m` called with `v`. -/
+def markWrite (l : ExternLog I) (m : Fin I.actions.length) (v : I.actions[m].arg.denote) :
+    ExternLog I :=
+  { l with wr := updateAt (β := fun m => Option I.actions[m].arg.denote) l.wr m (some v) }
+
+/-- Whether `l` has a call of an action method. -/
+def anyAction (l : ExternLog I) : Bool :=
+  (List.finRange I.actions.length).any fun k => (l.wr k).isSome
+
+/-- The first action method from `m` on, in method order, that `l` has a
+call of: `m` itself if it was called. -/
+def actionFrom (l : ExternLog I) (m : Fin I.actions.length) : Option (Fin I.actions.length) :=
+  (List.finRange I.actions.length).find? fun k => decide (m ≤ k) && (l.wr k).isSome
+
+/-- Prints the calls: the value methods called, by name, then the action
+calls as `meth(arg)`, each in method order. -/
 def calls (l : ExternLog I) : List Std.Format :=
-  (List.finRange I.actions.length).filterMap fun m =>
-    (l m).map fun v => Std.Format.text (I.actions[m].name ++ "(") ++ repr v ++ ")"
+  (List.finRange I.values.length).filterMap (fun m =>
+      if l.rd m then some (Std.Format.text I.values[m].name) else none) ++
+    (List.finRange I.actions.length).filterMap fun m =>
+      (l.wr m).map fun v => Std.Format.text (I.actions[m].name ++ "(") ++ repr v ++ ")"
 
-/-- The state of the extern with meaning `d` after the calls of `l`, from
-`s`: the calls in method order, each applied to the state the previous
-left; a call that fails on that state is skipped. -/
+/-- The state of the extern with meaning `d` after the action calls of
+`l`, from `s`: the calls in method order, each applied to the state the
+previous left; a call that fails on that state is skipped. -/
 def apply (d : Denot I) (l : ExternLog I) (s : d.State) : d.State :=
   (List.finRange I.actions.length).foldl
     (fun s m =>
-      match l m with
+      match l.wr m with
       | none => s
       | some v =>
         match d.action m s v with
         | .ok s' => s'
         | .error _ => s)
     s
+
+@[simp] theorem append_empty (l : ExternLog I) : l.append empty = l := by
+  cases l; simp [append, empty]
+
+@[simp] theorem empty_append (l : ExternLog I) : empty.append l = l := by
+  cases l; simp [append, empty]
+
+theorem append_assoc (a b c : ExternLog I) : (a.append b).append c = a.append (b.append c) := by
+  cases a; cases b; cases c; simp [append, Bool.or_assoc, Option.or_assoc]
+
+theorem anyAction_eq_false (l : ExternLog I) : l.anyAction = false ↔ ∀ k, l.wr k = none := by
+  simp [anyAction]
+
+theorem actionFrom_eq_none (l : ExternLog I) (m : Fin I.actions.length) :
+    l.actionFrom m = none ↔ ∀ k, m ≤ k → l.wr k = none := by
+  simp [actionFrom]
 
 end ExternLog
 
@@ -341,8 +390,9 @@ def Log.entries : {I : Interface} → {M : Module I} → M.Log → List (List St
       (Log.entries (M := children j) (l j)).map fun (p, f) => (S[j].1 :: p, f)
 
 /-- Prints a log one line per register, memory or extern touched, as
-`q.valid: rd0, wr0 := 0x0#1`, `rf: rd1, wr0[0x0#2] := 0x2a#8` or
-`f1: apply(0x01#8)`: the simulator's view of what a cycle did. -/
+`q.valid: rd0, wr0 := 0x0#1`, `rf: rd1, wr0[0x0#2] := 0x2a#8` or, for
+an extern, the value methods called and the action calls,
+`acc: peek, add(0x01#8)`: the simulator's view of what a cycle did. -/
 def Log.format {I : Interface} {M : Module I} (l : M.Log) : Std.Format :=
   match l.entries with
   | [] => "nothing read or written"
@@ -357,23 +407,21 @@ theorem Log.append_empty : {I : Interface} → (M : Module I) → (l : M.Log) �
     l.append (Log.empty M) = l
   | _, reg _, l => RegLog.append_empty l
   | _, mem _, l => MemLog.append_empty l
-  | _, extern _ _, _ => rfl
+  | _, extern _ _, l => ExternLog.append_empty l
   | _, node _ children, l => funext fun j => Log.append_empty (children j) (l j)
 
 theorem Log.empty_append : {I : Interface} → (M : Module I) → (l : M.Log) →
     (Log.empty M).append l = l
   | _, reg _, l => RegLog.empty_append l
   | _, mem _, l => MemLog.empty_append l
-  | _, extern _ _, l => funext fun m => by
-    show (l m).or none = l m
-    cases l m <;> rfl
+  | _, extern _ _, l => ExternLog.empty_append l
   | _, node _ children, l => funext fun j => Log.empty_append (children j) (l j)
 
 theorem Log.append_assoc : {I : Interface} → (M : Module I) → (a b c : M.Log) →
     (a.append b).append c = a.append (b.append c)
   | _, reg _, a, b, c => RegLog.append_assoc a b c
   | _, mem _, a, b, c => MemLog.append_assoc a b c
-  | _, extern _ _, a, b, c => funext fun m => by simp [append, ExternLog.append, Option.or_assoc]
+  | _, extern _ _, a, b, c => ExternLog.append_assoc a b c
   | _, node _ children, a, b, c => funext fun j => Log.append_assoc (children j) (a j) (b j) (c j)
 
 end Module
@@ -433,8 +481,9 @@ It is the kernel's `Body.eval` with logs for pending states:
   (so `wr0` then `wr1` on one register fails here, before the ports are
   asked); it calls `(inv j).action m v` the same way, puts the log it
   returns at `j` and records `j` in α;
-- a failure inside a call is the callee's to describe: a register names
-  itself, an extern or a node wraps its failure in `Failure.inMethod`;
+- a failure inside a call is the callee's to describe: a register, a
+  memory or an extern whose ports conflict names itself, and an extern's
+  oracle or a node wraps its failure in `Failure.inMethod`;
 - `abort` fails; `ite` takes the first branch on `1#1`; `let_` binds;
   `seq` discards the unit its first action returns. -/
 def cycleEval (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j))
@@ -547,23 +596,41 @@ def memInvoker (O : Oracle) (name : String) (m : Mem) : Invoker O (mem m) where
     | ⟨_ + 2, h⟩, _, _, _, _ => absurd h (by simp [Mem.iface])
 
 /-- The invoker of the extern `e` at interface `I`, called `name` in its
-parent's scope, with the oracle's meaning. A value call is the oracle's
-value method on the state the cycle started in. An action call fails if
-the method was already called in the cycle; otherwise it must be enabled
-on the state the cycle started in, as in the kernel, and it is recorded
-to be applied at the end of the cycle. Failures of the oracle's methods
-are wrapped in `Failure.inMethod`. -/
+parent's scope, with the oracle's meaning. The extern's methods are ports
+in the order of its interface, value methods first (`ExternLog`), with
+Kôika's rules for ports:
+
+- a value call aborts (`externValueAfterAction`) if a rule earlier in the
+  cycle called an action method (`L`; as Kôika's Read0, it asks the
+  earlier rules only, since a rule's value calls see the state it started
+  in, in the kernel too). Otherwise it is the oracle's value method on the
+  state the cycle started in, and it is recorded;
+- an action call of method `m` aborts if the cycle so far, this rule
+  included (`L ++ ℓ`), called `m` (`externActionTwice`) or an action
+  method declared after `m` (`externActionOrder`): the calls of a cycle
+  take effect in method order (`ExternLog.apply`), and in the kernel in
+  the order they are made, so the two orders must agree. Otherwise the
+  oracle's method must accept the call on the state the cycle started in,
+  as in the kernel, and it is recorded, to take effect at the end of the
+  cycle.
+
+Failures of the oracle's methods are wrapped in `Failure.inMethod`. -/
 def externInvoker (O : Oracle) (name e : String) (I : Interface) : Invoker O (extern e I) where
-  value m v R _ ℓ :=
-    match (O.denot e I).value m R v with
-    | .error f => .error (.inMethod name I.values[m].name f)
-    | .ok r => .ok (ℓ, r)
-  action m v R L ℓ :=
-    if (ExternLog.append L ℓ m).isSome then .error (.externActionTwice name I.actions[m].name)
+  value m v R L ℓ :=
+    if ExternLog.anyAction L then .error (.externValueAfterAction name I.values[m].name)
     else
+      match (O.denot e I).value m R v with
+      | .error f => .error (.inMethod name I.values[m].name f)
+      | .ok r => .ok (ExternLog.markRead ℓ m, r)
+  action m v R L ℓ :=
+    match ExternLog.actionFrom (ExternLog.append L ℓ) m with
+    | some k =>
+      if k = m then .error (.externActionTwice name I.actions[m].name)
+      else .error (.externActionOrder name I.actions[m].name I.actions[k].name)
+    | none =>
       match (O.denot e I).action m R v with
       | .error f => .error (.inMethod name I.actions[m].name f)
-      | .ok _ => .ok (updateAt (β := fun m => Option I.actions[m].arg.denote) ℓ m (some v))
+      | .ok _ => .ok (ExternLog.markWrite ℓ m v)
 
 /-- The invoker of a module tree called `name` in its parent's scope: a
 register's, a memory's or an extern's as above, and at a node the method
@@ -750,23 +817,47 @@ theorem commitMem_empty (m : Mem) (c : String) (R : m.Contents) :
   unfold commitMem
   split <;> rfl
 
+/-- The resets a tick of clock `c` presents to every extern: those of the
+declarations `rdecls` that are on `c` and asserted in the tick (`resets`),
+by name, in declaration order. -/
+def sampledResets (rdecls : List ResetDecl) (c : String) (resets : String → Bool) :
+    List String :=
+  (rdecls.filter fun d => d.clock == c && resets d.name).map (·.name)
+
+/-- The state of an extern with meaning `d` at the end of a tick of clock
+`c` that left the log `L`, if it was `R`, with the resets `resets` of the
+declarations `rdecls` asserted: its action calls applied in method order
+(`ExternLog.apply`), then the oracle's `tick c`, then the oracle's `reset`
+of every reset the tick presents to it (`sampledResets`: the asserted
+resets on `c`, in declaration order), so that a reset wins over the
+cycle's calls, as a register's reset wins over its writes. Every extern
+is presented the resets of `c`, whatever the clocks of its methods: what a
+reset means to an extern is the oracle's business, as what a clock means
+is (`tick c`), and an extern outside the reset's clock domain is expected
+to ignore it. -/
+def commitExtern {I : Interface} (d : Denot I) (c : String) (rdecls : List ResetDecl)
+    (resets : String → Bool) (L : ExternLog I) (R : d.State) : d.State :=
+  (sampledResets rdecls c resets).foldl (fun s rs => d.reset rs s)
+    (d.tick c (ExternLog.apply d L R))
+
 /-- The state of a module tree at the end of a tick of clock `c` that
-started in `R` and left the log `L`, with the resets `resets` asserted:
-every register as `commitReg` says, every memory as `commitMem` says,
-every extern after the action calls it received (`ExternLog.apply`) and
-then the oracle's `tick c`. An extern's reset is the oracle's business and
-is not sampled here. -/
-def commit (O : Oracle) (c : String) (resets : String → Bool) :
+started in `R` and left the log `L`, with the resets `resets` of the
+design's reset declarations `rdecls` asserted: every register as
+`commitReg` says (it samples its own reset only), every memory as
+`commitMem` says, every extern as `commitExtern` says (its action calls,
+the oracle's `tick c`, then the asserted resets of `c`). -/
+def commit (O : Oracle) (c : String) (rdecls : List ResetDecl) (resets : String → Bool) :
     {I : Interface} → (M : Module I) → M.State O → M.Log → M.State O
   | _, reg r, R, L => commitReg r c resets L R
   | _, mem m, R, L => commitMem m c L R
-  | _, extern e I, R, L => (O.denot e I).tick c (ExternLog.apply (O.denot e I) L R)
-  | _, node _ children, R, L => fun j => commit O c resets (children j) (R j) (L j)
+  | _, extern e I, R, L => commitExtern (O.denot e I) c rdecls resets L R
+  | _, node _ children, R, L => fun j => commit O c rdecls resets (children j) (R j) (L j)
 
 /-- Committing a memory's empty log leaves its contents as they were, for
 every clock and whatever resets are asserted. -/
-theorem commit_mem_empty (O : Oracle) (c : String) (resets : String → Bool) (m : Mem)
-    (R : (mem m).State O) : (mem m).commit O c resets R (Log.empty (mem m)) = R :=
+theorem commit_mem_empty (O : Oracle) (c : String) (rdecls : List ResetDecl)
+    (resets : String → Bool) (m : Mem) (R : (mem m).State O) :
+    (mem m).commit O c rdecls resets R (Log.empty (mem m)) = R :=
   commitMem_empty m c R
 
 end Module
@@ -785,11 +876,12 @@ namespace Design
 /-- One tick of clock `c` from the state `s`, with the environment `env`
 and the resets `resets` asserted: the top module's schedule for `c`
 (`Module.runSchedule`) from an empty log, then the commit
-(`Module.commit`). Returns the state after the tick and what happened. -/
+(`Module.commit`, with the design's reset declarations). Returns the state
+after the tick and what happened. -/
 def tick (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
     (s : D.State O) (resets : String → Bool := fun _ => false) : D.State O × TickResult D :=
   match D.top.runSchedule mode O c (some env) [] s (Module.Log.empty D.top) with
-  | (L, out, fired) => (D.top.commit O c resets s L, ⟨L, out, fired⟩)
+  | (L, out, fired) => (D.top.commit O c D.resets resets s L, ⟨L, out, fired⟩)
 
 /-- The asynchronous reset `rs` asserted between ticks: if the design
 declares `rs` asynchronous, every register with that reset goes back to

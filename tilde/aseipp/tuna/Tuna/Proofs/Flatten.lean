@@ -45,7 +45,7 @@ theorem Design.flatten_tick (D : Design) (O : Oracle) (c : String) (env : TickEn
         (D.tick .fjfj O c env R resets).2.fired.failed.map Prod.fst ∧
       (D.flatten.tick .fjfj O c env (D.flatState O R) resets).2.out.forget =
         (D.tick .fjfj O c env R resets).2.out.forget := by
-  obtain ⟨h1, h2, h3, h4⟩ := D.top.flatten_tick O c env R resets
+  obtain ⟨h1, h2, h3, h4⟩ := D.top.flatten_tick O c env R D.resets resets
   simp only [Design.tick, Design.flatten, Design.flatState, Design.flatLog]
   revert h1 h2 h3 h4
   generalize D.top.runSchedule .fjfj O c (some env) [] R (Module.Log.empty D.top) = r₂
@@ -92,5 +92,27 @@ theorem Design.flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I, (O.denot e
   · have := D.top.flatten_denot_reset O rs s
     rw [Module.denot_reset, Module.denot_reset] at this
     exact this
+
+/-- Firing a rule of the flattening from a flattened state agrees with
+firing it in the design (`Design.flatten_denot`'s third part), assuming
+only that the design's own externs have no rules: for every oracle when
+the design has no externs. -/
+theorem Design.flatten_fire (D : Design) (O : Oracle)
+    (hO : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (name : String)
+    (s : D.State O) :
+    Agree (fun s₁ s₂ => s₁ = D.flatState O s₂) (D.flatten.fire .fjfj O name (D.flatState O s))
+      (D.fire .fjfj O name s) := by
+  have hr := D.top.flatten_denot_rules_of hO
+  simp only [Design.fire]
+  rcases Forall₂.lookup (δ := D.top.flatten.State O → Except Failure (D.top.flatten.State O))
+      (ε := D.top.State O → Except Failure (D.top.State O))
+      (R := fun x y => ∀ s, Agree (fun s₁ s₂ => s₁ = D.top.flatState O s₂)
+      (x (D.top.flatState O s)) (y s)) hr name with ⟨h1, h2⟩ | ⟨x, y, h1, h2, h3⟩
+  · have e1 : (D.flatten.denot .fjfj O).rules.lookup name = none := h1
+    have e2 : (D.denot .fjfj O).rules.lookup name = none := h2
+    rw [e1, e2]; trivial
+  · have e1 : (D.flatten.denot .fjfj O).rules.lookup name = some x := h1
+    have e2 : (D.denot .fjfj O).rules.lookup name = some y := h2
+    rw [e1, e2]; exact h3 s
 
 end Tuna

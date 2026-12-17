@@ -459,6 +459,9 @@ def Failure.format : Failure → Format
   | .write0Conflict reg => s!"{reg}.wr0 after a write or an rd1 in the cycle"
   | .write1Conflict reg => s!"{reg}.wr1 after another wr1 in the cycle"
   | .externActionTwice inst meth => s!"{inst}.{meth} called twice in the cycle"
+  | .externValueAfterAction inst meth =>
+    s!"{inst}.{meth} after an action call earlier in the cycle"
+  | .externActionOrder inst meth later => s!"{inst}.{meth} after {inst}.{later} in the cycle"
 
 instance : Std.ToFormat Failure := ⟨Failure.format⟩
 

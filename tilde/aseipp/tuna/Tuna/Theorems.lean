@@ -4,8 +4,10 @@
 module
 
 public import Tuna.Proofs.Oraat
+public import Tuna.Proofs.OraatTree
 public import Tuna.Proofs.Flatten
 public import Tuna.Proofs.Refinement
+public import Tuna.Proofs.Spec
 public import Tuna.Proofs.Compile
 
 /-!
@@ -17,19 +19,30 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
 `notes/design.md`):
 
 - **ORAAT** (Kôika's Theorem 1) for flat designs: `oraat`, `oraat_run`,
-  `oraat_value` (`Tuna.Proofs.Oraat`);
+  `oraat_value`, and with externs `oraat_externs`, `oraat_externs_run`,
+  `oraat_externs_value` (`Tuna.Proofs.Oraat`); for every design through
+  flatten: `oraat_tree`, and with externs `oraat_tree_externs`
+  (`Tuna.Proofs.OraatTree`);
 - **Flatten**: `flatten_tick`, `flatten_denot`, `flatten_isFlat`
   (`Tuna.Proofs.Flatten`, `Tuna.Flatten`);
 - **Refinement** (Fjfj §6): `refines_refl`, `refines_trans`,
   `body_refines`, `replace_refines`, `refines_behaviors`
   (`Tuna.Proofs.Refinement`);
+- **Relational specifications** (`Tuna.Spec`): `refinesSpec_ofDenot`,
+  `refinesSpec_refl`, `spec_refines_refl`, `spec_refines_trans`,
+  `refinesSpec_trans`, `refinesSpec_behaviors`, `spec_behaviors`, and the
+  congruence with relational children, `body_refinesSpec`,
+  `body_spec_refines`, `evalRel_ofDenot`, `body_denotRel_ofDenot`,
+  `replace_refinesSpec` (`Tuna.Proofs.Spec`);
 - **Compiler** (Kôika's Theorem 2): `compile_step`, `compile_outputs`,
   `compile_fired` (`Tuna.Proofs.Compile`).
 
-The theorems still to prove are stated as propositions (`def … : Prop`),
-with what they are waiting for: `OraatTree`, `OraatExterns` and
-`SpecRefinement`. `Test/Theorems.lean` checks that the theorems here use
-no axioms beyond Lean's (`propext`, `Classical.choice`, `Quot.sound`).
+Nothing is left to prove: a theorem still to prove would be stated here
+as a proposition (`def … : Prop`), with what it is waiting for, and the
+last one, `SpecRefinement`, is now the theorems on relational
+specifications. `Test/Theorems.lean` checks that the
+theorems here use no axioms beyond Lean's (`propext`, `Classical.choice`,
+`Quot.sound`).
 -/
 
 @[expose] public section
@@ -48,9 +61,9 @@ commits, and every output read returns in the kernel what it returned in
 the tick (`Design.Replays`).
 
 Hypotheses: the design is flat (a node over registers and memories, no
-externs: the theorem is false for stateful externs, see `OraatExterns`),
-well formed, its rules have distinct names, the clock is declared, and
-every asserted reset is a reset of that clock. Either mode. -/
+externs: see `oraat_externs` for what externs need), well formed, its
+rules have distinct names, the clock is declared, and every asserted
+reset is a reset of that clock. Either mode. -/
 theorem oraat (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flat) (hwf : D.WF)
     (hnames : (D.rules.map (·.2.1)).Nodup) {c : String} (hc : c ∈ D.clocks)
     {resets : String → Bool} (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c)
@@ -84,42 +97,103 @@ theorem oraat_value (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flat)
       D.callValue mode O m (env.values m) s = .ok v :=
   Design.oraat_value mode O D hflat hwf hnames hc hres env R h
 
-/-- **ORAAT for module trees** (not yet proved here; the proof is under
-way, as `Design.oraat_tree`, by applying `oraat` to the flattening and
-carrying the run back along the flatten theorems). For a well-formed
-design without externs, whatever its nesting, in `Mode.fjfj`, with rules
-of distinct (path-qualified) names, a declared clock and only resets of
-that clock asserted: the rules that fire in a tick, named with their
-paths in the order the tick reports them, are the rule steps of a run of
-steps that the kernel replays from the state the tick starts in to the
-state it commits (`Design.Replays`). `Design.tickSteps` does not yet
-descend into sub-modules' schedules, so the steps are existential
-here. -/
-def OraatTree : Prop :=
-  ∀ (O : Oracle) (D : Design), D.externs = [] → D.WF → D.ruleNames.Nodup →
-    ∀ (c : String), c ∈ D.clocks →
-    ∀ (resets : String → Bool), (∀ d ∈ D.resets, resets d.name = true → d.clock = c) →
-    ∀ (env : TickEnv D.iface) (R : D.State O),
-      ∃ steps : List (TickStep D.iface),
-        steps.filterMap TickStep.rule? = (D.tick .fjfj O c env R resets).2.fired.fired ∧
-          D.Replays .fjfj O steps R (D.tick .fjfj O c env R resets).1
+/-- **ORAAT for module trees** (`Design.oraat_tree`,
+`Tuna.Proofs.OraatTree`): `oraat` for every well-formed design without
+externs, whatever its nesting, in `Mode.fjfj`, with rules of distinct
+path-qualified names, a declared clock and only resets of that clock
+asserted: `oraat_tree_externs` without externs. Proved by applying the
+flat theorem to the flattening and carrying the run back along
+`flatten_tick` and `flatten_denot`. -/
+theorem oraat_tree (O : Oracle) (D : Design) (hno : D.externs = []) (hwf : D.WF)
+    (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) :
+    D.Replays .fjfj O (D.tickSteps .fjfj O c env R resets) R (D.tick .fjfj O c env R resets).1 :=
+  Design.oraat_tree O D hno hwf hnames hc hres env R
 
-/-- **ORAAT with externs** (intended; false today). `oraat` for flat
-designs whose leaves may be externs (`Module.IsFlat`), for an oracle
-whose externs do nothing at a tick of the clock but apply their calls
-(`Denot.tick` the identity). It is false today for stateful externs: in a
-tick an extern's value method reads the state the cycle started in, in the
-kernel the state the earlier rules left, and the cycle semantics has no
-conflict rule that aborts a value call after an action call on the same
-extern in one cycle, as Kôika's Read0 does for a register written earlier
-in the cycle. It is the theorem that rule is to make true. -/
-def OraatExterns : Prop :=
-  ∀ (mode : Mode) (O : Oracle) (D : Design), D.top.IsFlat → D.WF →
-    (D.rules.map (·.2.1)).Nodup → ∀ (c : String), c ∈ D.clocks →
-    (∀ (name : String) (I : Interface) (s : (O.denot name I).State), (O.denot name I).tick c s = s) →
-    ∀ (resets : String → Bool), (∀ d ∈ D.resets, resets d.name = true → d.clock = c) →
-    ∀ (env : TickEnv D.iface) (R : D.State O),
-      D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1
+/-- **ORAAT with externs** (`Design.oraat_externs`): `oraat` for flat
+designs whose leaves may be externs (`Module.flatExt`: a node over
+registers, memories, externs and childless nodes without rules; it is
+`Module.IsFlat` without rules below the top, `Module.flatExt_of_isFlat`).
+The cycle semantics gives an extern's methods Kôika's rules for ports, in
+the order of its interface, value methods first (`Module.externInvoker`).
+A value call aborts after an action call of an earlier rule of the cycle
+(`Failure.externValueAfterAction`, as Read0), and an action call after a
+call of the same or a later action method, earlier in the cycle or in the
+same rule (`externActionTwice`, `externActionOrder`, as Write0). So when a
+value call succeeds, no earlier rule of the cycle called an action method,
+and the state the tick reads, the one the cycle started in, is the one the
+kernel reads, the one the earlier rules left; and the action calls of a
+cycle, which take effect at its end in method order (`ExternLog.apply`),
+were made in that order, the order in which the kernel applies them.
+
+A tick of `c` then presents the asserted resets of `c` to every extern,
+after its calls, in declaration order (`Module.commitExtern`): since every
+asserted reset is of `c`, these are the kernel's reset steps, which come
+after the rules, so an extern's `reset` may do anything.
+
+What the theorem needs of the oracle is that the design's externs change
+state between resets only through their calls (`Oracle.CallDrivenOn`,
+with the fields of `Denot.CallDriven`): `tick c` is the identity, since a
+kernel run has no cycles; and ordered readiness: a call of action method
+`m` that the extern accepts on a state, it still accepts after a
+successful call of a method `m' < m` on that state, since a tick checks
+every call against the state the cycle started in and `ExternLog.apply`
+skips a call that fails at the commit, while the kernel makes the call on
+the state the earlier rules left and aborts the rule if it fails. Either
+mode. -/
+theorem oraat_externs (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
+    (hwf : D.WF) (hnames : (D.rules.map (·.2.1)).Nodup) (hO : O.CallDrivenOn D) {c : String}
+    (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) :
+    D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1 :=
+  Design.oraat_externs mode O D hflat hwf hnames hO hc hres env R
+
+/-- **ORAAT with externs, as a kernel run** (`Design.oraat_externs_run`):
+under `oraat_externs`'s hypotheses, the kernel events of a tick run from
+the state the tick starts in to the state it commits. -/
+theorem oraat_externs_run (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
+    (hwf : D.WF) (hnames : (D.rules.map (·.2.1)).Nodup) (hO : O.CallDrivenOn D) {c : String}
+    (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) :
+    D.run mode O (D.tickEvents mode O c env R resets) R = .ok (D.tick mode O c env R resets).1 :=
+  Design.oraat_externs_run mode O D hflat hwf hnames hO hc hres env R
+
+/-- **ORAAT with externs, the outputs** (`Design.oraat_externs_value`):
+under `oraat_externs`'s hypotheses, every output the environment reads
+successfully in a tick returns the same in the kernel, in the state that
+the kernel events before the read reach. -/
+theorem oraat_externs_value (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
+    (hwf : D.WF) (hnames : (D.rules.map (·.2.1)).Nodup) (hO : O.CallDrivenOn D) {c : String}
+    (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}
+    (h : (D.tick mode O c env R resets).2.out.values m = some (.ok v)) :
+    ∃ pre post s, D.tickSteps mode O c env R resets = pre ++ .value m (env.values m) v :: post ∧
+      D.run mode O (pre.filterMap D.stepEvent) R = .ok s ∧
+      D.callValue mode O m (env.values m) s = .ok v :=
+  Design.oraat_externs_value mode O D hflat hwf hnames hO hc hres env R h
+
+/-- **ORAAT for module trees with externs** (`Design.oraat_tree_externs`,
+`Tuna.Proofs.OraatTree`): `oraat_externs` for every well-formed design,
+whatever its nesting, in `Mode.fjfj`, when the design's externs are
+call-driven (`Oracle.CallDrivenOn`: `tick c` the identity, and ordered
+readiness; their resets may do anything, since a tick resets an extern
+after its calls as the kernel's reset steps do) and have no rules of their
+own (which the flattening lists after the design's, as `flatten_denot`
+assumes), with rules of distinct path-qualified names, a declared clock
+and only resets of that clock asserted. Proved by applying the flat
+theorem to the flattening, whose leaves are the tree's registers, memories
+and externs and the tokens of its sub-modules. -/
+theorem oraat_tree_externs (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
+    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) :
+    D.Replays .fjfj O (D.tickSteps .fjfj O c env R resets) R (D.tick .fjfj O c env R resets).1 :=
+  Design.oraat_tree_externs O D hO hrules hwf hnames hc hres env R
 
 /-! ## Flattening -/
 
@@ -212,82 +286,113 @@ theorem refines_behaviors {I : Interface} {impl spec : Denot I} (h : impl.Refine
     ∃ e₂, spec.Behavior l spec.init e₂ :=
   Denot.Refines.behaviors h hb
 
-/-! ## Relational specifications (intended) -/
+/-! ## Relational specifications -/
 
-/-- A relational specification of an instance offering `I` (intended): an
-axiomatic, possibly nondeterministic module, given by its initial states
-and relations for its rule steps, its value methods' results, its action
-methods' successor states and its resets. Not yet part of the
-development; it is here to state `SpecRefinement`. -/
-structure Spec (I : Interface) where
-  State : Type
-  init : State → Prop
-  step : State → State → Prop
-  value : (m : Fin I.values.length) → State → I.values[m].arg.denote →
-    I.values[m].ret.denote → Prop
-  action : (m : Fin I.actions.length) → State → I.actions[m].arg.denote → State → Prop
-  reset : String → State → State → Prop
+/-- **Denotations as relational specifications**
+(`refinesSpec_ofDenot_iff`): a denotation refines another exactly when it
+refines it as a relational specification (`Spec.ofDenot`), so refinement
+of relational specifications (`Spec.Refines`, simulation with stuttering
+and with relations) extends refinement of denotations. -/
+theorem refinesSpec_ofDenot {I : Interface} {impl spec : Denot I} :
+    RefinesSpec impl (Spec.ofDenot spec) ↔ impl.Refines spec :=
+  refinesSpec_ofDenot_iff
 
-/-- Zero or more rule steps of a relational specification. -/
-inductive Spec.Steps {I : Interface} (sp : Spec I) : sp.State → sp.State → Prop
-  | refl (s : sp.State) : Spec.Steps sp s s
-  | step {s t u : sp.State} : sp.step s t → Spec.Steps sp t u → Spec.Steps sp s u
+/-- **Every denotation refines its specification** (`RefinesSpec.refl`). -/
+theorem refinesSpec_refl {I : Interface} (d : Denot I) : RefinesSpec d (Spec.ofDenot d) :=
+  RefinesSpec.refl d
 
-/-- A behavior of a relational specification, as `Denot.Behavior`: the
-interactions happen in order from a state, rule steps interleaved. -/
-inductive Spec.Behavior {I : Interface} (sp : Spec I) :
-    List (Denot.Interaction I) → sp.State → sp.State → Prop
-  | nil {s s' : sp.State} : sp.Steps s s' → Spec.Behavior sp [] s s'
-  | action {s s₁ s₂ e : sp.State} {l : List (Denot.Interaction I)} {m : Fin I.actions.length}
-      {arg : I.actions[m].arg.denote} :
-      sp.Steps s s₁ → sp.action m s₁ arg s₂ → Spec.Behavior sp l s₂ e →
-      Spec.Behavior sp (.action m arg :: l) s e
-  | value {s s₁ e : sp.State} {l : List (Denot.Interaction I)} {m : Fin I.values.length}
-      {arg : I.values[m].arg.denote} {ret : I.values[m].ret.denote} :
-      sp.Steps s s₁ → sp.value m s₁ arg ret → Spec.Behavior sp l s₁ e →
-      Spec.Behavior sp (.value m arg ret :: l) s e
-  | reset {s s₁ s₂ e : sp.State} {l : List (Denot.Interaction I)} {rs : String} :
-      sp.Steps s s₁ → sp.reset rs s₁ s₂ → Spec.Behavior sp l s₂ e →
-      Spec.Behavior sp (.reset rs :: l) s e
+/-- **Refinement of specifications is reflexive** (`Spec.Refines.refl`). -/
+theorem spec_refines_refl {I : Interface} (sp : Spec I) : sp.Refines sp :=
+  Spec.Refines.refl sp
 
-/-- A deterministic denotation as a relational specification: its
-relations are the graphs of its functions. -/
-def Spec.ofDenot {I : Interface} (d : Denot I) : Spec I where
-  State := d.State
-  init s := s = d.init
-  step s t := ∃ r ∈ d.rules, r.2 s = .ok t
-  value m s a v := d.value m s a = .ok v
-  action m s a t := d.action m s a = .ok t
-  reset rs s t := t = d.reset rs s
+/-- **Refinement of specifications is transitive** (`Spec.Refines.trans`):
+with `spec_refines_refl`, a preorder on the relational specifications of
+an interface. -/
+theorem spec_refines_trans {I : Interface} {sp₁ sp₂ sp₃ : Spec I} (h₁₂ : sp₁.Refines sp₂)
+    (h₂₃ : sp₂.Refines sp₃) : sp₁.Refines sp₃ :=
+  Spec.Refines.trans h₁₂ h₂₃
 
-/-- `impl` refines the relational `spec` (`Denot.Refines` with relations):
-some relation between their states holds initially, and matches value
-results, rule steps (by zero or more of `spec`'s), action calls (followed
-by zero or more rule steps) and resets. -/
-def RefinesSpec {I : Interface} (impl : Denot I) (spec : Spec I) : Prop :=
-  ∃ φ : impl.State → spec.State → Prop,
-    (∃ s, spec.init s ∧ φ impl.init s) ∧
-    (∀ s₁ s₂ m arg v, φ s₁ s₂ → impl.value m s₁ arg = .ok v → spec.value m s₂ arg v) ∧
-    (∀ s₁ s₂ name f s₁', φ s₁ s₂ → (name, f) ∈ impl.rules → f s₁ = .ok s₁' →
-      ∃ s₂', spec.Steps s₂ s₂' ∧ φ s₁' s₂') ∧
-    (∀ s₁ s₂ m arg s₁', φ s₁ s₂ → impl.action m s₁ arg = .ok s₁' →
-      ∃ s₂' s₂'', spec.action m s₂ arg s₂' ∧ spec.Steps s₂' s₂'' ∧ φ s₁' s₂'') ∧
-    (∀ s₁ s₂ rs, φ s₁ s₂ → ∃ t, spec.reset rs s₂ t ∧ φ (impl.reset rs s₁) t)
+/-- **A refinement of a refinement** (`RefinesSpec.trans`): a denotation
+that refines a specification refines every specification that one
+refines. -/
+theorem refinesSpec_trans {I : Interface} {impl : Denot I} {sp₁ sp₂ : Spec I}
+    (h₁ : RefinesSpec impl sp₁) (h₂ : sp₁.Refines sp₂) : RefinesSpec impl sp₂ :=
+  RefinesSpec.trans h₁ h₂
 
-/-- **Relational specifications** (intended; "Next steps" in
-`notes/design.md`): refinement of a denotation extends to relational
-specifications, as their deterministic special case, and keeps trace
-inclusion: a denotation that refines another refines it as a relational
-specification, and every behavior of an implementation that refines a
-relational specification is one of the specification's from one of its
-initial states. What it is for is the congruence with axiomatic children
-(`body_refines` with children given as `Spec`s), which needs a relational
-semantics of bodies that does not exist yet. -/
-def SpecRefinement : Prop :=
-  (∀ (I : Interface) (impl spec : Denot I), impl.Refines spec → RefinesSpec impl (Spec.ofDenot spec)) ∧
-  ∀ (I : Interface) (impl : Denot I) (spec : Spec I), RefinesSpec impl spec →
-    ∀ (l : List (Denot.Interaction I)) (e₁ : impl.State), impl.Behavior l impl.init e₁ →
-      ∃ s e₂, spec.init s ∧ spec.Behavior l s e₂
+/-- **Trace inclusion with a relational specification**
+(`RefinesSpec.behaviors`): every behavior of an implementation from its
+initial state is a behavior of a relational specification it refines,
+from one of the specification's initial states. -/
+theorem refinesSpec_behaviors {I : Interface} {impl : Denot I} {spec : Spec I}
+    (h : RefinesSpec impl spec) {l : List (Denot.Interaction I)} {e₁ : impl.State}
+    (hb : impl.Behavior l impl.init e₁) : ∃ s e₂, spec.init s ∧ spec.Behavior l s e₂ :=
+  RefinesSpec.behaviors h hb
+
+/-- **Trace inclusion between specifications** (`Spec.Refines.behaviors`):
+every behavior of a specification from one of its initial states is a
+behavior of a specification it refines, from one of that one's. -/
+theorem spec_behaviors {I : Interface} {sp₁ sp₂ : Spec I} (h : sp₁.Refines sp₂)
+    {l : List (Denot.Interaction I)} {s₁ e₁ : sp₁.State} (hi : sp₁.init s₁)
+    (hb : sp₁.Behavior l s₁ e₁) : ∃ s₂ e₂, sp₂.init s₂ ∧ sp₂.Behavior l s₂ e₂ :=
+  Spec.Refines.behaviors h hi hb
+
+/-- **Refinement is a congruence with relational children** (Fjfj Theorem
+6.2 with axiomatic children, `Body.denotRel_refines`): if every child's
+denotation refines a relational specification, the body over the
+denotations refines the body's relational denotation over the
+specifications (`Body.denotRel`). Either mode. -/
+theorem body_refinesSpec (mode : Mode) {S : Scope} (body : Body S)
+    (subs : (j : Fin S.length) → Denot S[j].2) (specs : (j : Fin S.length) → Spec S[j].2)
+    (h : ∀ j, RefinesSpec (subs j) (specs j)) :
+    RefinesSpec (body.denot mode subs) (body.denotRel mode specs) :=
+  Body.denotRel_refines mode body subs specs h
+
+/-- **The congruence over relational children**
+(`Body.denotRel_refines_denotRel`): if every child's specification refines
+another, the body's relational denotation over the first refines the one
+over the others. Either mode. -/
+theorem body_spec_refines (mode : Mode) {S : Scope} (body : Body S)
+    (specs₁ specs₂ : (j : Fin S.length) → Spec S[j].2)
+    (h : ∀ j, (specs₁ j).Refines (specs₂ j)) :
+    (body.denotRel mode specs₁).Refines (body.denotRel mode specs₂) :=
+  Body.denotRel_refines_denotRel mode body specs₁ specs₂ h
+
+/-- **The relational semantics of bodies is the functional one over
+deterministic children** (`Body.evalRel_ofDenot`): over the children's
+specifications (`Spec.ofDenot`), the outcomes `Body.evalRel` relates an
+action to are exactly `Body.eval`'s outcome, up to why a child failed
+(`Failure.forgetCallee`, since a relation has no reasons). -/
+theorem evalRel_ofDenot (mode : Mode) {S : Scope} (subs : (j : Fin S.length) → Denot S[j].2)
+    (s : Body.State subs) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) (ρ : Env Γ)
+    (α : Body.Written subs) (β : Body.Called S)
+    (o : Except Failure (τ.denote × Body.Written subs × Body.Called S)) :
+    Body.evalRel mode (fun j => Spec.ofDenot (subs j)) s a ρ α β o ↔
+      o = (Body.eval mode subs s a ρ α β).mapError Failure.forgetCallee :=
+  Body.evalRel_ofDenot mode subs s a ρ α β o
+
+/-- **The two denotations of a body agree over deterministic children**
+(`Body.denot_refinesSpec_ofDenot`, `Body.denotRel_ofDenot_refines`): a
+body's denotation and its relational denotation over its children's
+specifications refine each other, with equality of states as the
+simulation both ways. Either mode. -/
+theorem body_denotRel_ofDenot (mode : Mode) {S : Scope} (body : Body S)
+    (subs : (j : Fin S.length) → Denot S[j].2) :
+    RefinesSpec (body.denot mode subs) (body.denotRel mode fun j => Spec.ofDenot (subs j)) ∧
+      (body.denotRel mode fun j => Spec.ofDenot (subs j)).Refines
+        (Spec.ofDenot (body.denot mode subs)) :=
+  ⟨Body.denot_refinesSpec_ofDenot mode body subs, Body.denotRel_ofDenot_refines mode body subs⟩
+
+/-- **Replacing a child by a relational specification**
+(`Module.denotRel_replace_refines`): a node refines its body's relational
+denotation over its children's specifications with child `k`'s replaced
+by any relational specification that child refines. Either mode, every
+oracle. -/
+theorem replace_refinesSpec (mode : Mode) (O : Oracle) {S : Scope} (body : Body S)
+    (children : (j : Fin S.length) → Module S[j].2) (k : Fin S.length) (sp : Spec S[k].2)
+    (h : RefinesSpec ((children k).denot mode O) sp) :
+    RefinesSpec ((Module.node body children).denot mode O)
+      (body.denotRel mode (updateAt (fun j => Spec.ofDenot ((children j).denot mode O)) k sp)) :=
+  Module.denotRel_replace_refines mode O body children k sp h
 
 /-! ## The compiler (Kôika's Theorem 2) -/
 

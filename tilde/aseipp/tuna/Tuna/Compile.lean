@@ -10,13 +10,14 @@ public import Tuna.Circuit
 
 Kôika's §6 for a flat module (`Tuna.Flat`), with the cycle semantics of
 `Tuna.Cycle` in `Mode.fjfj` as the specification: for each clock, one
-circuit per register giving its value at the end of the tick, two write
-ports per memory, the action calls of each extern, and the design's
-outputs, all as functions of the beginning-of-cycle state and the tick's
-inputs. Evaluating them (`Compiled.step`) is `Design.tick` in `Mode.fjfj`
-when the design's externs are total: Kôika's Theorem 2,
-`Design.compile_step` in `Tuna.Proofs.Compile`, which the tests also
-check on every example.
+stage per item of the schedule (the cycle's log after the item, a rule's
+`fire` wire, a method's outputs) and then one circuit per register giving
+its value at the end of the tick, two write ports per memory and the
+action calls of each extern, all as functions of the beginning-of-cycle
+state, the tick's inputs and the log after the previous stage. Evaluating
+them stage by stage (`Compiled.step`) is `Design.tick` in `Mode.fjfj` when
+the design's externs are total: Kôika's Theorem 2, `Design.compile_step`
+in `Tuna.Proofs.Compile`, which the tests also check on every example.
 
 The compiler follows the paper's figures, with the semantics' choices:
 
@@ -29,22 +30,32 @@ The compiler follows the paper's figures, with the semantics' choices:
   rules* wrote through port 0, never the rule's own write: a register's
   `rd1` is `Mux(L.wr0, L.data0, R[r])`, and a memory's compares addresses.
   A rule may make one action call per instance (Fjfj's α), so `ok` also
-  requires that `α j` is clear at every call. An extern's action call
-  must be accepted by the extern in the beginning-of-cycle state
+  requires that `α j` is clear at every call. An extern's methods are
+  ports in the order of its interface, value methods first: an action
+  call of method `m` requires that the rule called no action method from
+  `m` on, and that the extern accepts it in the beginning-of-cycle state
   (`leafReady`).
 - **Checks against `L`** are deferred to `wf` (Figure 5), per register
-  and memory, and per extern action method (`ℓ.en ⟹ ¬L.en`). The checks
-  against `ℓ` happen at the call, as in the paper.
+  and memory, and per extern method: a value call needs no action call
+  in `L`, and an action call of `m` none of `m` or a later method. The
+  checks against `ℓ` happen at the call, as in the paper.
 - **The scheduler** (§6.3) folds the schedule's items over `L`, from the
   empty log: a rule fires when `ok ∧ wf L ℓ`, and then `L := L ++ ℓ`
   (`HwLog.merge`), else `L` is unchanged, both as one multiplexer per
   wire. The environment's `value` and `action` items run the method's
   body like a rule, with the tick's argument, and the outputs are their
-  results; a value method fails if its body made an action call.
+  results; a value method fails if its body made an action call. Each
+  item is a stage (`Stage`): its circuits read the log before it by name
+  (`Circuit.prevRd`, …; `HwLog.named`, which keeps constants as they are
+  so that they still fold), so that the circuits of a schedule grow with
+  its length rather than exponentially, and evaluating them evaluates
+  every log once (`ClockCircuits.run`).
 - **Commit** (§6.3, end): a register on the tick's clock takes `wr1`'s
   data, else `wr0`'s, else its value, or `init` if its reset is asserted;
   a memory gets one write port per port; an extern gets the merged action
-  calls; every leaf on another clock keeps its state.
+  calls and, with whether each is asserted, the design's resets on the
+  tick's clock; every register and memory on another clock keeps its
+  state.
 
 The circuits are built with the smart constructors of `Tuna.Circuit`, so
 the read/write-set tracking of rules with static footprints folds away
@@ -57,54 +68,6 @@ namespace Tuna
 
 open Circuit (andS orS notS impliesS muxS muxB allS)
 
-/-! ## Tables
-
-The logs the compiler threads are tables of circuits, data rather than
-functions: a function built from older functions (as `fun j => mux c (A j)
-(B j)`) recomputes them at every lookup, exponentially many times in the
-number of steps that built it, and its circuits come out as fresh copies
-that no longer share their subcircuits. A table is computed once, and is
-read as the function it tabulates (`Table.get`, also a coercion), so the
-compiler reads `L j` and `ℓ.rd m` as the semantics reads its logs. -/
-
-/-- A value of `β a` for each `a` of a list, as data. -/
-inductive Table {α : Type} (β : α → Type) : List α → Type
-  | nil : Table β []
-  | cons {a : α} {as : List α} (x : β a) (xs : Table β as) : Table β (a :: as)
-
-namespace Table
-
-variable {α : Type} {β : α → Type}
-
-/-- The entry at position `i`. -/
-def get : {as : List α} → Table β as → (i : Fin as.length) → β as[i]
-  | _ :: _, cons x _, ⟨0, _⟩ => x
-  | _ :: _, cons _ xs, ⟨i + 1, h⟩ => xs.get ⟨i, Nat.lt_of_succ_lt_succ h⟩
-
-instance {as : List α} : CoeFun (Table β as) (fun _ => (i : Fin as.length) → β as[i]) := ⟨get⟩
-
-/-- The table of `f`. -/
-def ofFn : {as : List α} → ((i : Fin as.length) → β as[i]) → Table β as
-  | [], _ => nil
-  | _ :: _, f => cons (f ⟨0, Nat.zero_lt_succ _⟩) (ofFn fun i => f i.succ)
-
-/-- The table with the entry at `i` replaced by `v`. -/
-def set {as : List α} (t : Table β as) (i : Fin as.length) (v : β as[i]) : Table β as :=
-  ofFn (updateAt t.get i v)
-
-@[simp] theorem get_ofFn : {as : List α} → (f : (i : Fin as.length) → β as[i]) →
-    (ofFn f).get = f
-  | [], _ => funext fun i => i.elim0
-  | _ :: _, f => funext fun
-    | ⟨0, _⟩ => rfl
-    | ⟨i + 1, h⟩ => congrFun (get_ofFn (fun i => f i.succ)) ⟨i, Nat.lt_of_succ_lt_succ h⟩
-
-@[simp] theorem get_set {as : List α} (t : Table β as) (i : Fin as.length) (v : β as[i]) :
-    (t.set i v).get = updateAt t.get i v := by
-  simp [set]
-
-end Table
-
 /-! ## Hardware logs (Kôika §6.2) -/
 
 /-- The hardware log of one leaf with interface `J`: for each value method
@@ -113,8 +76,7 @@ and for each action method whether it was called (`wr`; `wr0` and `wr1`,
 an extern's enable) and with what (`data`; `data0` and `data1`, a
 memory's address above its data, an extern's argument). It is the
 semantics' `RegLog`, `MemLog` or `ExternLog` as circuits: `wr` and `data`
-together are the `Option`. An extern's value calls are not recorded,
-since they never conflict. -/
+together are the `Option`. -/
 structure LeafLog (S : Scope) (I : Interface) (J : Interface) where
   rd : Table (fun _ => Circuit S I .bool) J.values
   wr : Table (fun _ => Circuit S I .bool) J.actions
@@ -179,6 +141,52 @@ def merge (L ℓ : HwLog S I) : HwLog S I := .ofFn fun j => (L j).merge (ℓ j)
 
 end HwLog
 
+/-! ## Stages
+
+The log after an item of a schedule is the log before it, multiplexed
+with the item's own: as a tree, a wire after an item copies the wires
+before it, and the circuits of a schedule grow exponentially with its
+length. The next item reads it instead by the names of its wires
+(`Circuit.prevRd`, `prevWr`, `prevData`), whose values the evaluation of
+the item's circuits takes (`Circuit.eval`, `LogVals`): the log's wires
+are computed once per item, in order (`ClockCircuits.run`), as a
+netlist computes them. -/
+
+namespace LeafLog
+
+variable {S : Scope} {I : Interface}
+
+/-- The wires of the log `ℓ` of leaf `j` as the next item reads them: by
+name, but a constant as itself, so that the smart constructors still fold
+what is known of the log (a register that no earlier rule wrote, a rule
+that always fires). -/
+def named (j : Fin S.length) (ℓ : LeafLog S I S[j].2) : LeafLog S I S[j].2 where
+  rd := .ofFn fun m => if (ℓ.rd m).isConst?.isSome then ℓ.rd m else .prevRd j m
+  wr := .ofFn fun m => if (ℓ.wr m).isConst?.isSome then ℓ.wr m else .prevWr j m
+  data := .ofFn fun m => if (ℓ.data m).isConst?.isSome then ℓ.data m else .prevData j m
+
+/-- The values of the wires of `ℓ`, each evaluated once by `ev`. -/
+def vals {J : Interface} (ev : {τ : Ty} → Circuit S I τ → τ.denote) (ℓ : LeafLog S I J) :
+    LeafVals J where
+  rd := ℓ.rd.map fun c => decide (ev c = 1#1)
+  wr := ℓ.wr.map fun c => decide (ev c = 1#1)
+  data := ℓ.data.map fun c => ev c
+
+end LeafLog
+
+namespace HwLog
+
+variable {S : Scope} {I : Interface}
+
+/-- The wires of `L` as the next item reads them (`LeafLog.named`). -/
+def named (L : HwLog S I) : HwLog S I := .ofFn fun j => (L j).named j
+
+/-- The values of the wires of `L`, each evaluated once by `ev`. -/
+def vals (ev : {τ : Ty} → Circuit S I τ → τ.denote) (L : HwLog S I) : LogVals S :=
+  L.map fun ℓ => ℓ.vals ev
+
+end HwLog
+
 /-! ## Code over no instances -/
 
 /-- The circuits of the variables of a context, as `Env` is their
@@ -240,17 +248,26 @@ structure ExternPort (S : Scope) (I : Interface) (τ : Ty) where
   en : Circuit S I .bool
   arg : Circuit S I τ
 
+/-- What an extern with interface `J` takes at the end of a tick, as
+circuits: a port for each action method, and the resets the tick presents
+to it (`Module.sampledResets`), each by name with whether it is asserted,
+in declaration order. -/
+structure ExternNext (S : Scope) (I : Interface) (J : Interface) where
+  ports : (k : Fin J.actions.length) → ExternPort S I J.actions[k].arg
+  resets : List (String × Circuit S I .bool)
+
 namespace Leaf
 
 variable {S : Scope} {I : Interface}
 
 /-- What a leaf takes at the end of a tick, as circuits: a register's next
 value, a memory's two write ports (port 0's first), an extern's action
-calls by method, and nothing for a childless node. -/
+calls by method and the resets of the tick's clock (`ExternNext`), and
+nothing for a childless node. -/
 def Next (S : Scope) (I : Interface) : {J : Interface} → Leaf J → Type
   | _, reg r => Circuit S I r.ty
   | _, mem m => WritePort S I m × WritePort S I m
-  | _, extern _ J => (k : Fin J.actions.length) → ExternPort S I J.actions[k].arg
+  | _, extern _ J => ExternNext S I J
   | _, childless _ _ => Unit
 
 /-- The address of a memory write's argument, its high bits
@@ -268,9 +285,10 @@ current rule's log `ℓ`, with `L` the earlier rules': the call's result,
 the new `ℓ` and the call's own condition. `raw` is `leafValue j m a`, the
 method on the beginning-of-cycle state. Figure 3's `rd0` and `rd1`, with
 `rd1` forwarding only `L`'s port-0 write, at the same address for a
-memory; the checks against `L` are `wf`'s. A register's, a memory's or an
-extern's call always succeeds here (an extern's oracle is assumed total);
-a childless node's is its method's body (`compileClosed`), which may
+memory; an extern's value call is marked as a register's `rd0` is. The
+checks against `L` are `wf`'s. A register's, a memory's or an extern's
+call always succeeds here (an extern's oracle is assumed total); a
+childless node's is its method's body (`compileClosed`), which may
 abort. -/
 def callValue : {J : Interface} → Leaf J → (L ℓ : LeafLog S I J) →
     (m : Fin J.values.length) → Circuit S I J.values[m].arg → Circuit S I J.values[m].ret →
@@ -285,7 +303,7 @@ def callValue : {J : Interface} → Leaf J → (L ℓ : LeafLog S I J) →
       (memData m (L.data (m.wr .p0))) raw,
      ℓ.markRead ⟨1, h⟩, .one)
   | _, mem _, _, _, ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Mem.iface])
-  | _, extern _ _, _, ℓ, _, _, raw => (raw, ℓ, .one)
+  | _, extern _ _, _, ℓ, m, _, raw => (raw, ℓ.markRead m, .one)
   | _, childless body _, _, ℓ, m, a, _ =>
     match compileClosed (body.values m) (.cons a .nil) .one with
     | (r, ok) => (r, ℓ, ok)
@@ -299,12 +317,19 @@ def portsWrite {J : Interface} (ℓ : LeafLog S I J) (rd1 : Fin J.values.length)
   | .p0 => andS (notS (ℓ.wr wr0)) (andS (notS (ℓ.wr wr1)) (notS (ℓ.rd rd1)))
   | .p1 => notS (ℓ.wr wr1)
 
+/-- The action methods of `J` from `m` on, in method order: those whose
+calls an extern's call of `m` may not follow in a cycle. -/
+def actionsFrom (J : Interface) (m : Fin J.actions.length) : List (Fin J.actions.length) :=
+  (List.finRange J.actions.length).filter fun k => decide (m ≤ k)
+
 /-- A call of action method `m` of the leaf with the argument `v`, from
 the current rule's log `ℓ`: the new `ℓ` and the call's own condition (the
 α check is the caller's). `ready` is `leafReady j m v`, whether the leaf
 accepts the call; it matters only for an extern. Figure 3's `wr0` and
-`wr1`; an extern's action method may be called once per cycle; a
-childless node's call is its method's body, which records nothing. -/
+`wr1`; for an extern, no call of `m` or of a later action method so far
+(the first conjunct is implied by α, and kept so that each call compiles
+as its invoker reads); a childless node's call is its method's body,
+which records nothing. -/
 def callAction : {J : Interface} → Leaf J → LeafLog S I J → (m : Fin J.actions.length) →
     Circuit S I J.actions[m].arg → Circuit S I .bool → LeafLog S I J × Circuit S I .bool
   | _, reg r, ℓ, ⟨0, h⟩, v, _ =>
@@ -317,7 +342,8 @@ def callAction : {J : Interface} → Leaf J → LeafLog S I J → (m : Fin J.act
   | _, mem m, ℓ, ⟨1, h⟩, v, _ =>
     (ℓ.markWrite ⟨1, h⟩ v, portsWrite ℓ (m.rd .p1) (m.wr .p0) (m.wr .p1) .p1)
   | _, mem _, _, ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Mem.iface])
-  | _, extern _ _, ℓ, m, v, ready => (ℓ.markWrite m v, andS (notS (ℓ.wr m)) ready)
+  | _, extern _ J, ℓ, m, v, ready =>
+    (ℓ.markWrite m v, andS (allS (actionsFrom J m) fun k => notS (ℓ.wr k)) ready)
   | _, childless body _, ℓ, m, v, _ => (ℓ, (compileClosed (body.actions m) (.cons v .nil) .one).2)
 
 /-- Kôika's Figure 5 for a register or a memory: whether the current
@@ -329,13 +355,18 @@ def portsWf {J : Interface} (L ℓ : LeafLog S I J) (rd0 rd1 : Fin J.values.leng
       (impliesS (orS (ℓ.rd rd1) (ℓ.wr wr1)) (notS (L.wr wr1))))
 
 /-- Whether the current rule's log `ℓ` of the leaf may follow the earlier
-rules' `L`: Figure 5 for a register or a memory, for an extern no action
-method called in both, and always for a childless node. -/
+rules' `L`: Figure 5 for a register or a memory; for an extern, with its
+methods as ports in the order of its interface, no action call in `L`
+if `ℓ` calls a value method, and none of `m` or a later method if `ℓ`
+calls action method `m`; always for a childless node. -/
 def wf : {J : Interface} → Leaf J → LeafLog S I J → LeafLog S I J → Circuit S I .bool
   | _, reg r, L, ℓ => portsWf L ℓ (r.rd .p0) (r.rd .p1) (r.wr .p0) (r.wr .p1)
   | _, mem m, L, ℓ => portsWf L ℓ (m.rd .p0) (m.rd .p1) (m.wr .p0) (m.wr .p1)
   | _, extern _ J, L, ℓ =>
-    allS (List.finRange J.actions.length) fun k => impliesS (ℓ.wr k) (notS (L.wr k))
+    let idle := allS (List.finRange J.actions.length) fun k => notS (L.wr k)
+    andS (allS (List.finRange J.values.length) fun m => impliesS (ℓ.rd m) idle)
+      (allS (List.finRange J.actions.length) fun m =>
+        impliesS (ℓ.wr m) (allS (actionsFrom J m) fun k => notS (L.wr k)))
   | _, childless _ _, _, _ => .one
 
 /-- The write port of a memory for a port's log wires. -/
@@ -344,15 +375,18 @@ def memPort (m : Mem) (en : Circuit S I .bool) (v : Circuit S I (.bits (m.addr +
   ⟨en, memAddr m v, memData m v⟩
 
 /-- What the leaf takes at the end of a tick of clock `c` that left the
-log `L`, as circuits (§6.3, end); `rd` is the leaf's value methods on the
-beginning-of-cycle state (`leafValue j`). A register on `c` takes `wr1`'s
-data, else `wr0`'s, else its value, or `init` if its reset is asserted,
-and one on another clock its value; a memory on `c` gets `L`'s writes as
-its two ports, and one on another clock none; an extern gets its action
-calls, whatever the clock; a childless node nothing. As `Module.commit`. -/
-def next (c : String) : {J : Interface} → (l : Leaf J) → LeafLog S I J →
-    ((m : Fin J.values.length) → Circuit S I J.values[m].arg → Circuit S I J.values[m].ret) →
-      l.Next S I
+log `L`, as circuits (§6.3, end), in a design whose reset declarations
+are `rdecls`; `rd` is the leaf's value methods on the beginning-of-cycle
+state (`leafValue j`). A register on `c` takes `wr1`'s data, else `wr0`'s,
+else its value, or `init` if its reset is asserted, and one on another
+clock its value; a memory on `c` gets `L`'s writes as its two ports, and
+one on another clock none; an extern gets its action calls, whatever the
+clock, and the declared resets of `c`, each with `inputReset`; a childless
+node nothing. As `Module.commit`. -/
+def next (c : String) (rdecls : List ResetDecl) :
+    {J : Interface} → (l : Leaf J) → LeafLog S I J →
+      ((m : Fin J.values.length) → Circuit S I J.values[m].arg → Circuit S I J.values[m].ret) →
+        l.Next S I
   | _, reg r, L, rd =>
     let old : Circuit S I r.ty := rd (r.rd .p0) (.const 0)
     if r.clock = c then
@@ -367,7 +401,9 @@ def next (c : String) : {J : Interface} → (l : Leaf J) → LeafLog S I J →
       (memPort m (L.wr (m.wr .p0)) (L.data (m.wr .p0)),
         memPort m (L.wr (m.wr .p1)) (L.data (m.wr .p1)))
     else (⟨.zero, .const 0, .const 0⟩, ⟨.zero, .const 0, .const 0⟩)
-  | _, extern _ _, L, _ => fun k => ⟨L.wr k, L.data k⟩
+  | _, extern _ _, L, _ =>
+    { ports := fun k => ⟨L.wr k, L.data k⟩
+      resets := (rdecls.filter fun d => d.clock == c).map fun d => (d.name, .inputReset d.name) }
   | _, childless _ _, _, _ => ()
 
 /-- A memory write port's write, given how to evaluate circuits. -/
@@ -379,16 +415,22 @@ def _root_.Tuna.WritePort.eval {m : Mem} (ev : {τ : Ty} → Circuit S I τ → 
 next-state circuits and how to evaluate circuits: a register's next
 value; a memory's contents with port 0's write then port 1's applied
 (`MemLog.apply`); an extern's state after its enabled action calls in
-method order (`ExternLog.apply`), then the oracle's `tick c`; a childless
-node's, which says nothing, as it was. -/
+method order (`ExternLog.apply`), then the oracle's `tick c`, then the
+oracle's `reset` of each of its resets that is asserted, in order (as
+`Module.commitExtern`); a childless node's, which says nothing, as it
+was. -/
 def step (O : Oracle) (c : String) (ev : {τ : Ty} → Circuit S I τ → τ.denote) :
     {J : Interface} → (l : Leaf J) → l.Next S I → l.State O → l.State O
   | _, reg _, next, _ => ev next
   | _, mem _, ports, R => MemLog.apply ⟨false, false, ports.1.eval ev, ports.2.eval ev⟩ R
-  | _, extern e J, ports, R =>
-    (O.denot e J).tick c
-      (ExternLog.apply (O.denot e J)
-        (fun k => if ev (ports k).en = 1#1 then some (ev (ports k).arg) else none) R)
+  | _, extern e J, next, R =>
+    next.resets.foldl
+      (fun s rs => if ev rs.2 = 1#1 then (O.denot e J).reset rs.1 s else s)
+      ((O.denot e J).tick c
+        (ExternLog.apply (O.denot e J)
+          ⟨fun _ => false, fun k =>
+            if ev (next.ports k).en = 1#1 then some (ev (next.ports k).arg) else none⟩
+          R))
   | _, childless _ _, _, R => R
 
 end Leaf
@@ -469,28 +511,48 @@ structure ValueOut (S : Scope) (I : Interface) (τ : Ty) where
   ret : Circuit S I τ
   ok : Circuit S I .bool
 
+/-- What an item of a schedule gives besides its log: a rule's `fire`
+wire, with the rule's name; a value method's result and success; whether
+an action method's call succeeds, if the environment makes it. -/
+inductive StageOut (S : Scope) (I : Interface) where
+  | rule (name : String) (fire : Circuit S I .bool)
+  | value (m : Fin I.values.length) (out : ValueOut S I I.values[m].ret)
+  | action (m : Fin I.actions.length) (ok : Circuit S I .bool)
+
+/-- An item of a schedule, compiled: the cycle's log after it, wire by
+wire, and what it gives, as circuits over the log before it (`prev*`). -/
+structure Stage (S : Scope) (I : Interface) where
+  log : HwLog S I
+  out : StageOut S I
+
 /-- What the scheduler has built after some items of a schedule: the
-cycle's log `L` so far, the circuits of the outputs met so far (`none`
-for a method not yet in the schedule), and each rule's `fire` wire, in
-schedule order. For an action method the circuit says whether a call
-succeeds, if the environment makes it. -/
+cycle's log so far as the next item reads it (`HwLog.named`, over the last
+stage's log), and the stages so far, the last first. -/
 structure SchedState (S : Scope) (I : Interface) where
   log : HwLog S I
-  values : (m : Fin I.values.length) → Option (ValueOut S I I.values[m].ret)
-  actions : (m : Fin I.actions.length) → Option (Circuit S I .bool)
-  fired : List (String × Circuit S I .bool)
+  stages : List (Stage S I)
 
-/-- Before the first item: the empty log, no outputs, no rules. -/
-def SchedState.empty : SchedState S I := ⟨HwLog.empty, fun _ => none, fun _ => none, []⟩
+namespace SchedState
+
+/-- Before the first item: the empty log, no stages. -/
+def empty : SchedState S I := ⟨HwLog.empty, []⟩
+
+/-- After an item that leaves the log `log` and gives `out`: a stage
+more, whose log the next item reads by name. -/
+def push (st : SchedState S I) (log : HwLog S I) (out : StageOut S I) : SchedState S I :=
+  ⟨log.named, ⟨log, out⟩ :: st.stages⟩
+
+end SchedState
 
 /-- Compiles one item of the schedule of `body` over `leaves`
-(`Body.runItem`). A rule's body is compiled from the empty log, nothing
-called, `ok = 1`; it fires when `ok ∧ wf L ℓ`, and then `L := L ++ ℓ`, as
-one multiplexer per wire on `fire`. A `value m` or `action m` item runs
-the method's body likewise, with `inputArg m` or `inputActArg m` for the
-argument; a value method also fails if its body made an action call, and
-an action method's log is taken only if the environment calls it
-(`inputEn m`). An `inst` item runs a leaf's schedule, which is empty. -/
+(`Body.runItem`) to a stage. A rule's body is compiled from the empty log,
+nothing called, `ok = 1`; it fires when `ok ∧ wf L ℓ`, and then `L := L ++
+ℓ`, as one multiplexer per wire on `fire`. A `value m` or `action m` item
+runs the method's body likewise, with `inputArg m` or `inputActArg m` for
+the argument; a value method also fails if its body made an action call,
+and an action method's log is taken only if the environment calls it
+(`inputEn m`). An `inst` item runs a leaf's schedule, which is empty, and
+is no stage. -/
 def compileItem (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2) :
     SchedItem S body.iface body.rules.length → SchedState S body.iface → SchedState S body.iface
   | .rule i, st =>
@@ -498,9 +560,7 @@ def compileItem (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2) :
         .one with
     | (_, ℓ, _, ok) =>
       let fire := andS ok (HwLog.wf leaves st.log ℓ)
-      { st with
-        log := (HwLog.mux fire (st.log.merge ℓ) st.log)
-        fired := st.fired ++ [(body.rules[i].name, fire)] }
+      st.push (HwLog.mux fire (st.log.merge ℓ) st.log) (.rule body.rules[i].name fire)
   | .inst _, st => st
   | .value m, st =>
     match compileAction leaves st.log (body.values m) (.cons (.inputArg m) .nil) HwLog.empty
@@ -508,42 +568,87 @@ def compileItem (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2) :
     | (ret, ℓ, α, ok) =>
       let ok := andS (andS ok (HwLog.wf leaves st.log ℓ))
         (allS (List.finRange S.length) fun j => notS (α j))
-      { st with
-        log := (HwLog.mux ok (st.log.merge ℓ) st.log)
-        values := updateAt (β := fun m => Option (ValueOut S body.iface body.iface.values[m].ret))
-          st.values m (some ⟨ret, ok⟩) }
+      st.push (HwLog.mux ok (st.log.merge ℓ) st.log) (.value m ⟨ret, ok⟩)
   | .action m, st =>
     match compileAction leaves st.log (body.actions m) (.cons (.inputActArg m) .nil) HwLog.empty
         (.ofFn fun _ => .zero) .one with
     | (_, ℓ, _, ok) =>
       let ok := andS ok (HwLog.wf leaves st.log ℓ)
-      { st with
-        log := (HwLog.mux (andS (.inputEn m) ok) (st.log.merge ℓ) st.log)
-        actions := updateAt st.actions m (some ok) }
+      st.push (HwLog.mux (andS (.inputEn m) ok) (st.log.merge ℓ) st.log) (.action m ok)
 
-/-- The circuits of one clock of a flat module: the cycle's log after the
-schedule, what each leaf takes at the end of the tick, the outputs (each
-`none` if the method is not in this clock's schedule) and each rule's
-`fire` wire, named, in schedule order. -/
+/-- The circuits of one clock of a flat module: a stage per item of the
+schedule (but `inst` items), in schedule order, each over the log after
+the one before it (the first over none: it reads no `prev*` wire), and
+what each leaf takes at the end of the tick, over the log after the last
+stage. -/
 structure ClockCircuits (S : Scope) (I : Interface)
     (leaves : (j : Fin S.length) → Leaf S[j].2) where
-  log : HwLog S I
+  stages : List (Stage S I)
   next : (j : Fin S.length) → (leaves j).Next S I
-  values : (m : Fin I.values.length) → Option (ValueOut S I I.values[m].ret)
-  actions : (m : Fin I.actions.length) → Option (Circuit S I .bool)
-  fired : List (String × Circuit S I .bool)
 
-/-- The circuits of clock `c` of the body `body` over `leaves`: its
-schedule for `c`, item by item from the empty log (`compileItem`), then
-the leaves' next states from the final log (`Leaf.next`). -/
-def compileClock (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2) (c : String) :
-    ClockCircuits S body.iface leaves :=
+/-- Each rule's `fire` wire, named, in schedule order, each over the log
+before its stage. -/
+def ClockCircuits.fired {leaves : (j : Fin S.length) → Leaf S[j].2}
+    (cc : ClockCircuits S I leaves) : List (String × Circuit S I .bool) :=
+  cc.stages.filterMap fun s =>
+    match s.out with
+    | .rule name fire => some (name, fire)
+    | _ => none
+
+/-- The circuits of clock `c` of the body `body` over `leaves`, in a
+design whose reset declarations are `rdecls`: its schedule for `c`, item
+by item from the empty log (`compileItem`), then the leaves' next states
+from the final log (`Leaf.next`). -/
+def compileClock (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2)
+    (rdecls : List ResetDecl) (c : String) : ClockCircuits S body.iface leaves :=
   let st := (body.schedule c).foldl (fun st item => compileItem body leaves item st) .empty
-  { log := st.log
-    next := fun j => (leaves j).next c (st.log j) fun m a => .leafValue j m a
-    values := st.values
-    actions := st.actions
-    fired := st.fired }
+  { stages := st.stages.reverse
+    next := fun j => (leaves j).next c rdecls (st.log j) fun m a => .leafValue j m a }
+
+/-! ## Evaluating the stages -/
+
+/-- What evaluating the stages of a clock in order has given: the values
+of the log after the last stage evaluated, what the environment sees of
+the outputs and inputs met so far (as in `TickObs`), and each rule met
+with whether it fired, the last first. -/
+structure StageVals (S : Scope) (I : Interface) where
+  vals : LogVals S
+  values : (m : Fin I.values.length) → Option (Option I.values[m].ret.denote)
+  actions : (m : Fin I.actions.length) → Option Bool
+  fired : List (String × Bool)
+
+/-- Before the first stage: the empty log, nothing met. -/
+def StageVals.empty : StageVals S I := ⟨LogVals.empty, fun _ => none, fun _ => none, []⟩
+
+/-- Evaluates the stage `s` in the values `sv.vals` of the log before it:
+its log's wires, each once, give the values of the log after it, and its
+output is recorded: a rule with whether its `fire` wire is `1`, a value
+method's result if its `ok` holds, an action method's `ok` if the
+environment calls it. -/
+def Stage.run (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
+    (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+    (sv : StageVals S I) (s : Stage S I) : StageVals S I :=
+  let ev : {τ : Ty} → Circuit S I τ → τ.denote := fun c => c.eval O leaves R env resets sv.vals
+  let vals := s.log.vals ev
+  match s.out with
+  | .rule name fire => { sv with vals := vals, fired := (name, ev fire = 1#1) :: sv.fired }
+  | .value m o =>
+    { sv with
+      vals := vals
+      values := updateAt (β := fun m => Option (Option I.values[m].ret.denote)) sv.values m
+        (some (if ev o.ok = 1#1 then some (ev o.ret) else none)) }
+  | .action m ok =>
+    match env.actions m with
+    | some _ => { sv with vals := vals, actions := updateAt sv.actions m (some (ev ok = 1#1)) }
+    | none => { sv with vals := vals }
+
+/-- Evaluates the stages of a clock in order, from the state `R` and the
+environment `env` with the resets `resets` asserted: each log once, in
+the values of the log before it. -/
+def ClockCircuits.run (O : Oracle) {leaves : (j : Fin S.length) → Leaf S[j].2}
+    (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+    (cc : ClockCircuits S I leaves) : StageVals S I :=
+  cc.stages.foldl (Stage.run O leaves R env resets) .empty
 
 /-! ## Flat modules and designs -/
 
@@ -563,49 +668,80 @@ def TickOut.observe {I : Interface} (out : TickOut I) : TickObs I where
 
 namespace FlatModule
 
-/-- The circuits of clock `c` of the flat module. -/
-def compile : {I : Interface} → (F : FlatModule I) → String → ClockCircuits F.S I F.leaves
-  | _, mk body leaves, c => compileClock body leaves c
+/-- The circuits of clock `c` of the flat module, in a design whose reset
+declarations are `rdecls`. -/
+def compile : {I : Interface} → (F : FlatModule I) → List ResetDecl → String →
+    ClockCircuits F.S I F.leaves
+  | _, mk body leaves, rdecls, c => compileClock body leaves rdecls c
+
+/-- The state of a flat module is one state per leaf. -/
+theorem state_eq_leaves (O : Oracle) {I : Interface} (F : FlatModule I) :
+    F.State O = ((j : Fin F.S.length) → (F.leaves j).State O) := by
+  cases F; rfl
+
+/-- The leaves' states after a tick of clock `c` from `R`: each leaf's
+next-state circuits `next j` evaluated in the values `vals` of the log
+after the last stage (`Leaf.step`). It is not inlined, so that `vals`, its
+argument, is computed once for every leaf: the compiler would otherwise
+move its computation into the function, and recompute it at every leaf
+read, and at every read of a state several ticks later, exponentially
+many times. -/
+@[noinline] def stepFrom {S : Scope} {I : Interface} (O : Oracle) (c : String)
+    (leaves : (j : Fin S.length) → Leaf S[j].2) (next : (j : Fin S.length) → (leaves j).Next S I)
+    (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+    (vals : LogVals S) : (j : Fin S.length) → (leaves j).State O :=
+  fun j => (leaves j).step O c (fun x => x.eval O leaves R env resets vals) (next j) (R j)
 
 /-- The state after a tick of the clock whose circuits are `cc` (from
-`F.compile c`), from the state `R` with the environment `env` and the
-resets `resets` asserted: every leaf's next-state circuits evaluated on
-`R` (`Leaf.step`). -/
-def step (O : Oracle) (c : String) :
-    {I : Interface} → (F : FlatModule I) → ClockCircuits F.S I F.leaves → TickEnv I →
-      (String → Bool) → F.State O → F.State O
-  | _, mk _ leaves, cc, env, resets, R => fun j =>
-    (leaves j).step O c (fun x => x.eval O leaves R env resets) (cc.next j) (R j)
+`F.compile rdecls c`), from the state `R` with the environment `env` and the
+resets `resets` asserted: the stages evaluated in order
+(`ClockCircuits.run`), then every leaf's next-state circuits in the values
+of the final log (`stepFrom`). It reads the leaves by projection and the
+state along `state_eq_leaves` rather than by a match on `F`, whose
+alternative, a function, the compiler would take an argument more, and
+evaluate the stages at every leaf read. -/
+def step (O : Oracle) (c : String) {I : Interface} (F : FlatModule I)
+    (cc : ClockCircuits F.S I F.leaves) (env : TickEnv I) (resets : String → Bool)
+    (R : F.State O) : F.State O :=
+  let R' := cast (F.state_eq_leaves O) R
+  cast (F.state_eq_leaves O).symm
+    (stepFrom O c F.leaves cc.next R' env resets (cc.run O R' env resets).vals)
+
+/-- `step` of a flat module given by its body and leaves. -/
+theorem step_mk (O : Oracle) (c : String) {S : Scope} (body : Body S)
+    (leaves : (j : Fin S.length) → Leaf S[j].2)
+    (cc : ClockCircuits (mk body leaves).S body.iface (mk body leaves).leaves)
+    (env : TickEnv body.iface) (resets : String → Bool)
+    (R : (j : Fin S.length) → (leaves j).State O) :
+    (mk body leaves).step O c cc env resets R =
+      stepFrom O c leaves cc.next R env resets (cc.run O R env resets).vals := rfl
 
 /-- What the environment sees of a tick (`TickObs`), by evaluating the
-output circuits `cc` on the state `R`: a value method read in the
-schedule returns its result if its `ok` holds, and an action method
-called by the environment succeeds if its `ok` holds. -/
+stages `cc` on the state `R`: a value method read in the schedule returns
+its result if its `ok` holds, and an action method called by the
+environment succeeds if its `ok` holds. -/
 def outputs (O : Oracle) :
     {I : Interface} → (F : FlatModule I) → ClockCircuits F.S I F.leaves → TickEnv I →
       (String → Bool) → F.State O → TickObs I
-  | _, mk _ leaves, cc, env, resets, R =>
-    { values := fun m => (cc.values m).map fun o =>
-        if o.ok.eval O leaves R env resets = 1#1 then some (o.ret.eval O leaves R env resets)
-        else none
-      actions := fun m => (cc.actions m).bind fun ok =>
-        (env.actions m).map fun _ => ok.eval O leaves R env resets = 1#1 }
+  | _, mk _ _, cc, env, resets, R =>
+    let sv := cc.run O R env resets
+    { values := sv.values, actions := sv.actions }
 
 /-- Each rule of the schedule, in order, with whether it fires in the tick
 from `R`. -/
 def fired (O : Oracle) :
     {I : Interface} → (F : FlatModule I) → ClockCircuits F.S I F.leaves → TickEnv I →
       (String → Bool) → F.State O → List (String × Bool)
-  | _, mk _ leaves, cc, env, resets, R =>
-    cc.fired.map fun (name, fire) => (name, fire.eval O leaves R env resets = 1#1)
+  | _, mk _ _, cc, env, resets, R => (cc.run O R env resets).fired.reverse
 
 end FlatModule
 
 /-- A design compiled to circuits: its top module as a flat module, and
-the circuits of each clock (`ClockCircuits`: the leaves' next states, the
-outputs, the extern ports in the next states of the externs, and the rules'
-`fire` wires). Only a design whose top module is flat compiles, which every
-design's flattening is (`Design.flatten`). -/
+the circuits of each clock (`ClockCircuits`: the stages of its schedule,
+with the outputs and the rules' `fire` wires, and the leaves' next states,
+with the extern ports in the next states of the externs). Only a design
+whose top module is flat compiles, which every design's flattening is
+(`Design.flatten`). -/
 structure Compiled (D : Design) where
   flat : FlatModule D.iface
   flat_eq : flat.toModule = D.top
@@ -621,7 +757,7 @@ theorem state_eq (C : Compiled D) (O : Oracle) : D.State O = C.flat.State O :=
 
 /-- One tick of clock `c` of the compiled design from the state `R`, with
 the environment `env` and the resets `resets` asserted, by evaluating the
-circuits (`FlatModule.step`). For the circuits of `Design.compile` and
+circuits stage by stage (`FlatModule.step`). For the circuits of `Design.compile` and
 total externs, this is `(D.tick .fjfj O c env R resets).1`
 (`Design.compile_step`). -/
 def step (C : Compiled D) (O : Oracle) (c : String) (env : TickEnv D.iface)
@@ -647,7 +783,8 @@ end Compiled
 registers, memories, externs and childless nodes (`Module.toFlat?`). -/
 def Design.compile (D : Design) : Option (Compiled D) :=
   match h : D.toFlat? with
-  | some F => some { flat := F, flat_eq := Module.toFlat?_toModule h, clock := F.compile }
+  | some F =>
+    some { flat := F, flat_eq := Module.toFlat?_toModule h, clock := F.compile D.resets }
   | none => none
 
 end Tuna
