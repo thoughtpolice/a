@@ -34,6 +34,10 @@ open Tuna Tuna.Examples Tuna.Driver
 #guard (find "pipeline").isSome && (find "fifo1").isNone
 
 #guard exec ["print", "fifoPipe"] == { out := fifoPipe.design.toString ++ "\n" }
+#guard exec ["flatten", "fifoPipe"] == { out := fifoPipe.design.flatten.toString ++ "\n" }
+-- A design without sub-modules is its own flattening.
+#guard exec ["flatten", "collatz"] == exec ["print", "collatz"]
+#guard ((exec ["flatten", "fjfjViolation"]).out.splitOn "\n").contains "    q.tok.deq();"
 
 #guard exec ["check", "twoClocks"] ==
   { out := "twoClocks: well formed, 2 lints\n" ++
@@ -135,6 +139,18 @@ final: { rf := [0x2a#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x2a#8,
   ((exec ["fire", "fjfjViolation", "enq_deq", "--mode", m.name]).out.splitOn "\n").contains
     "  failed: a second action call on q"
 
+/-! ## Flattening first -/
+
+-- `--flatten` gives every command the example flattened, wherever it is.
+#guard exec ["print", "--flatten", "fifoPipe"] == exec ["flatten", "fifoPipe"]
+#guard exec ["--flatten", "run", "fifoPipe", "2"] ==
+  { out := render (runDesign .fjfj .empty fifoPipe.design.flatten 2) }
+#guard exec ["verilog", "fifoPipe", "--flatten"] == { out := fifoPipe.design.flatten.toVerilog.get! }
+#guard (exec ["verilog", "fifoPipe"]).err.startsWith
+  "tuna: fifoPipe cannot be compiled: its top module has a sub-module, and only flat modules compile (`--flatten` flattens it)"
+-- A flat design is its own flattening.
+#guard exec ["--flatten", "run", "collatzEhr", "2"] == exec ["run", "collatzEhr", "2"]
+
 /-! ## A design that is not well formed -/
 
 /-- `increment` without its rule in the schedule. -/
@@ -166,6 +182,8 @@ exits with 2. -/
 #guard (exec ["run", "collatzEhr", "--verbose"]).code == 2
 #guard (exec ["frobnicate"]).code == 2
 #guard (exec ["print"]).code == 2
+#guard (exec ["flatten"]).code == 2
+#guard (exec ["flatten", "nope"]).code == 2
 #guard (exec ["list", "extra"]).code == 2
 #guard (exec ["frobnicate"]).err.startsWith "tuna: unknown command frobnicate\nusage:"
 #guard (exec ["print"]).err.startsWith "tuna: wrong arguments for print\nusage:"

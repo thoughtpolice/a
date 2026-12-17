@@ -1,0 +1,957 @@
+-- SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+-- SPDX-License-Identifier: Apache-2.0
+
+module
+
+public import Std.Data.HashMap
+public import Std.Data.HashSet
+public import Tuna.Compile
+
+/-!
+# A SystemVerilog emitter
+
+The compiled circuits of a flat design (`Design.compile`) printed as one
+SystemVerilog module, a thin layer like Kôika's own (§6.5) that is not
+verified:
+
+1. The typed circuits of every clock are hash-consed into one untyped
+   netlist (`Node`, `Builder`): a node is a gate, a constant, a leaf read
+   or an input, with its width and its operands' positions, and a
+   structurally equal node is never added twice, so the copies that the
+   tree representation of circuits makes are shared again. A circuit is
+   looked up among those converted before (`withSeen`, by a hash of its
+   top levels, comparing pointers first) so that a subcircuit the
+   compiler shares in memory is converted once. A few
+   peephole rules apply as nodes are added: constant folding (with the
+   IR's own operators), multiplexers with equal branches, slices of a
+   concatenation (a memory's write port), shifts by zero; a value of
+   width 0 is the constant `0` of width 0, and is never printed.
+2. Every node reachable from the outputs is printed: leaves and constants
+   inline, other nodes inline if used once and as named wires otherwise.
+
+The module has a port per clock and per reset, `<m>_arg`, `<m>_ret` and
+`<m>_ok` per value method, `<m>_en`, `<m>_arg` and `<m>_ok` per action
+method (`<m>_ok`: whether a call succeeds, if made), leaving out ports of
+width 0. Registers are `logic` with their initial value and update in an
+`always_ff` per clock and reset (an asynchronous reset is in the
+sensitivity list); a memory is an unpacked array with its two write ports
+in an `always_ff` of its clock (port 1 last, so it wins) and its reads
+combinational; an extern is an instance of a module named after it, with
+ports `<m>_arg`/`<m>_ret` per value call (numbered `_0`, `_1`… when one
+method is called with several arguments), `<m>_rdy_arg`/`<m>_rdy` per
+query of whether an action call would be accepted, `<m>_en`/`<m>_arg`
+per action method, and one port per clock of its methods. A childless
+node, such as the token of a flattened design's former sub-module, has no
+state and no ports, and is not printed.
+-/
+
+@[expose] public section
+
+namespace Tuna.Verilog
+
+open Std (HashMap HashSet)
+
+/-! ## Netlists -/
+
+/-- A gate, without its widths. -/
+inductive Op where
+  | not | zext | sext | slice (lo : Nat) | «repeat»
+  | and | or | xor | add | sub | mul | shl | lshr | ashr | concat
+  | eq | ult | ule | slt | sle | sel
+  | mux
+  deriving BEq, Hashable, Repr, Inhabited
+
+/-- The gate of a unary operator. -/
+def Op.ofUnop {σ τ : Ty} : Unop σ τ → Op
+  | .not => .not
+  | .zext _ => .zext
+  | .sext _ => .sext
+  | .slice lo _ => .slice lo
+  | .repeat _ => .repeat
+
+/-- The gate of a binary operator. -/
+def Op.ofBinop {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Op
+  | .and => .and | .or => .or | .xor => .xor | .add => .add | .sub => .sub | .mul => .mul
+  | .shl => .shl | .lshr => .lshr | .ashr => .ashr | .concat => .concat | .eq => .eq
+  | .ult => .ult | .ule => .ule | .slt => .slt | .sle => .sle | .sel => .sel
+
+/-- A node of the netlist: a constant `v` of width `w`, a gate on earlier
+nodes, or something a circuit reads. Leaves (`reg`, `mem`, `ext…`) are
+named by their position in the scope, methods by position in their
+interface. -/
+inductive Node where
+  | const (w v : Nat)
+  | gate (op : Op) (w : Nat) (args : List Nat)
+  | reg (j w : Nat)
+  | memRead (j w addr : Nat)
+  | extValue (j m w arg : Nat)
+  | extReady (j m arg : Nat)
+  | inputArg (m w : Nat)
+  | inputEn (m : Nat)
+  | inputActArg (m w : Nat)
+  | inputReset (rs : String)
+  deriving BEq, Hashable, Repr, Inhabited
+
+/-- The width of a node's value. -/
+def Node.width : Node → Nat
+  | const w _ | gate _ w _ | reg _ w | memRead _ w _ | extValue _ _ w _ | inputArg _ w
+  | inputActArg _ w => w
+  | extReady _ _ _ | inputEn _ | inputReset _ => 1
+
+/-- The operands of a node. -/
+def Node.args : Node → List Nat
+  | gate _ _ args => args
+  | memRead _ _ a | extValue _ _ _ a | extReady _ _ a => [a]
+  | _ => []
+
+/-- Whether a node prints as an expression that needs no parentheses as
+an operand: a part-select, a concatenation, a complement, a memory
+read. -/
+def Node.atomic : Node → Bool
+  | gate .not _ _ | gate .zext _ _ | gate .sext _ _ | gate (.slice _) _ _ | gate .repeat _ _
+  | gate .concat _ _ | gate .sel _ _ | memRead .. => true
+  | _ => false
+
+/-- A netlist under construction: its nodes, each after its operands, and
+the position of each, so that a node is added once. -/
+structure Builder where
+  nodes : Array Node := #[]
+  index : HashMap Node Nat := {}
+
+namespace Builder
+
+/-- The node at position `i`. -/
+def get (b : Builder) (i : Nat) : Node := b.nodes[i]?.getD (.const 0 0)
+
+/-- The width of the node at position `i`. -/
+def width (b : Builder) (i : Nat) : Nat := (b.get i).width
+
+/-- The value of the node at position `i`, if it is a constant. -/
+def const? (b : Builder) (i : Nat) : Option Nat :=
+  match b.get i with
+  | .const _ v => some v
+  | _ => none
+
+end Builder
+
+/-- The value of a gate on constants, by the IR's own operators: `w` is
+the result's width, `args` the operands' widths and values. -/
+def fold (op : Op) (w : Nat) (args : List (Nat × Nat)) : Option Nat :=
+  let un (f : {n : Nat} → BitVec n → BitVec w) : Option Nat :=
+    match args with
+    | [(n, a)] => some (f (BitVec.ofNat n a)).toNat
+    | _ => none
+  let bin (f : {n : Nat} → BitVec n → BitVec n → BitVec w) : Option Nat :=
+    match args with
+    | [(n, a), (m, b)] =>
+      if n = m then some (f (BitVec.ofNat n a) (BitVec.ofNat n b)).toNat else none
+    | _ => none
+  let shift (f : {n : Nat} → BitVec n → Nat → BitVec n) : Option Nat :=
+    match args with
+    | [(n, a), (_, b)] => if n = w then some (f (BitVec.ofNat n a) b).toNat else none
+    | _ => none
+  let cmp (f : {n : Nat} → BitVec n → BitVec n → Bool) : Option Nat :=
+    match args with
+    | [(n, a), (m, b)] =>
+      if n = m then some (BitVec.ofBool (f (BitVec.ofNat n a) (BitVec.ofNat n b))).toNat
+      else none
+    | _ => none
+  match op with
+  | .not => match args with
+    | [(n, a)] => if n = w then some (~~~(BitVec.ofNat n a)).toNat else none
+    | _ => none
+  | .zext => un fun x => x.setWidth w
+  | .sext => un fun x => x.signExtend w
+  | .slice lo => un fun x => x.extractLsb' lo w
+  | .repeat => match args with
+    | [(n, a)] => if n = 0 then some 0 else some ((BitVec.ofNat n a).replicate (w / n)).toNat
+    | _ => none
+  | .and => bin fun x y => (x &&& y).setWidth w
+  | .or => bin fun x y => (x ||| y).setWidth w
+  | .xor => bin fun x y => (x ^^^ y).setWidth w
+  | .add => bin fun x y => (x + y).setWidth w
+  | .sub => bin fun x y => (x - y).setWidth w
+  | .mul => bin fun x y => (x * y).setWidth w
+  | .shl => shift fun x k => x <<< k
+  | .lshr => shift fun x k => x >>> k
+  | .ashr => shift fun x k => x.sshiftRight k
+  | .concat => match args with
+    | [(n, a), (m, b)] => some (BitVec.ofNat n a ++ BitVec.ofNat m b).toNat
+    | _ => none
+  | .eq => cmp fun x y => x == y
+  | .ult => cmp BitVec.ult
+  | .ule => cmp BitVec.ule
+  | .slt => cmp BitVec.slt
+  | .sle => cmp BitVec.sle
+  | .sel => match args with
+    | [(n, a), (_, b)] => some (BitVec.ofBool ((BitVec.ofNat n a).getLsbD b)).toNat
+    | _ => none
+  | .mux => none
+
+/-- Adds a node as it is, unless it is there already; its position. -/
+def insert (n : Node) : StateM Builder Nat := do
+  let b ← get
+  match b.index[n]? with
+  | some i => return i
+  | none =>
+    set { b with nodes := b.nodes.push n, index := b.index.insert n b.nodes.size }
+    return b.nodes.size
+
+/-- All ones at width `w`. -/
+def ones (w : Nat) : Nat := 2 ^ w - 1
+
+/-- Adds a node, simplified (see the module's documentation); its
+position. `fuel` bounds the simplification of the nodes a rule builds. -/
+def simplify : Nat → Node → StateM Builder Nat
+  | 0, n => insert n
+  | fuel + 1, n => do
+    let b ← get
+    if n.width = 0 then return ← insert (.const 0 0)
+    match n with
+    | .const w v => insert (.const w (v % 2 ^ w))
+    | .gate .mux w [c, t, e] =>
+      if t == e then return t
+      match b.const? c with
+      | some v => return if v % 2 = 1 then t else e
+      | none => pure ()
+      -- A Boolean choice with a constant branch is a gate.
+      if w = 1 then
+        match b.const? t, b.const? e with
+        | some 1, some 0 => return c
+        | some 0, some 1 => return ← simplify fuel (.gate .not 1 [c])
+        | some 1, _ => return ← simplify fuel (.gate .or 1 [c, e])
+        | _, some 0 => return ← simplify fuel (.gate .and 1 [c, t])
+        | some 0, _ => do
+          let nc ← simplify fuel (.gate .not 1 [c])
+          return ← simplify fuel (.gate .and 1 [nc, e])
+        | _, some 1 => do
+          let nc ← simplify fuel (.gate .not 1 [c])
+          return ← simplify fuel (.gate .or 1 [nc, t])
+        | _, _ => pure ()
+      insert n
+    | .gate op w args =>
+      let consts := args.filterMap fun a => (b.const? a).map fun v => (b.width a, v)
+      if consts.length = args.length then
+        match fold op w consts with
+        | some v => return ← insert (.const w (v % 2 ^ w))
+        | none => pure ()
+      match op, args with
+      | .not, [a] =>
+        if let .gate .not _ [x] := b.get a then return x
+      | .and, [x, y] =>
+        if x == y then return x
+        for (k, other) in [(x, y), (y, x)] do
+          if b.const? k == some 0 then return ← insert (.const w 0)
+          if b.const? k == some (ones w) then return other
+          if b.get k == .gate .not w [other] then return ← insert (.const w 0)
+          -- `(a & b) & b` is `a & b`.
+          if let .gate .and _ [p, q] := b.get k then
+            if p == other || q == other then return k
+      | .or, [x, y] =>
+        if x == y then return x
+        for (k, other) in [(x, y), (y, x)] do
+          if b.const? k == some 0 then return other
+          if b.const? k == some (ones w) then return ← insert (.const w (ones w))
+          if b.get k == .gate .not w [other] then return ← insert (.const w (ones w))
+          if let .gate .or _ [p, q] := b.get k then
+            if p == other || q == other then return k
+      | .xor, [x, y] =>
+        for (k, other) in [(x, y), (y, x)] do
+          if b.const? k == some 0 then return other
+      | .zext, [a] => if b.width a = w then return a
+      | .slice lo, [a] =>
+        if lo = 0 ∧ b.width a = w then return a
+        if lo ≥ b.width a then return ← insert (.const w 0)
+      | .shl, [a, k] | .lshr, [a, k] | .ashr, [a, k] =>
+        if b.const? k = some 0 then return a
+      | .concat, [x, y] =>
+        if b.width x = 0 then return y
+        if b.width y = 0 then return x
+      | _, _ => pure ()
+      -- The halves of a concatenation: a memory write's address and data.
+      match op, args with
+      | .slice _, [a] | .zext, [a] =>
+        match b.get a with
+        | .gate .concat _ [x, y] =>
+          let lo := match op with
+            | .slice lo => lo
+            | _ => 0
+          if lo = b.width y ∧ w = b.width x then return x
+          if lo = 0 ∧ w = b.width y then return y
+        | _ => pure ()
+      | _, _ => pure ()
+      -- A unary gate on a choice of two constants is a choice of two
+      -- constants.
+      match args with
+      | [a] =>
+        match b.get a with
+        | .gate .mux _ [c, t, e] =>
+          match b.const? t, b.const? e with
+          | some vt, some ve =>
+            match fold op w [(b.width t, vt)], fold op w [(b.width e, ve)] with
+            | some ft, some fe =>
+              let t' ← insert (.const w (ft % 2 ^ w))
+              let e' ← insert (.const w (fe % 2 ^ w))
+              return ← simplify fuel (.gate .mux w [c, t', e'])
+            | _, _ => pure ()
+          | _, _ => pure ()
+        | _ => pure ()
+      | _ => pure ()
+      insert n
+    | n => insert n
+
+/-- Adds a node, simplified; its position. -/
+def mkNode (n : Node) : StateM Builder Nat := simplify 4 n
+
+/-- What kind of leaf a leaf is. -/
+inductive LeafKind where
+  | reg | mem | extern | childless
+  deriving BEq
+
+/-- The kind of a leaf. -/
+def _root_.Tuna.Leaf.kind {J : Interface} : Leaf J → LeafKind
+  | .reg _ => .reg
+  | .mem _ => .mem
+  | .extern _ _ => .extern
+  | .childless _ _ => .childless
+
+section Convert
+
+variable {S : Scope} {I : Interface}
+
+/-- A hash of a circuit's top `depth` levels: cheap, since it never looks
+deeper, and enough to tell most circuits apart. -/
+def shallowHash : Nat → {τ : Ty} → Circuit S I τ → UInt64
+  | 0, _, _ => 0
+  | d + 1, τ, c =>
+    match c with
+    | .const v => mixHash 1 (hash (τ.width, v.toNat))
+    | .unop op a => mixHash (mixHash 2 (hash (Op.ofUnop op, τ.width))) (shallowHash d a)
+    | .binop op a b =>
+      mixHash (mixHash 3 (hash (Op.ofBinop op))) (mixHash (shallowHash d a) (shallowHash d b))
+    | .mux c t e =>
+      mixHash (mixHash 4 (shallowHash d c)) (mixHash (shallowHash d t) (shallowHash d e))
+    | .leafValue j m a => mixHash (mixHash 5 (hash (j.val, m.val))) (shallowHash d a)
+    | .leafReady j m a => mixHash (mixHash 6 (hash (j.val, m.val))) (shallowHash d a)
+    | .inputArg m => mixHash 7 (hash m.val)
+    | .inputEn m => mixHash 8 (hash m.val)
+    | .inputActArg m => mixHash 9 (hash m.val)
+    | .inputReset rs => mixHash 10 (hash rs)
+
+/-- The state of the conversion of circuits to a netlist: the netlist, and
+the circuits converted so far with their nodes, by `shallowHash`. A
+circuit is a tree whose subcircuits the compiler shares in memory, and
+looking a circuit up here before converting it compares pointers first
+(`Circuit.decEq`), so a shared subcircuit is converted once however many
+paths lead to it. -/
+abbrev Conv (S : Scope) (I : Interface) : Type :=
+  Builder × HashMap UInt64 (List ((τ : Ty) × Circuit S I τ × Nat))
+
+/-- `mkNode` in the conversion. -/
+def node (n : Node) : StateM (Conv S I) Nat :=
+  modifyGet fun (b, seen) => match (mkNode n).run b with
+    | (i, b) => (i, (b, seen))
+
+/-- The node of a circuit converted before, if any. -/
+def findSeen {τ : Ty} (seen : HashMap UInt64 (List ((τ : Ty) × Circuit S I τ × Nat)))
+    (key : UInt64) (c : Circuit S I τ) : Option Nat :=
+  (seen.getD key []).findSome? fun ⟨τ', c', i⟩ =>
+    if h : τ' = τ then (if h ▸ c' = c then some i else none) else none
+
+/-- `build`'s node for `c`, unless `c` was converted before. -/
+def withSeen {τ : Ty} (c : Circuit S I τ) (build : StateM (Conv S I) Nat) :
+    StateM (Conv S I) Nat := do
+  let key := shallowHash 3 c
+  match findSeen (← get).2 key c with
+  | some i => return i
+  | none =>
+    let i ← build
+    modify fun (b, seen) => (b, seen.insert key (⟨τ, c, i⟩ :: seen.getD key []))
+    return i
+
+variable (leaves : (j : Fin S.length) → Leaf S[j].2)
+
+/-- Adds a circuit to the netlist; the position of its node. A
+register's read ignores its argument (unit), a register's or memory's
+`leafReady` is `1`. The compiler reads nothing of a childless node, whose
+`Leaf.value` is `0`. -/
+def addCircuit {τ : Ty} (c : Circuit S I τ) : StateM (Conv S I) Nat :=
+  withSeen c <|
+    match τ, c with
+    | τ, .const v => node (.const τ.width v.toNat)
+    | τ, .unop op a => do
+      let a ← addCircuit a
+      node (.gate (Op.ofUnop op) τ.width [a])
+    | τ, .binop op a b => do
+      let a ← addCircuit a
+      let b ← addCircuit b
+      node (.gate (Op.ofBinop op) τ.width [a, b])
+    | τ, .mux x t e => do
+      let x ← addCircuit x
+      let t ← addCircuit t
+      let e ← addCircuit e
+      node (.gate .mux τ.width [x, t, e])
+    | _, .leafValue j m arg => do
+      let w := S[j].2.values[m].ret.width
+      match (leaves j).kind with
+      | .reg => node (.reg j w)
+      | .mem => node (.memRead j w (← addCircuit arg))
+      | .extern => node (.extValue j m w (← addCircuit arg))
+      | .childless => node (.const w 0)
+    | _, .leafReady j m arg => do
+      match (leaves j).kind with
+      | .extern => node (.extReady j m (← addCircuit arg))
+      | _ => node (.const 1 1)
+    | _, .inputArg m => node (.inputArg m I.values[m].arg.width)
+    | _, .inputEn m => node (.inputEn m)
+    | _, .inputActArg m => node (.inputActArg m I.actions[m].arg.width)
+    | _, .inputReset rs => node (.inputReset rs)
+
+end Convert
+
+/-! ## Names -/
+
+/-- SystemVerilog's reserved words that a Tuna name could collide with. -/
+def keywords : List String :=
+  ["always", "always_comb", "always_ff", "always_latch", "and", "assign", "automatic", "begin",
+   "bit", "buf", "byte", "case", "casex", "casez", "cell", "chandle", "class", "config", "const",
+   "continue", "default", "defparam", "disable", "do", "edge", "else", "end", "endcase",
+   "endfunction", "endgenerate", "endmodule", "endtask", "enum", "event", "final", "for",
+   "force", "forever", "fork", "function", "generate", "genvar", "if", "initial", "inout",
+   "input", "int", "integer", "interface", "join", "localparam", "logic", "longint", "module",
+   "nand", "negedge", "nor", "not", "or", "output", "parameter", "posedge", "real", "reg",
+   "release", "repeat", "return", "shortint", "signed", "string", "struct", "supply0",
+   "supply1", "table", "task", "time", "tri", "type", "typedef", "union", "unsigned", "var",
+   "void", "wait", "wand", "while", "wire", "wor", "xnor", "xor"]
+
+/-- A name as a SystemVerilog identifier: other characters than letters,
+digits and `_` become `_`, a leading digit gets a `_` before it, and a
+reserved word a `_` after it. -/
+def sanitize (s : String) : String :=
+  let s := String.ofList (s.toList.map fun c => if c.isAlphanum || c == '_' then c else '_')
+  let s := if s.isEmpty || (s.toList.head?.map Char.isDigit).getD false then "_" ++ s else s
+  if keywords.contains s then s ++ "_" else s
+
+/-- The names taken so far in the module. -/
+abbrev Names := HashSet String
+
+/-- `base` as an identifier (`sanitize`), with `_1`, `_2`, … after it if
+it is taken; the name, now taken. -/
+def fresh (base : String) : StateM Names String := do
+  let base := sanitize base
+  let taken ← get
+  let name := if taken.contains base then
+      ((List.range (taken.size + 1)).map fun k => s!"{base}_{k + 1}").find? (!taken.contains ·)
+        |>.getD base
+    else base
+  set (taken.insert name)
+  return name
+
+/-! ## Printing -/
+
+/-- A constant: `8'h2a`, `1'b1`. -/
+def literal (w v : Nat) : String :=
+  if w = 1 then s!"1'b{v % 2}"
+  else
+    let digits := String.ofList (Nat.toDigits 16 (v % 2 ^ w))
+    s!"{w}'h" ++ String.ofList (List.replicate ((w + 3) / 4 - digits.length) '0') ++ digits
+
+/-- `[w-1:0] ` for a width above 1. -/
+def range (w : Nat) : String := if w ≤ 1 then "" else s!"[{w - 1}:0] "
+
+/-- What the printer needs to know about the leaves and ports: the name
+of each leaf (a register, a memory or an extern instance), of the port
+for each input and reset, and of each extern's value and readiness
+results. -/
+structure Env where
+  leafName : Nat → String
+  inputArg : Nat → String
+  inputEn : Nat → String
+  inputActArg : Nat → String
+  reset : String → String
+  extResult : Nat → String
+
+/-- Prints a netlist: which nodes are wires, their names, and how each
+node reads. -/
+structure Printer where
+  /-- The netlist. -/
+  b : Builder
+  env : Env
+  /-- The name of each node printed as a wire, or as an output. -/
+  names : HashMap Nat String
+
+namespace Printer
+
+/-- The expression of a node, its operands read by `r`. -/
+def exprWith (p : Printer) (r : Nat → String) (n : Node) : String :=
+  let w := n.width
+  match n with
+  | .gate op _ args =>
+    match op, args with
+    | .not, [a] => s!"~{r a}"
+    | .zext, [a] =>
+      let n := p.b.width a
+      if w ≤ n then s!"{r a}[{w - 1}:0]" else s!"\{{literal (w - n) 0}, {r a}}"
+    | .sext, [a] =>
+      let n := p.b.width a
+      if w ≤ n then s!"{r a}[{w - 1}:0]"
+      else s!"\{\{{w - n}\{{r a}[{n - 1}]}}, {r a}}"
+    | .slice lo, [a] =>
+      let n := p.b.width a
+      if lo + w ≤ n then
+        r a ++ (if w = 1 then s!"[{lo}]" else s!"[{lo + w - 1}:{lo}]")
+      else
+        let sel := if n - 1 = lo then s!"[{lo}]" else s!"[{n - 1}:{lo}]"
+        s!"\{{literal (lo + w - n) 0}, {r a}{sel}}"
+    | .repeat, [a] => s!"\{{w / p.b.width a}\{{r a}}}"
+    | .and, [a, b] => s!"{r a} & {r b}"
+    | .or, [a, b] => s!"{r a} | {r b}"
+    | .xor, [a, b] => s!"{r a} ^ {r b}"
+    | .add, [a, b] => s!"{r a} + {r b}"
+    | .sub, [a, b] => s!"{r a} - {r b}"
+    | .mul, [a, b] => s!"{r a} * {r b}"
+    | .shl, [a, b] => s!"{r a} << {r b}"
+    | .lshr, [a, b] => s!"{r a} >> {r b}"
+    | .ashr, [a, b] => s!"$signed({r a}) >>> {r b}"
+    | .concat, [a, b] => s!"\{{r a}, {r b}}"
+    | .eq, [a, b] => s!"{r a} == {r b}"
+    | .ult, [a, b] => s!"{r a} < {r b}"
+    | .ule, [a, b] => s!"{r a} <= {r b}"
+    | .slt, [a, b] => s!"$signed({r a}) < $signed({r b})"
+    | .sle, [a, b] => s!"$signed({r a}) <= $signed({r b})"
+    | .sel, [a, b] =>
+      match p.b.const? b with
+      | some k => if k < p.b.width a then s!"{r a}[{k}]" else "1'b0"
+      | none => s!"1'({r a} >> {r b})"
+    | .mux, [c, t, e] => s!"{r c} ? {r t} : {r e}"
+    | _, _ => "/* malformed gate */"
+  | .memRead j _ a =>
+    if p.b.width a = 0 then s!"{p.env.leafName j}[0]" else s!"{p.env.leafName j}[{r a}]"
+  | _ => "/* not an expression */"
+
+/-- How node `i` reads where it is used: its name if it has one, a
+constant or a leaf as itself, and any other node as its expression, in
+parentheses. `fuel` bounds the depth of inlining, which the netlist's
+order already bounds. -/
+def ref (p : Printer) : Nat → Nat → String
+  | 0, i => s!"/* node {i} */"
+  | fuel + 1, i =>
+    match p.names[i]? with
+    | some n => n
+    | none =>
+      match p.b.get i with
+      | .const w v => if w = 0 then "1'b0 /* 0 bits */" else literal w v
+      | .reg j _ => p.env.leafName j
+      | .inputArg m _ => p.env.inputArg m
+      | .inputEn m => p.env.inputEn m
+      | .inputActArg m _ => p.env.inputActArg m
+      | .inputReset rs => p.env.reset rs
+      | .extValue .. | .extReady .. => p.env.extResult i
+      | n@(.memRead ..) | n@(.gate ..) =>
+        if n.atomic then p.exprWith (p.ref fuel) n else "(" ++ p.exprWith (p.ref fuel) n ++ ")"
+
+/-- The expression of a node, with `fuel` for its operands. -/
+def expr (p : Printer) (fuel : Nat) (n : Node) : String := p.exprWith (p.ref fuel) n
+
+end Printer
+
+/-- Whether a gate reads its operand with a part-select, which needs a
+name, not an expression. -/
+def partSelects (b : Builder) : Node → Bool
+  | .gate .zext w [a] => w < b.width a
+  | .gate .sext _ _ | .gate (.slice _) _ _ => true
+  | .gate .sel _ [_, k] => (b.const? k).isSome
+  | _ => false
+
+/-! ## The module -/
+
+/-- What a register does at a tick of its clock: its name, width, initial
+value, clock, reset, the node of its next value (without the reset) and
+whether it changes at all. -/
+structure RegPlan where
+  name : String
+  width : Nat
+  init : Nat
+  clock : String
+  reset : Option String
+  next : Nat
+  changes : Bool
+
+/-- A memory: its name, widths, initial contents (if printed), clock and
+write ports as (enable, address, data) nodes. -/
+structure MemPlan where
+  name : String
+  addr : Nat
+  data : Nat
+  init : Option (List Nat)
+  clock : String
+  ports : List (Nat × Nat × Nat)
+
+/-- An extern instance: its name, module, the clocks of its methods, and
+the nodes of its action ports: the method's name, enable, argument and
+argument width. -/
+structure ExternPlan where
+  inst : String
+  module : String
+  clocks : List String
+  actions : List (String × Nat × Nat × Nat)
+
+/-- The plans of a design's leaves. A childless node has nothing to
+print. -/
+inductive LeafPlan where
+  | reg (p : RegPlan)
+  | mem (p : MemPlan)
+  | extern (p : ExternPlan)
+  | childless
+
+section Plan
+
+variable {S : Scope} {I : Interface} (leaves : (j : Fin S.length) → Leaf S[j].2)
+
+/-- The plan of leaf `j`, `l`, called `name`, given its next-state circuits
+on each clock of the design (`none` for another clock). -/
+def planLeaf (j : Nat) (name : String) (clockName : String → String) :
+    {J : Interface} → (l : Leaf J) → (String → Option (l.Next S I)) → StateM (Conv S I) LeafPlan
+  | _, .reg r, nextOf =>
+    match nextOf r.clock with
+    | none => do
+      -- On a clock the design does not declare: it never changes.
+      return .reg ⟨name, r.ty.width, r.init.toNat, clockName r.clock, none,
+        ← node (.reg j r.ty.width), false⟩
+    | some next => do
+      -- The reset is the `always_ff`'s; the next value is what is left.
+      let (reset, next) := match r.reset, next.asMux? with
+        | some rs, some (c, t, e) =>
+          if c.asReset? = some rs ∧ t.isConst? = some r.init then (some rs, e) else (none, next)
+        | _, _ => (none, next)
+      let n ← addCircuit leaves next
+      let b := (← get).1
+      let changes := match b.get n with
+        | .reg k _ => k != j
+        | _ => true
+      return .reg ⟨name, r.ty.width, r.init.toNat, clockName r.clock, reset, n, changes⟩
+  | _, .mem m, nextOf => do
+    let port (p : WritePort S I m) : StateM (Conv S I) (Nat × Nat × Nat) := do
+      return (← addCircuit leaves p.en, ← addCircuit leaves p.addr, ← addCircuit leaves p.data)
+    -- On a clock the design does not declare, it is never written.
+    let ports ← match nextOf m.clock with
+      | some (p0, p1) => do pure [← port p0, ← port p1]
+      | none => pure []
+    let init := if m.addr ≤ 8 then
+        some ((List.range (2 ^ m.addr)).map fun a => (m.init (BitVec.ofNat m.addr a)).toNat)
+      else none
+    return .mem ⟨name, m.addr, m.data, init, clockName m.clock, ports⟩
+  | _, .extern e J, nextOf => do
+    let actions ← (List.finRange J.actions.length).mapM fun k => do
+      match nextOf J.actions[k].clock with
+      | some ports =>
+        return (J.actions[k].name, ← addCircuit leaves (ports k).en,
+          ← addCircuit leaves (ports k).arg, J.actions[k].arg.width)
+      | none => return (J.actions[k].name, ← node (.const 1 0), ← node (.const 0 0), 0)
+    let clocks := ((J.values.map (·.clock)) ++ (J.actions.map (·.clock))).eraseDups
+    return .extern ⟨name, sanitize e, clocks.map clockName, actions⟩
+  | _, .childless _ _, _ => return .childless
+
+end Plan
+
+/-- Joins lines, each ended by a newline. -/
+def lines (ls : List String) : String := String.join (ls.map (· ++ "\n"))
+
+/-- The SystemVerilog module of a compiled design (see the module's
+documentation). -/
+def emit (D : Design) (C : Compiled D) : String := Id.run do
+  let F := C.flat
+  let I := D.iface
+  let n := F.S.length
+  let clocks := D.clocks
+  -- Names: ports first, then the leaves, so that those read as declared.
+  let names : StateM Names _ := do
+    let clockPorts ← clocks.mapM fun c => return (c, ← fresh c)
+    let resetPorts ← D.resets.mapM fun r => return (r.name, ← fresh r.name)
+    let valuePorts ← (List.finRange I.values.length).mapM fun m => do
+      let sig := I.values[m]
+      let arg ← if sig.arg.width = 0 then pure none else some <$> fresh (sig.name ++ "_arg")
+      let ret ← if sig.ret.width = 0 then pure none else some <$> fresh (sig.name ++ "_ret")
+      return (arg, ret, ← fresh (sig.name ++ "_ok"))
+    let actionPorts ← (List.finRange I.actions.length).mapM fun m => do
+      let sig := I.actions[m]
+      let en ← fresh (sig.name ++ "_en")
+      let arg ← if sig.arg.width = 0 then pure none else some <$> fresh (sig.name ++ "_arg")
+      return (en, arg, ← fresh (sig.name ++ "_ok"))
+    -- A childless node is not printed, and takes no name.
+    let leafNames ← (List.finRange n).mapM fun j =>
+      if (F.leaves j).kind == .childless then pure "" else fresh F.S[j].1
+    return (clockPorts, resetPorts, valuePorts, actionPorts, leafNames)
+  let ((clockPorts, resetPorts, valuePorts, actionPorts, leafNames), taken) := names.run {}
+  let clockName (c : String) : String := ((clockPorts.lookup c).getD (sanitize c))
+  let leafName (j : Nat) : String := leafNames[j]?.getD s!"leaf{j}"
+  -- The netlist: every leaf's plan, then the outputs, from each clock's
+  -- circuits compiled once (circuits of two compilations share nothing in
+  -- memory).
+  let circuits := clocks.map fun c => (c, C.clock c)
+  let build : StateM (Conv F.S I) _ := do
+    let plans ← (List.finRange n).mapM fun (j : Fin n) =>
+      planLeaf F.leaves j.val (leafName j.val) clockName (F.leaves j) fun c =>
+        (circuits.lookup c).map (·.next j)
+    let values ← (List.finRange I.values.length).mapM fun m => do
+      match circuits.findSome? fun (_, cc) => cc.values m with
+      | some o => return some (← addCircuit F.leaves o.ret, ← addCircuit F.leaves o.ok)
+      | none => return none
+    let actions ← (List.finRange I.actions.length).mapM fun m => do
+      match circuits.findSome? fun (_, cc) => cc.actions m with
+      | some ok => return some (← addCircuit F.leaves ok)
+      | none => return none
+    return (plans, values, actions)
+  let ((plans, values, actions), (b, _)) := build.run ({}, {})
+  -- Roots, with the name each gives its node if it is a wire: the
+  -- outputs, then the registers', memories' and externs' inputs.
+  let mut roots : List (Nat × String) := []
+  for m in List.finRange I.values.length do
+    match values[m.val]?.join, valuePorts[m.val]? with
+    | some (ret, ok), some (_, retPort, okPort) =>
+      if let some p := retPort then roots := roots ++ [(ret, p)]
+      roots := roots ++ [(ok, okPort)]
+    | _, _ => pure ()
+  for m in List.finRange I.actions.length do
+    match actions[m.val]?.join, actionPorts[m.val]? with
+    | some ok, some (_, _, okPort) => roots := roots ++ [(ok, okPort)]
+    | _, _ => pure ()
+  let outputs := roots.map (·.2)
+  let mut wireNames : List (Nat × String) := []
+  let mut taken := taken
+  for plan in plans do
+    match plan with
+    | .reg p => if p.changes then
+        let (w, t) := (fresh (p.name ++ "_next")).run taken
+        taken := t
+        wireNames := wireNames ++ [(p.next, w)]
+    | .mem p =>
+      -- A port that never writes needs no wires.
+      for (k, (en, a, d)) in (List.range p.ports.length).zip p.ports do
+        if b.const? en == some 0 then continue
+        for (node, suffix) in [(en, s!"_we{k}"), (a, s!"_wa{k}"), (d, s!"_wd{k}")] do
+          let (w, t) := (fresh (p.name ++ suffix)).run taken
+          taken := t
+          wireNames := wireNames ++ [(node, w)]
+    | .extern p =>
+      for (meth, en, arg, _) in p.actions do
+        for (node, suffix) in [(en, "_en"), (arg, "_arg")] do
+          let (w, t) := (fresh (p.inst ++ "_" ++ meth ++ suffix)).run taken
+          taken := t
+          wireNames := wireNames ++ [(node, w)]
+    | .childless => pure ()
+  let allRoots := roots ++ wireNames
+  -- Uses of each node from the roots: which nodes are printed, and how.
+  let mut uses : Array Nat := Array.replicate b.nodes.size 0
+  let mut named : Array Bool := Array.replicate b.nodes.size false
+  for (i, _) in allRoots do
+    uses := uses.modify i (· + 1)
+  -- Nodes are after their operands, so one pass from the end counts every
+  -- use of a used node.
+  for k in List.range b.nodes.size do
+    let i := b.nodes.size - 1 - k
+    if uses[i]! > 0 then
+      let node := b.get i
+      for a in node.args do
+        uses := uses.modify a (· + 1)
+        if partSelects b node then named := named.set! a true
+      if let .gate .ashr _ _ := node then named := named.set! i true
+  -- An extern's value or readiness results, by method and call.
+  let mut extResults : HashMap Nat String := {}
+  let mut extCalls : Array (List (String × Nat × Nat × Nat)) := Array.replicate n []
+  for i in List.range b.nodes.size do
+    if uses[i]! > 0 then
+      match b.get i with
+      | .extValue j m w a =>
+        let meth := (F.S[j]?.bind fun s => s.2.values[m]?.map (·.name)).getD s!"value{m}"
+        extCalls := extCalls.modify j (· ++ [(meth, a, i, w)])
+      | .extReady j m a =>
+        let meth := (F.S[j]?.bind fun s => s.2.actions[m]?.map (·.name)).getD s!"action{m}"
+        extCalls := extCalls.modify j (· ++ [(meth ++ "_rdy", a, i, 1)])
+      | _ => pure ()
+  -- The ports of each call: `<m>_arg`/`<m>_ret`, numbered when a method is
+  -- called with several arguments.
+  -- Each port is connected to a node (an argument) or a wire (a result).
+  let mut extPorts : Array (List (String × (Nat ⊕ String))) := Array.replicate n []
+  let mut extDecls : List String := []
+  for j in List.range n do
+    let calls := extCalls[j]!
+    for (meth, a, i, w) in calls do
+      let same := calls.filter (·.1 == meth)
+      let suffix := if same.length = 1 then ""
+        else s!"_{(same.findIdx? (·.2.2.1 == i)).getD 0}"
+      let (argPort, retPort) :=
+        if meth.endsWith "_rdy" then (meth ++ "_arg" ++ suffix, meth ++ suffix)
+        else (meth ++ "_arg" ++ suffix, meth ++ "_ret" ++ suffix)
+      let (wire, t) := (fresh (leafName j ++ "_" ++ retPort)).run taken
+      taken := t
+      extResults := extResults.insert i wire
+      extDecls := extDecls ++ [s!"  wire {range w}{wire};"]
+      extPorts := extPorts.modify j fun ps =>
+        ps ++ (if b.width a = 0 then [] else [(sanitize argPort, .inl a)]) ++
+          [(sanitize retPort, .inr wire)]
+  -- Names of nodes printed as wires: a root's own name, or `n<k>`.
+  let mut nodeNames : HashMap Nat String := {}
+  let mut wires : Array Nat := #[]
+  let isLeaf (i : Nat) : Bool := match b.get i with
+    | .gate .. | .memRead .. => false
+    | _ => true
+  for (i, name) in allRoots do
+    if !isLeaf i && !nodeNames.contains i then
+      nodeNames := nodeNames.insert i name
+  let mut counter := 0
+  for i in List.range b.nodes.size do
+    if uses[i]! > 0 && !isLeaf i then
+      if named[i]! || uses[i]! > 1 || nodeNames.contains i then
+        wires := wires.push i
+        if !nodeNames.contains i then
+          let (w, t) := (fresh s!"n{counter}").run taken
+          taken := t
+          counter := counter + 1
+          nodeNames := nodeNames.insert i w
+  let env : Env :=
+    { leafName := leafName
+      inputArg := fun m => ((valuePorts[m]?.bind (·.1)).getD s!"value{m}_arg")
+      inputEn := fun m => ((actionPorts[m]?.map (·.1)).getD s!"action{m}_en")
+      inputActArg := fun m => ((actionPorts[m]?.bind (·.2.1)).getD s!"action{m}_arg")
+      reset := fun rs => ((resetPorts.lookup rs).getD (sanitize rs))
+      extResult := fun i => (extResults[i]?).getD s!"ext{i}" }
+  let p : Printer := ⟨b, env, nodeNames⟩
+  let fuel := 2 * b.nodes.size + 2
+  let ref (i : Nat) : String := p.ref fuel i
+  -- Ports.
+  let ports :=
+    (clockPorts.map fun (_, c) => s!"input logic {c}") ++
+    (resetPorts.map fun (_, r) => s!"input logic {r}") ++
+    ((List.finRange I.values.length).zip valuePorts |>.flatMap fun (m, (arg, ret, ok)) =>
+      (arg.map (fun a => [s!"input logic {range I.values[m].arg.width}{a}"])).getD [] ++
+      (ret.map (fun r => [s!"output logic {range I.values[m].ret.width}{r}"])).getD [] ++
+      [s!"output logic {ok}"]) ++
+    ((List.finRange I.actions.length).zip actionPorts |>.flatMap fun (m, (en, arg, ok)) =>
+      [s!"input logic {en}"] ++
+      (arg.map (fun a => [s!"input logic {range I.actions[m].arg.width}{a}"])).getD [] ++
+      [s!"output logic {ok}"])
+  -- The module's name, unless an extern instantiated in it has that name.
+  let externModules := plans.filterMap fun
+    | .extern e => some e.module
+    | _ => none
+  let moduleName := if externModules.contains (sanitize D.name) then sanitize D.name ++ "_top"
+    else sanitize D.name
+  let header :=
+    [s!"// The design {D.name}, compiled by Tuna. One tick of a clock is one rising edge.",
+     s!"module {moduleName} ("] ++
+    (match ports with
+     | [] => []
+     | _ => [",\n".intercalate (ports.map ("  " ++ ·))]) ++
+    [");"]
+  -- State.
+  -- State, with its initial values: a memory's in an assignment pattern,
+  -- eight entries a line.
+  let state := plans.flatMap fun
+    | .reg r =>
+      if r.width = 0 then [s!"  // {r.name}: 0 bits, no state"]
+      else [s!"  logic {range r.width}{r.name} = {literal r.width r.init};"]
+    | .mem m =>
+      let decl := s!"  logic {range m.data}{m.name} [0:{2 ^ m.addr - 1}]"
+      if m.data = 0 then [s!"  // {m.name}: 0 bits, no state"]
+      else match m.init with
+        | some (v :: vs) =>
+          if vs.all (· == v) then [decl ++ s!" = '\{default: {literal m.data v}};"]
+          else
+            let entries := (v :: vs).map (literal m.data)
+            if entries.length ≤ 8 then [decl ++ " = '{" ++ ", ".intercalate entries ++ "};"]
+            else
+              let rows := (List.range ((entries.length + 7) / 8)).map fun k =>
+                "    " ++ ", ".intercalate ((entries.drop (8 * k)).take 8)
+              [decl ++ " = '{"] ++ [",\n".intercalate rows] ++ ["  };"]
+        | _ => [decl ++ s!";  // initial contents not printed: {2 ^ m.addr} entries"]
+    | _ => []
+  -- Wires, in netlist order, each after its operands.
+  let wireDecls := wires.toList.map fun i =>
+    let node := b.get i
+    let name := (nodeNames[i]?).getD s!"n{i}"
+    if outputs.contains name then s!"  assign {name} = {p.expr fuel node};"
+    else s!"  wire {range node.width}{name} = {p.expr fuel node};"
+  -- Outputs that are not wires: leaves and constants.
+  let outAssigns := roots.filterMap fun (i, port) =>
+    if nodeNames[i]? == some port then none else some s!"  assign {port} = {ref i};"
+  -- Unused outputs: methods not in any schedule.
+  let unscheduled :=
+    ((List.finRange I.values.length).zip valuePorts |>.flatMap fun (m, (_, ret, ok)) =>
+      if (values[m.val]?.join).isSome then []
+      else (ret.map (fun r => [s!"  assign {r} = '0;  // not in any schedule"])).getD [] ++
+        [s!"  assign {ok} = 1'b0;  // not in any schedule"]) ++
+    ((List.finRange I.actions.length).zip actionPorts |>.flatMap fun (m, (_, _, ok)) =>
+      if (actions[m.val]?.join).isSome then []
+      else [s!"  assign {ok} = 1'b0;  // not in any schedule"])
+  -- Extern instances.
+  let instances := (List.range n).zip plans |>.flatMap fun (j, plan) =>
+    match plan with
+    | .extern e =>
+      let conns := (e.clocks.map fun c => (c, c)) ++ (extPorts[j]!.map fun (port, x) =>
+          (port, match x with
+            | .inl a => ref a
+            | .inr wire => wire)) ++
+        e.actions.flatMap fun (meth, en, arg, w) =>
+          [(sanitize (meth ++ "_en"), ref en)] ++
+            (if w = 0 then [] else [(sanitize (meth ++ "_arg"), ref arg)])
+      [s!"  {e.module} {e.inst} ("] ++
+        [",\n".intercalate (conns.map fun (port, x) => s!"    .{port}({x})")] ++ ["  );"]
+    | _ => []
+  -- Registers: one `always_ff` per clock and reset.
+  let regPlans := plans.filterMap fun
+    | .reg r => if r.width = 0 || (!r.changes && r.reset.isNone) then none else some r
+    | _ => none
+  let groups := (regPlans.map fun r => (r.clock, r.reset)).eraseDups
+  let regBlocks := groups.flatMap fun (clk, reset) =>
+    let regs := regPlans.filter fun r => r.clock == clk && r.reset == reset
+    let updates := regs.filterMap fun r =>
+      if r.changes then some s!"{r.name} <= {ref r.next};" else none
+    match reset with
+    | none =>
+      match updates with
+      | [u] => [s!"  always_ff @(posedge {clk}) {u}"]
+      | us => [s!"  always_ff @(posedge {clk}) begin"] ++ us.map ("    " ++ ·) ++ ["  end"]
+    | some rs =>
+      let async := D.resets.any fun d => d.name == rs && d.kind == .async
+      let rport := env.reset rs
+      let sens := if async then s!"posedge {clk} or posedge {rport}" else s!"posedge {clk}"
+      let resets := regs.map fun r => s!"{r.name} <= {literal r.width r.init};"
+      let head := s!"  always_ff @({sens})"
+      match resets, updates with
+      | [r], [] => [head, s!"    if ({rport}) {r}"]
+      | [r], [u] => [head, s!"    if ({rport}) {r}", s!"    else {u}"]
+      | rs, [] => [head, s!"    if ({rport}) begin"] ++ rs.map ("      " ++ ·) ++ ["    end"]
+      | rs, us =>
+        [head, s!"    if ({rport}) begin"] ++ rs.map ("      " ++ ·) ++ ["    end else begin"] ++
+          us.map ("      " ++ ·) ++ ["    end"]
+  -- Memories: their write ports, port 1 last.
+  let memBlocks := plans.flatMap fun
+    | .mem m =>
+      if m.data = 0 then []
+      else
+        let index (a : Nat) : String := if b.width a = 0 then "0" else ref a
+        let writes := m.ports.filterMap fun (en, a, d) =>
+          match b.const? en with
+          | some 0 => none
+          | some _ => some s!"{m.name}[{index a}] <= {ref d};"
+          | none => some s!"if ({ref en}) {m.name}[{index a}] <= {ref d};"
+        match writes with
+        | [] => []
+        | [w] => [s!"  always_ff @(posedge {m.clock}) {w}"]
+        | ws => [s!"  always_ff @(posedge {m.clock}) begin"] ++ ws.map ("    " ++ ·) ++ ["  end"]
+    | _ => []
+  let part (title : String) (body : List String) : List String :=
+    if body.isEmpty then [] else ["", s!"  // {title}"] ++ body
+  -- An extern's results are declared before the logic that reads them,
+  -- its instance after the logic that drives it.
+  return lines (header ++ part "State" state ++ part "Extern results" extDecls ++
+    part "Logic" (wireDecls ++ outAssigns ++ unscheduled) ++ part "Externs" instances ++
+    part "Updates" (regBlocks ++ memBlocks) ++ ["endmodule"])
+
+end Tuna.Verilog
+
+/-- The design as a SystemVerilog module (`Tuna.Verilog.emit`), if it
+compiles: if its top module is flat. -/
+def Tuna.Design.toVerilog (D : Tuna.Design) : Option String :=
+  D.compile.map (Tuna.Verilog.emit D)

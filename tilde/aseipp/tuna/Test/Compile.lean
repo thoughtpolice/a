@@ -1,0 +1,606 @@
+-- SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+-- SPDX-License-Identifier: Apache-2.0
+
+module
+
+public import Tuna.Compile
+public import Tuna.Flatten
+public import Tuna.Proofs.Compile
+public import Tuna.Examples
+-- Lets `#guard` run the compiler and both semantics while this module
+-- elaborates.
+meta import Tuna.Compile
+meta import Tuna.Flatten
+meta import Tuna.Examples
+
+/-!
+# The compiler to circuits
+
+The correctness theorem of the compiler, `Compiled.step = Design.tick`
+(proved in `Tuna.Proofs.Compile`, and instantiated at the end), checked
+on instances: for every example design whose top module is flat,
+and for every tick of a run (the runs of `Test/Cycle.lean`, with their
+environments and resets), evaluating the compiled circuits from the state
+before the tick gives the state the cycle semantics reaches, the outputs
+the environment sees (`TickOut.observe`), and the rules that fire and
+fail. Also a few designs of `Test/Cycle.lean` that are not in the
+registry: externs with action methods, the ports of a memory, the
+departures from the paper, a module with all its methods in its
+schedule. Then every design flattened (`Design.flatten`), which always
+compiles: the examples with sub-modules, and a design two levels deep.
+-/
+
+-- Exposed so that the code generator sees the designs defined here as other
+-- modules would, which it insists on for code whose types mention them.
+@[expose] public section
+
+open Tuna Tuna.Examples
+
+/-! ## The check -/
+
+/-- The registers and the first sixteen entries of every memory of a
+state of a module tree, by dotted path, as numbers. -/
+def regValues (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → List (String × Nat)
+  | _, .reg r, s => [("", (s : r.ty.denote).toNat)]
+  | _, .mem m, s =>
+    (List.range (min (2 ^ m.addr) 16)).map fun i =>
+      (s!"[{i}]", ((s : m.Contents) (BitVec.ofNat m.addr i)).toNat)
+  | _, .extern _ _, _ => []
+  | _, @Module.node S _ children, s =>
+    (List.finRange S.length).flatMap fun j =>
+      (regValues O (children j) (s j)).map fun (p, v) =>
+        (if p.isEmpty then S[j].1 else if p.startsWith "[" then S[j].1 ++ p
+         else S[j].1 ++ "." ++ p, v)
+
+/-- What is compared of two states of a design: its registers and memory
+entries, and the printed state, which also shows the externs' states. -/
+def stateKey (O : Oracle) (D : Design) (s : D.State O) : List (String × Nat) × String :=
+  (regValues O D.top s, toString (D.formatState O s))
+
+/-- Whether two observations of a tick agree. -/
+def Tuna.TickObs.agree {I : Interface} (a b : TickObs I) : Bool :=
+  ((List.finRange I.values.length).all fun m => a.values m == b.values m) &&
+    (List.finRange I.actions.length).all fun m => a.actions m == b.actions m
+
+/-- Whether the rules the circuits say fire and fail, in schedule order,
+are those of the cycle semantics. -/
+def firedAgree (fs : List (String × Bool)) (r : Fired) : Bool :=
+  (fs.filter (·.2)).map (·.1) == r.fired && (fs.filter (!·.2)).map (·.1) == r.failed.map (·.1)
+
+/-- For a tick of clock `c` from `R`: whether the compiled circuits give
+the state, the observations and the fired rules of `Design.tick`. -/
+def tickAgrees (O : Oracle) (D : Design) (C : Compiled D) (c : String) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) : Bool :=
+  match D.tick .fjfj O c env R resets with
+  | (R', r) =>
+    stateKey O D (C.step O c env resets R) == stateKey O D R' &&
+      (C.outputs O c env resets R).agree r.out.observe &&
+      firedAgree (C.fired O c env resets R) r.fired
+
+/-- For a run of events from `R`, each tick's agreement (`tickAgrees`),
+the next tick starting where the cycle semantics left the state. An
+asynchronous reset is no tick and checks nothing. -/
+def runAgrees (O : Oracle) (D : Design) (C : Compiled D) :
+    List (Design.CycleEvent D) → D.State O → List Bool
+  | [], _ => []
+  | .tick c env resets :: es, R =>
+    tickAgrees O D C c env resets R :: runAgrees O D C es (D.tick .fjfj O c env R resets).1
+  | .asyncReset rs :: es, R => runAgrees O D C es (D.asyncReset O rs R)
+
+/-- Whether the design compiles and its circuits agree with the cycle
+semantics at every tick of the run `events` from `R` (the initial state
+unless told otherwise). -/
+def agrees (O : Oracle) (D : Design) (events : List (Design.CycleEvent D))
+    (R : D.State O := D.init O) : Bool :=
+  match D.compile with
+  | some C => (runAgrees O D C events R).all id
+  | none => false
+
+/-- `n` ticks of `clk` with no inputs or resets. -/
+def silent (D : Design) (n : Nat := 4) : List (Design.CycleEvent D) := List.replicate n .silent
+
+/-- The oracle for designs without externs. -/
+abbrev O₀ : Oracle := .empty
+
+/-! ## Which designs compile
+
+A design compiles when its top module is flat: every example but the two
+whose top module has a module child. -/
+
+#guard all.all fun e =>
+  e.design.compile.isSome == !["fifoPipe", "fjfjViolation"].contains e.name
+#guard fifoPipe.design.toFlat?.isNone && fjfjViolation.design.toFlat?.isNone
+
+/-! ## The examples, four ticks from their initial state -/
+
+#guard agrees O₀ increment.design (silent _)
+#guard agrees O₀ swap.design (silent _)
+#guard agrees O₀ aborts.design (silent _)
+#guard agrees O₀ conditionalAbort.design (silent _)
+#guard agrees O₀ collatz.design (silent _)
+#guard agrees O₀ collatzEhr.design (silent _)
+#guard agrees O₀ fwd.design (silent _)
+#guard agrees O₀ blocked.design (silent _)
+#guard agrees O₀ parallel.design (silent _)
+#guard agrees O₀ oraat.design (silent _)
+#guard agrees pipeline.oracle pipeline.design (silent _)
+#guard agrees O₀ memSum.design (silent _)
+#guard agrees O₀ memFwd.design (silent _)
+#guard agrees O₀ memConflict.design (silent _)
+
+-- Every registered flat example under its own oracle, a dozen ticks.
+#guard all.all fun e =>
+  ["fifoPipe", "fjfjViolation"].contains e.name || agrees e.oracle e.design (silent _ 12)
+
+/-! ## The states of `Test/Cycle.lean` -/
+
+/-- A state of `D` with register `j` (a position in the top scope) set to
+`v`, if it is a register of that width. -/
+def withReg (O : Oracle) (D : Design) (R : D.State O) (j : Nat) (v : Nat) : D.State O :=
+  match D.compile with
+  | none => R
+  | some C => cast (C.state_eq O).symm (set C.flat (cast (C.state_eq O) R))
+where
+  /-- A register's state set to `v`; any other leaf's unchanged. -/
+  setLeaf : {J : Interface} → (l : Leaf J) → l.State O → l.State O
+    | _, .reg r, _ => (BitVec.ofNat r.ty.width v : r.ty.denote)
+    | _, .mem _, s => s
+    | _, .extern _ _, s => s
+    | _, .childless _ _, s => s
+  /-- The flat module's state with leaf `j` set. -/
+  set : {I : Interface} → (F : FlatModule I) → F.State O → F.State O
+    | _, .mk _ leaves, R => fun k => if k.val = j then setLeaf (leaves k) (R k) else R k
+
+-- `collatzEhr` from 6, 7 and 8: both rules, `divide` alone, `multiply`
+-- alone.
+#guard [6, 7, 8, 9, 12].all fun v =>
+  agrees O₀ collatzEhr.design (silent _)
+    (withReg O₀ collatzEhr.design (collatzEhr.design.init O₀) 0 v)
+-- `fwd` from 3 and 5: forwarding through port 1.
+#guard [3, 5, 6].all fun v =>
+  agrees O₀ fwd.design (silent _) (withReg O₀ fwd.design (fwd.design.init O₀) 0 v)
+-- `conditionalAbort` from every pair of 0 and 1.
+#guard [(0, 0), (0, 1), (1, 0), (1, 1)].all fun (r, s) =>
+  agrees O₀ conditionalAbort.design (silent _)
+    (withReg O₀ conditionalAbort.design
+      (withReg O₀ conditionalAbort.design (conditionalAbort.design.init O₀) 0 r) 1 s)
+-- `oraat` from 5.
+#guard agrees O₀ oraat.design (silent _) (withReg O₀ oraat.design (oraat.design.init O₀) 0 5)
+-- `pipeline` without its oracle: every extern call aborts in the
+-- semantics, while a circuit reads 0 from a failing extern, so they agree
+-- only where no rule reaches an extern: never here. The compiler's
+-- correctness assumes total externs.
+#guard !agrees O₀ pipeline.design (silent _ 1)
+
+/-! ## Inputs and outputs: `io` -/
+
+/-- `put`, the input of `io`. -/
+def put : Fin io.design.iface.actions.length := ⟨0, by decide⟩
+
+/-- The environment driving `put` with `v`, if any. -/
+def ioEnv (v : Option (BitVec 8)) : TickEnv io.design.iface :=
+  { TickEnv.silent _ with actions := updateAt (TickEnv.silent _).actions put v }
+
+#guard agrees O₀ io.design
+  ([some 5, none, some 7, none, none, some 0].map fun v => .tick "clk" (ioEnv v) fun _ => false)
+
+/-! ## Clocks and resets: `twoClocks` -/
+
+/-- Asserts the resets in `rs`. -/
+def asserted (rs : List String) : String → Bool := fun r => rs.contains r
+
+#guard agrees O₀ twoClocks.design
+  [.silent "clkA", .silent "clkA", .silent "clkB", .silent "clkB", .asyncReset "rstA",
+   .tick "clkB" (.silent _) (asserted ["rstA"]), .tick "clkA" (.silent _) (asserted ["rstA"]),
+   .asyncReset "rstB"]
+#guard agrees O₀ twoClocks.design
+  [.silent "clkA", .silent "clkA", .silent "clkB", .tick "clkB" (.silent _) (asserted ["rstB"]),
+   .tick "clkA" (.silent _) (asserted ["rstA", "rstB"]), .silent "clkB", .silent "clkA"]
+-- A clock the design does not have ticks nothing.
+#guard agrees O₀ twoClocks.design [.silent "clkA", .silent "other", .silent "clkB"]
+
+/-! ## Designs of `Test/Cycle.lean` that are not in the registry -/
+
+namespace fwdRd0
+
+/-- `rule check_r = let v = r.rd0 in if even(v) then s.wr0(v)`: `fwd`'s
+`check_r` reading through port 0. -/
+def check_r : Rule fwd.scope where
+  name := "check_r"
+  clock := "clk"
+  body := .let_ "v" (.rd .p0 0) (.when (isEven (.var .here)) (.wr .p0 1 (.var .here)))
+
+/-- `fwd` with that `check_r`. -/
+def design : Design where
+  name := "fwdRd0"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' (.noMethods [fwd.inc_r, check_r] (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]))
+    (.cons "r" (.reg fwd.r) (.cons "s" (.reg fwd.s) .nil))
+
+end fwdRd0
+
+#guard [3, 5, 6].all fun v =>
+  agrees O₀ fwdRd0.design (silent _) (withReg O₀ fwdRd0.design (fwdRd0.design.init O₀) 0 v)
+
+namespace accum
+
+/-- An accumulator: `peek` reads it and `add` adds to it. -/
+def iface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
+
+/-- What the accumulator means: a byte, read by `peek` and added to by
+`add`, which refuses to add 0. -/
+def denot : Denot iface where
+  State := BitVec 8
+  init := 0
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok s
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  action
+    | ⟨0, _⟩, s, v => if v = 0 then .error .abort else .ok (BitVec.add s v)
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [iface])
+  reset _ _ := 0
+  tick _ s := s
+  format s := repr s
+
+/-- The oracle with the accumulator. -/
+def O : Oracle := .ofList [("accum", ⟨iface, denot⟩)]
+
+/-- Where `look` copies the accumulator. -/
+def seen : Reg := .mk' (.bits 8) 0
+
+/-- `acc`, `seen`. -/
+def scope : Scope := [("acc", iface), ("seen", seen.iface)]
+
+/-- `[add_seen; look; add_one; add_two]`: `add_seen` is
+`acc.add(seen.rd0)`, which the extern refuses while `seen` is 0, `look` is
+`seen.wr0(acc.peek())`, `add_one` is `acc.add(1)` and `add_two` is
+`acc.add(2)`: the first of the three `add`s that the extern accepts takes
+effect, and the others abort. -/
+def body : Body scope :=
+  .noMethods
+    [⟨"look", "clk", .wr .p0 1 (.call 0 0 .skip)⟩, ⟨"add_seen", "clk", .act 0 0 (.rd .p0 1)⟩,
+     ⟨"add_one", "clk", .act 0 0 (.const 1)⟩, ⟨"add_two", "clk", .act 0 0 (.const 2)⟩]
+    (Body.singleClock "clk" [.ruleAt 1, .ruleAt 0, .ruleAt 2, .ruleAt 3])
+
+/-- The rules over the accumulator and a register. -/
+def design : Design where
+  name := "accum"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' body (.cons "acc" (.extern "accum" iface) (.cons "seen" (.reg seen) .nil))
+
+end accum
+
+#guard agrees accum.O accum.design (silent _ 6)
+-- `add_seen` is refused until `look` has copied a nonzero accumulator into
+-- `seen`, at the end of the second tick; then it fires, and `add_one`
+-- aborts.
+#guard match accum.design.compile with
+  | some C =>
+    let O := accum.O
+    let R₂ := (accum.design.runCycles .fjfj O (silent _ 2) (accum.design.init O)).1
+    C.fired O "clk" (.silent _) (fun _ => false) (accum.design.init O) ==
+        [("add_seen", false), ("look", true), ("add_one", true), ("add_two", false)] &&
+      C.fired O "clk" (.silent _) (fun _ => false) R₂ ==
+        [("add_seen", true), ("look", true), ("add_one", false), ("add_two", false)]
+  | none => false
+
+namespace memPorts
+
+/-- Four bytes, all zero. -/
+def rf : Mem := .mk' 2 8 0
+
+/-- Where reads are copied. -/
+def t : Reg := .mk' (.bits 8) 0
+
+/-- `rf`, `t`. -/
+def scope : Scope := [("rf", rf.iface), ("t", t.iface)]
+
+/-- `rf.wr0(0, 1)` -/
+def w0 : Rule scope := ⟨"w0", "clk", .memWr .p0 0 (.const 0) (.const 1)⟩
+
+/-- `rf.wr1(0, 2)`: the address `w0` writes. -/
+def w1Same : Rule scope := ⟨"w1Same", "clk", .memWr .p1 0 (.const 0) (.const 2)⟩
+
+/-- `rf.wr1(3, 3)`: another address. -/
+def w1Other : Rule scope := ⟨"w1Other", "clk", .memWr .p1 0 (.const 3) (.const 3)⟩
+
+/-- `t.wr0(rf.rd0(2))`: an address nothing writes. -/
+def r0 : Rule scope := ⟨"r0", "clk", .wr .p0 1 (.memRd .p0 0 (.const 2))⟩
+
+/-- `t.wr0(rf.rd1(0))` -/
+def r1 : Rule scope := ⟨"r1", "clk", .wr .p0 1 (.memRd .p1 0 (.const 0))⟩
+
+/-- `t.wr0(rf.rd1(t.rd1))`: an address that changes. -/
+def r1t : Rule scope := ⟨"r1t", "clk", .wr .p0 1 (.memRd .p1 0 (.unop (.slice 0 2) (.rd .p1 1)))⟩
+
+/-- `rf.wr0(t.rd0, t.rd0 + 1)` -/
+def wt : Rule scope :=
+  ⟨"wt", "clk", .memWr .p0 0 (.unop (.slice 0 2) (.rd .p0 1)) (inc (.rd .p0 1))⟩
+
+/-- `let _ = rf.wr0(0, 5) in t.wr0(rf.rd1(0))`: reads what it wrote itself. -/
+def own : Rule scope :=
+  ⟨"own", "clk",
+    .let_ "_" (.memWr .p0 0 (.const 0) (.const 5)) (.wr .p0 1 (.memRd .p1 0 (.const 0)))⟩
+
+/-- The rules `rules`, scheduled in order. -/
+def design (rules : List (Rule scope)) : Design where
+  name := "memPorts"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top :=
+    .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
+    (.cons "rf" (.mem rf) (.cons "t" (.reg t) .nil))
+
+end memPorts
+
+open memPorts in
+#guard [[w0, w1Other], [w0, w1Same], [w0, r0], [r0, w0], [w1Other, r1], [w0, r1], [r1, w0],
+    [w1Same, w1Other], [own], [wt, r1t], [r1t, wt], [wt, w1Other, r1t]].all fun rules =>
+  agrees O₀ (design rules) (silent _)
+
+namespace modes
+
+/-- The register written twice. -/
+def r : Reg := .mk' (.bits 8) 3
+
+/-- Where `own_write` copies `r`. -/
+def s : Reg := .mk' (.bits 8) 0
+
+/-- `r`, `s`. -/
+def scope : Scope := [("r", r.iface), ("s", s.iface)]
+
+/-- `rule both_ports = r.wr0(1); r.wr1(2)` -/
+def bothPorts : Rule scope :=
+  ⟨"both_ports", "clk", .seq (.wr .p0 0 (.const 1)) (.wr .p1 0 (.const 2))⟩
+
+/-- `rule own_write = let _ = r.wr0(5) in s.wr0(r.rd1)` -/
+def ownWrite : Rule scope :=
+  ⟨"own_write", "clk", .let_ "_" (.wr .p0 0 (.const 5)) (.wr .p0 1 (.rd .p1 0))⟩
+
+/-- `rule read_then_write = let v = r.rd1 in r.wr0(v)`: Write0 after an
+`rd1` in the same rule. -/
+def readThenWrite : Rule scope :=
+  ⟨"read_then_write", "clk", .let_ "v" (.rd .p1 0) (.wr .p0 0 (.var .here))⟩
+
+/-- A design with the rules `rules`, in order. -/
+def design (rules : List (Rule scope)) : Design where
+  name := "modes"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
+    (.cons "r" (.reg r) (.cons "s" (.reg s) .nil))
+
+end modes
+
+open modes in
+#guard [[bothPorts], [ownWrite], [readThenWrite], [ownWrite, readThenWrite]].all fun rules =>
+  agrees O₀ (design rules) (silent _)
+
+/-! ## A module with its methods in the schedule
+
+`fifo1`, the FIFO of `Test/Cycle.lean`, as a top module whose schedule
+reads every value method and offers every action method, and a value
+method that writes, which fails. -/
+
+namespace fifoTop
+
+open fifo1 in
+/-- `peekWrite() = valid.wr0(0); data.rd0`: well typed, but it writes. -/
+def peekWrite : Action scope [("arg", .unit)] (.bits 8) := .seq (.wr .p0 0 (.const 0)) (.rd .p0 1)
+
+/-- `fifo1`'s interface with `peekWrite`. -/
+def iface : Interface :=
+  { fifo1.iface with values := fifo1.iface.values ++ [⟨"peekWrite", .unit, .bits 8, "clk"⟩] }
+
+open fifo1 in
+/-- `fifo1`'s body with `peekWrite`, and the schedule
+`[canDeq; first; deq; canEnq; enq; peekWrite]`. -/
+def body : Body scope where
+  iface := iface
+  rules := []
+  values := (ValueBodies.cons first (.cons canEnq (.cons canDeq (.cons peekWrite .nil))) :
+    ValueBodies scope iface.values).get
+  actions := (ActionBodies.cons deq (.cons enq .nil) : ActionBodies scope iface.actions).get
+  schedule := Body.singleClock "clk"
+    [.valueAt 2, .valueAt 0, .actionAt 0, .valueAt 1, .actionAt 1, .valueAt 3]
+
+/-- The FIFO as a design. -/
+def design : Design where
+  name := "fifoTop"
+  clocks := ["clk"]
+  resets := []
+  iface := iface
+  top := .node' body (.cons "valid" (.reg fifo1.valid) (.cons "data" (.reg fifo1.data) .nil))
+
+/-- `deq`. -/
+def deq : Fin design.iface.actions.length := ⟨0, by decide⟩
+
+/-- `enq`. -/
+def enq : Fin design.iface.actions.length := ⟨1, by decide⟩
+
+/-- A tick calling `deq` if `d` and `enq` with `e` if any. -/
+def tick (d : Bool) (e : Option (BitVec 8)) : Design.CycleEvent design :=
+  .tick "clk"
+    { TickEnv.silent _ with
+      actions := updateAt (updateAt (TickEnv.silent _).actions deq (if d then some 0 else none))
+        enq e }
+    fun _ => false
+
+end fifoTop
+
+open fifoTop in
+#guard agrees O₀ design
+  [tick false none, tick true none, tick false (some 3), tick false (some 4), tick true (some 5),
+   tick true none, tick true none, tick true (some 6), tick false none]
+
+/-! ## Flattened designs
+
+A design with sub-modules compiles once flattened: its top module is then
+a node over registers, memories, externs and the tokens of its former
+sub-modules, childless nodes (`Leaf.childless`), whose calls compile to
+their bodies. The circuits agree with the cycle semantics of the
+flattening, and so, by `Design.flatten_tick`, with that of the design. -/
+
+#guard all.all fun e => e.design.flatten.compile.isSome
+#guard agrees O₀ fifoPipe.design.flatten (silent _)
+#guard agrees O₀ fjfjViolation.design.flatten (silent _)
+-- `fifoPipe` from a full FIFO holding 5: `consume` empties it, `produce`
+-- fills it again. `q.valid` and `q.data` are the first two leaves.
+#guard agrees O₀ fifoPipe.design.flatten (silent _)
+  (withReg O₀ fifoPipe.design.flatten
+    (withReg O₀ fifoPipe.design.flatten (fifoPipe.design.flatten.init O₀) 0 1) 1 5)
+-- `enq_deq` aborts at its second call on `q.tok`, and never fires.
+#guard match fjfjViolation.design.flatten.compile with
+  | some C =>
+    let O := O₀
+    C.fired O "clk" (.silent _) (fun _ => false) (fjfjViolation.design.flatten.init O) ==
+      [("enq_deq", false)]
+  | none => false
+-- Every example, flattened, a dozen ticks.
+#guard all.all fun e => agrees e.oracle e.design.flatten (silent _ 12)
+
+namespace twoLevel
+
+/-! The design two levels deep of `Test/Flatten.lean`: `top` has a
+sub-module `q`, which has a sub-module `p`, a counter with a rule of its
+own; `q`'s methods call `p`'s, and `top`'s rule calls `q`'s. -/
+
+/-- `p`'s counter. -/
+def c : Reg := .mk' (.bits 8) 1
+
+/-- `c`. -/
+def pScope : Scope := [("c", c.iface)]
+
+/-- `p`'s interface: read the counter, bump it. -/
+def pIface : Interface := ⟨[⟨"get", .unit, .bits 8, "clk"⟩], [⟨"bump", .unit, "clk"⟩]⟩
+
+/-- `get() = c.rd0`, `bump() = c.wr0(c.rd0 + 1)`, and `rule double =
+c.wr1(c.rd1 + c.rd1)`, which sees `bump`'s write through port 1. -/
+def pBody : Body pScope where
+  iface := pIface
+  rules := [⟨"double", "clk", .wr .p1 0 (.binop .add (.rd .p1 0) (.rd .p1 0))⟩]
+  values := (ValueBodies.cons (.rd .p0 0) .nil : ValueBodies pScope pIface.values).get
+  actions := (ActionBodies.cons (.wr .p0 0 (.binop .add (.rd .p0 0) (.const 1))) .nil :
+    ActionBodies pScope pIface.actions).get
+  schedule := Body.singleClock "clk" [.ruleAt 0]
+
+/-- `p`. -/
+def p : Module pIface := .node' pBody (.cons "c" (.reg c) .nil)
+
+/-- `q`'s register. -/
+def x : Reg := .mk' (.bits 8) 0
+
+/-- `p`, `x`. -/
+def qScope : Scope := [("p", pIface), ("x", x.iface)]
+
+/-- `q`'s interface: peek at `p` and `x`, push a value. -/
+def qIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"push", .bits 8, "clk"⟩]⟩
+
+/-- `peek() = p.get() + x.rd0`, `push(v) = x.wr0(v); p.bump()`, and `rule
+step = x.wr1(x.rd1 + 1)`; `p`'s schedule after `step`. -/
+def qBody : Body qScope where
+  iface := qIface
+  rules := [⟨"step", "clk", .wr .p1 1 (.binop .add (.rd .p1 1) (.const 1))⟩]
+  values := (ValueBodies.cons (.binop .add (.call 0 0 .skip) (.rd .p0 1)) .nil :
+    ValueBodies qScope qIface.values).get
+  actions := (ActionBodies.cons (.seq (.wr .p0 1 (.var .here)) (.act 0 0 .skip)) .nil :
+    ActionBodies qScope qIface.actions).get
+  schedule := Body.singleClock "clk" [.ruleAt 0, .instAt 0]
+
+/-- `q`. -/
+def q : Module qIface := .node' qBody (.cons "p" p (.cons "x" (.reg x) .nil))
+
+/-- The top's register. -/
+def out : Reg := .mk' (.bits 8) 0
+
+/-- `q`, `out`. -/
+def scope : Scope := [("q", qIface), ("out", out.iface)]
+
+/-- `rule tick = out.wr0(q.peek()); q.push(out.rd0)`, then `q`'s schedule. -/
+def body : Body scope :=
+  .noMethods [⟨"tick", "clk", .seq (.wr .p0 1 (.call 0 0 .skip)) (.act 0 0 (.rd .p0 1))⟩]
+    (Body.singleClock "clk" [.ruleAt 0, .instAt 0])
+
+/-- The design. -/
+def design : Design where
+  name := "twoLevel"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' body (.cons "q" q (.cons "out" (.reg out) .nil))
+
+end twoLevel
+
+#guard twoLevel.design.compile.isNone && twoLevel.design.flatten.compile.isSome
+#guard agrees O₀ twoLevel.design.flatten (silent _)
+#guard match twoLevel.design.flatten.compile with
+  | some C => ((C.clock "clk").fired.map (·.1)) == ["tick", "q.step", "q.p.double"]
+  | none => false
+
+/-! ## The theorem
+
+What the checks above test on instances, `Design.compile_step` and its
+companions prove of every design that compiles and every oracle total on
+it. A design without externs needs nothing of the oracle, not even
+`Oracle.empty`, under which an extern always fails. -/
+
+example {C : Compiled collatz.design} (hC : collatz.design.compile = some C) (c : String)
+    (env : TickEnv collatz.design.iface) (resets : String → Bool) (R : collatz.design.State O₀) :
+    C.step O₀ c env resets R = (collatz.design.tick .fjfj O₀ c env R resets).1 :=
+  Design.compile_step hC (Oracle.totalOn_of_externs_nil rfl) c env resets R
+
+example {C : Compiled fifoPipe.design.flatten} (hC : fifoPipe.design.flatten.compile = some C)
+    (env : TickEnv fifoPipe.design.flatten.iface) (R : fifoPipe.design.flatten.State O₀) :
+    C.outputs O₀ "clk" env (fun _ => false) R =
+      (fifoPipe.design.flatten.tick .fjfj O₀ "clk" env R).2.out.observe :=
+  Design.compile_outputs hC (Oracle.totalOn_of_externs_nil (by decide)) "clk" env _ R
+
+/-! ## The check can fail
+
+Wrong circuits disagree with the semantics: those of the other clock, in
+the state and the rules that fire, and an output that ignores its value,
+in what the environment sees. -/
+
+#guard match twoClocks.design.compile with
+  | some C =>
+    !(runAgrees O₀ twoClocks.design { C with clock := fun _ => C.clock "clkA" }
+      [.silent "clkA", .silent "clkA", .silent "clkB"] (twoClocks.design.init O₀)).all id
+  | none => false
+#guard match io.design.compile with
+  | some C =>
+    let wrong : Compiled io.design :=
+      { C with
+        clock := fun c =>
+          { C.clock c with
+            values := fun m => ((C.clock c).values m).map fun o => { o with ret := .const 0 } } }
+    !(runAgrees O₀ io.design wrong [.tick "clk" (ioEnv (some 5)) fun _ => false]
+      (io.design.init O₀)).all id
+  | none => false
+
+/-! ## Circuit sizes
+
+The smart constructors fold the tracking of rules whose footprint is
+static: in `collatzEhr` every rule always fires, and its register's next
+state is the two rules' data path and nothing more. -/
+
+open collatzEhr in
+#guard match design.compile with
+  | some C => (C.clock "clk").fired.all fun (_, fire) => fire.isConst? == some 1#1
+  | none => false
+
+-- `blocked`'s `read_r` fires exactly when `write_r` did not write `r`,
+-- which it always does.
+open blocked in
+#guard match design.compile with
+  | some C => ((C.clock "clk").fired.map fun (n, fire) => (n, fire.isConst?)) ==
+      [("write_r", some 1#1), ("read_r", some 0#1)]
+  | none => false
+
+end

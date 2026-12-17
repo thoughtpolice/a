@@ -480,21 +480,340 @@ is about; a ROM is a memory never written); `value`/`action` items in the
 schedule of a module other than the top, which the semantics ignores;
 externs without methods.
 
-## Theorems we intend to prove (not in this step)
+## Flattening
 
-1. **ORAAT**: for a flat module, `tick` with a schedule `s` reaches a
-   state that some sequence of single kernel rule steps, drawn from `s`,
-   also reaches (Kôika Theorem 1). Then for module trees.
-2. **Flatten**: `flatten : Module I → Module I` inlines methods, lifts
-   child rules and schedules, prefixes register names, and gives every
-   former sub-instance a 0-bit *token* register that each of its action
-   methods writes, so the α restriction survives as a double write.
-   `cycle (flatten M) = cycle M` and `denot (flatten M) = denot M`.
-   This is sound only because β is static.
-3. **Compiler**: the circuit the RTL backend emits for a flat module
-   computes `tick` (Kôika §6).
-4. **Refinement**: `Denot` refinement is a congruence for `node`
-   (Fjfj Theorem 6.2), and a relational `Spec I` for axiomatic modules.
+`Module.flatten : Module I → Module I` (`Tuna/Flatten.lean`) does once,
+syntactically, what both semantics do when a node calls a sub-module's
+method: run the method's body in the sub-module's place. A register, a
+memory or an extern is already flat. A node becomes one node with the same
+interface whose children are leaves:
+
+- **Instances.** The children's leaves, in scope order: a register, memory
+  or extern child is itself; a node child is replaced by its own leaves,
+  named with its name as a prefix (`q.valid`, `q.p.c`), then its **token**
+  `q.tok`, a node without children whose interface has, for each of the
+  child's action methods, an action method of the same name and clock
+  taking `unit`, whose body is `skip`.
+- **Code.** `Action.inline` translates every call of a child (`CallTr`,
+  `Module.callTr`): a call of a leaf child is the same call of the leaf at
+  its new place; a value call of a node child is `let arg = <arg> in
+  <body>` with the child's value method body, itself inlined, and made
+  read-only (`Action.readOnly`: action calls become `abort`, since a value
+  method that makes one fails in both semantics); an action call of a node
+  child is `let arg = <arg> in q.tok.m(); <body>`. `Action.weakenTail`
+  moves a method body, whose only variable is `arg`, under the caller's
+  variables.
+- **Rules.** The node's own, then each node child's, recursively, in order,
+  named with their path (`q.rule`, `q.p.rule`): `Design.ruleNames` is
+  unchanged.
+- **Schedules.** The node's, with `rule i` kept, every `inst j` replaced by
+  the items standing for child `j`'s schedule (its rules at their new
+  positions, its own `inst` items replaced in turn), and the environment's
+  `value` and `action` items kept at the top and dropped below it, where
+  the semantics ignores them. An `inst` item of a leaf is dropped: a leaf
+  has no schedule.
+
+The token keeps Fjfj's α, one action call per instance per invocation:
+both semantics check it by instance, and a second action call on a former
+child is a second call on its token. It is a node rather than a 0-bit
+register because a register's writes conflict across the rules of a cycle
+(Kôika's Write0 and Write1), and two rules of one cycle may each call an
+action of the same instance (`fifoPipe`'s `consume` and `produce`).
+
+`Module.IsFlat` (decidable) says that a node's children have no children;
+`Module.flatten_isFlat` proves it of every flattening. `Module.flatState`
+and `Module.flatLog` give the flattening's state and log for the tree's,
+leaf by leaf (a token has neither), `unflatState` and `unflatLog` read
+them back (`unflatState_flatState`, so `flatState` is injective), and
+`Design.flatState` and `Design.flatLog` are the same for designs. `tuna
+flatten <example>` prints a flattened example.
+
+## Circuits and compilation
+
+The RTL backend is Kôika's §6 for a *flat* module, with the cycle
+semantics in `Mode.fjfj` as its specification: `Tuna.Flat`,
+`Tuna.Circuit`, `Tuna.Compile`, and the printer `Tuna.Verilog`.
+
+### Flat modules
+
+```
+inductive Leaf : Interface → Type
+  | reg (r : Reg) : Leaf r.iface | mem (m : Mem) : Leaf m.iface
+  | extern (name : String) (I : Interface) : Leaf I
+  | childless (body : Body []) (h : body.rules = []) : Leaf body.iface
+inductive FlatModule : Interface → Type
+  | mk (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2) : FlatModule body.iface
+FlatModule.toModule : FlatModule I → Module I          -- node body (leaves ·).toModule
+Module.toFlat? : Module I → Option (FlatModule I)       -- toFlat?_toModule
+Design.toFlat? : (D : Design) → Option (FlatModule D.iface)
+```
+
+`FlatModule` is indexed like `Module.node`, so `toModule` needs no cast
+and its state is one leaf state per position by definition. Its `State`,
+`Log` and `tick` are those of `toModule`. Every example but `fifoPipe`
+and `fjfjViolation` is flat, and **every design compiles after
+flattening**: `Module.flatten`'s children are registers, memories,
+externs and tokens, and a token is a childless node (`Leaf.childless`, a
+node over the empty scope without rules, so its schedule does nothing
+below the top). A childless node has no state and its log records
+nothing; its methods can only compute from `arg` and abort. A value call
+of one compiles to its method's body (`compileClosed`, `compileAction`
+without instances), whose `ok` the caller's `ok` takes; an action call
+to the α check and the body's `ok` (a token's body is `skip`, so it is the
+α check alone). Its next state is nothing, and the emitter prints
+nothing for it. `tuna <command> --flatten` flattens the example first,
+so `tuna verilog --flatten fifoPipe` prints a design with a sub-module.
+
+### Circuits
+
+A circuit is Kôika's minimal RTL with Tuna's operators as gates, typed
+like actions, over the leaves of a scope `S` and the inputs of the top
+interface `I`:
+
+```
+inductive Circuit (S : Scope) (I : Interface) : Ty → Type
+  | const v | unop op a | binop op a b | mux c t e
+  | leafValue j m arg   -- value method m of leaf j on the beginning-of-cycle state
+  | leafReady j m arg   -- whether action method m of leaf j accepts arg (1 for registers, memories)
+  | inputArg m | inputEn m | inputActArg m   -- the TickEnv's value arguments and action calls
+  | inputReset rs                            -- whether reset rs is asserted
+Circuit.eval O leaves R env resets : Circuit S I τ → τ.denote
+```
+
+`eval` is structural; an extern whose oracle fails reads as `0` (the
+compiler's correctness assumes total externs). The compiler builds its
+glue with smart constructors (`notS`, `andS`, `orS`, `impliesS`, `allS`,
+`muxS`, and `muxB` for Booleans): the constant folding and multiplexer
+rules of Kôika §6.4 (`c ∧ 0 → 0`, `Mux(c, x, x) → x`, `Mux(c, Mux(c', x,
+y), y) → Mux(c ∧ c', x, y)`, …), plus `c ∧ c → c`, `c ∨ c → c` and, for the
+scheduler, `Mux(c, a ∨ b, a) → a ∨ (c ∧ b)`. Each comes with
+`eval (fooS …) = eval (foo …)`, so a proof rewrites them away first.
+Equality of circuits is decidable (`beq`, proved sound), comparing
+pointers first.
+
+### The compiler (Figures 3–5)
+
+The hardware log of a leaf with interface `J` (`LeafLog`) is, per value
+method, whether it was called (`rd`: a register's `rd0`, `rd1`) and per
+action method whether it was called and with what (`wr`, `data`: `wr0`,
+`data0`, …; a memory's data is its argument, address above data; an
+extern's is its enable and argument). It is `RegLog`, `MemLog` or
+`ExternLog` as circuits, `wr` and `data` being the `Option`. `HwLog S I`
+is one per leaf. Logs and α are `Table`s, data read as functions
+(`L j`, `ℓ.rd m`), so that each wire is built once and shared.
+
+`compileAction leaves L a ρ ℓ α ok` returns `(ret, ℓ, α, ok)`, shaped
+like `Body.cycleEval`. Adaptations of Figure 3, all from the semantics:
+
+- A rule starts from the empty log, not Figure 4's (whose `data0` starts
+  as `L.data0`): a port-1 read forwards only what earlier rules wrote
+  through port 0, never the rule's own write. A register's `rd1` is
+  `Mux(L.wr0, L.data0, R[r])`, a memory's `Mux(L.wr0 ∧ L.addr0 = a,
+  L.data0, R[a])`.
+- `callAction j` requires `¬α j` and sets it (Fjfj's α); then the leaf's
+  own condition: Write0's `¬(ℓ.wr0 ∨ ℓ.wr1 ∨ ℓ.rd1)`, Write1's `¬ℓ.wr1`,
+  for an extern `¬ℓ.en m ∧ leafReady j m arg` (the first conjunct is
+  implied by α, and kept so that each call compiles as its invoker
+  reads), and for a childless node its body's `ok`. A value call has a
+  condition too, `1` but for a childless node's body.
+- The checks against `L` are deferred to `wf` (Figure 5) per register
+  and memory; for an extern, `ℓ.en m ⟹ ¬L.en m`. Since `L` is fixed
+  during a rule and `ℓ`'s flags only rise on the paths that make the
+  calls, checking at the end is checking at the call.
+- `ite` compiles both branches from what the condition left and
+  multiplexes every wire (value, log, α, `ok`) on the condition.
+
+The scheduler folds the schedule over `L` from the empty log: a rule
+fires when `ok ∧ wf L ℓ`, and `L := Mux(fire, L ++ ℓ, L)` wire by wire
+(`HwLog.merge`: flags or-ed, `ℓ`'s data over `L`'s). A `value m` item
+compiles the method body with `inputArg m`; its result is `ret`, its
+`ok` is `ok ∧ wf ∧ ¬α` (a value method that made an action call fails,
+`valueMethodWrites`), and on success its log merges like a rule's. An
+`action m` item compiles the body with `inputActArg m`; its `ok` (`ok ∧
+wf`) says whether a call would succeed, and the log merges when
+`inputEn m ∧ ok`. `inst` items are a leaf's empty schedule. At the end,
+a register on the tick's clock takes `Mux(reset, init, Mux(L.wr1,
+L.data1, Mux(L.wr0, L.data0, R[r])))`, one on another clock `R[r]`; a
+memory on the clock gets two write ports `(en, addr, data)`; an extern
+gets `(en, arg)` per action method.
+
+```
+structure Compiled (D : Design) where
+  flat : FlatModule D.iface
+  flat_eq : flat.toModule = D.top
+  clock : String → ClockCircuits ...  -- log, next per leaf, values, actions, fired
+Design.compile : (D : Design) → Option (Compiled D)
+Compiled.step C O c env resets R : D.State O    -- evaluate every leaf's next state
+Compiled.outputs C O c env resets R : TickObs D.iface
+```
+
+`step` evaluates the next-state circuits on `R`: a register takes its
+circuit's value, a memory applies port 0 then port 1 (`MemLog.apply`),
+an extern applies its enabled calls in method order then `tick c`
+(`ExternLog.apply`). `outputs` is what the environment sees, a
+`TickOut` without the reasons of failures (`TickOut.observe`).
+`Test/Compile.lean` checks `C.step … R` against `(D.tick .fjfj …).1`,
+`outputs` against `observe`, and the rules that fire against `Fired`, at
+every tick of runs of every flat example (the runs of `Test/Cycle.lean`,
+with their inputs, two clocks and both kinds of reset), of designs
+with an extern's action method, every memory port conflict, methods in
+the top schedule, and a value method that writes, and of every example
+flattened and a design two levels deep, flattened.
+
+### SystemVerilog
+
+`Design.toVerilog` (and `tuna verilog <example>`) prints one module per
+design: a port per clock and reset, `<m>_arg`, `<m>_ret`, `<m>_ok` per
+value method, `<m>_en`, `<m>_arg`, `<m>_ok` per action method (ports of
+width 0 left out); registers as `logic` with their initial value and an
+`always_ff` per clock and reset (an asynchronous reset in the
+sensitivity list); a memory as an unpacked array initialized in its
+declaration, read combinationally, written by its two ports in an
+`always_ff` (port 1 last, so it wins); an extern as an instance of a
+module of its name, with `<m>_arg`/`<m>_ret` per value call (numbered
+when one method is called with several arguments), `<m>_rdy_arg`/
+`<m>_rdy` per readiness query and `<m>_en`/`<m>_arg` per action method;
+a childless node (a token) as nothing at all.
+The typed circuits of every clock become one hash-consed netlist, with
+peepholes (constant folding by the IR's own operators, Boolean identities,
+the halves of a memory write's concatenation); nodes used once are
+printed inline, others as wires. Names are sanitized (`input` becomes
+`input_`). The emitter is not verified, as Kôika's is not.
+
+### Cost
+
+Circuits are trees, as Kôika's are in Coq. The compiler shares their
+subcircuits in memory, but evaluation and structural comparison walk
+every path, and in a schedule where `k` rules conflict on one register
+each rule's `wf` reads the previous log twice, so the paths number
+`2^k`. Compilation itself is linear (logs are tables, equality compares
+pointers first), and so is the emitter for the examples; with a chain of
+`k` rules writing one register it takes milliseconds at `k = 14`, half a
+second at `k = 18`, doubling per rule, because a lookup that misses must
+tell circuits apart that share large parts. The cure is explicit
+sharing: a named wire per log wire after each schedule item, which the
+semantics of circuits would evaluate in order.
+
+## Theorems
+
+`Tuna/Theorems.lean` is the index: every theorem below restated with its
+hypotheses and proved by reference (`Tuna.Theorems.oraat`, …,
+`compile_fired`), and the ones still to prove as propositions with what
+they wait for: `OraatTree` (ORAAT for module trees, under way),
+`OraatExterns` (ORAAT with externs, false until the extern conflict rule)
+and `SpecRefinement` (relational specifications, stated with a placeholder
+`Spec`). `Test/Theorems.lean` checks that the theorems use no axioms but
+`propext`, `Classical.choice` and `Quot.sound`.
+
+1. **ORAAT** (Kôika Theorem 1 with its Lemma 1), proved for flat designs
+   in `Tuna/Proofs/Oraat.lean`: `Design.oraat`. A flat design's top module
+   is a node over registers and memories (`Module.flat`). For such a design
+   that is well formed, whose rules have distinct names, and a tick of a
+   declared clock `c` in which every asserted reset is a reset of `c`, in
+   either mode, from every state and with every environment:
+   `D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick ...).1`.
+   `tickSteps` lists, in schedule order, `fire` for every rule that fired,
+   `action` for every input the environment drove successfully, a read
+   with its result for every output read successfully, and then `reset`
+   for every asserted reset; `Replays` says the kernel runs the events in
+   order to the state the tick commits, every read returning in the kernel
+   what it returned in the tick, in the state the events before it reach.
+   Corollaries: `oraat_run` (`D.run` of `tickEvents`), `oraat_value`, and
+   `tickSteps_fired`/`_value`/`_action` (the steps are the rules, outputs
+   and inputs the tick reports). The hypotheses are what is true: well-
+   formedness makes the rules and inputs of `c`'s schedule write only
+   registers and memories on `c`, the ones `c`'s commit changes; the tick
+   resets registers of `c` only, the kernel's `reset` every register with
+   that reset; kernel events name rules. Externs are excluded because the
+   theorem is false for stateful ones: an extern's value method reads the
+   beginning-of-cycle state in a tick but the state the earlier rules left
+   in the kernel, and the cycle semantics has no conflict rule that aborts
+   a value call after an action call on the same extern in one cycle (as
+   Read0 does for a register). Next: module trees, where a child's rules
+   run in the middle of its parent's schedule.
+2. **Flatten** (proved, `Tuna/Proofs/Flatten.lean`), in `Mode.fjfj`:
+   - `Design.flatten_tick`: a tick of `D.flatten` from `D.flatState s`
+     ends in the flattened state and log of `D`'s tick from `s`, fires and
+     fails the same rules, in order, and gives the environment the same
+     results, failures told apart only up to their reasons
+     (`TickOut.forget`);
+   - `Design.flatten_denot`: in the kernel, `D.flatten` starts in the
+     flattened initial state, has the same rules by name and in order, and
+     firing a rule, calling a method and resetting commute with
+     `Design.flatState`, success and failure agreeing (`Agree`); the
+     oracle's externs are assumed to have no rules of their own, which
+     would otherwise come last in the flattening.
+
+   Failures' reasons may differ (a second action call on a former child
+   is one on its token; a failure in an inlined method is not wrapped in
+   `inMethod`). In `Mode.strict` the theorems are false: an inlined body
+   shares its caller's β, so two methods of one child that read one
+   register fail in the flattening (the test shows `fifoPipe`'s
+   `consume`). This is why β is enforced statically
+   (well-formedness) rather than dynamically. The proof follows the
+   definitions: one call of a leaf at its new place and of a token, the
+   simulation of a node's code by its inlining (induction on the tree,
+   then on the code), schedules, then the commit; see the modules'
+   documentation.
+3. **Compiler** (Kôika Theorem 2), proved in `Tuna/Proofs/Compile.lean`.
+   For a design `D` with `D.compile = some C` (every flattened design
+   compiles) and an oracle total on `D`'s externs (`Oracle.TotalOn O D`:
+   their value methods never fail; implied by `Oracle.Total`, and true of
+   every oracle when `D.externs = []`), every clock, environment, resets
+   and state:
+   - `Design.compile_step`: `C.step O c env resets R = (D.tick .fjfj O c
+     env R resets).1`;
+   - `Design.compile_outputs`: `C.outputs O c env resets R = (D.tick …).2
+     .out.observe`;
+   - `Design.compile_fired`: the rules of `C.fired` whose `fire` wire is
+     `1` are `(D.tick …).2.fired.fired`, and the others the names of
+     `fired.failed`, in schedule order.
+
+   Totality is needed because a circuit reads an extern's value method as
+   a wire, which has a value whatever happens; whether an action call is
+   accepted is a wire too (`leafReady`), so action methods may fail. The
+   proof is Kôika's Appendix A over the aligned shapes: a hardware log
+   evaluates to a semantic log (`Leaf.evalLog`, `HwLog.eval`; `empty`,
+   `merge` and `mux` to `Log.empty`, `append` and the branch taken), and
+   `HwLog.wf` to `HwLog.Wf`, Figure 5 as a predicate on semantic logs.
+   `compileAction_mono`: along a rule, `ok` only falls and flags only rise
+   (`Rises`), so `Wf` only falls. `compileAction_correct`, by induction on
+   the action with one leaf call at a time (`Leaf.callValue_correct`,
+   `callAction_correct`, a childless node's body by `compileClosed_correct`):
+   if the semantics succeeds from the evaluated log and α, the circuits
+   evaluate to its value, log and α, with `ok` unchanged and `Wf` as it
+   was; if it fails, `ok` is `0` or `Wf` fails at the end, so `fire = ok ∧
+   wf` is exactly success. The scheduler item by item
+   (`compileItem_correct`), the commit leaf by leaf (`Leaf.step_correct`),
+   then the design's state cast along `Compiled.flat_eq`. The compiler's
+   circuits are typed by the leaves' interfaces (a register's data has
+   type `r.iface.actions[k].arg`, `r.ty` only after unfolding
+   `Reg.iface`), which `simp` and `rw` do not see through; the per-leaf
+   lemmas are stated at the semantics' types and proved with `show`.
+4. **Refinement** (Fjfj §6), proved in `Tuna/Proofs/Refinement.lean`.
+   `Denot.Refines impl spec` is `∃ φ, Denot.Simulation impl spec φ`: the
+   initial states are related; related states return the same from every
+   value method; every rule step of `impl` is matched by zero or more rule
+   steps of `spec` (`Denot.Steps`, stuttering); every action method that
+   succeeds in `impl` succeeds in `spec`, followed by rule steps of `spec`
+   that re-establish `φ`; and a reset of both preserves `φ`. It is a
+   preorder (`Refines.refl`, `Refines.trans`) and a congruence for
+   bodies, `Body.denot_refines mode body subs₁ subs₂ : (∀ j, (subs₁
+   j).Refines (subs₂ j)) → (body.denot mode subs₁).Refines (body.denot
+   mode subs₂)` (Fjfj Theorem 6.2), in either mode, with the children's
+   relations pointwise (`Body.denot_simulation`). The key lemma is
+   `Body.eval_sim`: a rule or method body that succeeds over the
+   implementations succeeds over the specifications with the same value
+   and β, and with action results related up to the specifications' rule
+   steps, which the body's specification takes after its own step as the
+   children's lifted rules (`Body.commit_sim`). For module trees,
+   `Module.denot_node_refines`, `denot_update_refines` and
+   `denot_replace_refines` (replacing a child by a refining module);
+   trace inclusion (Fjfj §6.3) is `Denot.Refines.behaviors`. The test
+   proves Fjfj Theorem 6.1, `fifo1` refining a list queue written as a
+   `Denot`, and instantiates the congruence on `fifoPipe`, with the
+   specification as a denotation and as an extern. Still to do: a
+   relational `Spec I` for axiomatic (nondeterministic) modules.
 
 ## Why no wires
 
@@ -528,19 +847,35 @@ if the pattern matters. We keep the core honest about ORAAT first.
   concatenation prints it as two arguments, so a memory's write reads
   `rf.wr0(a, d)` and its read `rf.rd0(a)`.
 - `Examples.all` lists every example design with its oracle. The `tuna`
-  program (`list`, `print`, `check`, `run`, `fire`) is `Driver.exec`, a
-  pure function from arguments to output and exit code, tested with
-  `#guard`s; the `cli-*` targets run the binary itself.
+  program (`list`, `print`, `flatten`, `check`, `run`, `fire`, `verilog`,
+  and the options `--mode` and `--flatten`) is `Driver.exec`, a pure
+  function from arguments to output and exit code, tested with `#guard`s;
+  the `cli-*` targets run the binary itself.
+- A `let` before a `;` prints in parentheses, `(let x = e in a); b`: its
+  body is not indented, so without them `b` would read as part of it.
+  Flattening makes such sequences (an inlined action call followed by
+  more code).
+- Proofs live in `Tuna/Proofs/`, beside the definitions they are about;
+  `Tuna/Theorems.lean` restates every theorem, and states the ones still
+  to prove.
 
 ## Next steps
 
 Done: memories (`Mem`, `Module.mem`), with per-address state and
-forwarding, whole-memory conflicts and one write per port per cycle.
+forwarding, whole-memory conflicts and one write per port per cycle;
+flatten, with its theorems for both semantics; the ORAAT theorem for
+flat designs; refinement and its congruence; the compiler of flat
+modules to circuits (Kôika §6), which every flattened design is, with its
+correctness proof (theorem 3), and a SystemVerilog emitter; the theorem
+index (`Tuna.Theorems`).
 
-In rough order: flatten with its theorem; the ORAAT theorem for flat
-modules; a relational `Spec` and the refinement congruence; the RTL
-backend (Kôika §6, per flat module, memories as arrays) and its proof; a
-Cuttlesim-style simulator backend; a parser for the concrete syntax, so
-the driver can read designs from files (memories will need their initial
-contents written down, or read from a file); a clocked wire primitive if
-needed; the front end.
+In rough order: ORAAT for module trees (`Theorems.OraatTree`, under way);
+explicit sharing in circuits (named wires per schedule item, see
+*Cost*); the conflict rule for externs (a value call after an action call
+on the same extern in one cycle aborts), without which ORAAT fails for
+stateful externs (`Theorems.OraatExterns`); a relational `Spec`
+(`Theorems.SpecRefinement`), and the relational semantics of bodies over
+axiomatic children that its congruence needs; a Cuttlesim-style simulator
+backend; a parser for the concrete syntax, so the driver can read designs
+from files (memories will need their initial contents written down, or
+read from a file); a clocked wire primitive if needed; the front end.

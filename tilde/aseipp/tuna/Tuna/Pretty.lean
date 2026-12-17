@@ -175,6 +175,12 @@ def isStmt {Γ : Ctx} {τ : Ty} : Action S Γ τ → Bool
   | .let_ .. | .seq .. | .ite .. => true
   | _ => false
 
+/-- Whether the action is a `let_`, whose body extends to the end of the
+statements it is printed among. -/
+def isLet {Γ : Ctx} {τ : Ty} : Action S Γ τ → Bool
+  | .let_ .. => true
+  | _ => false
+
 /-- Whether the action is an `ite`, which an `else` can chain to. -/
 def isIte {Γ : Ctx} {τ : Ty} : Action S Γ τ → Bool
   | .ite .. => true
@@ -197,6 +203,8 @@ Statements:
 
 - `let x = e in` and the body on the next line;
 - `a;` and `b` on the next line, so a sequence is one statement per line;
+  a `let` before the `;` is in parentheses, since its body runs to the end
+  of the statements it is among;
 - `if c then t else e`, on one line if `t` and `e` are not statements and
   it fits; otherwise `if c then t` and `else e` on lines of their own,
   with a branch that is a statement indented below them, and `else if`
@@ -217,8 +225,11 @@ def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String �
       (Format.text ("let " ++ x' ++ " = ") ++ Format.nest 2 (fmt .inner e names) ++ " in" ++
         Format.line ++ fmt .stmt body (x' :: names))
   | _, _, p, .seq a b, names =>
+    -- A `let` before `;` is in parentheses: its body is not indented, so
+    -- without them the statements after the `;` would read as part of it.
     parenIf (p = .inner || p = .operand)
-      (fmt .stmt a names ++ ";" ++ Format.line ++ fmt .stmt b names)
+      (fmt (if a.isLet then .inner else .stmt) a names ++ ";" ++ Format.line ++
+        fmt .stmt b names)
   | _, _, p, .ite c t e, names =>
     -- `if c then` and the `then` branch. The break before an expression
     -- branch is in the same group as the condition: Lean's formatter

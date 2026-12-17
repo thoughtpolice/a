@@ -9,14 +9,26 @@ depot.lean.library(
     name = "tuna-lib",
     srcs = [
         "Tuna.lean",
+        "Tuna/Circuit.lean",
+        "Tuna/Compile.lean",
         "Tuna/Cycle.lean",
+        "Tuna/Flat.lean",
+        "Tuna/Flatten.lean",
         "Tuna/Kernel.lean",
         "Tuna/Lint.lean",
         "Tuna/Pretty.lean",
         "Tuna/Prims.lean",
+        "Tuna/Proofs/Compile.lean",
+        "Tuna/Proofs/Flatten.lean",
+        "Tuna/Proofs/FlattenCycle.lean",
+        "Tuna/Proofs/FlattenKernel.lean",
+        "Tuna/Proofs/Oraat.lean",
+        "Tuna/Proofs/Refinement.lean",
         "Tuna/State.lean",
         "Tuna/Syntax.lean",
+        "Tuna/Theorems.lean",
         "Tuna/Types.lean",
+        "Tuna/Verilog.lean",
         "Tuna/WellFormed.lean",
     ],
     options = {"autoImplicit": False},
@@ -129,8 +141,80 @@ depot.lean.test(
 )
 
 depot.lean.test(
+    name = "oraat",
+    srcs = ["Test/Oraat.lean"],
+    options = {"autoImplicit": False},
+    warnings_as_errors = True,
+    deps = [
+        ":tuna-examples",
+        ":tuna-lib",
+    ],
+)
+
+depot.lean.test(
+    name = "refinement",
+    srcs = ["Test/Refinement.lean"],
+    options = {"autoImplicit": False},
+    warnings_as_errors = True,
+    deps = [
+        ":tuna-examples",
+        ":tuna-lib",
+    ],
+)
+
+depot.lean.test(
+    name = "circuit",
+    srcs = ["Test/Circuit.lean"],
+    options = {"autoImplicit": False},
+    warnings_as_errors = True,
+    deps = [":tuna-lib"],
+)
+
+depot.lean.test(
+    name = "compile",
+    srcs = ["Test/Compile.lean"],
+    options = {"autoImplicit": False},
+    warnings_as_errors = True,
+    deps = [
+        ":tuna-examples",
+        ":tuna-lib",
+    ],
+)
+
+depot.lean.test(
+    name = "verilog",
+    srcs = ["Test/Verilog.lean"],
+    options = {"autoImplicit": False},
+    warnings_as_errors = True,
+    deps = [
+        ":tuna-driver",
+        ":tuna-examples",
+        ":tuna-lib",
+    ],
+)
+
+depot.lean.test(
+    name = "theorems",
+    srcs = ["Test/Theorems.lean"],
+    options = {"autoImplicit": False},
+    warnings_as_errors = True,
+    deps = [":tuna-lib"],
+)
+
+depot.lean.test(
     name = "pretty",
     srcs = ["Test/Pretty.lean"],
+    options = {"autoImplicit": False},
+    warnings_as_errors = True,
+    deps = [
+        ":tuna-examples",
+        ":tuna-lib",
+    ],
+)
+
+depot.lean.test(
+    name = "flatten",
+    srcs = ["Test/Flatten.lean"],
     options = {"autoImplicit": False},
     warnings_as_errors = True,
     deps = [
@@ -166,9 +250,11 @@ depot.lean.test(
     for command in [
         "list",
         "print fifoPipe",
+        "flatten fifoPipe",
         "check twoClocks",
         "run collatzEhr 4",
         "fire oraat incr copy decr",
+        "verilog memFwd",
     ]
 ]
 

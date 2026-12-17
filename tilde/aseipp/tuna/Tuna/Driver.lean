@@ -4,8 +4,10 @@
 module
 
 public import Tuna.Kernel
+public import Tuna.Flatten
 public import Tuna.Lint
 public import Tuna.Pretty
+public import Tuna.Verilog
 public import Tuna.Examples
 
 /-!
@@ -18,17 +20,23 @@ while they elaborate and `Main.lean` only does the printing:
 ```
 tuna list                                    one example per line
 tuna print <example>                         the design in the concrete syntax
+tuna flatten <example>                       the design flattened (`Design.flatten`)
 tuna check <example>                         problems and lints (exit 1 if problems)
 tuna run <example> [cycles=5] [--mode M]     the cycle semantics, cycle by cycle
 tuna fire <example> <rule>... [--mode M]     the kernel, one rule at a time
+tuna verilog <example>                       the design compiled to SystemVerilog
 ```
 
-`--mode` is `fjfj` (the default) or `strict`, and may appear anywhere. A
+`--mode` is `fjfj` (the default) or `strict`, and may appear anywhere;
+so may `--flatten`, which makes every command take the example flattened
+(`Design.flatten`), so that `tuna verilog --flatten fifoPipe` compiles a
+design with sub-modules. A
 cycle of `run` is one tick of each of the design's clocks, in the order
 the design declares them, with no inputs driven and no resets asserted;
 outputs in the schedule are read with argument 0. Arguments that make no
 sense, an unknown example and an unknown rule are reported on standard
-error with exit code 2.
+error with exit code 2, and so is a design that `verilog` cannot compile
+(one whose top module is not flat, unless flattened).
 -/
 
 @[expose] public section
@@ -57,35 +65,47 @@ def usage : String :=
   "usage:\n" ++
   "  tuna list                                 the examples, one per line\n" ++
   "  tuna print <example>                      the design in Tuna's syntax\n" ++
+  "  tuna flatten <example>                    the design flattened, in Tuna's syntax\n" ++
   "  tuna check <example>                      its problems and lints (exit 1 if problems)\n" ++
   "  tuna run <example> [cycles] [--mode M]    cycles of the cycle semantics (default 5)\n" ++
   "  tuna fire <example> <rule>... [--mode M]  rules one at a time in the kernel\n" ++
-  "modes: fjfj (the default), strict\n"
+  "  tuna verilog <example>                    the design compiled to SystemVerilog\n" ++
+  "modes: fjfj (the default), strict\n" ++
+  "--flatten: every command takes the example flattened\n"
 
 /-- A usage error: the message and how to use the program, on standard
 error, with exit code 2. -/
 def misuse (msg : String) : Output :=
   { err := "tuna: " ++ msg ++ "\n" ++ usage, code := 2 }
 
-/-- Takes `--mode M` out of the arguments, wherever it is, and returns the
-mode, if given, and the other arguments in order. `--help` is the command
-`help`; any other argument starting with `--` is an error. -/
-def splitOptions : List String → Except String (Option Mode × List String)
-  | [] => .ok (none, [])
+/-- The options of a command line: the mode, if given, and whether to
+flatten the example first. -/
+structure Options where
+  mode : Option Mode := none
+  flatten : Bool := false
+
+/-- Takes `--mode M` and `--flatten` out of the arguments, wherever they
+are, and returns the options and the other arguments in order. `--help`
+is the command `help`; any other argument starting with `--` is an
+error. -/
+def splitOptions : List String → Except String (Options × List String)
+  | [] => .ok ({}, [])
   | ["--mode"] => .error "--mode needs a value: fjfj or strict"
   | "--mode" :: m :: rest =>
     match Mode.ofString? m, splitOptions rest with
     | none, _ => .error s!"unknown mode {m}; the modes are fjfj and strict"
     | _, .error e => .error e
-    | some _, .ok (some _, _) => .error "--mode given twice"
-    | some mode, .ok (none, args) => .ok (some mode, args)
+    | some mode, .ok (opts, args) =>
+      if opts.mode.isSome then .error "--mode given twice"
+      else .ok ({ opts with mode := some mode }, args)
   | a :: rest =>
     match splitOptions rest with
     | .error e => .error e
-    | .ok (mode, args) =>
-      if a == "--help" || a == "-h" then .ok (mode, "help" :: args)
+    | .ok (opts, args) =>
+      if a == "--help" || a == "-h" then .ok (opts, "help" :: args)
+      else if a == "--flatten" then .ok ({ opts with flatten := true }, args)
       else if a.startsWith "--" then .error s!"unknown option {a}"
-      else .ok (mode, a :: args)
+      else .ok (opts, a :: args)
 
 /-- `n` things, with the plural when `n ≠ 1`: `1 lint`, `2 lints`. -/
 def count (n : Nat) (what : String) : String :=
@@ -100,6 +120,12 @@ def list : Output :=
 /-- `tuna print`: the design in the concrete syntax (`Design.toString`). -/
 def print (e : Entry) : Output :=
   { out := e.design.toString width ++ "\n" }
+
+/-- `tuna flatten`: the design flattened (`Design.flatten`), in the concrete
+syntax: one module whose children are registers, memories, externs and the
+tokens of the former sub-modules. -/
+def flatten (e : Entry) : Output :=
+  { out := e.design.flatten.toString width ++ "\n" }
 
 /-- `tuna check`: a summary line, then every problem and every lint, one
 per line. The exit code is 1 if the design is not well formed. -/
@@ -179,10 +205,21 @@ def fire (mode : Mode) (e : Entry) (rules : List String) : Output :=
         s!"its rules are {", ".intercalate e.design.ruleNames}\n",
       code := 2 }
 
-/-- Runs `k` on the example called `name`, or reports that there is none. -/
-def withEntry (name : String) (k : Entry → Output) : Output :=
+/-- `tuna verilog`: the design compiled to circuits and printed as a
+SystemVerilog module (`Design.toVerilog`), if its top module is flat. -/
+def verilog (e : Entry) : Output :=
+  match e.design.toVerilog with
+  | some v => { out := v }
+  | none =>
+    { err := s!"tuna: {e.name} cannot be compiled: its top module has a sub-module, " ++
+        "and only flat modules compile (`--flatten` flattens it)\n",
+      code := 2 }
+
+/-- Runs `k` on the example called `name`, flattened if `flat`, or reports
+that there is none. -/
+def withEntry (flat : Bool) (name : String) (k : Entry → Output) : Output :=
   match find name with
-  | some e => k e
+  | some e => k (if flat then { e with design := e.design.flatten } else e)
   | none =>
     { err := s!"tuna: no example named {name}; `tuna list` lists them\n", code := 2 }
 
@@ -190,12 +227,14 @@ def withEntry (name : String) (k : Entry → Output) : Output :=
 def exec (args : List String) : Output :=
   match splitOptions args with
   | .error msg => misuse msg
-  | .ok (mode?, positional) =>
-    let mode := mode?.getD .fjfj
+  | .ok (opts, positional) =>
+    let mode := opts.mode.getD .fjfj
+    let withEntry := withEntry opts.flatten
     match positional with
     | [] | ["help"] => { out := usage }
     | ["list"] => list
     | ["print", name] => withEntry name print
+    | ["flatten", name] => withEntry name flatten
     | ["check", name] => withEntry name check
     | ["run", name] => withEntry name (run mode · 5)
     | ["run", name, n] =>
@@ -203,8 +242,9 @@ def exec (args : List String) : Output :=
       | some k => withEntry name (run mode · k)
       | none => misuse s!"the number of cycles is a natural number, not {n}"
     | "fire" :: name :: rules => withEntry name (fire mode · rules)
+    | ["verilog", name] => withEntry name verilog
     | cmd :: _ =>
-      if ["list", "print", "check", "run", "fire"].contains cmd then
+      if ["list", "print", "flatten", "check", "run", "fire", "verilog"].contains cmd then
         misuse s!"wrong arguments for {cmd}"
       else misuse s!"unknown command {cmd}"
 

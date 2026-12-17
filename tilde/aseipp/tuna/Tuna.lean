@@ -12,6 +12,16 @@ public import Tuna.Cycle
 public import Tuna.WellFormed
 public import Tuna.Lint
 public import Tuna.Pretty
+public import Tuna.Flat
+public import Tuna.Circuit
+public import Tuna.Compile
+public import Tuna.Verilog
+public import Tuna.Flatten
+public import Tuna.Proofs.Oraat
+public import Tuna.Proofs.Refinement
+public import Tuna.Proofs.Flatten
+public import Tuna.Proofs.Compile
+public import Tuna.Theorems
 
 /-!
 # Tuna
@@ -20,6 +30,10 @@ Tuna is the core intermediate representation of a Kôika-style language for
 rule-based hardware: registers and memories with ports, rules that fire
 atomically, and modules that call each other's methods. A front end compiles a richer
 surface language to it, backends compile it to RTL and to simulators, and
-this Lean development defines its semantics and proves things about it.
+this Lean development defines its semantics and proves things about it:
+that flattening a design (`Tuna.Flatten`) preserves both semantics
+(`Tuna.Proofs.Flatten`), and that the compiler to circuits
+(`Tuna.Compile`) implements the cycle semantics (`Tuna.Proofs.Compile`);
+`Tuna.Theorems` lists every theorem, and those still to prove.
 `notes/design.md` is the specification the code follows.
 -/
