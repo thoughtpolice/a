@@ -401,6 +401,18 @@ def noMethods (rules : List (Rule S))
   actions := fun m => m.elim0
   schedule := schedule
 
+/-- Every value call and every action call that the body's rules and
+method bodies make, as (instance, method position): those of the rules,
+then of the value methods, then of the action methods, each in evaluation
+order (`Action.valueCalls`, `Action.actionCalls`). -/
+def calls (body : Body S) : List (Fin S.length × Nat) × List (Fin S.length × Nat) :=
+  let values := List.finRange body.iface.values.length
+  let actions := List.finRange body.iface.actions.length
+  (body.rules.flatMap (·.body.valueCalls) ++ values.flatMap (body.values · |>.valueCalls) ++
+      actions.flatMap (body.actions · |>.valueCalls),
+    body.rules.flatMap (·.body.actionCalls) ++ values.flatMap (body.values · |>.actionCalls) ++
+      actions.flatMap (body.actions · |>.actionCalls))
+
 end Body
 
 /-- A module offering the interface `I`: a tree whose leaves are registers,

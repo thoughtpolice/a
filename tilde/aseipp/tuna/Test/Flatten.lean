@@ -8,11 +8,13 @@ public import Tuna.Proofs.Flatten
 public import Tuna.Pretty
 public import Tuna.WellFormed
 public import Tuna.Examples
+public import Test.Common
 -- Lets `#guard` flatten and run the examples while this module elaborates.
 meta import Tuna.Flatten
 meta import Tuna.Pretty
 meta import Tuna.WellFormed
 meta import Tuna.Examples
+meta import Test.Common
 
 /-!
 # Flattening
@@ -30,37 +32,14 @@ examples and on a design two levels deep; and why the theorems are about
 -- modules would, which it insists on for code whose types mention them.
 @[expose] public section
 
-open Tuna Tuna.Examples
+open Tuna Tuna.Examples Tuna.Test
 
 /-! ## Helpers -/
-
--- Outcomes are compared as values.
-deriving instance BEq for Except
-
-/-- The registers and the first sixteen entries of every memory of a
-state of a module tree, by dotted path from the module, as numbers. -/
-def regValues (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → List (String × Nat)
-  | _, .reg r, s => [("", (s : r.ty.denote).toNat)]
-  | _, .mem m, s =>
-    (List.range (min (2 ^ m.addr) 16)).map fun i =>
-      (s!"[{i}]", ((s : m.Contents) (BitVec.ofNat m.addr i)).toNat)
-  | _, .extern _ _, _ => []
-  | _, @Module.node S _ children, s =>
-    (List.finRange S.length).flatMap fun j =>
-      (regValues O (children j) (s j)).map fun (p, v) =>
-        (if p.isEmpty then S[j].1 else if p.startsWith "[" then S[j].1 ++ p
-         else S[j].1 ++ "." ++ p, v)
-
-/-- The registers of a state of a design. -/
-def regs (O : Oracle) (D : Design) (s : D.State O) : List (String × Nat) := regValues O D.top s
 
 /-- The registers of a state of a design's flattening, read back as a state
 of the design. -/
 def flatRegs (O : Oracle) (D : Design) (s : D.flatten.State O) : List (String × Nat) :=
   regs O D (D.unflatState O s)
-
-/-- The oracle for designs without externs. -/
-abbrev O₀ : Oracle := .empty
 
 /-- The names of a module's instances, as its scope lists them. -/
 def scopeNames : {I : Interface} → Module I → List String

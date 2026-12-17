@@ -76,46 +76,26 @@ def Error.toString (e : Error) : String := s!"{e.line}: {e.msg}"
 
 /-! ## Words and values -/
 
-/-- Whether a character separates words. -/
-def isSpace (c : Char) : Bool := c == ' ' || c == '\t' || c == '\r'
-
-/-- The words of a line: the runs of characters other than spaces, tabs
-and carriage returns, up to the first that starts with `#`, which starts a
+/-- The words of a line: the runs of characters other than whitespace
+(`Char.isWhitespace`: spaces, tabs and carriage returns, since a line has
+no newline), up to the first that starts with `#`, which starts a
 comment. -/
 def words (line : String) : List String :=
-  let (ws, cur) := line.toList.foldl
-    (fun (acc : Array String × List Char) c =>
-      if isSpace c then
-        if acc.2.isEmpty then acc else (acc.1.push (String.ofList acc.2.reverse), [])
-      else (acc.1, c :: acc.2))
-    (#[], [])
-  let ws := if cur.isEmpty then ws else ws.push (String.ofList cur.reverse)
-  ws.toList.takeWhile fun w => !w.startsWith "#"
+  ((line.split Char.isWhitespace).toList.filterMap fun w =>
+    if w.isEmpty then none else some w.copy).takeWhile fun w => !w.startsWith "#"
 
-/-- The value a stimulus writes, an IR literal: `tt`, or decimal, `0x`
-hexadecimal or `0b` binary digits, then optionally `#` and a decimal
-width. Its value and its width, if it has one: the one after `#`, else a
-binary literal's count of digits. `none` if it is not one. -/
+/-- The value a stimulus writes, an IR literal (`Parse.numberAt`): `tt`,
+or decimal, `0x` hexadecimal or `0b` binary digits, then optionally `#`
+and a decimal width, and nothing after it. Its value and its width, if it
+has one: the one after `#`, else a binary literal's count of digits.
+`none` if it is not one. -/
 def parseValue (text : String) : Option (Nat × Option Nat) :=
   if text == "tt" then some (0, some 0)
   else
-    let (base, cs) : Nat × List Char := match text.toList with
-      | '0' :: 'x' :: r | '0' :: 'X' :: r => (16, r)
-      | '0' :: 'b' :: r | '0' :: 'B' :: r => (2, r)
-      | r => (10, r)
-    let isDigit (c : Char) : Bool :=
-      if base == 16 then Parse.isHexDigit c else if base == 2 then c == '0' || c == '1'
-      else c.isDigit
-    let ds := cs.takeWhile isDigit
-    let v := ds.foldl (fun n c => n * base + Parse.digitValue c) 0
-    if ds.isEmpty then none
-    else
-      match cs.drop ds.length with
-      | [] => some (v, if base == 2 then some ds.length else none)
-      | '#' :: ws =>
-        if ws.isEmpty || !ws.all Char.isDigit then none
-        else some (v, some (ws.foldl (fun n c => n * 10 + Parse.digitValue c) 0))
-      | _ => none
+    let cs := text.toList.toArray
+    match Parse.numberAt cs 0 with
+    | .ok n => if n.stop == cs.size then some (n.value, n.width <|> n.binDigits) else none
+    | .error _ => none
 
 /-! ## Lines -/
 
@@ -135,10 +115,6 @@ def Items.env {I : Interface} (st : Items) : TickEnv I where
 /-- The first declaration of the reset `rs`. -/
 def resetDecl? (D : Design) (rs : String) : Option ResetDecl := D.resets.find? (·.name == rs)
 
-/-- Whether the design has an input or an output called `name`. -/
-def isMethod (D : Design) (name : String) : Bool :=
-  D.iface.actions.any (·.name == name) || D.iface.values.any (·.name == name)
-
 /-- A method an item names: whether it is an input, its position, its
 argument's width and its clock. -/
 structure MethodRef where
@@ -150,12 +126,14 @@ structure MethodRef where
 /-- The method of the design called `name`: an input first, else an
 output. -/
 def findMethod (D : Design) (name : String) : Option MethodRef :=
-  match (List.finRange D.iface.actions.length).find? (D.iface.actions[·].name == name) with
+  match D.iface.actions.findFinIdx? (·.name == name) with
   | some m => some ⟨true, m.val, D.iface.actions[m].arg.width, D.iface.actions[m].clock⟩
   | none =>
-    match (List.finRange D.iface.values.length).find? (D.iface.values[·].name == name) with
-    | some m => some ⟨false, m.val, D.iface.values[m].arg.width, D.iface.values[m].clock⟩
-    | none => none
+    (D.iface.values.findFinIdx? (·.name == name)).map fun m =>
+      ⟨false, m.val, D.iface.values[m].arg.width, D.iface.values[m].clock⟩
+
+/-- Whether the design has an input or an output called `name`. -/
+def isMethod (D : Design) (name : String) : Bool := (findMethod D name).isSome
 
 /-- The item `w` of a tick of clock `c`, after the items `st`: a reset, or
 `m=v` for a method. The checks, in this order, are the C++ reader's. -/
@@ -207,16 +185,15 @@ def parseLine (D : Design) : List String → Except String (CycleEvent D)
     match resetDecl? D rs with
     | none => .error s!"no reset named {rs}"
     | some d =>
-      if D.resets.any fun d => d.name == rs && d.kind == .async then .ok (.asyncReset rs)
+      if D.isAsync rs then .ok (.asyncReset rs)
       else .error s!"{rs} is synchronous; assert it on a tick of {d.clock}"
   | "async" :: _ => .error "async takes one reset"
   | ["tick"] => .error "expected a clock after tick"
   | "tick" :: c :: items =>
     if !D.clocks.contains c then .error (noClock D c)
-    else
-      match items.foldlM (parseItem D c) {} with
-      | .error e => .error e
-      | .ok st => .ok (.tick c st.env fun rs => st.resets.contains rs)
+    else do
+      let st ← items.foldlM (parseItem D c) {}
+      return .tick c st.env fun rs => st.resets.contains rs
   | w :: _ => .error s!"expected tick or async, found {w}"
   | [] => .error "an empty line"
 
@@ -279,10 +256,10 @@ are none. -/
 def args (D : Design) (env : TickEnv D.iface) (resets : String → Bool) : String :=
   let ws :=
     (List.finRange D.iface.actions.length).filterMap (fun m =>
-      (env.actions m).map fun v => s!"{D.iface.actions[m].name}={(repr v).pretty}") ++
+      (env.actions m).map fun v => s!"{D.iface.actions[m].name}={showBits v}") ++
     (List.finRange D.iface.values.length).filterMap (fun m =>
       if env.values m = 0 then none
-      else some s!"{D.iface.values[m].name}={(repr (env.values m)).pretty}") ++
+      else some s!"{D.iface.values[m].name}={showBits (env.values m)}") ++
     (D.resets.map (·.name)).eraseDups.filter resets
   if ws.isEmpty then "" else " [" ++ " ".intercalate ws ++ "]"
 
@@ -305,8 +282,12 @@ def Step.state {O : Oracle} {D : Design} : Step O D → D.State O
   | .async _ s => s
 
 /-- Runs `evs` in order from the design's initial state, as
-`Design.runCycles` does: the step of every event. -/
-def run (mode : Mode) (O : Oracle) (D : Design) (evs : List (CycleEvent D)) : List (Step O D) :=
+`Design.runCycles` does: the step of every event. Every state is forced
+(`Module.force`), the contents of the memories whose addresses have at
+most `mems` bits included, so that the events after it, and a trace that
+lists or digests every entry, read it as lookups. -/
+def run (mode : Mode) (O : Oracle) (D : Design) (evs : List (CycleEvent D))
+    (mems : Nat := Module.tickMems) : List (Step O D) :=
   let (_, _, steps) := evs.foldl
     (fun (acc : D.State O × List (String × Nat) × Array (Step O D)) ev =>
       let (s, counts, steps) := acc
@@ -314,11 +295,13 @@ def run (mode : Mode) (O : Oracle) (D : Design) (evs : List (CycleEvent D)) : Li
       | .tick c env resets =>
         let (k, counts) := bump counts c
         match D.tick mode O c env s resets with
-        | (s', r) => (s', counts, steps.push (.tick k c (args D env resets) r s'))
+        | (s', r) =>
+          let s' := D.top.force O mems s'
+          (s', counts, steps.push (.tick k c (args D env resets) r s'))
       | .asyncReset rs =>
-        let s' := D.asyncReset O rs s
+        let s' := D.top.force O mems (D.asyncReset O rs s)
         (s', counts, steps.push (.async rs s')))
-    (D.init O, [], #[])
+    (D.top.force O mems (D.init O), [], #[])
   steps.toList
 
 end Tuna.Stimulus

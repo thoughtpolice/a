@@ -66,12 +66,26 @@ inductive Binop where
   | eq | ult | ule | slt | sle | sel
   deriving Inhabited, DecidableEq, Repr
 
-/-- The symbol a binary operator is written with (`sel` has none of its
-own, and gets `[]`), for messages. -/
+/-- The symbol a binary operator is written with: comparisons say whether
+they are unsigned (`<u`) or signed (`<s`); `>>` shifts in zeroes and `>>>`
+copies of the sign bit; `++` concatenates. `sel` is written `a[b]`, and
+its symbol, `[]`, is only for messages. -/
 def Binop.symbol : Binop → String
   | .and => "&" | .or => "|" | .xor => "^" | .add => "+" | .sub => "-" | .mul => "*"
   | .shl => "<<" | .lshr => ">>" | .ashr => ">>>" | .concat => "++" | .eq => "=="
   | .ult => "<u" | .ule => "<=u" | .slt => "<s" | .sle => "<=s" | .sel => "[]"
+
+/-- The operators written infix, between their operands with their
+`symbol`: all but `sel`. -/
+def Binop.infix : List Binop :=
+  [.and, .or, .xor, .add, .sub, .mul, .shl, .lshr, .ashr, .concat, .eq, .ult, .ule, .slt, .sle]
+
+/-- Whether the operator's operands have one type, so that one operand's
+type gives the other's: the arithmetic and bitwise operators and the
+comparisons. -/
+def Binop.sameWidth : Binop → Bool
+  | .and | .or | .xor | .add | .sub | .mul | .eq | .ult | .ule | .slt | .sle => true
+  | _ => false
 
 /-- An action: a statement or an expression, as written. A call names an
 instance (a dotted path in a flattened design, `q.tok`) and a method, and

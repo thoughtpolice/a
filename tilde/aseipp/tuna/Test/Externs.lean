@@ -36,9 +36,6 @@ open Tuna Tuna.Examples Tuna.Driver Tuna.Externs
 
 namespace Tuna.ExternsTest
 
-/-- Whether `sub` occurs in `s`. -/
-def has (s sub : String) : Bool := (s.splitOn sub).length > 1
-
 /-- `n` ticks of `clk` of an extern with meaning `d`. -/
 def ticks {I : Interface} (d : Denot I) (n : Nat) (s : d.State) : d.State :=
   n.iterate (d.tick "clk") s
@@ -392,8 +389,11 @@ def cpp (D : Design) (lib : List Extern := Externs.all) : String :=
   fun l => ((cpp clockDomains.design).splitOn "\n").contains l
 -- Without the library they are stubs, and nothing is included; nor is
 -- anything for a design whose externs are not the library's.
-#guard !has (cpp dma.design []) "tuna_externs.hpp" && !has (cpp dma.design []) "_impl"
-#guard !has (cpp pipeline.design) "tuna_externs.hpp" && !has (cpp collatz.design) "tuna_externs.hpp"
+#guard
+  let code := cpp dma.design []
+  !code.contains "tuna_externs.hpp" && !code.contains "_impl"
+#guard !(cpp pipeline.design).contains "tuna_externs.hpp" &&
+  !(cpp collatz.design).contains "tuna_externs.hpp"
 -- The program the driver prints is this one.
 #guard exec ["cpp", "dma"] == { out := cpp dma.design }
 
@@ -472,12 +472,11 @@ def fields (s : clockDomains.design.State oracle) : List (String × String) :=
     "    if (rs.rstFast) ext.rng_reset(reset_id::rstFast);",
     "      ext.ft_reset(r);", "      ext.rng_reset(r);"].all
   fun l => ((cpp clockDomains.design).splitOn "\n").contains l
-#guard !has (cpp clockDomains.design) "ext.ft_reset(reset_id::rstSlow)" &&
-  !has (cpp clockDomains.design) "ext.rng_reset(reset_id::rstSlow)" &&
-  !has (cpp clockDomains.design) "ext.mem_reset(reset_id::rstFast)" &&
-  !has (cpp clockDomains.design) "ext.st_reset(reset_id::rstFast)" &&
-  !has (cpp clockDomains.design) "      ext.mem_reset(r);" &&
-  !has (cpp clockDomains.design) "      ext.st_reset(r);"
+#guard
+  let code := cpp clockDomains.design
+  !["ext.ft_reset(reset_id::rstSlow)", "ext.rng_reset(reset_id::rstSlow)",
+    "ext.mem_reset(reset_id::rstFast)", "ext.st_reset(reset_id::rstFast)",
+    "      ext.mem_reset(r);", "      ext.st_reset(r);"].any (code.contains ·)
 -- And so do the library's modules: `rst` of the instances on `slow` is
 -- `rstSlow`, `arst` of those on `fast` is `rstFast`, and no other.
 #guard match clockDomains.design.toVerilog with

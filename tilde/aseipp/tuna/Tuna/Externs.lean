@@ -26,8 +26,8 @@ prototype's `Koika.Std.Extern`:
   `sv/tuna_externs.sv` collects (`verilogFile`); for any other, one the
   synthesis or RTL simulation flow supplies.
 
-This file is the library: each extern a name, an interface and its Lean
-specification on each clock, the name of its C++ provider and its
+This file is the library: each extern a name, which is also its C++
+provider's, an interface and its Lean specification on each clock, and its
 SystemVerilog module (`Extern`).
 The externs here are blessed: `Externs.oracle` is the oracle of every
 design file and, after an example's own externs, of every example
@@ -101,10 +101,8 @@ namespace Tuna.Externs
 externs, which a design replaces with a clock of its own. -/
 def placeholder : String := "c"
 
-/-- The clocks of the methods of `I`: of its value methods, then of its
-action methods, each once, in that order. -/
-def clocks (I : Interface) : List String :=
-  (I.values.map (·.clock) ++ I.actions.map (·.clock)).eraseDups
+/-- The clocks of the methods of `I` (`Interface.clocks`). -/
+def clocks (I : Interface) : List String := I.clocks
 
 /-- The clock of every method of `I`, if they are all on one: none if `I`
 has no method or methods on several clocks. -/
@@ -117,9 +115,8 @@ def soleClock? (I : Interface) : Option String :=
 def onClock (c : String) (I : Interface) : Interface :=
   ⟨I.values.map ({ · with clock := c }), I.actions.map ({ · with clock := c })⟩
 
-/-- A value as the traces print it, in Lean's `BitVec` notation: `0x2a#8`,
-as many hexadecimal digits as the width needs. -/
-def showBits {w : Nat} (v : BitVec w) : String := (repr v).pretty
+/-- A value as the traces print it (`Tuna.showBits`). -/
+def showBits {w : Nat} (v : BitVec w) : String := Tuna.showBits v
 
 /-- A failure of an action method that refuses: `abort`, which the cycle
 semantics reports as `in e.m: abort`. -/
@@ -127,10 +124,14 @@ def accept {α : Type} : Option α → Except Failure α
   | some a => .ok a
   | none => .error .abort
 
+/-- The header of the C++ providers of the library's externs,
+`cpp/tuna_externs.hpp`, as a generated simulator includes it. -/
+def cppHeader : String := "tuna_externs.hpp"
+
 /-- An extern of the library: the name designs refer to it by, a line that
 says what it is, its interface and its Lean specification on each clock
-`c`, the class of `header` that implements it in C++, in namespace
-`tuna::ext`, and its SystemVerilog module. -/
+`c`, and its SystemVerilog module. Its C++ provider is the class of its
+name in namespace `tuna::ext` of `cppHeader`. -/
 structure Extern where
   name : String
   summary : String
@@ -139,8 +140,6 @@ structure Extern where
   /-- The specification on the clock `c`: it counts the ticks of `c` and
   ignores those of other clocks. -/
   denot : (c : String) → Denot (iface c)
-  cpp : String
-  header : String := "tuna_externs.hpp"
   /-- The module `tuna verilog` instantiates for an instance, named as the
   extern, with the ports `Verilog.libraryPorts` lists, from its comment to
   `endmodule` and a newline: a transcription of `denot`, its state, its
@@ -206,7 +205,6 @@ def tick : Extern where
   summary := "the number of ticks of its clock so far, modulo 2^32; a reset clears it"
   iface := Tick.iface
   denot := Tick.denot
-  cpp := "tick"
   verilog := Tick.verilog
 
 /-! ## `random`: xorshift32 -/
@@ -306,7 +304,6 @@ def random : Extern where
   summary := "xorshift32 from 0x12345678, a step per tick of its clock; seed restarts it"
   iface := Random.iface
   denot := Random.denot
-  cpp := "random"
   verilog := Random.verilog
 
 /-! ## `ddr`: a memory controller with latency and queues -/
@@ -352,8 +349,7 @@ structure State where
 namespace State
 
 /-- The entry at `a`. -/
-def lookup (s : State) (a : BitVec 16) : BitVec 32 :=
-  ((s.mem.find? (·.1 == a)).map (·.2)).getD 0
+def lookup (s : State) (a : BitVec 16) : BitVec 32 := (s.mem.lookup a).getD 0
 
 /-- The entries `mem` with `d` at `a`, in address order. -/
 def store (a : BitVec 16) (d : BitVec 32) : List (BitVec 16 × BitVec 32) →
@@ -682,7 +678,6 @@ def ddr : Extern where
   summary := "a 2^16 x 32-bit memory behind queues of 4 reads and 2 writes, latency 4"
   iface := Ddr.iface
   denot := Ddr.denot
-  cpp := "ddr"
   verilog := Ddr.verilog
 
 /-! ## The library -/
@@ -715,9 +710,57 @@ def table (c : String) : List (String × (Σ I : Interface, Denot I)) :=
 example's own, then of the library: an instance takes the first entry of
 `own` of its name and interface, and otherwise the library's extern of
 its name on the clock of its methods if its interface is that extern's
-there (`table`), and `Denot.stuck` if there is none. -/
+there (`table`), and `Denot.stuck` if there is none: `Oracle.ofList` of
+`own` and then `table` on that clock, which is searched as it would be
+without being built, so that a lookup builds the interface of the library's
+externs of the name only and the specification of the one it finds. -/
 def oracleWith (own : List (String × (Σ I : Interface, Denot I))) : Oracle :=
-  ⟨fun name I => Oracle.ofList.find name I (own ++ ((soleClock? I).map table).getD [])⟩
+  ⟨fun name I =>
+    match find? name I own with
+    | some d => d
+    | none =>
+      match soleClock? I with
+      | some c => library c name I all
+      | none => Denot.stuck I⟩
+where
+  /-- The first entry of `own` for `name` at `I`, as `Oracle.ofList.find`
+  takes it. -/
+  find? (name : String) (I : Interface) :
+      List (String × (Σ I : Interface, Denot I)) → Option (Denot I)
+    | [] => none
+    | (n, ⟨J, d⟩) :: rest => if h : n = name ∧ J = I then some (h.2 ▸ d) else find? name I rest
+  /-- The specification on `c` of the first extern of `lib` called `name`
+  whose interface on `c` is `I`, as `Oracle.ofList.find` takes it from
+  `table c`. -/
+  library (c name : String) (I : Interface) : List Extern → Denot I
+    | [] => Denot.stuck I
+    | e :: es => if h : e.name = name ∧ e.iface c = I then h.2 ▸ e.denot c else library c name I es
+
+/-- `oracleWith` is `Oracle.ofList` of `own` and then of the library on the
+clock of the instance's methods (`table`). -/
+theorem oracleWith_denot (own : List (String × (Σ I : Interface, Denot I))) (name : String)
+    (I : Interface) :
+    (oracleWith own).denot name I =
+      Oracle.ofList.find name I (own ++ ((soleClock? I).map table).getD []) := by
+  have lib : ∀ (c : String) (es : List Extern), oracleWith.library c name I es =
+      Oracle.ofList.find name I (es.map fun e => (e.name, ⟨e.iface c, e.denot c⟩)) := by
+    intro c es
+    induction es with
+    | nil => rfl
+    | cons e es ih => simp only [oracleWith.library, List.map_cons, Oracle.ofList.find, ih]
+  induction own with
+  | nil =>
+    simp only [oracleWith, oracleWith.find?, List.nil_append]
+    cases h : soleClock? I with
+    | none => rfl
+    | some c => exact lib c all
+  | cons x own ih =>
+    obtain ⟨n, J, d⟩ := x
+    simp only [oracleWith, oracleWith.find?, List.cons_append, Oracle.ofList.find] at ih ⊢
+    by_cases h : n = name ∧ J = I
+    · rw [dite_eq_left h, dite_eq_left h]
+    · rw [dite_eq_right h, dite_eq_right h]
+      exact ih
 
 /-- The oracle of the library: the specification of a library extern, on
 the clock of the instance's methods, for an instance of its name and
@@ -787,10 +830,10 @@ def methodsDiff (ext what : String) (want here : List (String × Ty × Option Ty
     | none => []
     | some (_, arg', ret', clk') =>
       (if arg = arg' then [] else
-        [s!"{what} {n} must take {arg'.pretty.pretty}, not {arg.pretty.pretty}"]) ++
+        [s!"{what} {n} must take {arg'.name}, not {arg.name}"]) ++
       (match ret, ret' with
         | some r, some r' =>
-          if r = r' then [] else [s!"{what} {n} must return {r'.pretty.pretty}, not {r.pretty.pretty}"]
+          if r = r' then [] else [s!"{what} {n} must return {r'.name}, not {r.name}"]
         | _, _ => []) ++
       (if clk = clk' then [] else [s!"{what} {n} must be on clock {clk'}, not {clk}"])
   missing ++ extra ++ order ++ sigs

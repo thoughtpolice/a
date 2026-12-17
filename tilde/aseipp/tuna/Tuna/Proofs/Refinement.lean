@@ -557,11 +557,6 @@ end Body
 
 namespace Module
 
-/-- Every module refines itself. -/
-theorem denot_refines_self (mode : Mode) (O : Oracle) {I : Interface} (M : Module I) :
-    (M.denot mode O).Refines (M.denot mode O) :=
-  Denot.Refines.refl _
-
 /-- A node whose children refine those of another node with the same body
 refines it. -/
 theorem denot_node_refines (mode : Mode) (O : Oracle) {S : Scope} (body : Body S)

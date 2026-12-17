@@ -27,14 +27,6 @@ theorem Agree.mapError_left {ε A B : Type} {r : A → B → Prop} {x : Except �
     (f : ε → ε) : Agree r (x.mapError f) y ↔ Agree r x y := by
   cases x <;> cases y <;> exact Iff.rfl
 
-theorem Agree.mapError_right {ε A B : Type} {r : A → B → Prop} {x : Except ε A} {y : Except ε B}
-    (f : ε → ε) : Agree r x (y.mapError f) ↔ Agree r x y := by
-  cases x <;> cases y <;> exact Iff.rfl
-
-theorem Except.mapError_eq_ok {ε A : Type} {x : Except ε A} {f : ε → ε} {a : A} :
-    x.mapError f = .ok a ↔ x = .ok a := by
-  cases x <;> simp [Except.mapError]
-
 /-! ## The kernel, one constructor at a time -/
 
 namespace Body

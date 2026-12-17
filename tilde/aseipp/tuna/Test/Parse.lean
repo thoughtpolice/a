@@ -452,8 +452,14 @@ def errorOf (src : String) : String :=
 #guard errorOf (withReg "  reg r : bits 2 @clk = 0\n") == "5:3: instance r is declared twice"
 #guard errorOf (withReg "  rule a @clk =\n    skip\n  rule a @clk =\n    skip\n") ==
   "7:3: rule a is declared twice"
-#guard errorOf "design d\nclock clk\nclock clk\nmodule top : {}\n" ==
-  "3:1: clock clk is declared twice"
+-- A clock or a reset declared twice elaborates, as the IR holds it, and is
+-- a problem of the design (`tuna check`), with the message it has for a
+-- design written in Lean.
+#guard (Design.parse "design d\nclock clk\nclock clk\nmodule top : {}\n").toOption.map
+    (·.problems) == some [.clockDeclaredTwice "clk"]
+#guard (Design.parse
+    "design d\nclock clk\nreset r : sync @clk\nreset r : async @clk\nmodule top : {}\n").toOption.map
+    (·.problems) == some [.resetDeclaredTwice "r"]
 #guard errorOf (withReg "  rule a @clk =\n    skip\n  schedule clk = [b]\n") ==
   "7:19: no rule named b in this module; its rules are a"
 #guard errorOf (withReg "  rule a @clk =\n    skip\n  schedule fast = [a]\n") ==

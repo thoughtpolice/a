@@ -34,6 +34,16 @@ open Tuna
 #guard_msgs in
 #print axioms Theorems.oraat_tree
 
+/-- info: 'Tuna.Theorems.oraat_tree_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.oraat_tree_run
+
+/--
+info: 'Tuna.Theorems.oraat_tree_value' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.oraat_tree_value
+
 /-- info: 'Tuna.Theorems.oraat_externs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Theorems.oraat_externs
@@ -55,6 +65,50 @@ info: 'Tuna.Theorems.oraat_tree_externs' depends on axioms: [propext, Classical.
 -/
 #guard_msgs in
 #print axioms Theorems.oraat_tree_externs
+
+/--
+info: 'Tuna.Theorems.oraat_tree_externs_run' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.oraat_tree_externs_run
+
+/--
+info: 'Tuna.Theorems.oraat_tree_externs_value' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.oraat_tree_externs_value
+
+/-- info: 'Tuna.Theorems.tickSteps_fired' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.tickSteps_fired
+
+/-- info: 'Tuna.Theorems.tickSteps_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.tickSteps_value
+
+/--
+info: 'Tuna.Theorems.tickSteps_action' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.tickSteps_action
+
+/--
+info: 'Tuna.Theorems.tickSteps_fired_tree' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.tickSteps_fired_tree
+
+/--
+info: 'Tuna.Theorems.tickSteps_value_tree' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.tickSteps_value_tree
+
+/--
+info: 'Tuna.Theorems.tickSteps_action_tree' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.tickSteps_action_tree
 
 /-! ## Flattening -/
 

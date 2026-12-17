@@ -7,11 +7,13 @@ public import Tuna.Compile
 public import Tuna.Flatten
 public import Tuna.Proofs.Compile
 public import Tuna.Examples
+public import Test.Common
 -- Lets `#guard` run the compiler and both semantics while this module
 -- elaborates.
 meta import Tuna.Compile
 meta import Tuna.Flatten
 meta import Tuna.Examples
+meta import Test.Common
 
 /-!
 # The compiler to circuits
@@ -38,23 +40,9 @@ deep.
 -- modules would, which it insists on for code whose types mention them.
 @[expose] public section
 
-open Tuna Tuna.Examples
+open Tuna Tuna.Examples Tuna.Test
 
 /-! ## The check -/
-
-/-- The registers and the first sixteen entries of every memory of a
-state of a module tree, by dotted path, as numbers. -/
-def regValues (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → List (String × Nat)
-  | _, .reg r, s => [("", (s : r.ty.denote).toNat)]
-  | _, .mem m, s =>
-    (List.range (min (2 ^ m.addr) 16)).map fun i =>
-      (s!"[{i}]", ((s : m.Contents) (BitVec.ofNat m.addr i)).toNat)
-  | _, .extern _ _, _ => []
-  | _, @Module.node S _ children, s =>
-    (List.finRange S.length).flatMap fun j =>
-      (regValues O (children j) (s j)).map fun (p, v) =>
-        (if p.isEmpty then S[j].1 else if p.startsWith "[" then S[j].1 ++ p
-         else S[j].1 ++ "." ++ p, v)
 
 /-- What is compared of two states of a design: its registers and memory
 entries, and the printed state, which also shows the externs' states. -/
@@ -71,15 +59,54 @@ are those of the cycle semantics. -/
 def firedAgree (fs : List (String × Bool)) (r : Fired) : Bool :=
   (fs.filter (·.2)).map (·.1) == r.fired && (fs.filter (!·.2)).map (·.1) == r.failed.map (·.1)
 
-/-- For a tick of clock `c` from `R`: whether the compiled circuits give
-the state, the observations and the fired rules of `Design.tick`. -/
+/-- A tick of clock `c` of `C` from `R` by the circuits `cc`, evaluated
+once (`ClockCircuits.run`): the state after it, what the environment sees
+of it, and each rule of the schedule with whether it fires. With
+`cc = C.clock c` these are `C.step`, `C.outputs` and `C.fired`
+(`circuitTick_eq`), each of which compiles the clock and evaluates its
+circuits anew. -/
+def circuitTick (O : Oracle) {D : Design} (C : Compiled D) (c : String)
+    (cc : ClockCircuits C.flat.S D.iface C.flat.leaves) (env : TickEnv D.iface)
+    (resets : String → Bool) (R : D.State O) :
+    D.State O × TickObs D.iface × List (String × Bool) :=
+  let R' := cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)
+  let sv := cc.run O R' env resets
+  (cast (C.state_eq O).symm (cast (C.flat.state_eq_leaves O).symm
+      (FlatModule.stepFrom O c C.flat.leaves cc.next R' env resets sv.vals)),
+    ⟨sv.values, sv.actions⟩, sv.fired.reverse)
+
+/-- What `FlatModule.outputs` and `FlatModule.fired` give: the stages
+evaluated as `circuitTick` evaluates them. -/
+theorem outputs_fired_run (O : Oracle) {I : Interface} (F : FlatModule I)
+    (cc : ClockCircuits F.S I F.leaves) (env : TickEnv I) (resets : String → Bool)
+    (R : F.State O) :
+    F.outputs O cc env resets R =
+        ⟨(cc.run O (cast (F.state_eq_leaves O) R) env resets).values,
+          (cc.run O (cast (F.state_eq_leaves O) R) env resets).actions⟩ ∧
+      F.fired O cc env resets R =
+        (cc.run O (cast (F.state_eq_leaves O) R) env resets).fired.reverse := by
+  cases F
+  exact ⟨rfl, rfl⟩
+
+/-- `circuitTick` on the circuits of `C`'s clock is `C.step`, `C.outputs`
+and `C.fired`: what `tickAgrees` checks is what they compute. -/
+theorem circuitTick_eq (O : Oracle) {D : Design} (C : Compiled D) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    circuitTick O C c (C.clock c) env resets R =
+      (C.step O c env resets R, C.outputs O c env resets R, C.fired O c env resets R) := by
+  obtain ⟨ho, hf⟩ := outputs_fired_run O C.flat (C.clock c) env resets (cast (C.state_eq O) R)
+  rw [show C.outputs O c env resets R = _ from ho, show C.fired O c env resets R = _ from hf]
+  rfl
+
+/-- For a tick of clock `c` from `R`, whose outcome in the cycle semantics
+is `tick` (`D.tick .fjfj O c env R resets`): whether the compiled circuits
+give its state, its observations and its fired rules. -/
 def tickAgrees (O : Oracle) (D : Design) (C : Compiled D) (c : String) (env : TickEnv D.iface)
-    (resets : String → Bool) (R : D.State O) : Bool :=
-  match D.tick .fjfj O c env R resets with
-  | (R', r) =>
-    stateKey O D (C.step O c env resets R) == stateKey O D R' &&
-      (C.outputs O c env resets R).agree r.out.observe &&
-      firedAgree (C.fired O c env resets R) r.fired
+    (resets : String → Bool) (R : D.State O) (tick : D.State O × TickResult D) : Bool :=
+  match circuitTick O C c (C.clock c) env resets R with
+  | (R', out, fired) =>
+    stateKey O D R' == stateKey O D tick.1 && out.agree tick.2.out.observe &&
+      firedAgree fired tick.2.fired
 
 /-- For a run of events from `R`, each tick's agreement (`tickAgrees`),
 the next tick starting where the cycle semantics left the state. An
@@ -88,7 +115,8 @@ def runAgrees (O : Oracle) (D : Design) (C : Compiled D) :
     List (Design.CycleEvent D) → D.State O → List Bool
   | [], _ => []
   | .tick c env resets :: es, R =>
-    tickAgrees O D C c env resets R :: runAgrees O D C es (D.tick .fjfj O c env R resets).1
+    let tick := D.tick .fjfj O c env R resets
+    tickAgrees O D C c env resets R tick :: runAgrees O D C es tick.1
   | .asyncReset rs :: es, R => runAgrees O D C es (D.asyncReset O rs R)
 
 /-- Whether the design compiles and its circuits agree with the cycle
@@ -102,9 +130,6 @@ def agrees (O : Oracle) (D : Design) (events : List (Design.CycleEvent D))
 
 /-- `n` ticks of `clk` with no inputs or resets. -/
 def silent (D : Design) (n : Nat := 4) : List (Design.CycleEvent D) := List.replicate n .silent
-
-/-- The oracle for designs without externs. -/
-abbrev O₀ : Oracle := .empty
 
 /-! ## Which designs compile
 
@@ -382,8 +407,8 @@ end ports
 
 namespace resetAcc
 
-/-- An accumulator: `peek` reads it and `add` adds to it. -/
-def iface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], [⟨"add", .bits 8, "clk"⟩]⟩
+-- `accum`'s interface, register and scope.
+open accum (iface seen scope)
 
 /-- The accumulator, from 0; any reset sets it to 16. -/
 def denot : Denot iface where
@@ -402,12 +427,6 @@ def denot : Denot iface where
 
 /-- The oracle with the accumulator. -/
 def O : Oracle := .ofList [("accum", ⟨iface, denot⟩)]
-
-/-- Where `look` copies the accumulator. -/
-def seen : Reg := .mk' (.bits 8) 0
-
-/-- `acc`, `seen`. -/
-def scope : Scope := [("acc", iface), ("seen", seen.iface)]
 
 /-- `[look; add_one]` on `clk`. -/
 def body : Body scope :=
@@ -785,7 +804,9 @@ def stageSize {S : Scope} {I : Interface} (s : Stage S I) : Nat :=
 
 -- One stage per rule, each of a few dozen gates.
 #guard match (chain.design 20).compile with
-  | some C => (C.clock "clk").stages.length == 20 && (C.clock "clk").stages.all (stageSize · < 100)
+  | some C =>
+    let stages := (C.clock "clk").stages
+    stages.length == 20 && stages.all (stageSize · < 100)
   | none => false
 
 /-! ## The theorem

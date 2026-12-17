@@ -18,12 +18,12 @@ Designs compiled and printed whole, compared with the text they should
 read as: these goldens are where the emitter's output is judged. Kôika's
 `collatzEhr` is one register and its two rules' data path; `io` shows
 the ports of methods; `twoClocks` a synchronous and an asynchronous
-reset; `pipeline` externs, and a register whose name is a reserved word;
-and three designs of this file an extern with an action method, a module
+reset; `pipeline` externs, and a register whose name is a reserved word,
+as are three of a design file here; and three designs of this file an extern with an action method, a module
 with all its methods in its schedule, and an extern with a port for a
 reset of its clock. Then the instances of the library's externs, which
 are instances of the library's modules (`dma`), what does not compile
-for them, and `--externs`. Then checks of every design: which compile,
+for them, ports told apart by what they carry, and `--externs`. Then checks of every design: which compile,
 and that every wire declared is used; and the designs with sub-modules,
 flattened.
 -/
@@ -38,6 +38,13 @@ open Tuna Tuna.Examples
 -- amount of many bits shifting everything out (`Binop.eval_shl`).
 #guard Verilog.fold .shl 8 [(8, 0xff), (200, 2 ^ 199)] == some 0
 #guard Verilog.fold .shl 8 [(8, 0x0f), (4, 4)] == some 0xf0
+-- The operators keep their parameters (a repetition its count), and
+-- operands of other widths than the operator's type are not folded.
+#guard Verilog.fold (.repeat 3) 6 [(2, 0b10)] == some 0b101010
+#guard Verilog.fold .sext 8 [(4, 0x8)] == some 0xf8
+#guard Verilog.fold .concat 12 [(4, 0xa), (8, 0x5c)] == some 0xa5c
+#guard Verilog.fold .add 8 [(8, 0xff), (4, 1)] == none
+#guard Verilog.fold .eq 8 [(8, 1), (8, 1)] == none
 
 /-! ## Designs -/
 
@@ -169,6 +176,42 @@ module pipeline (
   end
 endmodule
 "#
+
+/-- A design file whose registers are named by reserved words of
+SystemVerilog that are not Verilog's: `new`, `logic` and `this`. -/
+def keywordRegs : String :=
+  "design keywords\nclock clk\nmodule top : {}\n  reg new : bits 8 @clk = 0x01#8\n" ++
+    "  reg logic : bits 8 @clk = 0x02#8\n  reg this : bits 8 @clk = 0x00#8\n" ++
+    "  rule step @clk =\n    new.wr0(new.rd0 + logic.rd0);\n    logic.wr0(this.rd0);\n" ++
+    "    this.wr0(new.rd0)\n  schedule clk = [step]\n"
+
+-- Every reserved word of IEEE 1800-2017 gets a `_` after it (`keywords`),
+-- so that `new` is `new_` and its next value `new__next`.
+#guard Verilog.keywords.length == 248
+#guard Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok keywordRegs)] == { out := r#"// The design keywords, compiled by Tuna. One tick of a clock is one rising edge.
+module keywords (
+  input logic clk
+);
+
+  // State
+  logic [7:0] new_ = 8'h01;
+  logic [7:0] logic_ = 8'h02;
+  logic [7:0] this_ = 8'h00;
+
+  // Logic
+  wire [7:0] new__next = new_ + logic_;
+
+  // Updates
+  always_ff @(posedge clk) begin
+    new_ <= new__next;
+    logic_ <= this_;
+    this_ <= new_;
+  end
+endmodule
+"# }
+#guard ["uwire", "interconnect", "s_until_with", "accept_on", "bufif1", "pulsestyle_onevent"].all
+  fun w => Verilog.sanitize w == w ++ "_"
+#guard Verilog.sanitize "news" == "news"
 
 namespace accum
 
@@ -502,6 +545,54 @@ def twoSeeds (ext : String) : String :=
     "\n").filter (·.startsWith "    .seed_rdy") ==
   ["    .seed_rdy_arg_0(b),", "    .seed_rdy_0(rng_seed_rdy_0),", "    .seed_rdy_arg_1(a),",
    "    .seed_rdy_1(rng_seed_rdy_1),"]
+
+/-- A design file with an instance of `myext`, whose value method `x_rdy`,
+taking `arg`, has the name of the readiness of its action method `x`: `look`
+reads `x_rdy`, and `put` calls `x` with what `look` wrote. -/
+def rdyNamed (arg : String) : String :=
+  "design rdy\nclock clk\nmodule top : {}\n  reg seen : bits 8 @clk = 0x00#8\n" ++
+    s!"  extern e = myext : \{ value x_rdy : {arg} -> bits 8 @clk; action x : bits 8 @clk }\n" ++
+    s!"  rule look @clk =\n    seen.wr0(e.x_rdy{if arg == "unit" then "" else "(0x01#8)"})\n" ++
+    "  rule put @clk =\n    e.x(seen.rd1)\n  schedule clk = [look; put]\n"
+
+-- The emitter knows a port by what it carries (`ExtPort`), not by its
+-- name: `x_rdy`'s result is on `x_rdy_ret`, and the readiness of `x` on
+-- `x_rdy_arg` and `x_rdy`, neither numbered as two calls of one method.
+#guard Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok (rdyNamed "unit"))] == { out := r#"// The design rdy, compiled by Tuna. One tick of a clock is one rising edge.
+module rdy (
+  input logic clk
+);
+
+  // State
+  logic [7:0] seen = 8'h00;
+
+  // Extern results
+  wire [7:0] e_x_rdy_ret;
+  wire e_x_rdy;
+
+  // Logic
+  wire [7:0] e_x_arg = e_x_rdy ? e_x_rdy_ret : 8'h00;
+
+  // Externs
+  myext e (
+    .clk(clk),
+    .x_rdy_ret(e_x_rdy_ret),
+    .x_rdy_arg(e_x_rdy_ret),
+    .x_rdy(e_x_rdy),
+    .x_en(e_x_rdy),
+    .x_arg(e_x_arg)
+  );
+
+  // Updates
+  always_ff @(posedge clk) seen <= e_x_rdy_ret;
+endmodule
+"# }
+-- When `x_rdy` takes an argument too, its port and the readiness argument
+-- of `x` would both be `x_rdy_arg`, which no module can have.
+#guard Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok (rdyNamed "bits 8"))] ==
+  { err := "tuna: rdy cannot be compiled: e = myext would have two ports named x_rdy_arg: " ++
+      "the argument of value method x_rdy and the argument of the readiness of action method x\n",
+    code := 2 }
 -- Without the library, `dma`'s instances are externs like any other, with
 -- the ports the design uses only.
 /-- Whether `dma`, compiled without the library, has the line `l`. -/
@@ -512,7 +603,7 @@ def dmaAlone (l : String) : Bool :=
 
 -- `--externs` appends the library's modules the design instantiates, in
 -- the library's order, so that the text elaborates by itself; it changes
--- nothing for a design without them, and nothing but `verilog`.
+-- nothing for a design without them, and is an option of `verilog` only.
 #guard Driver.exec ["verilog", "--externs", "dma"] ==
   { out := (Driver.exec ["verilog", "dma"]).out ++
       "\n// The library's modules that the design instantiates (sv/tuna_externs.sv).\n" ++
@@ -521,7 +612,8 @@ def dmaAlone (l : String) : Bool :=
   ("\n" ++ Externs.ddr.verilog)
 #guard Driver.exec ["verilog", "--externs", "pipeline"] == Driver.exec ["verilog", "pipeline"]
 #guard Driver.exec ["verilog", "--externs", "collatzEhr"] == Driver.exec ["verilog", "collatzEhr"]
-#guard Driver.exec ["print", "--externs", "dma"] == Driver.exec ["print", "dma"]
+#guard (Driver.exec ["print", "--externs", "dma"]).err.startsWith
+  "tuna: --externs is an option of verilog only\n"
 
 /-! ## Every design -/
 

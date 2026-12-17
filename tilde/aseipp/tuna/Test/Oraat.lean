@@ -6,10 +6,12 @@ module
 public import Tuna.Proofs.Oraat
 public import Tuna.Proofs.OraatTree
 public import Tuna.Examples
+public import Test.Common
 -- Lets `#guard` run both semantics on the examples while this module elaborates.
 meta import Tuna.Proofs.Oraat
 meta import Tuna.Proofs.OraatTree
 meta import Tuna.Examples
+meta import Test.Common
 
 /-!
 # One rule at a time
@@ -32,29 +34,9 @@ only, in the kernel as in the tick.
 -- modules would, which it insists on for code whose types mention them.
 @[expose] public section
 
-open Tuna Tuna.Examples
+open Tuna Tuna.Examples Tuna.Test
 
 /-! ## Helpers -/
-
--- Outcomes are compared as values.
-deriving instance BEq for Except
-
-/-- The registers and the first sixteen entries of every memory of a state
-of a module tree, by dotted path, as numbers. -/
-def regValues (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → List (String × Nat)
-  | _, .reg r, s => [("", (s : r.ty.denote).toNat)]
-  | _, .mem m, s =>
-    (List.range (min (2 ^ m.addr) 16)).map fun i =>
-      (s!"[{i}]", ((s : m.Contents) (BitVec.ofNat m.addr i)).toNat)
-  | _, .extern _ _, _ => []
-  | _, @Module.node S _ children, s =>
-    (List.finRange S.length).flatMap fun j =>
-      (regValues O (children j) (s j)).map fun (p, v) =>
-        (if p.isEmpty then S[j].1 else if p.startsWith "[" then S[j].1 ++ p
-         else S[j].1 ++ "." ++ p, v)
-
-/-- The oracle for designs without externs. -/
-abbrev O₀ : Oracle := .empty
 
 /-- Both sides of the theorem on a state, as registers: the kernel run of
 the tick's events from `s`, and the state the tick commits. -/

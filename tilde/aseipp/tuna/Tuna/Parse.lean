@@ -113,10 +113,6 @@ def isIdentStart (c : Char) : Bool := c.isAlpha || c == '_'
 /-- A character that can continue an identifier. -/
 def isIdentChar (c : Char) : Bool := c.isAlphanum || c == '_'
 
-/-- A hexadecimal digit. -/
-def isHexDigit (c : Char) : Bool :=
-  c.isDigit || (decide ('a' ≤ c) && decide (c ≤ 'f')) || (decide ('A' ≤ c) && decide (c ≤ 'F'))
-
 /-- The value of a hexadecimal digit. -/
 def digitValue (c : Char) : Nat :=
   if c.isDigit then c.toNat - '0'.toNat
@@ -161,29 +157,53 @@ def LexState.push (st : LexState) (tok : Tok) (len : Nat) (text : String) : LexS
 def LexState.error {α : Type} (st : LexState) (msg : String) : Except Error α :=
   .error ⟨⟨st.line, st.col⟩, msg⟩
 
-/-- A number at `st.i`: decimal, `0x` hexadecimal or `0b` binary digits,
-then optionally `#` and a decimal width. -/
-def lexNumber (cs : Array Char) (st : LexState) : Except Error LexState := do
-  let i := st.i
+/-- A number as the text writes it (`numberAt`): its value, how many
+digits it has if it is written in binary, its width if `#` gives one, where
+its digits end (before the `#`) and where it ends. -/
+structure Number where
+  value : Nat
+  binDigits : Option Nat
+  width : Option Nat
+  digitsEnd : Nat
+  stop : Nat
+
+/-- The number at position `i` of `cs`, the grammar of literals that the
+lexer and a stimulus share: decimal, `0x` hexadecimal or `0b` binary
+digits, then optionally `#` and a decimal width; or why there is none
+there. Whether the value fits in the width, and what may follow the
+number, are the caller's to say. -/
+def numberAt (cs : Array Char) (i : Nat) : Except String Number := do
   let (base, start) :=
     if cs[i]? == some '0' && (cs[i + 1]? == some 'x' || cs[i + 1]? == some 'X') then (16, i + 2)
     else if cs[i]? == some '0' && (cs[i + 1]? == some 'b' || cs[i + 1]? == some 'B') then (2, i + 2)
     else (10, i)
   let digit : Char → Bool := match base with
-    | 16 => isHexDigit
+    | 16 => Char.isHexDigit
     | 2 => fun c => c == '0' || c == '1'
     | _ => Char.isDigit
   let stop := scan cs digit start
-  if stop == start then st.error "expected digits after the number's base"
+  if stop == start then throw "expected digits after the number's base"
   let value := digitsValue cs base start stop
-  let (tok, j) ←
-    if cs[stop]? == some '#' then do
-      let wEnd := scan cs Char.isDigit (stop + 1)
-      if wEnd == stop + 1 then st.error "expected a width after `#`"
-      let w := digitsValue cs 10 (stop + 1) wEnd
-      if value < 2 ^ w then pure (Tok.bv value w, wEnd)
-      else st.error s!"{chars cs i stop} does not fit in {w} bits"
-    else pure (Tok.num value (if base == 2 then some (stop - start) else none), stop)
+  let binDigits := if base == 2 then some (stop - start) else none
+  if cs[stop]? == some '#' then
+    let wEnd := scan cs Char.isDigit (stop + 1)
+    if wEnd == stop + 1 then throw "expected a width after `#`"
+    return ⟨value, binDigits, some (digitsValue cs 10 (stop + 1) wEnd), stop, wEnd⟩
+  return ⟨value, binDigits, none, stop, stop⟩
+
+/-- The number token at `st.i` (`numberAt`), whose value fits in its
+width if it has one, and which no identifier character follows. -/
+def lexNumber (cs : Array Char) (st : LexState) : Except Error LexState := do
+  let i := st.i
+  let n ← match numberAt cs i with
+    | .ok n => pure n
+    | .error msg => st.error msg
+  let tok ← match n.width with
+    | some w =>
+      if n.value < 2 ^ w then pure (Tok.bv n.value w)
+      else st.error s!"{chars cs i n.digitsEnd} does not fit in {w} bits"
+    | none => pure (Tok.num n.value n.binDigits)
+  let j := n.stop
   if (cs[j]?.map isIdentChar).getD false then
     st.error s!"unexpected `{(cs[j]?.getD ' ')}` after the number {chars cs i j}"
   return st.push tok (j - i) (chars cs i j)
@@ -326,12 +346,8 @@ def clock : P String := do
 
 /-! ## Actions -/
 
-/-- The binary operator a symbol writes. -/
-def binopOf? : String → Option Binop
-  | "&" => some .and | "|" => some .or | "^" => some .xor | "+" => some .add | "-" => some .sub
-  | "*" => some .mul | "<<" => some .shl | ">>" => some .lshr | ">>>" => some .ashr
-  | "++" => some .concat | "==" => some .eq | "<u" => some .ult | "<=u" => some .ule
-  | "<s" => some .slt | "<=s" => some .sle | _ => none
+/-- The infix operator a symbol writes (`Binop.infix`, `Binop.symbol`). -/
+def binopOf? (s : String) : Option Binop := Binop.infix.find? (·.symbol == s)
 
 /-- The binary operator the token is, if it is one. -/
 def Token.binop? (t : Token) : Option Binop :=

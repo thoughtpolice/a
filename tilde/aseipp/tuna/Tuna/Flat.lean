@@ -56,6 +56,23 @@ inductive Leaf : Interface → Type
 
 namespace Leaf
 
+/-- What a leaf is, without the interface that indexes it: what the
+backends look at to print a leaf. -/
+inductive Kind where
+  | reg (r : Reg)
+  | mem (m : Mem)
+  | extern (name : String) (I : Interface)
+  | childless
+
+instance : Inhabited Kind := ⟨.childless⟩
+
+/-- What the leaf is (`Kind`). -/
+def kind : {I : Interface} → Leaf I → Kind
+  | _, reg r => .reg r
+  | _, mem m => .mem m
+  | _, extern name I => .extern name I
+  | _, childless _ _ => .childless
+
 /-- The leaf as a module. -/
 def toModule : {I : Interface} → Leaf I → Module I
   | _, reg r => .reg r
@@ -226,5 +243,10 @@ theorem Module.toFlat?_toModule : {I : Interface} → {M : Module I} → {F : Fl
 
 /-- The flat module of a design's top, if it is flat. -/
 def Design.toFlat? (D : Design) : Option (FlatModule D.iface) := D.top.toFlat?
+
+/-- Why the backends refuse a design whose top module is not flat
+(`Design.toFlat?`). -/
+def Design.notFlatMessage : String :=
+  "its top module has a sub-module, and only flat modules compile (`--flatten` flattens it)"
 
 end Tuna

@@ -4,6 +4,7 @@
 module
 
 public import Tuna.Cycle
+public import Tuna.Surface
 
 /-!
 # A concrete syntax
@@ -72,11 +73,15 @@ def chunks {α : Type} (n : Nat) (xs : List α) : List (List α) :=
       if k + 1 = n then (done.push (x :: cur).reverse, [], 0) else (done, x :: cur, k + 1)
   (if cur.isEmpty then done else done.push cur.reverse).toList
 
+/-- The lines `ls` as one text, each ended by a newline: how the backends
+and the program put their output together. -/
+def joinLines (ls : List String) : String := String.join (ls.map (· ++ "\n"))
+
 /-! ## Types and values -/
 
-/-- A type as it is written: `bits 8`, and `unit` for `bits 0`. -/
-def Ty.pretty (τ : Ty) : Format :=
-  if τ.width = 0 then "unit" else s!"bits {τ.width}"
+/-- A type as it is written (`Ty.name`): `bits 8`, and `unit` for
+`bits 0`. -/
+def Ty.pretty (τ : Ty) : Format := τ.name
 
 /-- A value as a literal: Lean's `BitVec` notation, `0x2a#8` (as many
 hexadecimal digits as the width needs, then the width), and `tt` for
@@ -104,27 +109,17 @@ def Unop.pretty {σ τ : Ty} (op : Unop σ τ) (a : Format) : Format :=
     | ps => "[" ++ ",".intercalate (ps.map toString) ++ "]"
   Format.text (op.name ++ params ++ "(") ++ Format.nest 2 a ++ ")"
 
-/-- A binary operator's infix symbol. Comparisons say whether they are
-unsigned (`<u`) or signed (`<s`); `>>` shifts in zeroes and `>>>` copies of
-the sign bit; `++` concatenates. `sel` is written `a[b]` instead
-(`Binop.isSel`), and its symbol here is only a fallback. -/
-def Binop.symbol {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → String
-  | .and => "&"
-  | .or => "|"
-  | .xor => "^"
-  | .add => "+"
-  | .sub => "-"
-  | .mul => "*"
-  | .shl => "<<"
-  | .lshr => ">>"
-  | .ashr => ">>>"
-  | .concat => "++"
-  | .eq => "=="
-  | .ult => "<u"
-  | .ule => "<=u"
-  | .slt => "<s"
-  | .sle => "<=s"
-  | .sel => "[]"
+/-- The operator as the concrete syntax writes it, without its widths
+(`Surface.Binop`). -/
+def Binop.toSurface {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Surface.Binop
+  | .and => .and | .or => .or | .xor => .xor | .add => .add | .sub => .sub | .mul => .mul
+  | .shl => .shl | .lshr => .lshr | .ashr => .ashr | .concat => .concat | .eq => .eq
+  | .ult => .ult | .ule => .ule | .slt => .slt | .sle => .sle | .sel => .sel
+
+/-- A binary operator's infix symbol (`Surface.Binop.symbol`). `sel` is
+written `a[b]` instead (`Binop.isSel`), and its symbol here is only a
+fallback. -/
+def Binop.symbol {σ₁ σ₂ τ : Ty} (op : Binop σ₁ σ₂ τ) : String := op.toSurface.symbol
 
 /-- Whether the operator is `sel`, which is printed as indexing, `a[b]`. -/
 def Binop.isSel {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Bool
@@ -132,10 +127,8 @@ def Binop.isSel {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Bool
   | _ => false
 
 /-- Whether the operator's operands have one type, so that the parser
-can take one operand's type from the other's. -/
-def Binop.sameWidth {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Bool
-  | .and | .or | .xor | .add | .sub | .mul | .eq | .ult | .ule | .slt | .sle => true
-  | _ => false
+can take one operand's type from the other's (`Surface.Binop.sameWidth`). -/
+def Binop.sameWidth {σ₁ σ₂ τ : Ty} (op : Binop σ₁ σ₂ τ) : Bool := op.toSurface.sameWidth
 
 /-- Whether the operator is `concat`, which an action call's argument
 prints as two arguments, `rf.wr0(a, d)`. -/
@@ -160,14 +153,19 @@ def name : {Γ : Ctx} → {τ : Ty} → Var Γ τ → String
 
 end Var
 
-/-- `x`, or if a variable printed as `x` is in scope, `x_k` for the least
-`k ≥ 1` that is not: the name a new binder is printed with, so that it
-hides nothing. One of the `taken.length + 1` candidates is always free. -/
-def freshName (x : String) (taken : List String) : String :=
-  if taken.contains x then
-    (((List.range (taken.length + 1)).map fun k => s!"{x}_{k + 1}").find? fun y =>
-      !taken.contains y).getD x
-  else x
+/-- `x` if it is not `taken`, and otherwise `x_k` for the least `k ≥ 1`
+that is not: the name a new binder is printed with, so that it hides
+nothing, and how the SystemVerilog names what it declares. `count` bounds
+how many names are taken, so that one of `x_1` to `x_(count + 1)` is
+free. -/
+def freshName (x : String) (taken : String → Bool) (count : Nat) : String :=
+  if taken x then go 1 count else x
+where
+  /-- The first of `x_k`, …, `x_(k + fuel - 1)` that is not taken, else
+  `x_(k + fuel)`. -/
+  go (k : Nat) : Nat → String
+    | 0 => s!"{x}_{k}"
+    | fuel + 1 => if taken s!"{x}_{k}" then go (k + 1) fuel else s!"{x}_{k}"
 
 /-! ## Actions -/
 
@@ -275,7 +273,7 @@ def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String �
   | _, _, _, .var x, names => (names[x.index]?.getD x.name : String)
   | _, _, _, .abort, _ => "abort"
   | _, _, p, @Action.let_ _ _ σ _ x e body, names =>
-    let x' := freshName x names
+    let x' := freshName x names.contains names.length
     let value := if e.synth then fmt .inner e names else ascribed (fmt .arg e names) σ
     parenIf (p = .inner || p = .operand)
       (Format.text ("let " ++ x' ++ " = ") ++ Format.nest 2 value ++ " in" ++
@@ -385,7 +383,7 @@ def Mem.prettyInit (m : Mem) : Format :=
     let img := m.image
     if img.exceptions.isEmpty then value img.default
     else
-      let shown := (img.entries.toList.reverse.dropWhile (· == 0)).reverse
+      let shown := (img.entries.popWhile (· == 0)).toList
       -- Every value of the width prints with as many characters.
       let w := (value 0).pretty.length
       let listLength := 2 + shown.length * w + 2 * (shown.length - 1)
@@ -460,17 +458,15 @@ where
   go : {I : Interface} → Module I → List String
     | _, reg r => [r.clock]
     | _, mem m => [m.clock]
-    | _, extern _ I => I.values.map (·.clock) ++ I.actions.map (·.clock)
+    | _, extern _ I => I.clocks
     | _, @node S body children =>
-      body.iface.values.map (·.clock) ++ body.iface.actions.map (·.clock) ++
-        body.rules.map (·.clock) ++ (List.finRange S.length).flatMap fun j => go (children j)
+      body.iface.clocks ++ body.rules.map (·.clock) ++
+        (List.finRange S.length).flatMap fun j => go (children j)
 
-/-- 0 for a register, 1 for a memory, 2 for an extern and 3 for a node. -/
-def kind {I : Interface} : Module I → Nat
-  | reg _ => 0
-  | mem _ => 1
-  | extern _ _ => 2
-  | node _ _ => 3
+/-- Whether the module is a node, which is printed as a sub-module. -/
+def isNode {I : Interface} : Module I → Bool
+  | node _ _ => true
+  | _ => false
 
 /-- `extern name : iface`, or `extern name = ext : iface` when the extern
 the oracle knows as `ext` is instantiated under another name. -/
@@ -486,7 +482,7 @@ def prettyWith (clocks : List String) : {I : Interface} → String → Module I 
   | _, name, @node S body children =>
     let kids := (List.finRange S.length).map fun j =>
       let f := prettyWith clocks S[j].1 (children j)
-      if (children j).kind = 3 then
+      if (children j).isNode then
         Format.text ("inst " ++ S[j].1 ++ " =") ++ Format.nest 2 (Format.line ++ f)
       else f
     let items : List Format :=

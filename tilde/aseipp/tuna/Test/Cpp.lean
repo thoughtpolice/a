@@ -129,8 +129,9 @@ memory of 0-bit entries has no bytes. -/
   "tick 1 clk: fired produce; failed consume (in q.first: abort)"
 #guard ((Driver.exec ["run", "--plain", "--flatten", "fifoPipe", "1"]).out.splitOn "\n").contains
   "tick 1 clk: fired produce; failed consume (abort)"
--- `--plain` changes nothing but `run`.
-#guard Driver.exec ["print", "--plain", "collatz"] == Driver.exec ["print", "collatz"]
+-- `--plain` is an option of `run` only.
+#guard (Driver.exec ["print", "--plain", "collatz"]).err.startsWith
+  "tuna: --plain is an option of run only\n"
 
 /-! ## The generated code -/
 
@@ -188,6 +189,13 @@ struct report {
   std::vector<std::pair<const char*, const char*>> failed;
   std::array<value_out, 0> values{};
   std::array<action_out, 0> actions{};
+  // Empties it for the next tick, keeping the vectors' storage.
+  void clear() {
+    fired.clear();
+    failed.clear();
+    values = {};
+    actions = {};
+  }
 };
 
 // The externs, to be implemented by overriding these methods. The defaults
@@ -310,14 +318,15 @@ inline design_desc describe() {
 // `async <reset>`, each followed by the state.
 inline int run(int argc, char** argv, externs& ext) {
   const design_desc d = describe();
-  std::vector<stim_event> events;
+  run_events events;
   if (int status = read_args(argc, argv, d, events)) return status;
   std::unique_ptr<model> m(new model(ext));
   std::printf("initial\n");
   m->print_state();
   std::vector<unsigned long> ticks(d.clocks.size(), 0);
+  report rep;
   for (const stim_event& e : events) {
-    report rep;
+    rep.clear();
     m->event(e, &rep);
     if (e.async) std::printf("async %s\n", d.resets[e.index].name);
     else print_tick(++ticks[e.index], d.clocks[e.index], bracket(d, e), rep);
@@ -337,46 +346,45 @@ inline int run(int argc, char** argv, externs& ext) {
   "      acc.acc_.data0 = ((state.acc_ + ((uint64_t)state.rf[state.idx])) & 0xffull);"
 -- Resets: synchronous at the commit of their clock, asynchronous also
 -- between ticks.
-#guard (cppLines twoClocks.design).contains "    if (rs.rstA) state.a = 0x0ull;"
-#guard (cppLines twoClocks.design).contains "  void async_reset(reset_id r) {"
+#guard
+  let ls := cppLines twoClocks.design
+  ls.contains "    if (rs.rstA) state.a = 0x0ull;" && ls.contains "  void async_reset(reset_id r) {"
 -- A flattening's token compiles to nothing but its α: `fjfjViolation`'s
 -- rule calls `q.tok` twice in a row, so it fails there, and needs no flag.
-#guard (cppLines fjfjViolation.design.flatten).contains
-  "      why = \"a second action call on q.tok\";"
-#guard !(cppLines fjfjViolation.design.flatten).any (·.contains "alpha_q_tok")
+#guard
+  let ls := cppLines fjfjViolation.design.flatten
+  ls.contains "      why = \"a second action call on q.tok\";" &&
+    !ls.any (·.contains "alpha_q_tok")
 /-! ## Values of any width
 
 A value of more than 128 bits is a `wide` (`Cpp.cty`), with no limit on
 its width; what is not supported is a memory larger than every backend
 supports. -/
 
-/-- A register of 128 bits, and a rule writing it what it reads. -/
-def wide128 : Design where
+/-- A register of `w` bits from `init`, and a rule writing it what it reads.
+The bounds are proved by hand, as for `memOf` below. -/
+def copyReg (w : Nat) (init : BitVec w) : Design where
   name := "wide"
   clocks := ["clk"]
   resets := []
   iface := .empty
-  top := .node' (.noMethods [{ name := "copy", clock := "clk", body := .wr .p0 0 (.rd .p0 0) }]
-      (Body.singleClock "clk" [.ruleAt 0]))
-    (.cons "r" (.reg (.mk' (.bits 128) 0)) .nil)
+  top := .node' (S := [("r", (Reg.mk' (.bits w) init).iface)])
+    (.noMethods
+      [{ name := "copy", clock := "clk",
+         body := .wr .p0 0 (.rd .p0 0 (by exact Nat.zero_lt_one) (by exact Nat.zero_lt_two))
+           (by exact Nat.zero_lt_one) (by exact Nat.zero_lt_two) }]
+      (Body.singleClock "clk" [.ruleAt 0 Nat.zero_lt_one]))
+    (.cons "r" (.reg (.mk' (.bits w) init)) .nil)
 
-/-- The same with 129 bits, a `wide<129>`. -/
-def wide129 : Design where
-  name := "wide"
-  clocks := ["clk"]
-  resets := []
-  iface := .empty
-  top := .node' (.noMethods [{ name := "copy", clock := "clk", body := .wr .p0 0 (.rd .p0 0) }]
-      (Body.singleClock "clk" [.ruleAt 0]))
-    (.cons "r" (.reg (.mk' (.bits 129) (1 <<< 128))) .nil)
-
-#guard wide128.toCpp.toOption.isSome
-#guard (cppLines wide129).contains
-  ("  wide<129> r = wide<129>{0x0ull, 0x0ull, 0x1ull};  // reg r : bits 129 @clk = " ++
-    "0x100000000000000000000000000000000#129")
-#guard (cppLines wide129).contains "  struct { bool rd1, wr0, wr1; wide<129> data0, data1; } r;"
-#guard (cppLines wide129).contains
-  "    std::printf(\"  %s = %s\\n\", \"r\", hex(state.r, 129).c_str());"
+-- 128 bits, a `u128`, and 129, a `wide<129>`.
+#guard (copyReg 128 0).toCpp.toOption.isSome
+#guard
+  let ls := cppLines (copyReg 129 (1 <<< 128))
+  ls.contains
+      ("  wide<129> r = wide<129>{0x0ull, 0x0ull, 0x1ull};  // reg r : bits 129 @clk = " ++
+        "0x100000000000000000000000000000000#129") &&
+    ls.contains "  struct { bool rd1, wr0, wr1; wide<129> data0, data1; } r;" &&
+    ls.contains "    std::printf(\"  %s = %s\\n\", \"r\", hex(state.r, 129).c_str());"
 
 /-- A value of 160 bits in a rule, cut to 32 bits. -/
 def wideValue : Design where
@@ -817,14 +825,13 @@ def design : Design where
 -- extension, an arithmetic shift, a signed comparison, a bit test and a
 -- shift by an amount that is not a constant; an amount of more than 128 bits
 -- is `tuna::amount` of it.
-#guard (cppLines design).any (·.contains
-  "tuna::sext(((wide<129>)((uint64_t)state.y129)), 64)")
-#guard (cppLines design).any (·.contains "tuna::slt(state.x129, state.y129)")
-#guard (cppLines design).any (·.contains "tuna::sel(state.x129, (state.k & 0x3ffull))")
-#guard (cppLines design).any (·.contains "(state.x129 << (state.k & 0x3ffull))")
-#guard (cppLines design).any (·.contains "tuna::ashr(state.x129, tuna::amount(state.z))")
-#guard (cppLines design).contains "    const uint64_t t_3 = tuna::amount(state.z);"
-#guard (cppLines design).any (·.contains "((state.x129 * state.x129) + state.y129)")
+#guard
+  let ls := cppLines design
+  ["tuna::sext(((wide<129>)((uint64_t)state.y129)), 64)", "tuna::slt(state.x129, state.y129)",
+      "tuna::sel(state.x129, (state.k & 0x3ffull))", "(state.x129 << (state.k & 0x3ffull))",
+      "tuna::ashr(state.x129, tuna::amount(state.z))",
+      "((state.x129 * state.x129) + state.y129)"].all (fun c => ls.any (·.contains c)) &&
+    ls.contains "    const uint64_t t_3 = tuna::amount(state.z);"
 
 end wideOps
 
@@ -1155,21 +1162,34 @@ def design : Design where
   top := .node' body (.cons "int" (.reg int) (.cons "a.b" (.reg ab) (.cons "log" (.reg log)
     (.cons "m0" (.mem m0) (.cons "m1" (.mem m1) (.cons "wide" (.reg wide) .nil))))))
 
--- Locals that nothing reads are left out, and so is the code after a
--- certain failure.
-#guard !(cppLines design).any (·.contains "const uint64_t x = ")
-#guard !(cppLines design).any (·.contains "const uint64_t u = ")
-#guard (cppLines design).contains "    const uint64_t v_1 = ((v + 0x3ull) & 0xffull);"
-#guard (cppLines design).contains
-  "    if (rule_q_uote()) { if (rep) rep->fired.push_back(\"q\\\"uote\"); }"
--- `wide` is the type of values of more than 128 bits, so a register named
--- so is `wide_`.
-#guard (cppLines design).contains
-  "  u128 wide_ = ((u128)0x0ull);  // reg wide : bits 100 @clk = 0x0000000000000000000000000#100"
+#guard
+  let ls := cppLines design
+  -- Locals that nothing reads are left out, and so is the code after a
+  -- certain failure.
+  !ls.any (·.contains "const uint64_t x = ") && !ls.any (·.contains "const uint64_t u = ") &&
+    ls.contains "    const uint64_t v_1 = ((v + 0x3ull) & 0xffull);" &&
+    ls.contains "    if (rule_q_uote()) { if (rep) rep->fired.push_back(\"q\\\"uote\"); }" &&
+    -- `wide` is the type of values of more than 128 bits, so a register
+    -- named so is `wide_`.
+    ls.contains ("  u128 wide_ = ((u128)0x0ull);  // reg wide : bits 100 @clk = " ++
+      "0x0000000000000000000000000#100")
 
 end corners
 
 /-! ## `bigMem`: a memory of `2 ^ 12` entries -/
+
+/-- A memory's line of the trace without its digest: the entries it lists. -/
+def memListing (l : String) : String := (l.splitOn " #fnv64").headD ""
+
+/-- Whether a trace shows writes beyond the entries of `m` that it lists by
+the digest alone: in some cycle, the listing stays as it was and the digest
+changes. -/
+def digestOnly (trace : String) : Bool :=
+  let ms := (trace.splitOn "\n").filter (·.startsWith "  m = ")
+  (ms.zip ms.tail).any fun (a, b) => a != b && memListing a == memListing b
+
+/-- Whether some rule fails in some cycle of a trace. -/
+def someFails (trace : String) : Bool := (trace.splitOn "; failed").length > 1
 
 namespace bigMem
 
@@ -1227,30 +1247,31 @@ def design : Design where
 -- array and then writes those 64 from a table, the SystemVerilog declares
 -- it with a pattern of the default and the 64 by address.
 #guard m.image.default == 0xbeef && m.image.exceptions.size == 64
-#guard (cppLines design).contains
-  "      static const struct { uint32_t a; uint16_t v; } init[64] = {"
-#guard (cppLines design).contains "      this->m.fill(0xbeefull);"
-#guard ((design.toVerilog.toOption.getD "").splitOn "\n").contains
-  "  logic [15:0] m [0:4095] = '{"
-#guard ((design.toVerilog.toOption.getD "").splitOn "\n").contains
-  ("    default: 16'hbeef, 37: 16'h6dcf, 101: 16'he68f, 165: 16'h5f4f, 229: 16'hd80f, " ++
-    "293: 16'h50cf, 357: 16'hc98f, 421: 16'h424f,")
+#guard
+  let ls := cppLines design
+  ls.contains "      static const struct { uint32_t a; uint16_t v; } init[64] = {" &&
+    ls.contains "      this->m.fill(0xbeefull);"
+#guard
+  let ls := (design.toVerilog.toOption.getD "").splitOn "\n"
+  ls.contains "  logic [15:0] m [0:4095] = '{" &&
+    ls.contains
+      ("    default: 16'hbeef, 37: 16'h6dcf, 101: 16'he68f, 165: 16'h5f4f, 229: 16'hd80f, " ++
+        "293: 16'h50cf, 357: 16'hc98f, 421: 16'h424f,")
 
 -- The trace shows writes beyond the entries it lists by the digest alone:
--- in some cycle, the listing stays as it was and the digest changes.
+-- in some cycle, the listing stays as it was and the digest changes. And
+-- some rule fails in some cycle.
 #guard
-  let ms := ((Cpp.runPlain .fjfj .empty design 32).splitOn "\n").filter (·.startsWith "  m = ")
-  let listing (l : String) : String := (l.splitOn " #fnv64").headD ""
-  (ms.zip ms.tail).any fun (a, b) => a != b && listing a == listing b
+  let trace := Cpp.runPlain .fjfj .empty design 32
+  digestOnly trace && someFails trace
 
 -- And a difference in one entry far beyond the listing, entry 3000,
 -- changes the digest, and nothing else of what the trace prints.
 #guard
   let f := m.init
   let g := Mem.update (m := m) f 3000 0x1234
-  let listing (l : String) : String := (l.splitOn " #fnv64").headD ""
   Cpp.memDigest f != Cpp.memDigest g && Cpp.showMem f != Cpp.showMem g &&
-    listing (Cpp.showMem f) == listing (Cpp.showMem g)
+    memListing (Cpp.showMem f) == memListing (Cpp.showMem g)
 
 end bigMem
 
@@ -1389,29 +1410,27 @@ def design : Design where
 -- types of their widths, `wide` ones above 128 bits; so do the design's
 -- methods, its inputs, and what the report holds of its outputs, in a `wide`
 -- of the widest. A memory of `wide` entries is an array of them.
-#guard (cppLines design).contains
-  "  virtual bool ring_peek(wide<300>, wide<256>& ret) { ret = {}; return true; }"
-#guard (cppLines design).contains "  virtual bool ring_push(wide<192>) { return true; }"
-#guard (cppLines design).contains "  bool value_get(wide<200> arg, wide<512>& ret) {"
-#guard (cppLines design).contains "  wide<200> put_arg = {};"
-#guard (cppLines design).contains "    in.put_arg = (wide<200>)e.in_args[0];"
-#guard (cppLines design).contains "  std::array<value_of<wide<512>>, 1> values{};"
-#guard (cppLines design).contains
-  "      if (rep) rep->values[0] = value_of<wide<512>>{true, ok, ret, ok ? nullptr : why};"
-#guard (cppLines design).contains
-  "  std::array<wide<256>, 512> m;  // mem m : [bits 9] bits 256 @clk"
-#guard (cppLines design).contains
-  "      static const struct { uint32_t a; wide<256> v; } init[14] = {"
-#guard (cppLines design).contains "      wide<256> v = {};"
-#guard (cppLines design).contains "      acc.m.addr0 = ((uint64_t)(t >> 256));"
-#guard (cppLines design).contains "      acc.m.data0 = ((wide<256>)t);"
+#guard
+  let ls := cppLines design
+  ["  virtual bool ring_peek(wide<300>, wide<256>& ret) { ret = {}; return true; }",
+    "  virtual bool ring_push(wide<192>) { return true; }",
+    "  bool value_get(wide<200> arg, wide<512>& ret) {",
+    "  wide<200> put_arg = {};",
+    "    in.put_arg = (wide<200>)e.in_args[0];",
+    "  std::array<value_of<wide<512>>, 1> values{};",
+    "      if (rep) rep->values[0] = value_of<wide<512>>{true, ok, ret, ok ? nullptr : why};",
+    "  std::array<wide<256>, 512> m;  // mem m : [bits 9] bits 256 @clk",
+    "      static const struct { uint32_t a; wide<256> v; } init[14] = {",
+    "      wide<256> v = {};",
+    "      acc.m.addr0 = ((uint64_t)(t >> 256));",
+    "      acc.m.data0 = ((wide<256>)t);"].all ls.contains
 
 -- The trace lists the first 256 entries of `m` and digests all 512, which
--- `scatter` and `far` write beyond the listing.
+-- `scatter` and `far` write beyond the listing; and some rule fails in
+-- some cycle.
 #guard
-  let ms := ((Cpp.runPlain .fjfj oracle design 32).splitOn "\n").filter (·.startsWith "  m = ")
-  let listing (l : String) : String := (l.splitOn " #fnv64").headD ""
-  (ms.zip ms.tail).any fun (a, b) => a != b && listing a == listing b
+  let trace := Cpp.runPlain .fjfj oracle design 32
+  digestOnly trace && someFails trace
 
 end wideState
 
@@ -1425,15 +1444,14 @@ def designs : List Entry :=
    .of wideState.design wideState.oracle]
 
 -- Every design compiles, and in each, some rule fails in some cycle but
--- in `ops` and `wideOps`, where every rule fires in every cycle.
+-- in `ops` and `wideOps`, where every rule fires in every cycle (`bigMem`
+-- and `wideState` are checked with their traces above).
 #guard designs.all fun e => e.design.toCpp.toOption.isSome
 #guard designs.all fun e =>
-  e.name == "ops" || e.name == "wideOps" ||
-    ((Cpp.runPlain .fjfj e.oracle e.design 32).splitOn "; failed").length > 1
-#guard !(((Cpp.runPlain .fjfj .empty ops.design 32).splitOn "; failed").length > 1)
--- `wideOps` for 4 cycles only: its trace takes long to print while this
--- module elaborates (`sim-wideOps-trace` compares 32).
-#guard !(((Cpp.runPlain .fjfj .empty wideOps.design 4).splitOn "; failed").length > 1)
+  ["ops", "wideOps", "bigMem", "wideState"].contains e.name ||
+    someFails (Cpp.runPlain .fjfj e.oracle e.design 32)
+#guard !someFails (Cpp.runPlain .fjfj .empty ops.design 32)
+#guard !someFails (Cpp.runPlain .fjfj .empty wideOps.design 32)
 -- The trace of `methods` shows a value method that writes, a childless
 -- leaf's method aborting, and a second action call on the leaf.
 #guard ((Cpp.runPlain .fjfj .empty methods.design 2).splitOn "\n").take 6 ==
@@ -1445,47 +1463,15 @@ def designs : List Entry :=
 
 end Tuna.CppTest
 
+-- The designs of this file have names of their own, which no example has.
+#guard (Examples.all ++ Tuna.CppTest.designs).map (·.name) |>.Nodup
+
 open Tuna Tuna.CppTest in
-/-- `cpp <design>` prints the design's C++ model, `verilog <design>` its
-SystemVerilog with the library's modules (`tuna verilog --externs`, for
-elaborating it by hand), `run <design> [<cycles>] [--stimulus <file>]` its
-plain trace as `tuna run --plain` does (`Driver.run`,
-`Driver.runStimulus`), `list` the designs. -/
-def main (args : List String) : IO UInt32 := do
-  let usage := "usage: cpp--bin (list | cpp <design> | verilog <design> | " ++
-    "run <design> [<cycles>] [--stimulus <file>])"
-  let finish (r : Driver.Output) : IO UInt32 := do
-    IO.print r.out
-    IO.eprint r.err
-    return r.code
-  match args with
-  | ["list"] =>
-    designs.forM fun e => IO.println e.name
-    return 0
-  | ["cpp", name] =>
-    match designs.find? (·.name == name) with
-    | some e =>
-      match e.design.toCpp with
-      | .ok code => IO.print code; return 0
-      | .error why => IO.eprintln s!"{name}: {why}"; return 1
-    | none => IO.eprintln s!"no design named {name}"; return 2
-  | ["verilog", name] =>
-    match designs.find? (·.name == name) with
-    | some e =>
-      match e.design.toVerilog Externs.all true with
-      | .ok code => IO.print code; return 0
-      | .error why => IO.eprintln s!"{name}: {why}"; return 1
-    | none => IO.eprintln s!"no design named {name}"; return 2
-  | "run" :: name :: rest =>
-    match designs.find? (·.name == name) with
-    | none => IO.eprintln s!"no design named {name}"; return 2
-    | some e =>
-      let stimulus (f : String) (n : Option Nat) : IO UInt32 := do
-        try finish (Driver.runStimulus .fjfj e f (← IO.FS.readFile f) n true)
-        catch err => IO.eprintln s!"cannot read {f}: {err}"; return 2
-      match rest, rest.head?.bind String.toNat? with
-      | [_], some k => finish (Driver.run .fjfj e k true)
-      | ["--stimulus", f], _ => stimulus f none
-      | [_, "--stimulus", f], some k => stimulus f (some k)
-      | _, _ => IO.eprintln usage; return 2
-  | _ => IO.eprintln usage; return 2
+/-- The `tuna` program (`Driver.main`) on the examples and the designs of
+this file, so that the `sim-*` targets run both programs alike: `cpp
+--flatten <design>` prints the design's C++ model, `run --plain --flatten
+<design> [<cycles>] [--stimulus <file>]` its plain trace, `verilog
+--externs <design>` its SystemVerilog with the library's modules, for
+elaborating it by hand, and `list` the names. -/
+def main (args : List String) : IO UInt32 :=
+  Driver.main args (Examples.all ++ designs)

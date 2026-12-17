@@ -1699,14 +1699,6 @@ theorem rule_item {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : O
     · simp only [Fired.forget_fire, Fired.forget_append] at hf ⊢
       rw [hf, Fired.append_fire]
 
-theorem foldl_rel {α β γ : Type _} {R : β → γ → Prop} {f : β → α → β} {g : γ → α → γ}
-    (l : List α) {b : β} {c : γ} (h0 : R b c) (h : ∀ x ∈ l, ∀ b c, R b c → R (f b x) (g c x)) :
-    R (l.foldl f b) (l.foldl g c) := by
-  induction l generalizing b c with
-  | nil => exact h0
-  | cons x l ih =>
-    exact ih (h x (List.mem_cons_self) b c h0) fun y hy => h y (List.mem_cons_of_mem _ hy)
-
 /-- How a run of a node's schedule from `(L, out, f)` and the run of the
 items standing for it in the flat module from `(LT, outT, fT)` relate, when
 the flat run started from `LT₀`, `outT₀` and `fT₀` and the node's from
@@ -1800,7 +1792,7 @@ theorem schedSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
   | @node S body children ih =>
     intro o ro p hpl hrules R hR L LT outT fT hL
     simp only [Module.runSchedule, Module.subSchedule, List.foldl_flatMap]
-    refine foldl_rel (R := SchedRel ch children o LT outT fT) _
+    refine List.foldl_rel (r := SchedRel ch children o LT outT fT)
       ⟨hL, fun _ _ => rfl, rfl, by simp⟩ ?_
     intro x _ a b hab
     obtain ⟨La, outa, fa⟩ := a
@@ -2098,7 +2090,7 @@ theorem foldl_rel_flatMap {α β γ δ : Type _} {R : β → γ → Prop} {f : �
     {g : γ → δ → γ} (t : α → List δ) (l : List α) {b : β} {c : γ} (h0 : R b c)
     (h : ∀ x ∈ l, ∀ b c, R b c → R (f b x) ((t x).foldl g c)) :
     R (l.foldl f b) ((l.flatMap t).foldl g c) := by
-  rw [List.foldl_flatMap]; exact foldl_rel l h0 h
+  rw [List.foldl_flatMap]; exact List.foldl_rel h0 h
 
 /-- The schedule of the top node, in the tree and in the flat module. -/
 theorem topSched {S : Scope} (O : Oracle) (body : Body S)

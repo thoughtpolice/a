@@ -77,12 +77,15 @@ def stepState (D : Design) : Option String :=
       (C.step .empty (D.clocks.headD "clk") (.silent _) (fun _ => false) (D.init .empty)))
 
 /-- The state after `n` ticks of `D`'s first clock from its initial state,
-each by evaluating its compiled circuits, printed. -/
+each by evaluating its compiled circuits, printed. The circuits are
+compiled once, and evaluated as `Compiled.step` does. -/
 def stepRun (D : Design) (n : Nat) : Option String :=
   D.compile.map fun C =>
-    toString (D.formatState .empty ((List.range n).foldl
-      (fun R _ => C.step .empty (D.clocks.headD "clk") (.silent _) (fun _ => false) R)
-      (D.init .empty)))
+    let c := D.clocks.headD "clk"
+    let cc := C.clock c
+    toString (D.formatState .empty (cast (C.state_eq .empty).symm ((List.range n).foldl
+      (fun R _ => C.flat.step .empty c cc (.silent _) (fun _ => false) R)
+      (cast (C.state_eq .empty) (D.init .empty)))))
 
 /-- `f ()`, and how long it took in nanoseconds. -/
 @[noinline] def time {α : Type} (f : Unit → α) : IO (α × Nat) := do

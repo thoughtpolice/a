@@ -9,6 +9,7 @@ public import Tuna.Externs
 public import Tuna.Flat
 public import Tuna.Pretty
 public import Tuna.Stimulus
+public import Tuna.WellFormed
 
 /-!
 # A C++ simulator in the style of Cuttlesim
@@ -32,11 +33,11 @@ the tests compare its traces with the semantics'.
   (`unopExpr`, `binopExpr`); conversions between widths are casts.
 - **State.** `struct state_t` has a field per register, of its value's
   type, and a `std::array` per memory (of the smallest unsigned type that
-  holds an entry, or a `wide`), at their initial
-  values: a memory's are one value, every entry, or the most common value
-  and the entries that differ, whichever is shorter (`Mem.image`). Tokens
-  and other childless nodes have no state and compile to nothing but
-  their methods' bodies, inlined where they are called.
+  holds an entry, or a `wide`), at their initial values: a memory's are
+  one value, every entry, or the most common value and the entries that
+  differ, whichever is shorter (`Mem.Image.layout`). Tokens and other
+  childless nodes have no state and compile to nothing but their methods'
+  bodies, inlined where they are called.
 - **Logs.** `struct log_t` is Kôika's log (`RegLog`, `MemLog`,
   `ExternLog`), for the leaves that some rule or method writes (only
   those can conflict): `rd1`, `wr0`, `wr1`, `data0`, `data1` per
@@ -117,8 +118,11 @@ the tests compare its traces with the semantics'.
   prelude (`parse_stimulus`, standard library only, the same errors with
   the same line numbers, exit code 2), against the design's names
   (`describe()`), and runs its events, fitted to `cycles` cycles if given
-  (`fit`, `Stimulus.fit`): `model::event` makes a tick's `inputs` and
-  `resets` and calls `cycle_<c>`, or calls `async_reset`.
+  (`fit`, `Stimulus.fit`, the ticks it adds made one at a time as the run
+  reaches them, `run_events`): `model::event` makes a tick's `inputs` and
+  `resets` and calls `cycle_<c>`, or calls `async_reset`. `print_state`
+  keeps what it printed of each memory until a commit writes the memory
+  (`shown_entries`), and one `report` serves every tick.
 
 Values of every width are supported. Memories of more than `2 ^ 20`
 entries are not (`Mem.unsupported?`, the limit of every backend), nor
@@ -162,9 +166,8 @@ open Std (Format HashMap HashSet)
 
 /-! ## The plain trace -/
 
-/-- A value as the trace prints it: Lean's `BitVec` notation, `0x2a#8`,
-with as many hexadecimal digits as the width needs, and one at width 0. -/
-def showValue {w : Nat} (v : BitVec w) : String := (repr v).pretty
+/-- A value as the trace prints it (`Tuna.showBits`). -/
+def showValue {w : Nat} (v : BitVec w) : String := showBits v
 
 /-- How many entries of a memory the trace lists at most. -/
 def maxEntries : Nat := 256
@@ -180,16 +183,21 @@ same. -/
 def memDigest {addr data : Nat} (f : BitVec addr → BitVec data) : UInt64 := Id.run do
   let mut h : UInt64 := 0xcbf29ce484222325
   for a in [0:2 ^ addr] do
-    let v := (f (BitVec.ofNat addr a)).toNat
-    for k in [0:(data + 7) / 8] do
-      h := (h ^^^ ((v >>> (8 * k)) % 256).toUInt64) * 0x100000001b3
+    -- The entry 64 bits at a time, the least significant first, so that a
+    -- wide one is shifted once per word rather than once per byte.
+    let mut v := (f (BitVec.ofNat addr a)).toNat
+    let mut left := (data + 7) / 8
+    while 0 < left do
+      let word := v.toUInt64
+      for k in [0:min left 8] do
+        h := (h ^^^ ((word >>> (8 * k).toUInt64) &&& 0xff)) * 0x100000001b3
+      v := v >>> 64
+      left := left - min left 8
   return h
 
 /-- A digest as the trace prints it: `0x` and sixteen hexadecimal
 digits. -/
-def showDigest (h : UInt64) : String :=
-  let ds := Nat.toDigits 16 h.toNat
-  "0x" ++ String.ofList (List.replicate (16 - ds.length) '0' ++ ds)
+def showDigest (h : UInt64) : String := "0x" ++ h.toBitVec.toHex
 
 /-- A memory's contents as the trace prints them, `[0x00#8, 0x03#8] #fnv64
 0x08328507b4eb6ad4`: its first `maxEntries` entries, then `...` if it has
@@ -237,17 +245,20 @@ def tickLine {I : Interface} (k : Nat) (c : String) (args : String) (fired : Fir
 trace prints them (`tuna run --plain`, with a stimulus or without):
 `initial` and the initial state, then for each event its line and the
 state after it. A tick's line is `tickLine`, numbered among the ticks of
-its clock (`Stimulus.run`); an asynchronous reset's is `async rstB`. -/
+its clock (`Stimulus.run`); an asynchronous reset's is `async rstB`. The
+run tabulates every memory the trace digests after each event
+(`Stimulus.run` up to `Mem.maxAddr`), so that its listing and its digest
+read the table. -/
 def runEvents (mode : Mode) (O : Oracle) (D : Design) (evs : List (Design.CycleEvent D)) :
     String :=
-  let lines := (Stimulus.run mode O D evs).foldl
+  let lines := (Stimulus.run mode O D evs Mem.maxAddr).foldl
     (fun (acc : Array String) step =>
       let line := match step with
         | .tick k c args r _ => tickLine k c args r.fired r.out
         | .async rs _ => s!"async {rs}"
       (acc.push line) ++ (stateLines O D.top [] step.state).toArray)
     (#["initial"] ++ (stateLines O D.top [] (D.init O)).toArray)
-  String.join (lines.toList.map (· ++ "\n"))
+  joinLines lines.toList
 
 /-- `n` cycles of `D` under `O` as the plain trace prints them (`tuna run
 --plain` without a stimulus): a cycle is a tick of each clock in the order
@@ -285,7 +296,7 @@ def reserved : List String :=
    "async_reset", "hex", "entries", "sext", "ashr", "describe", "event", "method_desc",
    "reset_desc", "design_desc", "stim_event", "silent_tick", "find_named", "digit",
    "parse_value", "split_words", "parse_line", "parse_stimulus", "fit", "bracket",
-   "read_args"]
+   "read_args", "word", "hex_digits", "max_entries", "shown_entries", "run_events"]
 
 /-- Whether a name could be a macro of the standard headers (`EOF`,
 `NULL`, `BUFSIZ`): three characters or more, upper case. -/
@@ -342,10 +353,11 @@ def fresh (ns : Names) (base : String) : String × Names :=
 
 /-- Fresh names for each of `bases`, in order. -/
 def freshAll (ns : Names) (bases : List String) : List String × Names :=
-  bases.foldl (fun (acc : List String × Names) b =>
+  let (names, ns) := bases.foldl (fun (acc : Array String × Names) b =>
       let (n, ns) := acc.2.fresh b
-      (acc.1 ++ [n], ns))
-    ([], ns)
+      (acc.1.push n, ns))
+    (#[], ns)
+  (names.toList, ns)
 
 end Names
 
@@ -462,8 +474,26 @@ end E
 
 /-! ## Rules and methods -/
 
+/-- Indentation for a depth. -/
+def indent (depth : Nat) : String := String.ofList (List.replicate (2 * depth) ' ')
+
+/-- A statement of a compiled body: its depth (each two spaces of
+indentation) and its text, and what `finish` needs to know of it without
+reading the text back: the local that it only declares or assigns (`T n =
+e;` or `n = e;`, with `e` pure), which `prune` removes with the local, and
+the α flag that it sets, which goes if no check reads the flag. -/
+structure Line where
+  depth : Nat
+  text : String
+  sets : Option String := none
+  flag : Option String := none
+  deriving Inhabited
+
+/-- The statement as C++, `extra` levels deeper than its depth. -/
+def Line.render (l : Line) (extra : Nat := 0) : String := indent (l.depth + extra) ++ l.text
+
 /-- What compiling one function of the model has produced so far: its
-statements, at `depth` (each two spaces), the names taken, the locals
+statements, at `depth`, the names taken, the locals
 declared (`prune` removes those nothing reads), whether the current rule's
 log `acc` may have changed on the way to
 here (a failure then rolls it back, else it just returns), whether a
@@ -475,7 +505,7 @@ those that surely had one (a call fails), the checks of `log` passed (a
 rule does not change `log`, so they pass again), and whether a failure
 was certain (nothing after it runs, and it is not printed). -/
 structure Gen where
-  lines : Array String := #[]
+  lines : Array Line := #[]
   depth : Nat := 0
   names : Names := .initial
   locals : Array String := #[]
@@ -491,25 +521,25 @@ structure Gen where
 /-- Compiling a function of the model. -/
 abbrev GenM := StateM Gen
 
-/-- Indentation for a depth. -/
-def indent (depth : Nat) : String := String.ofList (List.replicate (2 * depth) ' ')
-
-/-- Adds a statement, unless no path reaches it. -/
-def emit (s : String) : GenM Unit :=
-  modify fun g => if g.dead then g else { g with lines := g.lines.push (indent g.depth ++ s) }
+/-- Adds the statement `s`, unless no path reaches it: one that only sets
+the local `sets`, or the α flag `flag`, if given (`Line`). -/
+def emit (s : String) (sets flag : Option String := none) : GenM Unit :=
+  modify fun g =>
+    if g.dead then g
+    else { g with lines := g.lines.push { depth := g.depth, text := s, sets, flag } }
 
 /-- Adds the declaration `decl` of the local `name` bound by a `let`
 before the statements `inner` of its body, if a path reaches the `let`
 (`reached`, before the body: the body may end in a certain failure). -/
-def emitBound (reached : Bool) (name decl : String) (inner : Array String) : GenM Unit :=
+def emitBound (reached : Bool) (name decl : String) (inner : Array Line) : GenM Unit :=
   modify fun g =>
     if reached then
-      { g with lines := g.lines.push (indent g.depth ++ decl) ++ inner,
+      { g with lines := g.lines.push { depth := g.depth, text := decl, sets := some name } ++ inner,
                locals := g.locals.push name }
     else { g with lines := g.lines ++ inner }
 
-/-- Adds statements, already indented. -/
-def emitLines (ls : Array String) : GenM Unit := modify fun g => { g with lines := g.lines ++ ls }
+/-- Adds statements made elsewhere, at their own depths. -/
+def emitLines (ls : Array Line) : GenM Unit := modify fun g => { g with lines := g.lines ++ ls }
 
 /-- A fresh local named after `base`. -/
 def freshLocal (base : String) : GenM String :=
@@ -522,7 +552,7 @@ def declared (n : String) : GenM Unit := modify fun g => { g with locals := g.lo
 def setDirty : GenM Unit := modify fun g => { g with dirty := true }
 
 /-- Runs `k` and returns the statements it adds instead of adding them. -/
-def capture {α : Type} (k : GenM α) : GenM (α × Array String) := do
+def capture {α : Type} (k : GenM α) : GenM (α × Array Line) := do
   let saved := (← get).lines
   modify fun g => { g with lines := #[] }
   let r ← k
@@ -533,7 +563,7 @@ def capture {α : Type} (k : GenM α) : GenM (α × Array String) := do
 /-- Runs `k` as a branch of an `if`, one level deeper, and returns what it
 adds instead of adding it: its result, its statements, and what is known
 at its end (`Gen`). -/
-def branch {α : Type} (k : GenM α) : GenM (α × Array String × Gen) := do
+def branch {α : Type} (k : GenM α) : GenM (α × Array Line × Gen) := do
   let saved ← get
   set { saved with lines := #[], depth := saved.depth + 1 }
   let r ← k
@@ -545,7 +575,7 @@ def branch {α : Type} (k : GenM α) : GenM (α × Array String × Gen) := do
 
 /-- `if (cond) { yes } else { no }`, either part left out if it is
 empty. -/
-def emitIf (cond : String) (yes no : Array String) : GenM Unit := do
+def emitIf (cond : String) (yes no : Array Line) : GenM Unit := do
   if yes.isEmpty then
     emit s!"if (!({cond})) \{"
     emitLines no
@@ -590,8 +620,21 @@ def atom (w : Nat) (e : E) : GenM E := do
   if e.val.isSome || isAtom e.code then return e
   let t ← freshLocal "t"
   declared t
-  emit s!"const {cty w} {t} = {e.value};"
+  emit s!"const {cty w} {t} = {e.value};" (sets := some t)
   return { code := t }
+
+/-- Runs `k`, the rest of a body, with `v` of `w` bits as it is if it is a
+constant or an identifier, and else with a fresh `const` local named after
+`base` that holds it, declared before `k`'s statements if a path reaches it
+(`emitBound`). -/
+def bindLocal (base : String) (w : Nat) (v : E) (k : E → GenM E) : GenM E := do
+  if v.val.isSome || isAtom v.code then k v
+  else
+    let name ← freshLocal base
+    let reached := !(← get).dead
+    let (r, inner) ← capture (k { code := name })
+    emitBound reached name s!"const {cty w} {name} = {v.value};" inner
+    return r
 
 /-- A unary operator on `a` of `n` bits, giving `w` bits. At every width
 the same C++, a `wide`'s operators and casts standing for the built-in
@@ -724,13 +767,7 @@ def compile {S : Scope} (calls : Calls S) (wrap : Failure → Failure) :
     return E.lit τ.width 0
   | _, _, .let_ (σ := σ) x e body, ρ => do
     let v ← compile calls wrap e ρ
-    if v.val.isSome || isAtom v.code then compile calls wrap body (v :: ρ)
-    else
-      let name ← freshLocal x
-      let reached := !(← get).dead
-      let (r, inner) ← capture (compile calls wrap body ({ code := name } :: ρ))
-      emitBound reached name s!"const {cty σ.width} {name} = {v.value};" inner
-      return r
+    bindLocal x σ.width v fun v => compile calls wrap body (v :: ρ)
   | _, _, .seq a b, ρ => do
     let _ ← compile calls wrap a ρ
     compile calls wrap b ρ
@@ -759,10 +796,11 @@ def compile {S : Scope} (calls : Calls S) (wrap : Failure → Failure) :
       else
         let r ← freshLocal "v"
         declared r
-        emit s!"{cty τ.width} {r} = {zeroOf τ.width};"
-        let ind := indent ((← get).depth + 1)
-        emitIf vc.value (if gt.dead then lt else lt.push (ind ++ s!"{r} = {vt.value};"))
-          (if ge.dead then le else le.push (ind ++ s!"{r} = {ve.value};"))
+        emit s!"{cty τ.width} {r} = {zeroOf τ.width};" (sets := some r)
+        let depth := (← get).depth + 1
+        let assign (v : E) : Line := { depth, text := s!"{r} = {v.value};", sets := some r }
+        emitIf vc.value (if gt.dead then lt else lt.push (assign vt))
+          (if ge.dead then le else le.push (assign ve))
         merge
         return { code := r }
   | _, τ, .unop (σ := σ) op a, ρ => do
@@ -787,34 +825,19 @@ def compile {S : Scope} (calls : Calls S) (wrap : Failure → Failure) :
 
 /-! ## Leaves -/
 
-/-- The kind of a leaf, without its interface. -/
-inductive Kind where
-  | reg (r : Reg)
-  | mem (m : Mem)
-  | ext (e : String) (I : Interface)
-  | childless
-
-instance : Inhabited Kind := ⟨.childless⟩
-
-/-- The kind of a leaf. -/
-def kindOf : {J : Interface} → Leaf J → Kind
-  | _, .reg r => .reg r
-  | _, .mem m => .mem m
-  | _, .extern e I => .ext e I
-  | _, .childless _ _ => .childless
-
 /-- What the generated code knows of a leaf: its name in the scope (for
 failures and the trace), its identifier as a field of `state_t` and
-`log_t`, its kind, whether some rule or method makes an action call on it
-(only then does it have a log), and for an extern the names of its
-methods in `externs`: per value method, per action method its readiness
-and its application, then `tick`, `reset` and `show`; and for an
-instance of a library extern, the provider's class in `tuna::ext` and
-the member of `externs` that holds it. -/
+`log_t`, what it is (`Leaf.kind`), whether some rule or method makes an
+action call on it (only then does it have a log), and for an extern the
+names of its methods in `externs`: per value method, per action method its
+readiness and its application, then `tick`, `reset` and `show`; and for an
+instance of a library extern, the provider's class in `tuna::ext`, the
+member of `externs` that holds it and the clock the instance is on
+(`Externs.findIn`). -/
 structure Info where
   name : String
   id : String
-  kind : Kind
+  kind : Leaf.Kind
   written : Bool
   values : Array String := #[]
   ready : Array String := #[]
@@ -822,7 +845,7 @@ structure Info where
   tick : String := ""
   reset : String := ""
   showFn : String := ""
-  provider : Option (String × String) := none
+  provider : Option (String × String × String) := none
   deriving Inhabited
 
 /-- The member functions of a C++ provider of an extern at interface `J`
@@ -854,15 +877,32 @@ def providerNames (J : Interface) : ProviderNames where
 /-- The method body `code` of a childless node called `inst`, inlined
 with the argument `a`: its failures are the method's (`inMethod`). -/
 def inlineMethod {arg τ : Ty} (inst meth : String) (a : E)
-    (code : Action [] [("arg", arg)] τ) : GenM E := do
-  let wrap := Failure.inMethod inst meth
-  if a.val.isSome || isAtom a.code then compile noCalls wrap code [a]
+    (code : Action [] [("arg", arg)] τ) : GenM E :=
+  bindLocal "arg" arg.width a fun a => compile noCalls (Failure.inMethod inst meth) code [a]
+
+/-- The checks of a read through `port` of a register or a memory that some
+rule or method writes (`RegLog.read0`, `RegLog.read1`, and `MemLog`'s):
+through port 0, that no earlier rule wrote it; through port 1, that none
+wrote it through port 1, and the read is marked in `acc`. -/
+def checkRead (info : Info) (port : Nat) : GenM Unit := do
+  let id := info.id
+  if port = 0 then
+    failIf s!"log.{id}.wr0 || log.{id}.wr1" (.read0AfterWrite info.name) (stable := true)
   else
-    let name ← freshLocal "arg"
-    let reached := !(← get).dead
-    let (r, inner) ← capture (compile noCalls wrap code [{ code := name }])
-    emitBound reached name s!"const {cty arg.width} {name} = {a.value};" inner
-    return r
+    failIf s!"log.{id}.wr1" (.read1AfterWrite1 info.name) (stable := true)
+    emit s!"acc.{id}.rd1 = true;"
+    setDirty
+
+/-- The check of a write through `port` of a register or a memory
+(`RegLog.write0`, `RegLog.write1`, and `MemLog`'s): through port 0, that
+the cycle so far, the current rule included, neither wrote it nor read it
+through port 1; through port 1, that it did not write it through port
+1. -/
+def checkWrite (info : Info) (port : Nat) : GenM Unit :=
+  let id := info.id
+  if port = 0 then
+    failIf s!"acc.{id}.wr0 || acc.{id}.wr1 || acc.{id}.rd1" (.write0Conflict info.name)
+  else failIf s!"acc.{id}.wr1" (.write1Conflict info.name)
 
 /-- A call of value method `m` of a leaf with the argument `a`
 (`Module.regInvoker`, `memInvoker`, `externInvoker`): a register's `rd0`
@@ -876,28 +916,20 @@ def leafValue (info : Info) : {J : Interface} → Leaf J → (m : Fin J.values.l
   | _, .reg _, m, _ => do
     let id := info.id
     if !info.written then return { code := s!"state.{id}" }
-    if m.val = 0 then
-      failIf s!"log.{id}.wr0 || log.{id}.wr1" (.read0AfterWrite info.name) (stable := true)
-      return { code := s!"state.{id}" }
-    else
-      failIf s!"log.{id}.wr1" (.read1AfterWrite1 info.name) (stable := true)
-      emit s!"acc.{id}.rd1 = true;"
-      setDirty
-      return { code := s!"(log.{id}.wr0 ? log.{id}.data0 : state.{id})" }
+    checkRead info m.val
+    return { code :=
+      if m.val = 0 then s!"state.{id}" else s!"(log.{id}.wr0 ? log.{id}.data0 : state.{id})" }
   | _, .mem mm, m, a => do
     let id := info.id
     let read (a : E) : String := s!"(({cty mm.data})state.{id}[{a.value}])"
     if !info.written then return { code := read a }
     if m.val = 0 then
-      failIf s!"log.{id}.wr0 || log.{id}.wr1" (.read0AfterWrite info.name) (stable := true)
+      checkRead info 0
       return { code := read a }
-    else
-      let a ← atom mm.addr a
-      failIf s!"log.{id}.wr1" (.read1AfterWrite1 info.name) (stable := true)
-      emit s!"acc.{id}.rd1 = true;"
-      setDirty
-      return { code :=
-        s!"((log.{id}.wr0 && log.{id}.addr0 == {a.code}) ? log.{id}.data0 : {read a})" }
+    let a ← atom mm.addr a
+    checkRead info 1
+    return { code :=
+      s!"((log.{id}.wr0 && log.{id}.addr0 == {a.code}) ? log.{id}.data0 : {read a})" }
   | _, .extern _ J, m, a => do
     let id := info.id
     let sig := J.values[m]
@@ -924,14 +956,10 @@ body. -/
 def leafAction (info : Info) : {J : Interface} → Leaf J → (m : Fin J.actions.length) → E → GenM Unit
   | _, .reg _, m, v => do
     let id := info.id
-    if m.val = 0 then
-      failIf s!"acc.{id}.wr0 || acc.{id}.wr1 || acc.{id}.rd1" (.write0Conflict info.name)
-      emit s!"acc.{id}.wr0 = true;"
-      emit s!"acc.{id}.data0 = {v.value};"
-    else
-      failIf s!"acc.{id}.wr1" (.write1Conflict info.name)
-      emit s!"acc.{id}.wr1 = true;"
-      emit s!"acc.{id}.data1 = {v.value};"
+    let p := m.val
+    checkWrite info p
+    emit s!"acc.{id}.wr{p} = true;"
+    emit s!"acc.{id}.data{p} = {v.value};"
     setDirty
   | _, .mem mm, m, v => do
     let id := info.id
@@ -939,15 +967,14 @@ def leafAction (info : Info) : {J : Interface} → Leaf J → (m : Fin J.actions
     let v ← atom w v
     let (addr, data) := match v.val with
       | some k =>
-        (litCode mm.addr (k / 2 ^ mm.data % 2 ^ mm.addr), litCode mm.data (k % 2 ^ mm.data))
+        let (a, d) := mm.splitWrite (BitVec.ofNat _ k)
+        (litCode mm.addr a.toNat, litCode mm.data d.toNat)
       | none =>
         (if mm.addr = 0 then litCode 0 0
          else conv w mm.addr (if mm.data = 0 then v.operand else s!"({v.operand} >> {mm.data})"),
          masked mm.data (conv w mm.data v.operand))
-    let p := if m.val = 0 then "0" else "1"
-    if m.val = 0 then
-      failIf s!"acc.{id}.wr0 || acc.{id}.wr1 || acc.{id}.rd1" (.write0Conflict info.name)
-    else failIf s!"acc.{id}.wr1" (.write1Conflict info.name)
+    let p := m.val
+    checkWrite info p
     emit s!"acc.{id}.wr{p} = true;"
     emit s!"acc.{id}.addr{p} = {addr};"
     emit s!"acc.{id}.data{p} = {data};"
@@ -992,24 +1019,33 @@ def leafCalls {S : Scope} (leaves : (j : Fin S.length) → Leaf S[j].2) (info : 
       if (← get).called.contains j.val then
         failIf flag (.repeatedActionCall (info j).name)
         modify fun g => { g with alphasRead := flag :: g.alphasRead }
-      emit s!"{flag} = true;"
+      emit s!"{flag} = true;" (flag := some flag)
     modify fun g =>
       { g with called := if g.called.contains j.val then g.called else j.val :: g.called,
                sure := if g.sure.contains j.val then g.sure else j.val :: g.sure }
     leafAction (info j) (leaves j) m v
 
-/-- The most action calls of instance `j` that one run of an action can
-make: the calls in sequence add up, and an `ite` makes those of one of
-its branches. Only an instance that a rule may call twice needs α. -/
-def maxCalls {S : Scope} (j : Fin S.length) : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Nat
-  | _, _, .const _ | _, _, .var _ | _, _, .abort => 0
-  | _, _, .let_ _ e body => maxCalls j e + maxCalls j body
-  | _, _, .seq a b => maxCalls j a + maxCalls j b
-  | _, _, .ite c t e => maxCalls j c + max (maxCalls j t) (maxCalls j e)
-  | _, _, .unop _ a => maxCalls j a
-  | _, _, .binop _ a b => maxCalls j a + maxCalls j b
-  | _, _, .callValue _ _ arg => maxCalls j arg
-  | _, _, .callAction i _ arg => maxCalls j arg + if i = j then 1 else 0
+/-- The most action calls of each instance `j` that one run of an action
+can make, as the count of `(j, 0)` (`CallCounts`, which
+`Action.valueCallCounts` keeps for value calls): the calls in sequence add
+up (`CallCounts.seq`), and an `ite` makes those of one of its branches
+(`CallCounts.alt`). -/
+def actionCallCounts {S : Scope} : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → CallCounts S
+  | _, _, .const _ | _, _, .var _ | _, _, .abort => []
+  | _, _, .let_ _ e body => CallCounts.seq (actionCallCounts e) (actionCallCounts body)
+  | _, _, .seq a b => CallCounts.seq (actionCallCounts a) (actionCallCounts b)
+  | _, _, .ite c t e =>
+    CallCounts.seq (actionCallCounts c) (CallCounts.alt (actionCallCounts t) (actionCallCounts e))
+  | _, _, .unop _ a => actionCallCounts a
+  | _, _, .binop _ a b => CallCounts.seq (actionCallCounts a) (actionCallCounts b)
+  | _, _, .callValue _ _ arg => actionCallCounts arg
+  | _, _, .callAction i _ arg => CallCounts.seq (actionCallCounts arg) [((i, 0), 1)]
+
+/-- The most action calls of each instance that one run of `a` can make
+(`actionCallCounts`), by instance, from one pass over `a`. Only an instance
+that a rule may call twice needs α. -/
+def maxCalls {S : Scope} {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : Array Nat :=
+  (actionCallCounts a).foldl (fun acc ((j, _), k) => acc.set! j.val k) (Array.replicate S.length 0)
 
 /-- `line` without what its string literals hold. -/
 def stripStrings (line : String) : String :=
@@ -1025,49 +1061,63 @@ def stripStrings (line : String) : String :=
     ([], false, false)
   String.ofList cs.reverse
 
-/-- How many times `line` names the local `name`: as an identifier of its
-own, not a member (after a `.`), and not in a string literal. -/
-def occurrences (line name : String) : Nat :=
-  let parts := (stripStrings line).splitOn name
-  ((List.range (parts.length - 1)).filter fun i =>
-    let before := ((parts[i]?.getD "").toList.getLast?).getD ' '
-    let after := ((parts[i + 1]?.getD "").toList.head?).getD ' '
-    !(before.isAlphanum || before == '_' || before == '.') &&
-      !(after.isAlphanum || after == '_')).length
+/-- The identifiers that `line` names, each with how many times: the runs
+of letters, digits and `_`, but those after a `.` (members) and those in
+string literals. -/
+def identifiers (line : String) : HashMap String Nat :=
+  let add (m : HashMap String Nat) (id : String) (member : Bool) : HashMap String Nat :=
+    if id.isEmpty || member then m else m.insert id (m.getD id 0 + 1)
+  -- The identifiers so far, the one being read, whether a `.` is before
+  -- it, and the previous character.
+  let (m, id, member, _) := (stripStrings line).toList.foldl
+    (fun (acc : HashMap String Nat × String × Bool × Char) c =>
+      let (m, id, member, prev) := acc
+      if c.isAlphanum || c == '_' then
+        if id.isEmpty then (m, c.toString, prev == '.', c) else (m, id.push c, member, c)
+      else (add m id member, "", false, c))
+    ({}, "", false, ' ')
+  add m id member
 
-/-- Whether `line` names the local `name`. -/
-def mentions (line name : String) : Bool := 0 < occurrences line name
-
-/-- Whether `line` declares or assigns the local `name` and does nothing
-else: `const T name = e;`, `T name = 0;` (`= {}` for a `wide`) or `name =
-e;`, with `e` pure. -/
-def onlySets (line name : String) : Bool :=
-  let t := String.ofList (line.toList.dropWhile (· == ' '))
-  -- The type `wide<w>` that the line starts with, if it does.
-  let wideTy := match t.splitOn "> " with
-    | ty :: _ :: _ =>
-      if ty.startsWith "wide<" || ty.startsWith "const wide<" then [ty ++ "> "] else []
-    | _ => []
-  (["const uint64_t ", "const u128 ", "uint64_t ", "u128 ", ""] ++ wideTy).any fun ty =>
-    t.startsWith (ty ++ name ++ " = ") && occurrences t name == 1
+/-- Whether `line` names the local `name` (`identifiers`). -/
+def mentions (line name : String) : Bool := (identifiers line).contains name
 
 /-- `lines` without the declarations and assignments of the locals that
 no other line reads, until none is left: they compute values that nothing
-uses, without effects. `fuel`, the number of locals, bounds the rounds. -/
-def prune (locals : List String) : Nat → List String → List String
-  | 0, lines => lines
-  | fuel + 1, lines =>
-    let dead := locals.filter fun n => (lines.filter (mentions · n)).all (onlySets · n)
-    let lines' := lines.filter fun l => !dead.any fun n => mentions l n
-    if lines'.length == lines.length then lines else prune locals fuel lines'
+uses, without effects. A local is dead when every line left that names it
+only sets it (`Line.sets`); its lines go, and the locals they name are
+looked at again, until no local is left to look at. Each line's
+identifiers are counted once (`identifiers`). -/
+def prune (locals : List String) (lines : Array Line) : Array Line := Id.run do
+  let ids := lines.map (identifiers ·.text)
+  let isLocal : HashSet String := HashSet.ofList locals
+  -- The lines that name each local.
+  let mut uses : HashMap String (Array Nat) := {}
+  for h : k in [0:ids.size] do
+    for (n, _) in ids[k] do
+      if isLocal.contains n then uses := uses.insert n ((uses.getD n #[]).push k)
+  let mut removed : Array Bool := Array.replicate lines.size false
+  let mut dead : HashSet String := {}
+  let mut work := locals
+  while true do
+    match work with
+    | [] => break
+    | n :: rest =>
+      work := rest
+      if dead.contains n then continue
+      let left := (uses.getD n #[]).filter (!removed.getD · true)
+      if left.all fun k => (lines.getD k default).sets == some n then
+        dead := dead.insert n
+        for k in left do
+          removed := removed.set! k true
+          for (m, _) in ids.getD k {} do
+            if isLocal.contains m && !dead.contains m then work := m :: work
+  return (lines.zip removed).filterMap fun (l, r) => if r then none else some l
 
 /-- The statements of a compiled body, without the α flags that no check
 reads and the locals that nothing reads. -/
-def finish (g : Gen) : List String :=
-  let unread := g.alphas.toList.map (·.2) |>.filter (!g.alphasRead.contains ·)
-  let lines := g.lines.toList.filter fun l =>
-    !unread.any fun flag => String.ofList (l.toList.dropWhile (· == ' ')) == s!"{flag} = true;"
-  prune g.locals.toList (g.locals.size + 1) lines
+def finish (g : Gen) : Array Line :=
+  let read : HashSet String := HashSet.ofList g.alphasRead
+  prune g.locals.toList (g.lines.filter fun l => l.flag.all read.contains)
 
 /-- A function of the model, from what compiling its body produced at
 depth 2 (`g`, and its statements as `finish` leaves them): its α flags
@@ -1076,23 +1126,24 @@ its footprint `fp` (`log = acc`) and `return true`, and if a failure
 needs it, the rollback
 (`acc = log`) after the label `rollback`, which the statements jump to
 from inside a block of their own, so that they bypass no declaration. -/
-def wrapFunction (sig : String) (fp : List String) (g : Gen) (lines : List String) : List String :=
+def wrapFunction (sig : String) (fp : List String) (g : Gen) (lines : Array Line) : List String :=
   let alphas := g.alphas.toList.filterMap fun (_, flag) =>
     if g.alphasRead.contains flag then some s!"bool {flag} = false;" else none
   -- A body that always fails ends in a jump or a return.
   let commit :=
     if g.dead then [] else fp.map (fun id => s!"    log.{id} = acc.{id};") ++ ["    return true;"]
   if g.rollback then
-    [s!"  {sig} \{", "    {"] ++ alphas.map ("      " ++ ·) ++ lines.map ("  " ++ ·) ++
+    [s!"  {sig} \{", "    {"] ++ alphas.map ("      " ++ ·) ++ (lines.map (·.render 1)).toList ++
       ["    }"] ++ commit ++ ["  rollback:"] ++
       fp.map (fun id => s!"    acc.{id} = log.{id};") ++ ["    return false;", "  }"]
   else
-    [s!"  {sig} \{"] ++ alphas.map ("    " ++ ·) ++ lines ++ commit ++ ["  }"]
+    [s!"  {sig} \{"] ++ alphas.map ("    " ++ ·) ++ (lines.map (·.render)).toList ++ commit ++
+      ["  }"]
 
 /-! ## The translation unit -/
 
 /-- The fixed part of every model: includes and the helpers of namespace
-`tuna`. -/
+`tuna`, with the trace's `maxEntries`. -/
 def prelude : String := r##"#include <array>
 #include <cstddef>
 #include <cstdint>
@@ -1134,38 +1185,26 @@ template <class T> inline T rep(T a, unsigned n, unsigned k) {
   return r;
 }
 
-// A value of w bits as the trace prints it, in Lean's BitVec notation:
-// 0x2a#8, as many hexadecimal digits as the width needs, one at width 0.
-inline std::string hex(u128 v, unsigned w) {
-  unsigned digits = w == 0 ? 1 : (w + 3) / 4;
-  std::string s = "0x";
-  for (unsigned i = digits; i-- > 0;) s += "0123456789abcdef"[unsigned(v >> (4 * i)) & 15];
-  return s + "#" + std::to_string(w);
-}
-
 // A value of any width as a stimulus gives it: its 64-bit words, the least
 // significant first, as many as it has (none for 0). An argument of up to
 // 128 bits is its u128, and a wider one is made from it (`wide`).
 struct bits {
   std::vector<uint64_t> w;
-  // Word i of the value, 0 beyond those it has.
-  uint64_t word(std::size_t i) const { return i < w.size() ? w[i] : 0; }
   bool zero() const {
     for (uint64_t x : w)
       if (x != 0) return false;
     return true;
   }
-  operator u128() const { return u128(word(0)) | (u128(word(1)) << 64); }
+  operator u128() const;
 };
 
-// A value of bits as the trace prints it at w bits.
-inline std::string hex(const bits& v, unsigned w) {
-  unsigned digits = w == 0 ? 1 : (w + 3) / 4;
-  std::string s = "0x";
-  for (unsigned i = digits; i-- > 0;)
-    s += "0123456789abcdef"[(v.word(i / 16) >> (4 * (i % 16))) & 15];
-  return s + "#" + std::to_string(w);
-}
+// Word i of a value, its 64-bit words the least significant first, 0 beyond
+// those it has: of a uint64_t or a u128 and of a stimulus's bits here, of a
+// wide below.
+inline uint64_t word(u128 v, std::size_t i) { return i < 2 ? uint64_t(v >> (64 * i)) : 0; }
+inline uint64_t word(const bits& v, std::size_t i) { return i < v.w.size() ? v.w[i] : 0; }
+
+inline bits::operator u128() const { return u128(word(*this, 0)) | (u128(word(*this, 1)) << 64); }
 
 // A value of N bits wider than a u128 holds (Tuna's `bits N` for N > 128):
 // (N + 63) / 64 words of 64 bits, the least significant first, the value in
@@ -1205,7 +1244,7 @@ template <unsigned N> struct wide {
     trim();
   }
   explicit wide(const bits& v) {
-    for (unsigned i = 0; i < words; i++) w[i] = v.word(i);
+    for (unsigned i = 0; i < words; i++) w[i] = word(v, i);
     trim();
   }
   explicit operator uint64_t() const { return w[0]; }
@@ -1360,35 +1399,45 @@ template <unsigned N> inline uint64_t amount(const wide<N>& a) {
   return a.w[0];
 }
 
-// A wide value as the trace prints it at w bits (w <= N).
-template <unsigned N> inline std::string hex(const wide<N>& v, unsigned w) {
-  unsigned digits = w == 0 ? 1 : (w + 3) / 4;
-  std::string s = "0x";
-  for (unsigned i = digits; i-- > 0;)
-    s += "0123456789abcdef"[(v.w[i / 16] >> (4 * (i % 16))) & 15];
-  return s + "#" + std::to_string(w);
+// Word i of a wide (`word` above).
+template <unsigned N> inline uint64_t word(const wide<N>& v, std::size_t i) {
+  return i < wide<N>::words ? v.w[i] : 0;
+}
+
+// The low n hexadecimal digits of a value (of any type `word` takes), the
+// most significant first.
+template <class V> inline std::string hex_digits(const V& v, unsigned n) {
+  std::string s;
+  for (unsigned i = n; i-- > 0;) s += "0123456789abcdef"[(word(v, i / 16) >> (4 * (i % 16))) & 15];
+  return s;
+}
+
+// A value of w bits as the trace prints it, in Lean's BitVec notation:
+// 0x2a#8, as many hexadecimal digits as the width needs, one at width 0.
+template <class V> inline std::string hex(const V& v, unsigned w) {
+  return "0x" + hex_digits(v, w == 0 ? 1 : (w + 3) / 4) + "#" + std::to_string(w);
 }
 
 // Byte k of a value, the least significant first.
-template <class T> inline uint64_t byte_at(const T& v, unsigned k) {
-  return uint64_t(u128(v) >> (8 * k)) & 0xffull;
-}
-template <unsigned N> inline uint64_t byte_at(const wide<N>& v, unsigned k) {
-  return (v.w[k / 8] >> (8 * (k % 8))) & 0xffull;
+template <class V> inline uint64_t byte_at(const V& v, unsigned k) {
+  return (word(v, k / 8) >> (8 * (k % 8))) & 0xffull;
 }
 
-// A memory's contents as the trace prints them: its first 256 entries, then
-// " #fnv64 " and the digest of all of them (Tuna's `Cpp.memDigest`): 64-bit
-// FNV-1a over every entry in address order, each as the (w + 7) / 8 bytes of
-// its value, the least significant first.
+"## ++ s!"// How many entries of a memory the trace lists at most (Tuna's `Cpp.maxEntries`).
+constexpr std::size_t max_entries = {maxEntries};
+" ++ r##"
+// A memory's contents as the trace prints them: its first max_entries
+// entries, then " #fnv64 " and the digest of all of them (Tuna's
+// `Cpp.memDigest`): 64-bit FNV-1a over every entry in address order, each as
+// the (w + 7) / 8 bytes of its value, the least significant first.
 template <class T, std::size_t N>
 inline std::string entries(const std::array<T, N>& m, unsigned w) {
   std::string s = "[";
-  for (std::size_t i = 0; i < N && i < 256; i++) {
+  for (std::size_t i = 0; i < N && i < max_entries; i++) {
     if (i > 0) s += ", ";
     s += hex(m[i], w);
   }
-  if (N > 256) s += ", ...";
+  if (N > max_entries) s += ", ...";
   uint64_t h = 0xcbf29ce484222325ull;
   for (std::size_t i = 0; i < N; i++) {
     for (unsigned k = 0; k < (w + 7) / 8; k++) {
@@ -1396,10 +1445,21 @@ inline std::string entries(const std::array<T, N>& m, unsigned w) {
       h *= 0x100000001b3ull;
     }
   }
-  s += "] #fnv64 0x";
-  for (unsigned i = 16; i-- > 0;) s += "0123456789abcdef"[unsigned(h >> (4 * i)) & 15];
-  return s;
+  return s + "] #fnv64 0x" + hex_digits(h, 16);
 }
+
+// What the trace prints of a memory (`entries`), kept from one print to the
+// next: only a commit that writes the memory changes it (memories have no
+// reset), and the model's commit then clears it.
+struct shown_entries {
+  std::string text;  // empty until the next print computes it
+  template <class T, std::size_t N>
+  const std::string& of(const std::array<T, N>& m, unsigned w) {
+    if (text.empty()) text = entries(m, w);
+    return text;
+  }
+  void clear() { text.clear(); }
+};
 
 // What the environment got from a value method and an action method of
 // the design in a tick, if it called it. A value method's result is held
@@ -1705,21 +1765,69 @@ inline bool parse_stimulus(const design_desc& d, const std::string& text,
   return true;
 }
 
+// The events of a run, as a range: those of a stimulus (`given`), then the
+// ticks that `fit` adds, made as the run reaches them: for each cycle k below
+// `cycles`, in the order of the clocks, the tick with nothing driven or
+// asserted (`silent`) of each clock that `given` ticks at most k times
+// (`ticks`).
+struct run_events {
+  std::vector<stim_event> given;
+  std::vector<stim_event> silent;    // per clock
+  std::vector<unsigned long> ticks;  // per clock
+  unsigned long cycles = 0;
+
+  // An event: the i-th of `given` or, past them, the silent tick of the
+  // clock c in the cycle k.
+  class iterator {
+   public:
+    iterator(const run_events& events, std::size_t at, unsigned long cycle)
+        : r(&events), i(at), k(cycle) {
+      settle();
+    }
+    const stim_event& operator*() const { return i < r->given.size() ? r->given[i] : r->silent[c]; }
+    iterator& operator++() {
+      if (i < r->given.size())
+        i++;
+      else
+        c++;
+      settle();
+      return *this;
+    }
+    bool operator!=(const iterator& o) const { return i != o.i || k != o.k || c != o.c; }
+
+   private:
+    // Past `given`, moves to the first silent tick from (k, c) on, or to
+    // the end, (cycles, 0).
+    void settle() {
+      if (i < r->given.size()) return;
+      for (; k < r->cycles; k++, c = 0)
+        for (; c < r->ticks.size(); c++)
+          if (r->ticks[c] <= k) return;
+    }
+    const run_events* r;
+    std::size_t i;
+    unsigned long k;
+    std::size_t c = 0;
+  };
+  iterator begin() const { return iterator(*this, 0, 0); }
+  iterator end() const { return iterator(*this, given.size(), cycles); }
+};
+
 // The events as a run of `n` cycles (Tuna's `Stimulus.fit`): their longest
 // prefix in which no clock ticks more than `n` times, then ticks with nothing
 // driven or asserted that bring every clock to `n` ticks, in the order of
-// their numbers and, for one number, of the clocks.
-inline void fit(const design_desc& d, std::vector<stim_event>& events, unsigned long n) {
-  std::vector<unsigned long> ticks(d.clocks.size(), 0);
+// their numbers and, for one number, of the clocks (`run_events`).
+inline void fit(const design_desc& d, run_events& r, unsigned long n) {
+  r.ticks.assign(d.clocks.size(), 0);
   std::size_t keep = 0;
-  while (keep < events.size() && (events[keep].async || ticks[events[keep].index] < n)) {
-    if (!events[keep].async) ticks[events[keep].index]++;
+  while (keep < r.given.size() && (r.given[keep].async || r.ticks[r.given[keep].index] < n)) {
+    if (!r.given[keep].async) r.ticks[r.given[keep].index]++;
     keep++;
   }
-  events.resize(keep);
-  for (unsigned long k = 0; k < n; k++)
-    for (std::size_t c = 0; c < d.clocks.size(); c++)
-      if (ticks[c] <= k) events.push_back(silent_tick(d, c));
+  r.given.resize(keep);
+  r.silent.clear();
+  for (std::size_t c = 0; c < d.clocks.size(); c++) r.silent.push_back(silent_tick(d, c));
+  r.cycles = n;
 }
 
 // What the trace shows of a tick's environment (Tuna's `Stimulus.args`):
@@ -1746,8 +1854,7 @@ inline std::string bracket(const design_desc& d, const stim_event& e) {
 // declares them, with no input driven, every output read with 0 and no reset
 // asserted; with one, its events, as a run of `cycles` cycles if that is given
 // (`fit`). Returns 0, or the exit code of an error, which it reported.
-inline int read_args(int argc, char** argv, const design_desc& d,
-                     std::vector<stim_event>& events) {
+inline int read_args(int argc, char** argv, const design_desc& d, run_events& events) {
   const char* path = nullptr;
   bool counted = false;
   unsigned long n = 5;
@@ -1782,7 +1889,7 @@ inline int read_args(int argc, char** argv, const design_desc& d,
   std::fclose(f);
   unsigned long line = 0;
   std::string err;
-  if (!parse_stimulus(d, text, events, line, err)) {
+  if (!parse_stimulus(d, text, events.given, line, err)) {
     std::fprintf(stderr, "%s: %s:%lu: %s\n", argv[0], path, line, err.c_str());
     return 2;
   }
@@ -1795,42 +1902,42 @@ inline int read_args(int argc, char** argv, const design_desc& d,
 def enumerators (ids : List String) : String :=
   if ids.isEmpty then "" else " " ++ ", ".intercalate ids ++ " "
 
-/-- Lines of `lines`, each ended by a newline. -/
-def joinLines (ls : List String) : String := String.join (ls.map (· ++ "\n"))
-
 /-- The design's model, the part after `prelude` (see the module's
-documentation), for a flat top module `body` over `leaves`, or what is
-not supported. -/
+documentation), for its flat top module `body` over `leaves`, or what is
+not supported: memories larger than every backend supports
+(`Design.unsupported`), with their message. -/
 def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body S)
     (leaves : (j : Fin S.length) → Leaf S[j].2) : Except String String := Id.run do
+  let tooLarge := D.unsupported
+  if !tooLarge.isEmpty then return .error ("; ".intercalate tooLarge)
   let n := S.length
   let I := body.iface
   let js := List.finRange n
-  let kinds : Array Kind := js.toArray.map fun j => kindOf (leaves j)
-  let kind (j : Fin n) : Kind := kinds.getD j.val .childless
+  let kinds : Array Leaf.Kind := js.toArray.map fun j => (leaves j).kind
+  let kind (j : Fin n) : Leaf.Kind := kinds.getD j.val .childless
   -- What every rule and method calls, for the leaves that have a log.
-  let allActions : List (Fin n × Nat) :=
-    body.rules.flatMap (·.body.actionCalls) ++
-      (List.finRange I.values.length).flatMap (fun m => (body.values m).actionCalls) ++
-      (List.finRange I.actions.length).flatMap fun m => (body.actions m).actionCalls
+  let called : Array Bool :=
+    body.calls.2.foldl (fun a (j, _) => a.set! j.val true) (Array.replicate n false)
   let written (j : Fin n) : Bool :=
-    (match kind j with | .childless => false | _ => true) && allActions.any (·.1 == j)
+    (match kind j with | .childless => false | _ => true) && called.getD j.val false
   -- Names: the leaves' fields, the externs' methods, the model's functions.
-  let (ids, _) := Names.initial.freshAll (js.map fun j => S[j].1)
+  let ids := (Names.initial.freshAll (js.map fun j => S[j].1)).1.toArray
   let mut extNames : Names := .initial
   let mut infos : Array Info := #[]
   for j in js do
     let id := ids.getD j.val ""
     let base : Info := { name := S[j].1, id, kind := kind j, written := written j }
     match kind j with
-    | .ext e J =>
+    | .extern e J =>
       let (values, ns) := extNames.freshAll (J.values.map fun s => id ++ "_" ++ s.name)
       let (ready, ns) := ns.freshAll (J.actions.map fun s => id ++ "_" ++ s.name ++ "_ready")
       let (apply, ns) := ns.freshAll (J.actions.map fun s => id ++ "_" ++ s.name)
       let (fixed, ns) := ns.freshAll [id ++ "_tick", id ++ "_reset", id ++ "_show"]
       -- An instance of a library extern holds its provider in a member.
       let (provider, ns) := match Externs.findIn lib e J with
-        | some (x, _) => let (member, ns) := ns.fresh (id ++ "_impl"); (some (x.cpp, member), ns)
+        | some (x, clk) =>
+          let (member, ns) := ns.fresh (id ++ "_impl")
+          (some (x.name, member, clk), ns)
         | none => (none, ns)
       extNames := ns
       let ext : Info :=
@@ -1846,10 +1953,8 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
   let resetNames := (resetDecls.map (·.name)).eraseDups
   let (clockIds, _) := Names.initial.freshAll clocks
   let (resetIds, _) := Names.initial.freshAll resetNames
-  let clockId (c : String) : String :=
-    (clockIds.zip clocks |>.find? (·.2 == c)).map (·.1) |>.getD ""
-  let resetId? (rs : String) : Option String :=
-    (resetIds.zip resetNames |>.find? (·.2 == rs)).map (·.1)
+  let clockId (c : String) : String := ((clocks.zip clockIds).lookup c).getD ""
+  let resetId? (rs : String) : Option String := (resetNames.zip resetIds).lookup rs
   let (inputNames, _) := Names.initial.freshAll
     ((I.values.map (·.name ++ "_arg")) ++
       I.actions.flatMap fun s => [s.name ++ "_en", s.name ++ "_arg"])
@@ -1859,72 +1964,75 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
   let (ruleFns, members) := Names.initial.freshAll (body.rules.map ("rule_" ++ ·.name))
   let (valueFns, members) := members.freshAll (I.values.map ("value_" ++ ·.name))
   let (actionFns, members) := members.freshAll (I.actions.map ("action_" ++ ·.name))
-  let (cycleFns, _) := members.freshAll (clocks.map ("cycle_" ++ ·))
-  let cycleFn (c : String) : String :=
-    (cycleFns.zip clocks |>.find? (·.2 == c)).map (·.1) |>.getD ""
-  -- Memories larger than every backend supports, with their message.
-  let errors := js.filterMap fun j => match kind j with
-    | .mem m => Mem.unsupported? S[j].1 m.addr
-    | _ => none
-  if !errors.isEmpty then return .error ("; ".intercalate errors)
-  -- The footprint of a body: the leaves whose `acc` entry it may change.
+  let (cycleFns, members) := members.freshAll (clocks.map ("cycle_" ++ ·))
+  -- What the trace prints of each memory, kept until a commit writes it.
+  let memIds := infos.toList.filterMap fun i => match i.kind with | .mem _ => some i.id | _ => none
+  let (shownIds, _) := members.freshAll (memIds.map (· ++ "_shown"))
+  let shownOf (id : String) : String := ((memIds.zip shownIds).lookup id).getD ""
+  let cycleFn (c : String) : String := ((clocks.zip cycleFns).lookup c).getD ""
+  -- The footprint of a body: the leaves whose `acc` entry it may change, those
+  -- written that it calls an action method of or reads through port 1.
   let footprint (acts : List (Fin n × Nat)) (vals : List (Fin n × Nat)) : List String :=
+    let acted : HashSet Nat := HashSet.ofList (acts.map (·.1.val))
+    let read1 : HashSet Nat :=
+      HashSet.ofList (vals.filterMap fun (j, p) => if p == 1 then some j.val else none)
     js.filterMap fun j =>
-      let ports := match kind j with | .reg _ | .mem _ => true | _ => false
-      if written j && (acts.any (·.1 == j) || (ports && vals.any (· == (j, 1)))) then
-        some (info j).id
+      let i := info j
+      let ports := match i.kind with | .reg _ | .mem _ => true | _ => false
+      if i.written && (acted.contains j.val || (ports && read1.contains j.val)) then some i.id
       else none
   -- Rules: α only for an instance the rule may call twice.
-  let mut functions : List String := []
+  let mut functions : Array String := #[]
   for i in List.finRange body.rules.length do
     let r := body.rules[i]
     let acts := r.body.actionCalls
-    let calls := leafCalls leaves info fun j => 2 ≤ maxCalls j r.body
+    let counts := maxCalls r.body
+    let calls := leafCalls leaves info fun j => 2 ≤ counts.getD j.val 0
     let (_, g) := (compile calls id r.body []).run { depth := 2 }
     functions := functions ++ [""] ++ comment "  " r.pretty ++
       wrapFunction s!"bool {ruleFns.getD i.val ""}()" (footprint acts r.body.valueCalls) g
         (finish g)
+  -- A method of the interface, `name`, as the function `fn`: like a rule's,
+  -- with its argument, named only if the body reads it, α for an instance
+  -- that one path may call `threshold` times, and `epilogue` given the
+  -- body's value; a value method's also returns its value, its type `ret`,
+  -- through a reference, which its epilogue assigns at the end of every
+  -- path that reaches it, and so named unless every path fails.
+  let methodFn {σ τ : Ty} (fn name : String) (code : Action S [("arg", σ)] τ) (threshold : Nat)
+      (ret : Option Nat) (epilogue : E → GenM Unit) : List String :=
+    let counts := maxCalls code
+    let calls := leafCalls leaves info fun j => threshold ≤ counts.getD j.val 0
+    let k : GenM String := do
+      let arg ← freshLocal "arg"
+      epilogue (← compile calls id code [{ code := arg }])
+      return arg
+    let (arg, g) := k.run { depth := 2 }
+    let lines := finish g
+    let param := cty σ.width ++ if lines.any (mentions ·.text arg) then " " ++ arg else ""
+    let retParam := match ret with
+      | some w => s!", {cty w}&" ++ if g.dead then "" else " ret"
+      | none => ""
+    [""] ++ comment "  " (Body.prettyMethod name code.pretty) ++
+      wrapFunction s!"bool {fn}({param}{retParam})" (footprint code.actionCalls code.valueCalls)
+        g lines
   -- Value methods: α for every instance, since an action call fails.
   for m in List.finRange I.values.length do
     let sig := I.values[m]
-    let code := body.values m
-    let acts := code.actionCalls
-    let calls := leafCalls leaves info fun j => 1 ≤ maxCalls j code
-    let k : GenM String := do
-      let arg ← freshLocal "arg"
-      let r ← compile calls id code [{ code := arg }]
-      for j in js do
-        let g ← get
-        if g.dead then pure ()
-        else if g.sure.contains j.val then failNow (.valueMethodWrites (info j).name sig.name)
-        else if g.called.contains j.val then
-          let flag ← alphaFlag j.val (info j).id
-          failIf flag (.valueMethodWrites (info j).name sig.name)
-          modify fun g => { g with alphasRead := flag :: g.alphasRead }
-      emit s!"ret = {r.value};"
-      return arg
-    let (arg, g) := k.run { depth := 2 }
-    let lines := finish g
-    let param := cty sig.arg.width ++ if lines.any (mentions · arg) then " " ++ arg else ""
-    let ret := if lines.any (mentions · "ret") then " ret" else ""
-    functions := functions ++ [""] ++ comment "  " (Body.prettyMethod sig.name code.pretty) ++
-      wrapFunction s!"bool {valueFns.getD m.val ""}({param}, {cty sig.ret.width}&{ret})"
-        (footprint acts code.valueCalls) g lines
+    functions := functions ++ methodFn (valueFns.getD m.val "") sig.name (body.values m) 1
+      (some sig.ret.width) fun r => do
+        for j in js do
+          let g ← get
+          if g.dead then pure ()
+          else if g.sure.contains j.val then failNow (.valueMethodWrites (info j).name sig.name)
+          else if g.called.contains j.val then
+            let flag ← alphaFlag j.val (info j).id
+            failIf flag (.valueMethodWrites (info j).name sig.name)
+            modify fun g => { g with alphasRead := flag :: g.alphasRead }
+        emit s!"ret = {r.value};"
   for m in List.finRange I.actions.length do
     let sig := I.actions[m]
-    let code := body.actions m
-    let acts := code.actionCalls
-    let calls := leafCalls leaves info fun j => 2 ≤ maxCalls j code
-    let k : GenM String := do
-      let arg ← freshLocal "arg"
-      let _ ← compile calls id code [{ code := arg }]
-      return arg
-    let (arg, g) := k.run { depth := 2 }
-    let lines := finish g
-    let param := cty sig.arg.width ++ if lines.any (mentions · arg) then " " ++ arg else ""
-    functions := functions ++ [""] ++ comment "  " (Body.prettyMethod sig.name code.pretty) ++
-      wrapFunction s!"bool {actionFns.getD m.val ""}({param})" (footprint acts code.valueCalls) g
-        lines
+    functions := functions ++
+      methodFn (actionFns.getD m.val "") sig.name (body.actions m) 2 none fun _ => pure ()
   -- Clocks, resets, inputs and the report, which holds what the outputs
   -- returned in a `u128` (`value_out`), or if one is wider, in a `wide` of
   -- the widest.
@@ -1937,7 +2045,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "", "// The resets asserted in a tick.", "struct resets {"] ++
     (resetIds.zip resetNames).map (fun (id, rs) =>
       let kinds := resetDecls.filter (·.name == rs) |>.map fun d =>
-        (match d.kind with | .sync => "sync" | .async => "async") ++ " on " ++ d.clock
+        d.kind.pretty ++ " on " ++ d.clock
       s!"  bool {id} = false;  // {", ".intercalate kinds}") ++
     ["};", "",
      "// The environment's side of a tick: the argument of every output (value",
@@ -1955,7 +2063,10 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "  std::vector<const char*> fired;",
      "  std::vector<std::pair<const char*, const char*>> failed;",
      s!"  std::array<{valueTy}, {I.values.length}> values\{};",
-     s!"  std::array<action_out, {I.actions.length}> actions\{};", "};"]
+     s!"  std::array<action_out, {I.actions.length}> actions\{};",
+     "  // Empties it for the next tick, keeping the vectors' storage.", "  void clear() {",
+     "    fired.clear();", "    failed.clear();", "    values = {};", "    actions = {};", "  }",
+     "};"]
   -- Externs.
   let externs :=
     ["", "// The externs, to be implemented by overriding these methods. The defaults",
@@ -1963,47 +2074,48 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "// nothing, and the state prints as ().", "struct externs {",
      "  virtual ~externs() = default;"] ++
     infos.toList.flatMap fun i =>
-      match i.kind, i.provider with
-      | .ext e J, some (cls, member) =>
-        -- Bound to the library's provider: every method calls it, and the
-        -- ticks of the instance's clock tick it, those of other clocks not.
+      match i.kind with
+      | .extern e J =>
+        -- Bound to the library's provider, every method calls it, and the
+        -- ticks of the instance's clock tick it, those of other clocks not;
+        -- else every method is a stub.
         let pn := providerNames J
-        let own := (Externs.clocks J).filter clocks.contains
-        let tick := match own with
-          | [] => s!"  virtual void {i.tick}(clock_id) \{}"
-          | cs =>
-            s!"  virtual void {i.tick}(clock_id c) \{ if (" ++
-              " || ".intercalate (cs.map fun c => s!"c == clock_id::{clockId c}") ++
-              s!") {member}.on_tick(); }"
-        [s!"  // {i.name}: " ++ oneLine (Module.externLine i.name e J),
-         s!"  // The library's {e} on {", ".intercalate (Externs.clocks J)}, by its provider " ++
-           s!"tuna::ext::{cls}.",
-         s!"  ::tuna::ext::{cls} {member};"] ++
+        let (member, clk) := match i.provider with
+          | some (_, member, clk) => (member, clk)
+          | none => ("", "")
+        -- A method: `virtual ret name(params) {body}`, its parameters and
+        -- body `bound` with a provider, `stub` without, each parameter named
+        -- only where the body uses it.
+        let method (ret name : String) (bound stub : String × String) : String :=
+          let (params, body) := if i.provider.isSome then bound else stub
+          s!"  virtual {ret} {name}({params}) \{{body}}"
+        -- A body that returns what the provider's `f` returns on `args`.
+        let forward (f args : String) : String := s!" return {member}.{f}({args}); "
+        let provider := match i.provider with
+          | some (cls, _, _) =>
+            [s!"  // The library's {e} on {clk}, by its provider tuna::ext::{cls}.",
+             s!"  ::tuna::ext::{cls} {member};"]
+          | none => []
+        let tick :=
+          if clocks.contains clk then
+            ("clock_id c", s!" if (c == clock_id::{clockId clk}) {member}.on_tick(); ")
+          else ("clock_id", "")
+        [s!"  // {i.name}: " ++ oneLine (Module.externLine i.name e J)] ++ provider ++
           ((List.finRange J.values.length).map fun m =>
-            s!"  virtual bool {i.values.getD m.val ""}({cty J.values[m].arg.width} arg, " ++
-              s!"{cty J.values[m].ret.width}& ret) \{ return " ++
-              s!"{member}.{pn.values.getD m.val ""}(arg, ret); }") ++
+            let (arg, r) := (cty J.values[m].arg.width, cty J.values[m].ret.width)
+            method "bool" (i.values.getD m.val "")
+              (s!"{arg} arg, {r}& ret", forward (pn.values.getD m.val "") "arg, ret")
+              (s!"{arg}, {r}& ret", s!" ret = {zeroOf J.values[m].ret.width}; return true; ")) ++
           ((List.finRange J.actions.length).flatMap fun m =>
             let arg := cty J.actions[m].arg.width
-            [s!"  virtual bool {i.ready.getD m.val ""}({arg} arg) \{ return " ++
-               s!"{member}.{pn.ready.getD m.val ""}(arg); }",
-             s!"  virtual bool {i.apply.getD m.val ""}({arg} arg) \{ return " ++
-               s!"{member}.{pn.apply.getD m.val ""}(arg); }"]) ++
-          [tick, s!"  virtual void {i.reset}(reset_id) \{ {member}.on_reset(); }",
-           s!"  virtual std::string {i.showFn}() \{ return {member}.show(); }"]
-      | .ext e J, none =>
-        [s!"  // {i.name}: " ++ oneLine (Module.externLine i.name e J)] ++
-          ((List.finRange J.values.length).map fun m =>
-            s!"  virtual bool {i.values.getD m.val ""}({cty J.values[m].arg.width}, " ++
-              s!"{cty J.values[m].ret.width}& ret) \{ ret = {zeroOf J.values[m].ret.width}; " ++
-              "return true; }") ++
-          ((List.finRange J.actions.length).flatMap fun m =>
-            let arg := cty J.actions[m].arg.width
-            [s!"  virtual bool {i.ready.getD m.val ""}({arg}) \{ return true; }",
-             s!"  virtual bool {i.apply.getD m.val ""}({arg}) \{ return true; }"]) ++
-          [s!"  virtual void {i.tick}(clock_id) \{}", s!"  virtual void {i.reset}(reset_id) \{}",
-           s!"  virtual std::string {i.showFn}() \{ return \"()\"; }"]
-      | _, _ => []
+            [method "bool" (i.ready.getD m.val "")
+               (s!"{arg} arg", forward (pn.ready.getD m.val "") "arg") (arg, " return true; "),
+             method "bool" (i.apply.getD m.val "")
+               (s!"{arg} arg", forward (pn.apply.getD m.val "") "arg") (arg, " return true; ")]) ++
+          [method "void" i.tick tick ("clock_id", ""),
+           method "void" i.reset ("reset_id", s!" {member}.on_reset(); ") ("reset_id", ""),
+           method "std::string" i.showFn ("", forward "show" "") ("", " return \"()\"; ")]
+      | _ => []
   let externs := externs ++ ["};"]
   -- State.
   let fields := infos.toList.flatMap fun i =>
@@ -2014,29 +2126,29 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
       [s!"  std::array<{sty m.data}, {2 ^ m.addr}> {i.id};  // " ++
         oneLine (Mem.prettyHead i.name m)]
     | _ => []
-  -- A memory's initial contents (`Mem.image`): one value, every entry, or
-  -- the most common value and the entries that differ, if those are fewer
-  -- than the entries. Each in a block of its own, the fields as members of
-  -- `this`, so that no field is hidden by the locals.
+  -- A memory's initial contents (`Mem.Image.layout`): one value, every
+  -- entry, or the most common value and the entries that differ. Each in a
+  -- block of its own, the fields as members of `this`, so that no field is
+  -- hidden by the locals.
   let inits := infos.toList.flatMap fun i =>
     match i.kind with
     | .mem m =>
-      let img := m.image
       let n := 2 ^ m.addr
       let rows (items : List String) : List String :=
         [",\n".intercalate ((chunks 8 items).map fun row => "        " ++ ", ".intercalate row)]
-      if img.exceptions.isEmpty then [s!"    this->{i.id}.fill({litCode m.data img.default});"]
-      else if n ≤ 1 + img.exceptions.size then
+      match m.image.layout with
+      | .fill d => [s!"    this->{i.id}.fill({litCode m.data d});"]
+      | .dense entries =>
         ["    {", s!"      static const {sty m.data} init[{n}] = \{"] ++
-          rows (img.entries.toList.map (litCode m.data)) ++
+          rows (entries.toList.map (litCode m.data)) ++
           ["      };", s!"      for (std::size_t k = 0; k < {n}; k++) this->{i.id}[k] = init[k];",
            "    }"]
-      else
+      | .sparse d exceptions =>
         ["    {",
          s!"      static const struct \{ uint32_t a; {sty m.data} v; } init[" ++
-           s!"{img.exceptions.size}] = \{"] ++
-          rows (img.exceptions.toList.map fun (a, v) => s!"\{{a}, {litCode m.data v}}") ++
-          ["      };", s!"      this->{i.id}.fill({litCode m.data img.default});",
+           s!"{exceptions.size}] = \{"] ++
+          rows (exceptions.toList.map fun (a, v) => s!"\{{a}, {litCode m.data v}}") ++
+          ["      };", s!"      this->{i.id}.fill({litCode m.data d});",
            s!"      for (const auto& e : init) this->{i.id}[e.a] = e.v;", "    }"]
     | _ => []
   let state :=
@@ -2050,7 +2162,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
       | .mem m =>
         [s!"  struct \{ bool rd1, wr0, wr1; {cty m.addr} addr0, addr1; " ++
           s!"{cty m.data} data0, data1; } {i.id};"]
-      | .ext _ J =>
+      | .extern _ J =>
         let ens := (List.range J.actions.length).map (s!"en{·}")
         let args := (List.finRange J.actions.length).filterMap fun m =>
           if 0 < J.actions[m].arg.width then some s!" {cty J.actions[m].arg.width} arg{m.val};"
@@ -2062,13 +2174,15 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "// through port 1 and what was written through each port; per extern, the",
      "// action calls. Only for what some rule or method writes.", "struct log_t {"] ++
       logFields ++ ["};"]
-  -- Ticks.
+  -- Ticks. The resets a tick of `c` presents to an extern with interface
+  -- `J`: those of `c` that reach it (`Module.externResets`).
+  let externResets (J : Interface) (c : String) : List String :=
+    (((J.reachingResets resetDecls).filter (·.clock == c)).map (·.name)).eraseDups
   let usesResets (c : String) : Bool :=
-    (infos.toList.any fun i => match i.kind with
+    infos.toList.any fun i => match i.kind with
       | .reg r => r.clock == c && (r.reset.bind resetId?).isSome
-      | _ => false) ||
-    ((infos.toList.any fun i => match i.kind with | .ext _ J => J.hasClock c | _ => false) &&
-      resetDecls.any (·.clock == c))
+      | .extern _ J => !(externResets J c).isEmpty
+      | _ => false
   let cycles := clocks.flatMap fun c =>
     let items := body.schedule c
     let usesInputs := items.any fun | .value _ | .action _ => true | _ => false
@@ -2114,20 +2228,17 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
         if m.clock != c || !i.written then []
         else
           [s!"    if (log.{i.id}.wr0) state.{i.id}[log.{i.id}.addr0] = log.{i.id}.data0;",
-           s!"    if (log.{i.id}.wr1) state.{i.id}[log.{i.id}.addr1] = log.{i.id}.data1;"]
-      | .ext _ J =>
+           s!"    if (log.{i.id}.wr1) state.{i.id}[log.{i.id}.addr1] = log.{i.id}.data1;",
+           s!"    if (log.{i.id}.wr0 || log.{i.id}.wr1) {shownOf i.id}.clear();"]
+      | .extern _ J =>
         (if i.written then
           (List.finRange J.actions.length).map fun m =>
             let arg := if 0 < J.actions[m].arg.width then s!"log.{i.id}.arg{m.val}" else "0"
             s!"    if (log.{i.id}.en{m.val}) ext.{i.apply.getD m.val ""}({arg});"
          else []) ++
         [s!"    ext.{i.tick}(clock_id::{clockId c});"] ++
-        -- The resets of `c` reach the extern only if one of its methods is
-        -- on `c` (`Module.externResets`).
-        (if J.hasClock c then
-          ((resetDecls.filter (·.clock == c)).map (·.name)).eraseDups.filterMap fun rs =>
-            (resetId? rs).map fun rs => s!"    if (rs.{rs}) ext.{i.reset}(reset_id::{rs});"
-         else [])
+        (externResets J c).filterMap fun rs =>
+          (resetId? rs).map fun rs => s!"    if (rs.{rs}) ext.{i.reset}(reset_id::{rs});"
       | .childless => []
     [""] ++ schedule ++
       [s!"  void {cycleFn c}(const inputs&{if usesInputs then " in" else ""}, " ++
@@ -2136,7 +2247,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
        "    log = log_t{};", "    acc = log_t{};"] ++ run ++
       (if commit.isEmpty then [] else ["    // The commit."] ++ commit) ++ ["  }"]
   -- Asynchronous resets.
-  let asyncs := resetNames.filter fun rs => resetDecls.any fun d => d.name == rs && d.kind == .async
+  let asyncs := resetNames.filter D.isAsync
   let asyncReset :=
     if asyncs.isEmpty then []
     else
@@ -2146,14 +2257,14 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
        "  void async_reset(reset_id r) {"] ++
       asyncs.flatMap (fun rs =>
         let id := (resetId? rs).getD ""
-        let rclocks := (resetDecls.filter (·.name == rs)).map (·.clock)
         [s!"    if (r == reset_id::{id}) \{"] ++
           (infos.toList.flatMap fun i => match i.kind with
             | .reg reg =>
               if reg.reset == some rs then
                 [s!"      state.{i.id} = {litCode reg.ty.width reg.init.toNat};"]
               else []
-            | .ext _ J => if rclocks.any J.hasClock then [s!"      ext.{i.reset}(r);"] else []
+            | .extern _ J =>
+              if (D.resetClocks rs).any J.hasClock then [s!"      ext.{i.reset}(r);"] else []
             | _ => []) ++ ["    }"])
       ++ ["  }"]
   -- Printing.
@@ -2165,9 +2276,12 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
         s!"    std::printf(\"  %s = %s\\n\", {cstr i.name}, {shown}.c_str());"
       match i.kind with
       | .reg r => some (line s!"hex(state.{i.id}, {r.ty.width})")
-      | .mem m => some (line s!"entries(state.{i.id}, {m.data})")
-      | .ext _ _ => some (line s!"ext.{i.showFn}()")
-      | .childless => none) ++ ["  }"]
+      | .mem m => some (line s!"{shownOf i.id}.of(state.{i.id}, {m.data})")
+      | .extern _ _ => some (line s!"ext.{i.showFn}()")
+      | .childless => none) ++ ["  }"] ++
+    (if memIds.isEmpty then []
+     else ["", "  // What it prints of each memory, kept until a commit writes the memory."] ++
+       shownIds.map (s!"  shown_entries {·};"))
   -- Events of a run: the stimulus's inputs, outputs and resets by position
   -- (`describe`) into `inputs` and `resets`, and the tick of a clock by
   -- position.
@@ -2205,7 +2319,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "  log_t acc;  // that, and what the current rule did so far (L ++ ℓ)",
      "  externs& ext;", "  const char* why = nullptr;  // why the last rule or method failed",
      "  bool fail(const char* w) {", "    why = w;", "    return false;", "  }"] ++
-      functions ++ cycles ++ asyncReset ++ event ++ printState ++ ["};"]
+      functions.toList ++ cycles ++ asyncReset ++ event ++ printState ++ ["};"]
   let printTick :=
     ["", "// A tick's line of the trace.",
      "inline void print_tick(unsigned long k, const char* clk, const std::string& args,",
@@ -2238,9 +2352,9 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
     I.values.map (fun sig =>
       s!"  d.outputs.push_back(\{{cstr sig.name}, {sig.arg.width}u, {cstr sig.clock}});") ++
     resetNames.map (fun rs =>
-      let clock := ((resetDecls.find? (·.name == rs)).map (·.clock)).getD ""
-      let async := resetDecls.any fun d => d.name == rs && d.kind == .async
-      s!"  d.resets.push_back(\{{cstr rs}, {cstr clock}, {if async then "true" else "false"}});") ++
+      let clock := ((Stimulus.resetDecl? D rs).map (·.clock)).getD ""
+      s!"  d.resets.push_back(\{{cstr rs}, {cstr clock}, " ++
+        s!"{if D.isAsync rs then "true" else "false"}});") ++
     ["  return d;", "}"]
   let runFn :=
     ["", "// The program: the run its arguments say, `[cycles] [--stimulus file]`",
@@ -2248,11 +2362,12 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "// line numbered among the ticks of its clock, an asynchronous reset's",
      "// `async <reset>`, each followed by the state.",
      "inline int run(int argc, char** argv, externs& ext) {",
-     "  const design_desc d = describe();", "  std::vector<stim_event> events;",
+     "  const design_desc d = describe();", "  run_events events;",
      "  if (int status = read_args(argc, argv, d, events)) return status;",
      "  std::unique_ptr<model> m(new model(ext));", "  std::printf(\"initial\\n\");",
      "  m->print_state();", "  std::vector<unsigned long> ticks(d.clocks.size(), 0);",
-     "  for (const stim_event& e : events) {", "    report rep;", "    m->event(e, &rep);",
+     "  report rep;", "  for (const stim_event& e : events) {", "    rep.clear();",
+     "    m->event(e, &rep);",
      "    if (e.async) std::printf(\"async %s\\n\", d.resets[e.index].name);",
      "    else print_tick(++ticks[e.index], d.clocks[e.index], bracket(d, e), rep);",
      "    m->print_state();", "  }", "  return 0;", "}"]
@@ -2264,15 +2379,14 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
 not. -/
 def designPart (D : Design) (lib : List Externs.Extern := Externs.all) : Except String String :=
   match D.toFlat? with
-  | none =>
-    .error
-      "its top module has a sub-module, and only flat modules compile (`--flatten` flattens it)"
+  | none => .error Design.notFlatMessage
   | some F => designCode D lib F.body F.leaves
 
-/-- The headers of the providers of the externs of `D` that `lib` has,
-which the model includes. -/
+/-- The headers the model includes for the providers of the externs of
+`D` that `lib` has: the library's (`Externs.cppHeader`) if it has one. -/
 def providerHeaders (D : Design) (lib : List Externs.Extern) : List String :=
-  (D.externs.filterMap fun (_, e, I) => (Externs.findIn lib e I).map (·.1.header)).eraseDups
+  if D.externs.any fun (_, e, I) => (Externs.findIn lib e I).isSome then [Externs.cppHeader]
+  else []
 
 /-- The design as one C++17 translation unit (see the module's
 documentation), with every instance of an extern of `lib` (by default the

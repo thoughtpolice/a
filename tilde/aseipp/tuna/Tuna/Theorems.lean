@@ -21,8 +21,13 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
 - **ORAAT** (Kôika's Theorem 1) for flat designs: `oraat`, `oraat_run`,
   `oraat_value`, and with externs `oraat_externs`, `oraat_externs_run`,
   `oraat_externs_value` (`Tuna.Proofs.Oraat`); for every design through
-  flatten: `oraat_tree`, and with externs `oraat_tree_externs`
-  (`Tuna.Proofs.OraatTree`);
+  flatten: `oraat_tree`, `oraat_tree_run`, `oraat_tree_value`, and with
+  externs `oraat_tree_externs`, `oraat_tree_externs_run`,
+  `oraat_tree_externs_value` (`Tuna.Proofs.OraatTree`); and that the
+  steps replayed are the rules, reads and inputs the tick reports:
+  `tickSteps_fired`, `tickSteps_value`, `tickSteps_action` for flat
+  designs, `tickSteps_fired_tree`, `tickSteps_value_tree`,
+  `tickSteps_action_tree` for every design;
 - **Flatten**: `flatten_tick`, `flatten_denot`, `flatten_isFlat`
   (`Tuna.Proofs.Flatten`, `Tuna.Flatten`);
 - **Refinement** (Fjfj §6): `refines_refl`, `refines_trans`,
@@ -111,6 +116,33 @@ theorem oraat_tree (O : Oracle) (D : Design) (hno : D.externs = []) (hwf : D.WF)
     D.Replays .fjfj O (D.tickSteps .fjfj O c env R resets) R (D.tick .fjfj O c env R resets).1 :=
   Design.oraat_tree O D hno hwf hnames hc hres env R
 
+/-- **ORAAT for module trees, as a kernel run** (`Design.oraat_tree_run`):
+`oraat_run` for every design without externs, whatever its nesting: under
+`oraat_tree`'s hypotheses, the kernel events of a tick run from the state
+the tick starts in to the state it commits. -/
+theorem oraat_tree_run (O : Oracle) (D : Design) (hno : D.externs = []) (hwf : D.WF)
+    (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) :
+    D.run .fjfj O (D.tickEvents .fjfj O c env R resets) R =
+      .ok (D.tick .fjfj O c env R resets).1 :=
+  Design.oraat_tree_run O D hno hwf hnames hc hres env R
+
+/-- **ORAAT for module trees, the outputs** (`Design.oraat_tree_value`):
+`oraat_value` for every design without externs, whatever its nesting:
+under `oraat_tree`'s hypotheses, every output the environment reads
+successfully in a tick returns the same in the kernel, in the state that
+the kernel events before the read reach. -/
+theorem oraat_tree_value (O : Oracle) (D : Design) (hno : D.externs = []) (hwf : D.WF)
+    (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}
+    (h : (D.tick .fjfj O c env R resets).2.out.values m = some (.ok v)) :
+    ∃ pre post s, D.tickSteps .fjfj O c env R resets = pre ++ .value m (env.values m) v :: post ∧
+      D.run .fjfj O (pre.filterMap D.stepEvent) R = .ok s ∧
+      D.callValue .fjfj O m (env.values m) s = .ok v :=
+  Design.oraat_tree_value O D hno hwf hnames hc hres env R h
+
 /-- **ORAAT with externs** (`Design.oraat_externs`): `oraat` for flat
 designs whose leaves may be externs (`Module.flatExt`: a node over
 registers, memories, externs and childless nodes without rules; it is
@@ -197,6 +229,101 @@ theorem oraat_tree_externs (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
     (R : D.State O) :
     D.Replays .fjfj O (D.tickSteps .fjfj O c env R resets) R (D.tick .fjfj O c env R resets).1 :=
   Design.oraat_tree_externs O D hO hrules hwf hnames hc hres env R
+
+/-- **ORAAT for module trees with externs, as a kernel run**
+(`Design.oraat_tree_externs_run`): `oraat_externs_run` for every design,
+whatever its nesting: under `oraat_tree_externs`'s hypotheses, the kernel
+events of a tick run from the state the tick starts in to the state it
+commits. -/
+theorem oraat_tree_externs_run (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
+    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) :
+    D.run .fjfj O (D.tickEvents .fjfj O c env R resets) R =
+      .ok (D.tick .fjfj O c env R resets).1 :=
+  Design.oraat_tree_externs_run O D hO hrules hwf hnames hc hres env R
+
+/-- **ORAAT for module trees with externs, the outputs**
+(`Design.oraat_tree_externs_value`): `oraat_externs_value` for every
+design, whatever its nesting: under `oraat_tree_externs`'s hypotheses,
+every output the environment reads successfully in a tick returns the
+same in the kernel, in the state that the kernel events before the read
+reach. -/
+theorem oraat_tree_externs_value (O : Oracle) (D : Design) (hO : O.CallDrivenOn D)
+    (hrules : ∀ p e J, (p, e, J) ∈ D.externs → (O.denot e J).rules = []) (hwf : D.WF)
+    (hnames : D.ruleNames.Nodup) {c : String} (hc : c ∈ D.clocks) {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) (env : TickEnv D.iface)
+    (R : D.State O) {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}
+    (h : (D.tick .fjfj O c env R resets).2.out.values m = some (.ok v)) :
+    ∃ pre post s, D.tickSteps .fjfj O c env R resets = pre ++ .value m (env.values m) v :: post ∧
+      D.run .fjfj O (pre.filterMap D.stepEvent) R = .ok s ∧
+      D.callValue .fjfj O m (env.values m) s = .ok v :=
+  Design.oraat_tree_externs_value O D hO hrules hwf hnames hc hres env R h
+
+/-- **The steps fire the tick's rules** (`Design.tickSteps_fired`): the
+rules a tick of a flat design reports as fired are, in order, the rules
+its steps (`Design.tickSteps`) fire, so the ORAAT theorems replay every
+rule the tick fires and no other. For a flat design whose leaves may be
+externs (`Module.flatExt`), in either mode, with every oracle, clock,
+environment, state and resets. -/
+theorem tickSteps_fired (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
+    (c : String) (env : TickEnv D.iface) (R : D.State O) (resets : String → Bool) :
+    (D.tickSteps mode O c env R resets).filterMap TickStep.rule? =
+      (D.tick mode O c env R resets).2.fired.fired :=
+  Design.tickSteps_fired mode O D hflat c env R resets
+
+/-- **The steps read the tick's outputs** (`Design.tickSteps_value`): every
+output a tick of a flat design reads successfully is a read among its
+steps, with the argument the environment gave and the result the tick
+returned. Under `tickSteps_fired`'s hypotheses. -/
+theorem tickSteps_value (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
+    (c : String) (env : TickEnv D.iface) (R : D.State O) (resets : String → Bool)
+    {m : Fin D.iface.values.length} {v : D.iface.values[m].ret.denote}
+    (h : (D.tick mode O c env R resets).2.out.values m = some (.ok v)) :
+    TickStep.value m (env.values m) v ∈ D.tickSteps mode O c env R resets :=
+  Design.tickSteps_value mode O D hflat c env R resets h
+
+/-- **The steps drive the tick's inputs** (`Design.tickSteps_action`):
+every input a tick of a flat design takes successfully is an action among
+its steps, with the argument the environment gave. Under
+`tickSteps_fired`'s hypotheses. -/
+theorem tickSteps_action (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.flatExt)
+    (c : String) (env : TickEnv D.iface) (R : D.State O) (resets : String → Bool)
+    {m : Fin D.iface.actions.length}
+    (h : (D.tick mode O c env R resets).2.out.actions m = some (.ok ())) :
+    ∃ v, env.actions m = some v ∧ TickStep.action m v ∈ D.tickSteps mode O c env R resets :=
+  Design.tickSteps_action mode O D hflat c env R resets h
+
+/-- **The steps fire the tick's rules, for module trees**
+(`Design.tickSteps_fired_tree`): `tickSteps_fired` for every design,
+whatever its nesting, in `Mode.fjfj`, with every oracle, clock,
+environment, state and resets; a sub-module's rules are named with their
+paths. -/
+theorem tickSteps_fired_tree (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
+    (R : D.State O) (resets : String → Bool) :
+    (D.tickSteps .fjfj O c env R resets).filterMap TickStep.rule? =
+      (D.tick .fjfj O c env R resets).2.fired.fired :=
+  Design.tickSteps_fired_tree O D c env R resets
+
+/-- **The steps read the tick's outputs, for module trees**
+(`Design.tickSteps_value_tree`): `tickSteps_value` for every design,
+whatever its nesting, in `Mode.fjfj`. No other hypotheses. -/
+theorem tickSteps_value_tree (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
+    (R : D.State O) (resets : String → Bool) {m : Fin D.iface.values.length}
+    {v : D.iface.values[m].ret.denote}
+    (h : (D.tick .fjfj O c env R resets).2.out.values m = some (.ok v)) :
+    TickStep.value m (env.values m) v ∈ D.tickSteps .fjfj O c env R resets :=
+  Design.tickSteps_value_tree O D c env R resets h
+
+/-- **The steps drive the tick's inputs, for module trees**
+(`Design.tickSteps_action_tree`): `tickSteps_action` for every design,
+whatever its nesting, in `Mode.fjfj`. No other hypotheses. -/
+theorem tickSteps_action_tree (O : Oracle) (D : Design) (c : String) (env : TickEnv D.iface)
+    (R : D.State O) (resets : String → Bool) {m : Fin D.iface.actions.length}
+    (h : (D.tick .fjfj O c env R resets).2.out.actions m = some (.ok ())) :
+    ∃ v, env.actions m = some v ∧ TickStep.action m v ∈ D.tickSteps .fjfj O c env R resets :=
+  Design.tickSteps_action_tree O D c env R resets h
 
 /-! ## Flattening -/
 

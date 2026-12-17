@@ -302,7 +302,11 @@ the other's (both constants: a memory's address and entry). `abort` has
 every type, so where none is required it is written `(abort : bits 8)`,
 and the printer does so (`Action.synth`). Errors say where, and what: an
 unknown name with what is in scope, a mismatch with both types, a missing
-or extra argument, method body or declaration.
+or extra argument, method body or declaration. A name given twice is an
+error where it is looked up (an instance, a rule, a method, a clock's
+schedule); a clock or a reset declared twice is not, since the IR holds
+the design as written, and is a problem (*Well-formedness*) that `tuna
+check` reports, as for a design written in Lean.
 
 **Memories.** A memory's initial contents, a function in the IR, are
 written after `=`: one value when every entry holds it (`= 0x00#8`);
@@ -348,9 +352,11 @@ externs are bound by name to the library's (`Externs.oracle`, *Externs*):
 `extern mem = ddr : {…}` is the library's `ddr` if the interface is the
 library's on one clock, any one, and the calls of any other extern abort,
 which `tuna check` reports. The driver
-stays pure: `Main` reads the files and passes their contents to
-`Driver.exec` (`Driver.Files`), which reports a file that does not parse or
-elaborate as `tuna: path:line:col: message` with exit code 2. It reads the
+stays pure: `Driver.main` reads the files that `Driver.exec` will look up
+(`Driver.filesToRead`, from the arguments as `exec` splits them) and
+passes their contents to `exec` (`Driver.Files`), which reports a file
+that does not parse or elaborate as `tuna: path:line:col: message` with
+exit code 2. It reads the
 file after `--stimulus` the same way (*Simulator (C++)*, stimuli).
 `examples/` has `collatz.tuna`, `fifoPipe.tuna`, `memSum.tuna` and
 `dma.tuna`, the examples of `Tuna.Examples` written by hand, which the
@@ -730,6 +736,23 @@ stimulus file writes a run down in design terms (*Simulator (C++)*);
 `Stimulus.run` runs one for the traces, numbering each tick among the
 ticks of its clock.
 
+**Forcing.** A state and a log are functions over the module tree, and a
+commit or an append is a function that calls the one before it, so a run
+that only applied them would walk every earlier tick, or every earlier
+rule, at each read. The compiled code does not: `Module.force` tabulates
+a state (`FinTable` at a node, `MemTable` for a memory of up to
+`Module.tickMems` address bits) and `Module.Log.force` a log, both proved
+to be the identity, and `Design.tickForced` forces the state after the
+commit while `Module.runScheduleForced` forces the log after every
+schedule item. The `@[csimp]` theorems `tick_eq_forced` and
+`runSchedule_eq_forced` make those what runs, so a run of ticks is linear
+in its length and what runs is still the semantics the proofs are about.
+`Design.runCycles` and `Design.cycles` come after those theorems in the
+file so that their compiled code takes the forced tick. `Stimulus.run`
+forces the state after every event as well, with memories up to the
+`mems` its caller gives: `Cpp.runEvents` gives `Mem.maxAddr`, so the
+plain trace lists and digests each memory from one table.
+
 ## Well-formedness
 
 Typing is intrinsic. `Design.WF` adds the following. `Design.problems`
@@ -1013,7 +1036,11 @@ other (an extern does not see the ticks of other clocks either, which the
 semantics presents to it and the library's specifications ignore); an
 instance of a library extern as an instance of the library's module,
 every port of it connected, its resets as `rst` and `arst` (*Externs*); a
-childless node (a token) as nothing at all.
+childless node (a token) as nothing at all. The emitter knows an
+instance's port by what it carries (`Verilog.ExtPort`), which names it,
+for the library's modules (`libraryPorts`) and the instances alike, so
+that a value method `x_rdy` has `x_rdy_ret` and is not taken for the
+readiness of an action method `x`.
 A memory's initial contents (`Mem.image`) are the assignment pattern of
 its declaration, for every memory, eight items a line: `'{default: v}`
 when every entry holds `v`; every entry, `'{8'ha0, 8'ha1, 8'ha2, 8'ha3}`;
@@ -1028,9 +1055,11 @@ fewest items, and every entry of a pattern is a constant, so the
 contents are the same whichever form is printed.
 `Design.toVerilog` returns the text or why there is none: a top module
 that is not flat, a memory of more than `2 ^ 20` entries (the C++
-simulator's message, *Agreement*), or a method of a library instance
-called with several arguments; `tuna verilog` prints the reason with
-exit code 2. With `--externs` (`withModules`) the library's modules that
+simulator's message, *Agreement*), a method of a library instance
+called with several arguments, or an extern instance that would have two
+ports of one name (`x_rdy_arg` for both a value method `x_rdy` that takes
+an argument and the readiness of an action method `x`); `tuna verilog`
+prints the reason with exit code 2. With `--externs` (`withModules`) the library's modules that
 the design instantiates follow its module, so that the output elaborates
 by itself.
 The typed circuits of every clock become one hash-consed netlist,
@@ -1042,8 +1071,12 @@ operators, Boolean identities, Boolean multiplexers as gates, Kôika's
 cannot apply across stages, reading the previous log by name; with them
 every example prints as it did when the compiler's circuits were trees),
 the halves of a memory write's concatenation. Nodes used once are
-printed inline, others as wires. Names are sanitized (`input` becomes
-`input_`). The emitter is not verified, as Kôika's is not.
+printed inline, others as wires. Names are sanitized: a character other
+than a letter, a digit or `_` becomes `_`, a leading digit gets a `_`
+before it, and a reserved word, any of the 248 of IEEE 1800-2017's
+Annex B (`Verilog.keywords`, Verilog's and SystemVerilog's), a `_` after
+it (`input` becomes `input_`, `new` `new_`). The emitter is not
+verified, as Kôika's is not.
 
 ### Cost
 
@@ -1855,12 +1888,22 @@ if the pattern matters. We keep the core honest about ORAAT first.
 - `Examples.all` lists every example design with its oracle, the
   library's after the example's own externs. The `tuna` program (`list`,
   `externs`, `print`, `flatten`, `check`, `run`, `fire`, `verilog`,
-  `cpp`, `parse`, and the options `--mode`, `--flatten`, `--plain`,
-  `--externs`, for `verilog`, and `--stimulus <file>`, for `run`, on an
-  example or a design file) is
+  `cpp`, `parse`, on an example or a design file, and the options
+  `--mode`, for `run` and `fire`, `--flatten`, for every command that
+  takes an example, `--plain` and `--stimulus <file>`, for `run`, and
+  `--externs`, for `verilog`) is
   `Driver.exec`, a pure function from arguments to output and exit code,
-  tested with `#guard`s; `Main` reads the design and stimulus files it
-  names. The `cli-*` targets run the binary itself.
+  tested with `#guard`s; `Driver.main`, which `Main` runs, reads the design
+  and stimulus files it names. Both take the registry the names refer to,
+  `Examples.all` by default: the test program of `Test/Cpp.lean`
+  (`cpp--bin`) is `Driver.main` on the examples and that file's designs,
+  so the `sim-*` targets give both programs the same arguments. One table
+  says which commands each option applies to (`Driver.optionTable`), and
+  an option given to any other is an error (`tuna: --mode is an option of
+  run and fire only`, exit code 2) rather than ignored, as `tuna cpp
+  --mode strict` would otherwise print the `fjfj` model, the only one the
+  simulator and the circuits have. The `cli-*` targets run the binary
+  itself.
 - A `let` before a `;` prints in parentheses, `(let x = e in a); b`: its
   body is not indented, so without them `b` would read as part of it.
   Flattening makes such sequences (an inlined action call followed by

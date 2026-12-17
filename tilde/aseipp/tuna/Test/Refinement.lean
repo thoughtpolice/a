@@ -6,9 +6,11 @@ module
 public import Tuna.Proofs.Refinement
 public import Tuna.Proofs.Spec
 public import Tuna.Examples
+public import Test.Common
 -- Lets `#guard` run the specification while this module elaborates.
 meta import Tuna.Proofs.Refinement
 meta import Tuna.Examples
+meta import Test.Common
 
 /-!
 # Refinement
@@ -31,9 +33,6 @@ the relational semantics of a body run on `fifoPipe`.
 @[expose] public section
 
 open Tuna Tuna.Examples
-
--- Outcomes are compared as values.
-deriving instance BEq for Except
 
 namespace QueueSpec
 

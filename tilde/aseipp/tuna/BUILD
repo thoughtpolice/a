@@ -5,6 +5,12 @@ load("@root//buck/shims:shims.bzl", depot = "shims")
 
 # Tuna, the core IR of a rule-based hardware language. See notes/design.md.
 
+# The Lean settings of every Lean target here.
+LEAN = {
+    "options": {"autoImplicit": False},
+    "warnings_as_errors": True,
+}
+
 depot.lean.library(
     name = "tuna-lib",
     srcs = [
@@ -40,10 +46,9 @@ depot.lean.library(
         "Tuna/Verilog.lean",
         "Tuna/WellFormed.lean",
     ],
-    options = {"autoImplicit": False},
     package = "tuna",
     visibility = ["PUBLIC"],
-    warnings_as_errors = True,
+    **LEAN
 )
 
 # The programs of the Kôika paper and a few more, as designs. Tests and later
@@ -51,11 +56,10 @@ depot.lean.library(
 depot.lean.library(
     name = "tuna-examples",
     srcs = ["Tuna/Examples.lean"],
-    options = {"autoImplicit": False},
     package = "tuna_examples",
     visibility = ["PUBLIC"],
-    warnings_as_errors = True,
     deps = [":tuna-lib"],
+    **LEAN
 )
 
 # What the `tuna` program does, as a function from its arguments to its
@@ -63,144 +67,89 @@ depot.lean.library(
 depot.lean.library(
     name = "tuna-driver",
     srcs = ["Tuna/Driver.lean"],
-    options = {"autoImplicit": False},
     package = "tuna_driver",
     visibility = ["PUBLIC"],
-    warnings_as_errors = True,
     deps = [
         ":tuna-examples",
         ":tuna-lib",
     ],
+    **LEAN
 )
 
 depot.lean.binary(
     name = "tuna",
     srcs = ["Main.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
     deps = [":tuna-driver"],
+    **LEAN
 )
 
-depot.lean.test(
-    name = "types",
-    srcs = ["Test/Types.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [":tuna-lib"],
+# What a test imports: the library, with the examples, or with the examples
+# and the driver.
+LIB = [":tuna-lib"]
+
+EXAMPLES = [
+    ":tuna-examples",
+    ":tuna-lib",
+]
+
+DRIVER = [
+    ":tuna-driver",
+    ":tuna-examples",
+    ":tuna-lib",
+]
+
+# What the tests of the semantics share (Test/Common.lean): the registers of
+# a state by name, the oracle for designs without externs, and outcomes
+# compared as values.
+depot.lean.library(
+    name = "test-common",
+    srcs = ["Test/Common.lean"],
+    package = "tuna_test_common",
+    deps = LIB,
+    **LEAN
 )
 
-depot.lean.test(
-    name = "prims",
-    srcs = ["Test/Prims.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [":tuna-lib"],
-)
+# The examples and Test/Common.lean.
+COMMON = [":test-common"] + EXAMPLES
 
-depot.lean.test(
-    name = "syntax",
-    srcs = ["Test/Syntax.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [":tuna-lib"],
-)
-
-depot.lean.test(
-    name = "examples",
-    srcs = ["Test/Examples.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "kernel",
-    srcs = ["Test/Kernel.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "cycle",
-    srcs = ["Test/Cycle.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "wellformed",
-    srcs = ["Test/WellFormed.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "oraat",
-    srcs = ["Test/Oraat.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "refinement",
-    srcs = ["Test/Refinement.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "circuit",
-    srcs = ["Test/Circuit.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [":tuna-lib"],
-)
-
-depot.lean.test(
-    name = "compile",
-    srcs = ["Test/Compile.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "verilog",
-    srcs = ["Test/Verilog.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-driver",
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
+# The tests whose checks are their modules' `#guard`s and proofs, which run
+# while they elaborate: name, file of Test/, imports.
+[
+    depot.lean.test(
+        name = name,
+        srcs = ["Test/" + file],
+        deps = deps,
+        **LEAN
+    )
+    for (name, file, deps) in [
+        ("types", "Types.lean", LIB),
+        ("prims", "Prims.lean", LIB),
+        ("syntax", "Syntax.lean", LIB),
+        ("examples", "Examples.lean", EXAMPLES),
+        ("kernel", "Kernel.lean", COMMON),
+        ("cycle", "Cycle.lean", COMMON),
+        ("wellformed", "WellFormed.lean", EXAMPLES),
+        ("oraat", "Oraat.lean", COMMON),
+        ("refinement", "Refinement.lean", COMMON),
+        ("circuit", "Circuit.lean", LIB),
+        ("compile", "Compile.lean", COMMON),
+        ("verilog", "Verilog.lean", DRIVER),
+        ("theorems", "Theorems.lean", LIB),
+        ("pretty", "Pretty.lean", EXAMPLES),
+        ("flatten", "Flatten.lean", COMMON),
+        ("driver", "Driver.lean", DRIVER),
+        # The concrete syntax read back: round trips, layout, errors, design
+        # files.
+        ("parse", "Parse.lean", DRIVER),
+        # Stimuli: the parser's words, values, events and errors, runs of
+        # cycles, and `tuna run --stimulus`.
+        ("stimulus", "Stimulus.lean", DRIVER),
+        # The library of externs: their specifications (latency, refusal, the
+        # order of calls in a cycle), `tuna externs` and what `tuna check`
+        # says of externs the library does not cover.
+        ("externs", "Externs.lean", DRIVER),
+    ]
+]
 
 # A chain of conflicting rules, compiled and printed: checks while it
 # elaborates, then times the compiler and the emitter on longer chains. Run
@@ -213,93 +162,8 @@ depot.lean.test(
         "400",
     ],
     executable = True,
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [":tuna-lib"],
-)
-
-depot.lean.test(
-    name = "theorems",
-    srcs = ["Test/Theorems.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [":tuna-lib"],
-)
-
-depot.lean.test(
-    name = "pretty",
-    srcs = ["Test/Pretty.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "flatten",
-    srcs = ["Test/Flatten.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-depot.lean.test(
-    name = "driver",
-    srcs = ["Test/Driver.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-driver",
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-# The concrete syntax read back: round trips, layout, errors, design files.
-depot.lean.test(
-    name = "parse",
-    srcs = ["Test/Parse.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-driver",
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-# Stimuli: the parser's words, values, events and errors, runs of cycles, and
-# `tuna run --stimulus`.
-depot.lean.test(
-    name = "stimulus",
-    srcs = ["Test/Stimulus.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-driver",
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
-)
-
-# The library of externs: their specifications (latency, refusal, the order
-# of calls in a cycle), `tuna externs` and what `tuna check` says of externs
-# the library does not cover.
-depot.lean.test(
-    name = "externs",
-    srcs = ["Test/Externs.lean"],
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-driver",
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
+    deps = LIB,
+    **LEAN
 )
 
 # The SystemVerilog modules of the library's externs, sv/tuna_externs.sv.
@@ -321,42 +185,29 @@ depot.lean.test(
         "$(location :sv-files)/sv/tuna_externs.sv",
     ],
     executable = True,
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-driver",
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
+    deps = DRIVER,
+    **LEAN
 )
 
 # The C++ simulator: names, the plain trace, goldens of the generated code,
-# and designs for the `sim-*` targets below, which `:cpp--bin` prints.
+# and designs for the `sim-*` targets below. `:cpp--bin` is the `tuna` program
+# with those designs beside the examples, and takes its arguments.
 depot.lean.test(
     name = "cpp",
     srcs = ["Test/Cpp.lean"],
     args = ["list"],
     executable = True,
-    options = {"autoImplicit": False},
-    warnings_as_errors = True,
-    deps = [
-        ":tuna-driver",
-        ":tuna-examples",
-        ":tuna-lib",
-    ],
+    deps = DRIVER,
+    **LEAN
 )
 
 # The program itself, run with each command line, named after the command;
 # each passes if it exits 0.
 [
-    depot.lean.test(
+    depot.run_test(
         name = "cli-" + command.split(" ")[0],
-        srcs = ["Main.lean"],
         args = command.split(" "),
-        executable = True,
-        options = {"autoImplicit": False},
-        warnings_as_errors = True,
-        deps = [":tuna-driver"],
+        dep = ":tuna",
     )
     for command in [
         "list",
@@ -371,31 +222,39 @@ depot.lean.test(
     ]
 ]
 
-# An unknown example or rule is an error: a message on standard error and
-# exit code 2. Backticks because `$(` is buck2's own macro syntax here.
-depot.command_test(
-    name = "cli-errors",
-    script = """
-        tuna="$(exe :tuna)"
+# `expect_error <message> <argument>...` runs `$tuna` with the arguments and
+# fails unless it exits with 2 and says the message on standard error. For
+# the scripts below, after they set `tuna`. Backticks because `$(` is buck2's
+# own macro syntax here.
+EXPECT_ERROR = """
         expect_error() {
+            want="$1"
+            shift
             status=0
             err="`"$tuna" "$@" 2>&1 >/dev/null`" || status=$?
-            printf 'tuna %s: exit %s: %s\n' "$*" "$status" "$err"
+            printf 'tuna %s: exit %s: %s\\n' "$*" "$status" "$err"
             if [ "$status" -ne 2 ]; then
                 echo "expected exit code 2" >&2
                 exit 1
             fi
+            case "$err" in
+                *"$want"*) ;;
+                *) echo "unexpected message" >&2; exit 1 ;;
+            esac
         }
-        expect_error print noSuchExample
-        case "$err" in
-            *"no example named noSuchExample"*) ;;
-            *) echo "unexpected message" >&2; exit 1 ;;
-        esac
-        expect_error fire oraat incr noSuchRule
-        case "$err" in
-            *"oraat has no rule named noSuchRule"*) ;;
-            *) echo "unexpected message" >&2; exit 1 ;;
-        esac
+"""
+
+# An unknown example or rule, or an option given to a command it does not
+# apply to, is an error: a message on standard error and exit code 2.
+depot.command_test(
+    name = "cli-errors",
+    script = """
+        tuna="$(exe :tuna)"
+""" + EXPECT_ERROR + """
+        expect_error "no example named noSuchExample" print noSuchExample
+        expect_error "oraat has no rule named noSuchRule" fire oraat incr noSuchRule
+        expect_error "--mode is an option of run and fire only" cpp collatz --mode strict
+        expect_error "--plain is an option of run only" print collatz --plain
     """,
 )
 
@@ -435,7 +294,7 @@ depot.command_test(
 
 # A design file that does not elaborate (an unknown instance, a memory larger
 # than the backends support), or cannot be read, is an error: a message on
-# standard error and exit code 2. Backticks as in `cli-errors`.
+# standard error and exit code 2. Backticks as in `EXPECT_ERROR`.
 depot.command_test(
     name = "cli-file-errors",
     script = """
@@ -444,33 +303,15 @@ depot.command_test(
         trap 'rm -rf "$tmp"' EXIT
         printf 'design bad\\nclock clk\\nmodule top : {}\\n  rule r @clk =\\n    nope.rd0\\n' \
             > "$tmp/bad.tuna"
-        expect_error() {
-            status=0
-            err="`"$tuna" "$@" 2>&1 >/dev/null`" || status=$?
-            printf 'tuna %s: exit %s: %s\\n' "$*" "$status" "$err"
-            if [ "$status" -ne 2 ]; then
-                echo "expected exit code 2" >&2
-                exit 1
-            fi
-        }
-        expect_error print "$tmp/bad.tuna"
-        case "$err" in
-            *"bad.tuna:5:5: unknown instance nope; the module has no instances"*) ;;
-            *) echo "unexpected message" >&2; exit 1 ;;
-        esac
-        expect_error run "$tmp/missing.tuna"
-        case "$err" in
-            *"cannot read $tmp/missing.tuna"*) ;;
-            *) echo "unexpected message" >&2; exit 1 ;;
-        esac
+""" + EXPECT_ERROR + """
+        expect_error "bad.tuna:5:5: unknown instance nope; the module has no instances" \\
+            print "$tmp/bad.tuna"
+        expect_error "cannot read $tmp/missing.tuna" run "$tmp/missing.tuna"
         # A memory larger than the backends support, refused with their message.
         printf 'design big\\nclock clk\\nmodule top : {}\\n  mem m : [bits 21] bits 8 @clk\\n' \
             > "$tmp/big.tuna"
-        expect_error check "$tmp/big.tuna"
-        case "$err" in
-            *"big.tuna:4:3: memory m has 2 ^ 21 entries (up to 2 ^ 20 are supported)"*) ;;
-            *) echo "unexpected message" >&2; exit 1 ;;
-        esac
+        expect_error "big.tuna:4:3: memory m has 2 ^ 21 entries (up to 2 ^ 20 are supported)" \\
+            check "$tmp/big.tuna"
     """,
 )
 
@@ -589,28 +430,38 @@ depot.cxx_library(
     visibility = ["PUBLIC"],
 )
 
-[
-    depot.genrule(
-        name = "cpp-" + example,
-        out = example + ".cpp",
-        cmd = "$(exe :tuna) cpp --flatten " + example + " > $OUT",
-    )
-    for example in SIM_EXAMPLES + SIM_LIBRARY + [
-        "pipeline",
-        "resetDomains",
-    ]
+# The program that prints a simulator's C++ model (`<program> cpp <design>`)
+# and runs the cycle semantics it is compared with (`<program> run --plain
+# <design> ...`): for the examples `tuna --flatten`, since the simulator takes
+# flat designs and the flattening makes the failures' reasons agree; for the
+# designs of Test/Cpp.lean `cpp--bin`, which is `tuna` with those designs too,
+# and compares them as they are, flat already (flattening would inline the
+# methods of the childless leaf of `methods`, which its simulator calls).
+SIM_TUNA = '"$(exe :tuna)" --flatten'
+
+SIM_CPP_BIN = '"$(exe :cpp--bin)"'
+
+# Every simulator: the name of its design, its program (above), the cycles
+# they are compared for, and the file of Test/ that implements its externs, if
+# they are not the library's.
+SIMS = [(name, SIM_TUNA, 8, None) for name in SIM_EXAMPLES] + [
+    ("pipeline", SIM_TUNA, 8, "PipelineExterns.cpp"),
+    ("resetDomains", SIM_TUNA, 8, "ResetDomainsExterns.cpp"),
+] + [(name, SIM_TUNA, 80, None) for name in SIM_LIBRARY] + [
+    (name, SIM_CPP_BIN, 32, None)
+    for name in SIM_DESIGNS
+] + [
+    ("calls", SIM_CPP_BIN, 32, "CallsExterns.cpp"),
+    ("wideState", SIM_CPP_BIN, 32, "WideExterns.cpp"),
 ]
 
 [
     depot.genrule(
-        name = "cpp-" + design,
-        out = design + ".cpp",
-        cmd = "$(exe :cpp--bin) cpp " + design + " > $OUT",
+        name = "cpp-" + name,
+        out = name + ".cpp",
+        cmd = program + " cpp " + name + " > $OUT",
     )
-    for design in SIM_DESIGNS + [
-        "calls",
-        "wideState",
-    ]
+    for (name, program, _, _) in SIMS
 ]
 
 [
@@ -620,7 +471,8 @@ depot.cxx_library(
         compiler_flags = SIM_FLAGS,
         deps = [":tuna-externs"],
     )
-    for name in SIM_EXAMPLES + SIM_LIBRARY + SIM_DESIGNS
+    for (name, _, _, externs) in SIMS
+    if not externs
 ]
 
 [
@@ -632,12 +484,8 @@ depot.cxx_library(
         headers = {name + ".inc": ":cpp-" + name},
         deps = [":tuna-externs"],
     )
-    for (name, externs) in [
-        ("pipeline", "PipelineExterns.cpp"),
-        ("resetDomains", "ResetDomainsExterns.cpp"),
-        ("calls", "CallsExterns.cpp"),
-        ("wideState", "WideExterns.cpp"),
-    ]
+    for (name, _, _, externs) in SIMS
+    if externs
 ]
 
 # Backticks because `$(` is buck2's own macro syntax here.
@@ -647,40 +495,13 @@ depot.cxx_library(
         script = """
             tmp="`mktemp -d`"
             trap 'rm -rf "$tmp"' EXIT
-            """ + expected + """ > "$tmp/expected"
-            "$(exe :sim-""" + name + """)" """ + cycles + """ > "$tmp/actual"
+            """ + program + " run --plain " + name + " " + str(cycles) + """ > "$tmp/expected"
+            "$(exe :sim-""" + name + """)" """ + str(cycles) + """ > "$tmp/actual"
             diff -u "$tmp/expected" "$tmp/actual"
             head -n 3 "$tmp/actual"
         """,
     )
-    for (name, expected, cycles) in [
-        (
-            example,
-            '"$(exe :tuna)" run --plain --flatten ' + example + " 8",
-            "8",
-        )
-        for example in SIM_EXAMPLES + [
-            "pipeline",
-            "resetDomains",
-        ]
-    ] + [
-        (
-            example,
-            '"$(exe :tuna)" run --plain --flatten ' + example + " 80",
-            "80",
-        )
-        for example in SIM_LIBRARY
-    ] + [
-        (
-            design,
-            '"$(exe :cpp--bin)" run ' + design + " 32",
-            "32",
-        )
-        for design in SIM_DESIGNS + [
-            "calls",
-            "wideState",
-        ]
-    ]
+    for (name, program, cycles, _) in SIMS
 ]
 
 # The stimuli of stimuli/, which drive inputs and assert resets (see
@@ -690,10 +511,22 @@ depot.filegroup(
     srcs = glob(["stimuli/*.stim"]),
 )
 
-# Each stimulus run by the cycle semantics (`tuna run --plain --flatten`, or
-# `cpp--bin run` for the designs of Test/Cpp.lean) and by the simulator, as it
-# is, cut to 3 cycles and padded to 12: the traces are the same. Backticks as
-# in the `sim-*-trace` tests.
+# The designs with a stimulus in stimuli/.
+SIM_STIMULI = [
+    "io",
+    "twoClocks",
+    "calls",
+    "methods",
+    "corners",
+    "wideState",
+    "dma",
+    "clockDomains",
+    "resetDomains",
+]
+
+# Each stimulus run by the cycle semantics (`<program> run --plain`, as in
+# `SIMS`) and by the simulator, as it is, cut to 3 cycles and padded to 12: the
+# traces are the same. Backticks as in the `sim-*-trace` tests.
 [
     depot.command_test(
         name = "sim-" + name + "-stim",
@@ -702,24 +535,15 @@ depot.filegroup(
             trap 'rm -rf "$tmp"' EXIT
             stim="$(location :stimulus-files)/stimuli/""" + name + """.stim"
             for n in "" 3 12; do
-                """ + expected + """ $n --stimulus "$stim" > "$tmp/expected"
+                """ + program + " run --plain " + name + """ $n --stimulus "$stim" > "$tmp/expected"
                 "$(exe :sim-""" + name + """)" $n --stimulus "$stim" > "$tmp/actual"
                 diff -u "$tmp/expected" "$tmp/actual"
                 echo "same trace for $n cycles: `wc -l < "$tmp/actual"` lines"
             done
         """,
     )
-    for (name, expected) in [
-        ("io", '"$(exe :tuna)" run --plain --flatten io'),
-        ("twoClocks", '"$(exe :tuna)" run --plain --flatten twoClocks'),
-        ("calls", '"$(exe :cpp--bin)" run calls'),
-        ("methods", '"$(exe :cpp--bin)" run methods'),
-        ("corners", '"$(exe :cpp--bin)" run corners'),
-        ("wideState", '"$(exe :cpp--bin)" run wideState'),
-        ("dma", '"$(exe :tuna)" run --plain --flatten dma'),
-        ("clockDomains", '"$(exe :tuna)" run --plain --flatten clockDomains'),
-        ("resetDomains", '"$(exe :tuna)" run --plain --flatten resetDomains'),
-    ]
+    for (name, program, _, _) in SIMS
+    if name in SIM_STIMULI
 ]
 
 # A stimulus that does not parse: `tuna run` and the simulator both exit with
@@ -763,9 +587,9 @@ depot.command_test(
         }
         io="$tuna run --plain io"
         two="$tuna run --plain twoClocks"
-        calls="$cpp_bin run calls"
-        corners="$cpp_bin run corners"
-        wide="$cpp_bin run wideState"
+        calls="$cpp_bin run --plain calls"
+        corners="$cpp_bin run --plain corners"
+        wide="$cpp_bin run --plain wideState"
         check "$sim_io" "$io" "1: expected tick or async, found tock" "tock clk"
         check "$sim_io" "$io" "2: expected a clock after tick" "tick clk" "tick # no clock"
         check "$sim_io" "$io" "1: no clock named clkB; the clocks are clk" "tick clkB"

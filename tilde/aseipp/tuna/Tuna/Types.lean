@@ -50,7 +50,15 @@ abbrev unit : Ty := bits 0
 /-- The type of conditions; `1#1` is true. -/
 abbrev bool : Ty := bits 1
 
+/-- The type as the concrete syntax writes it: `bits 8`, and `unit` for
+`bits 0`. -/
+def name (τ : Ty) : String := if τ.width = 0 then "unit" else s!"bits {τ.width}"
+
 end Ty
+
+/-- A value as the traces print it, in Lean's `BitVec` notation: `0x2a#8`,
+with as many hexadecimal digits as the width needs, and one at width 0. -/
+def showBits {w : Nat} (v : BitVec w) : String := (repr v).pretty
 
 /-- One of a register's or a memory's two ports, Kôika's. Port 0 reads
 the value the cycle started with, and its write is visible to later port 1
@@ -115,11 +123,15 @@ structure Interface where
 rules, such as a design with no inputs or outputs. -/
 def Interface.empty : Interface := ⟨[], []⟩
 
+/-- The clocks of the methods of `I`: of its value methods, then of its
+action methods, each once, in that order. -/
+def Interface.clocks (I : Interface) : List String :=
+  (I.values.map (·.clock) ++ I.actions.map (·.clock)).eraseDups
+
 /-- Whether some method of `I` is on the clock `c`: whether an instance
 offering `I` is in the clock domain of `c`, which is what decides whether
 the resets of `c` reach an extern (`Module.reset`, `Module.externResets`). -/
-def Interface.hasClock (I : Interface) (c : String) : Bool :=
-  I.values.any (·.clock == c) || I.actions.any (·.clock == c)
+def Interface.hasClock (I : Interface) (c : String) : Bool := I.clocks.contains c
 
 /-- The instances a module body can see, each with a name for printing and
 the interface it offers. Code refers to an instance by its position,
@@ -141,6 +153,12 @@ structure ResetDecl where
   clock : String
   kind : ResetKind
   deriving DecidableEq, Repr
+
+/-- The declarations of `rdecls` whose resets reach an extern offering
+`I`: those on a clock of one of its methods (`Interface.hasClock`), in
+declaration order. -/
+def Interface.reachingResets (I : Interface) (rdecls : List ResetDecl) : List ResetDecl :=
+  rdecls.filter fun d => I.hasClock d.clock
 
 /-- A register, one of the two modules the language provides itself: a
 value of type `ty` that rules read and write through two ports
@@ -332,12 +350,31 @@ down (`Mem.image`): the value of every entry, in address order; the most
 common value, the smallest of them if several are equally common; and the
 entries that hold another value, as `(address, value)` in address order.
 Each writes the contents either entry by entry or as `default` and the
-`exceptions`, whichever is shorter in its syntax; both say the same. -/
+`exceptions`, whichever is shorter in its syntax (for the backends,
+`Image.layout`); both say the same. -/
 structure Image where
   entries : Array Nat
   default : Nat
   exceptions : Array (Nat × Nat)
   deriving Repr
+
+/-- How the C++ simulator and the SystemVerilog write a memory's initial
+contents down (`Image.layout`): one value for every entry, every entry in
+address order, or one value for every entry but the exceptions, as
+`(address, value)`. -/
+inductive Image.Layout where
+  | fill (default : Nat)
+  | dense (entries : Array Nat)
+  | sparse (default : Nat) (exceptions : Array (Nat × Nat))
+
+/-- The layout of the contents `img` in the backends: `fill` if every
+entry holds the default, otherwise `dense` when the entries are no more
+than the exceptions and the default together, and `sparse` when they are
+more. -/
+def Image.layout (img : Image) : Image.Layout :=
+  if img.exceptions.isEmpty then .fill img.default
+  else if img.entries.size ≤ 1 + img.exceptions.size then .dense img.entries
+  else .sparse img.default img.exceptions
 
 /-- The most common of `vs`, the smallest of them if several are equally
 common, or 0 if `vs` is empty. Boyer and Moore's vote finds the value that

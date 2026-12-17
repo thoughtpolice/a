@@ -2430,11 +2430,6 @@ end Sched
 
 /-! ## Schedules, leaves' schedules and the commit -/
 
-theorem foldl_preserves {α β : Type _} (f : α → β → α) (P : α → Prop)
-    (h : ∀ a b, P a → P (f a b)) : ∀ (l : List β) (a : α), P a → P (l.foldl f a)
-  | [], _, ha => ha
-  | b :: l, a, ha => foldl_preserves f P h l (f a b) (h a b ha)
-
 /-- An item of a childless node's schedule does nothing below the top: it
 has no rules and no children, and the environment's items need the top. -/
 theorem runItem_childless {O : Oracle} {mode : Mode}
@@ -2466,9 +2461,9 @@ theorem Leaf.runSchedule_toModule (mode : Mode) (O : Oracle) (c : String) {J : I
   | extern e J => exact ⟨rfl, rfl⟩
   | childless body hb =>
     simp only [Leaf.toModule, Module.runSchedule]
-    refine foldl_preserves _ (fun acc => acc.1 = Ll ∧ acc.2.2 = Fired.empty)
-      (fun acc item h => ⟨(runItem_childless body hb _ _ path Rl item acc).1.trans h.1,
-        (runItem_childless body hb _ _ path Rl item acc).2.trans h.2⟩) _ _ ?_
+    refine List.foldlRecOn (motive := fun acc => acc.1 = Ll ∧ acc.2.2 = Fired.empty) _ _
+      ?_ fun acc h item _ => ⟨(runItem_childless body hb _ _ path Rl item acc).1.trans h.1,
+        (runItem_childless body hb _ _ path Rl item acc).2.trans h.2⟩
     exact ⟨rfl, rfl⟩
 
 section Commit

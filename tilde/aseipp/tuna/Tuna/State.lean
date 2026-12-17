@@ -434,6 +434,12 @@ declaration order: one, in a design that declares each reset once. -/
 def resetClocks (D : Design) (rs : String) : List String :=
   (D.resets.filter (·.name == rs)).map (·.clock)
 
+/-- Whether the design declares the reset `rs` asynchronous, on some
+clock: whether `rs` also takes effect between ticks
+(`Design.asyncReset`). -/
+def isAsync (D : Design) (rs : String) : Bool :=
+  D.resets.any fun d => d.name == rs && d.kind == .async
+
 /-- Applies the reset `rs` (`Module.reset`, with the clocks the design
 declares it on): the registers with that reset, and the externs with a
 method on its clock. A reset cannot fail. -/

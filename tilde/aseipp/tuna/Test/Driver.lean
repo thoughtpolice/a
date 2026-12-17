@@ -151,6 +151,61 @@ final: { rf := [0x2a#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x2a#8,
 -- A flat design is its own flattening.
 #guard exec ["--flatten", "run", "collatzEhr", "2"] == exec ["run", "collatzEhr", "2"]
 
+/-! ## Options and the commands they apply to
+
+An option applies to the commands its entry of `optionTable` lists, and
+given to any other is an error, rather than ignored. -/
+
+-- The simulator and the circuits are `fjfj`'s whatever `--mode` says.
+#guard (exec ["cpp", "collatz", "--mode", "strict"]).err.startsWith
+  "tuna: --mode is an option of run and fire only\nusage:"
+#guard (exec ["--mode", "fjfj", "verilog", "collatz"]).code == 2
+#guard (exec ["print", "collatz", "--plain"]).err.startsWith
+  "tuna: --plain is an option of run only\nusage:"
+#guard (exec ["fire", "oraat", "incr", "--plain"]).code == 2
+#guard (exec ["run", "collatz", "--externs"]).err.startsWith
+  "tuna: --externs is an option of verilog only\nusage:"
+#guard (exec ["list", "--flatten"]).err.startsWith
+  "tuna: --flatten is an option of print, flatten, check, run, fire, verilog, parse and cpp only\n"
+-- Nor does the usage take one.
+#guard (exec ["--plain"]).err.startsWith "tuna: --plain is an option of run only\n"
+-- The option is refused before the command's arguments are looked at, and
+-- the first in the order of the table is the one reported.
+#guard (exec ["print", "--externs"]).err.startsWith "tuna: --externs is an option of verilog only\n"
+#guard (exec ["print", "x", "--stimulus", "s", "--mode", "fjfj"]).err.startsWith
+  "tuna: --mode is an option of run and fire only\n"
+-- An unknown command is reported as one, whatever its options.
+#guard (exec ["frobnicate", "--plain"]).err.startsWith "tuna: unknown command frobnicate\n"
+-- Every command refuses `--plain` but `run`, and takes `--flatten` but
+-- `list` and `externs`; nothing is printed on standard output.
+#guard commands.all fun cmd =>
+  let o := exec [cmd, "collatz", "--plain"]
+  (o.err.startsWith "tuna: --plain is an option of run only\n" && o.code == 2 && o.out.isEmpty) ==
+    (cmd != "run")
+#guard commands.all fun cmd =>
+  (exec [cmd, "collatz", "--flatten"]).err.startsWith "tuna: --flatten is an option of" ==
+    ["list", "externs"].contains cmd
+
+/-! ## The files `main` reads
+
+Those that `exec` looks up, found as `exec` finds the options: the
+stimulus file, and the design argument of a command that takes one, only
+if it exists unless it ends in `.tuna`, and not if it names an example. -/
+
+#guard filesToRead ["run", "--plain", "io", "3", "--stimulus", "s.txt"] == [("s.txt", false)]
+#guard filesToRead ["run", "d.tuna", "--stimulus", "s.stim"] ==
+  [("s.stim", false), ("d.tuna", false)]
+#guard filesToRead ["print", "some/design"] == [("some/design", true)]
+-- Neither a rule nor a number of cycles, nor the value of `--mode`, is a
+-- file; nor is anything after a command that takes no design.
+#guard filesToRead ["fire", "c.tuna", "r.tuna"] == [("c.tuna", false)]
+#guard filesToRead ["--mode", "strict", "run", "collatz", "5"] == []
+#guard filesToRead ["list", "x.tuna"] == []
+-- An example's name is a file only where the registry has no such entry.
+#guard filesToRead ["cpp", "collatz"] == [] && filesToRead ["cpp", "collatz"] [] == [("collatz", true)]
+-- Arguments that `exec` refuses name no file.
+#guard filesToRead ["run", "io", "--stimulus"] == []
+
 /-! ## A design that is not well formed -/
 
 /-- `increment` without its rule in the schedule. -/

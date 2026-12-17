@@ -512,16 +512,20 @@ abbrev flatRulesOf {S : Scope} (body : Body S) (children : (j : Fin S.length) â†
 
 /-- The body of the flat module of a node: the node's interface, the
 rules of the tree, the method bodies inlined, and the schedules with the
-children's spliced in. -/
+children's spliced in. The scope, the rules and their number are computed
+once, not again at every call of a method or a schedule. -/
 def flatBody {S : Scope} (body : Body S) (children : (j : Fin S.length) â†’ Module S[j].2) :
-    Body (flatScope children) where
-  iface := body.iface
-  rules := flatRulesOf body children
-  values m := (body.values m).inline (Module.childTr (flatScope children) children 0)
-  actions m := (body.actions m).inline (Module.childTr (flatScope children) children 0)
-  schedule c := (body.schedule c).flatMap (Module.topItems fun j =>
-    (children j).subSchedule (flatScope children) body.iface (flatRulesOf body children).length c
-      (Module.childRuleStart body children j))
+    Body (flatScope children) :=
+  let T := flatScope children
+  let rules := flatRulesOf body children
+  let n := rules.length
+  let tr := Module.childTr T children 0
+  { iface := body.iface
+    rules := rules
+    values m := (body.values m).inline tr
+    actions m := (body.actions m).inline tr
+    schedule c := (body.schedule c).flatMap (Module.topItems fun j =>
+      (children j).subSchedule T body.iface n c (Module.childRuleStart body children j)) }
 
 /-- A module as one node whose children are leaves, with the same
 interface and meaning (`Design.flatten_tick`, `Design.flatten_denot`). A

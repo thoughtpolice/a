@@ -859,13 +859,6 @@ theorem eval_impliesS (a b : Circuit S I .bool) :
       (implies a b).eval O leaves R env resets vals := by
   simp [impliesS, implies, eval_orS, eval_notS]
 
-theorem eval_allS {α : Type} (xs : List α) (f : α → Circuit S I .bool) :
-    (allS xs f).eval O leaves R env resets vals =
-      xs.foldr (fun x acc => (f x).eval O leaves R env resets vals &&& acc) 1#1 := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih => simp only [allS, List.foldr] at ih ⊢; rw [eval_andS, eval_and, ih]
-
 theorem eval_muxThenStep {τ : Ty} {c c' : Circuit S I .bool} {x₁ x₂ e r : Circuit S I τ}
     (h : muxThenStep c c' x₁ x₂ e = some r) :
     r.eval O leaves R env resets vals =

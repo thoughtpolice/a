@@ -31,12 +31,14 @@ parses and elaborates a text in one go.
   `a ++ d`, the two widths summing to the argument's, which is how a
   memory's write takes its address and data (`Mem.iface`).
 - **Modules.** Every method of the interface has one body and every body
-  a method; a schedule is per clock, on a clock the design declares, and
-  becomes `Body.perClock`. Names are unique where they are looked up: the
-  instances of a module, its rules, its interface's methods, the design's
-  clocks and resets. What is a well-formedness question rather than a
-  typing one (clocks of rules and methods, what a schedule leaves out) is
-  left to `Design.problems`.
+  a method; a schedule is per clock, one for a clock, on a clock the
+  design declares, and becomes `Body.perClock`. Names are unique where
+  they are looked up: the instances of a module, its rules, its
+  interface's methods. What is a well-formedness question rather than a
+  typing one (the design's clocks and resets, each declared once, which
+  the IR holds as written; clocks of rules and methods; what a schedule
+  leaves out) is left to `Design.problems`, which `tuna check` reports as
+  it does for a design written in Lean.
 - **Memories.** The initial contents are one value for every entry, the
   entries from address 0, the rest holding 0, or one value for every entry
   but those given by address, each given once. A memory larger than the
@@ -54,9 +56,6 @@ abbrev M := Except Error
 
 /-- Fails at `pos`. -/
 def fail {α : Type} (pos : Pos) (msg : String) : M α := .error ⟨pos, msg⟩
-
-/-- A type as the concrete syntax writes it, for messages. -/
-def tyName (τ : Ty) : String := if τ.width = 0 then "unit" else s!"bits {τ.width}"
 
 /-! ## Actions -/
 
@@ -83,7 +82,7 @@ def synth : Surface.Expr → Bool
 def checkTy {S : Scope} {Γ : Ctx} (pos : Pos) (what : String) (r : Σ τ, Action S Γ τ) (τ : Ty) :
     M (Action S Γ τ) :=
   if h : r.1 = τ then .ok (h ▸ r.2)
-  else fail pos s!"type mismatch in {what}: expected {tyName τ}, found {tyName r.1}"
+  else fail pos s!"type mismatch in {what}: expected {τ.name}, found {r.1.name}"
 
 /-- The variable at de Bruijn index `k` of `Γ`, with its type. -/
 def lookupVar : (Γ : Ctx) → Nat → Option (Σ τ, Var Γ τ)
@@ -154,14 +153,8 @@ def elabLit {S : Scope} {Γ : Ctx} (l : Surface.Lit) (exp : Option Ty) :
     if l.value < 2 ^ w then .ok ⟨.bits w, .const (BitVec.ofNat w l.value)⟩
     else fail l.pos s!"{l.value} does not fit in {w} bits"
 
-/-- The binary operators whose operands have one type, which is the
-result's for the arithmetic ones (`arith`). -/
-def sameWidth : Surface.Binop → Bool
-  | .and | .or | .xor | .add | .sub | .mul | .eq | .ult | .ule | .slt | .sle => true
-  | _ => false
-
-/-- The arithmetic and bitwise operators, whose result has their operands'
-type. -/
+/-- The arithmetic and bitwise operators: of those whose operands have one
+type (`Surface.Binop.sameWidth`), the ones whose result has it too. -/
 def arith : Surface.Binop → Bool
   | .and | .or | .xor | .add | .sub | .mul => true
   | _ => false
@@ -245,7 +238,7 @@ def elabExpr (S : Scope) (mems : List Bool) :
     | .repeat k => return ⟨.bits (σ.width * k), .unop (Unop.repeat (σ := .bits σ.width) k) a'⟩
   | Γ, names, .binop pos op a b, exp => do
     let what := s!"the operands of `{op.symbol}`"
-    if sameWidth op then
+    if op.sameWidth then
       if synth a then
         let ⟨σ, a'⟩ ← elabExpr S mems Γ names a none
         let b' ← checkTy b.pos what (← elabExpr S mems Γ names b (some σ)) σ
@@ -274,7 +267,7 @@ def elabExpr (S : Scope) (mems : List Bool) :
       return mkOther σ₁ σ₂ a' b' op
   | _, _, .call pos inst meth, _ => do
     let ⟨i, m⟩ ← resolve S pos inst meth
-    if m.arg.width ≠ 0 then fail pos s!"{inst}.{meth} takes an argument, of type {tyName m.arg}"
+    if m.arg.width ≠ 0 then fail pos s!"{inst}.{meth} takes an argument, of type {m.arg.name}"
     mkCall pos s!"the argument of {inst}.{meth}" i m ⟨.unit, .const 0#0⟩
   | Γ, names, .call1 pos inst meth a, _ => do
     let ⟨i, m⟩ ← resolve S pos inst meth
@@ -329,7 +322,7 @@ memory's entry. -/
 def litBits (what : String) (w : Nat) (l : Surface.Lit) : M (BitVec w) := do
   if let some w' := l.width then
     if w' ≠ w then
-      fail l.pos s!"type mismatch in {what}: expected {tyName (.bits w)}, found {tyName (.bits w')}"
+      fail l.pos s!"type mismatch in {what}: expected {(Ty.bits w).name}, found {(Ty.bits w').name}"
   if l.value < 2 ^ w then return BitVec.ofNat w l.value
   else fail l.pos s!"{l.value} does not fit in {w} bits"
 
@@ -472,8 +465,6 @@ end
 
 /-- A design. Its top module is a module, as the parser makes sure. -/
 def elabDesign (d : Surface.Design) : M Design := do
-  noDups "clock" (d.clocks.map fun c => (c.pos, c.name))
-  noDups "reset" (d.resets.map fun r => (r.pos, r.name))
   let clocks := d.clocks.map (·.name)
   let ⟨I, top⟩ ← elabModule clocks d.top
   return { name := d.name, clocks, resets := d.resets.map fun r => ⟨r.name, r.clock, r.kind⟩,

@@ -33,6 +33,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -132,7 +133,7 @@ struct ddr {
   }
   bool read_ready(std::uint64_t) const { return reads.size() < read_depth; }
   bool read(std::uint64_t a) {
-    if (reads.size() >= read_depth) return false;
+    if (!read_ready(a)) return false;
     const auto it = mem.find(std::uint16_t(a));
     reads.push_back({it == mem.end() ? 0u : it->second, latency});
     return true;
@@ -140,7 +141,7 @@ struct ddr {
   // The argument is the address (16 bits) above the data (32 bits).
   bool write_ready(std::uint64_t) const { return writes.size() < write_depth; }
   bool write(std::uint64_t v) {
-    if (writes.size() >= write_depth) return false;
+    if (!write_ready(v)) return false;
     mem[std::uint16_t(v >> 32)] = std::uint32_t(v);
     writes.push_back(latency);
     return true;
@@ -148,10 +149,9 @@ struct ddr {
   void on_tick() {
     for (pending_read& r : reads)
       if (r.left > 0) r.left--;
-    std::vector<unsigned> left;
-    for (unsigned n : writes)
-      if (n > 1) left.push_back(n - 1);
-    writes = left;
+    writes.erase(std::remove_if(writes.begin(), writes.end(), [](unsigned n) { return n <= 1; }),
+                 writes.end());
+    for (unsigned& n : writes) n--;
   }
   void on_reset() {
     mem.clear();

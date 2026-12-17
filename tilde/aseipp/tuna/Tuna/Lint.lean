@@ -106,18 +106,8 @@ def rule (path : List String) (r : Rule S) : List Lint :=
   crossings path r.name r.clock r.body ++
     if r.body.hasActionCall then [] else [.ruleWithoutEffect path r.name]
 
-/-- Every value call and every action call made by a body's rules and
-method bodies, as (instance, method position). -/
-def calls (body : Body S) : List (Fin S.length × Nat) × List (Fin S.length × Nat) :=
-  let values := List.finRange body.iface.values.length
-  let actions := List.finRange body.iface.actions.length
-  (body.rules.flatMap (·.body.valueCalls) ++ values.flatMap (body.values · |>.valueCalls) ++
-      actions.flatMap (body.actions · |>.valueCalls),
-    body.rules.flatMap (·.body.actionCalls) ++ values.flatMap (body.values · |>.actionCalls) ++
-      actions.flatMap (body.actions · |>.actionCalls))
-
 /-- The lints of child `j` of a node at `path` as an instance, given the
-calls its parent's bodies make (`calls`): a register's or a memory's
+calls its parent's bodies make (`Body.calls`): a register's or a memory's
 reads and writes, an extern's methods. -/
 def child (path : List String) (name : String) (j : Fin S.length)
     (called : List (Fin S.length × Nat) × List (Fin S.length × Nat)) :
@@ -151,7 +141,7 @@ def lints (D : Design) : {I : Interface} → List String → Module I → List L
   | _, _, mem _ => []
   | _, _, extern _ _ => []
   | _, path, @node S body children =>
-    let called := Lints.calls body
+    let called := body.calls
     body.rules.flatMap (Lints.rule path) ++
       (List.finRange body.iface.values.length).flatMap (fun m =>
         let sig := body.iface.values[m]

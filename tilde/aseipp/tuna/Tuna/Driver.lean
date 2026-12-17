@@ -17,7 +17,8 @@ public import Tuna.Elab
 
 What the `tuna` program does, as a pure function from its arguments to
 what it prints and its exit code (`Driver.exec`), so that tests can run it
-while they elaborate and `Main.lean` only does the printing:
+while they elaborate and `Driver.main`, which `Main.lean` runs, only reads
+files and prints:
 
 ```
 tuna list                                    one example per line
@@ -26,7 +27,7 @@ tuna print <example>                         the design in the concrete syntax
 tuna flatten <example>                       the design flattened (`Design.flatten`)
 tuna check <example>                         problems, unbound externs, unsupported memories, lints
 tuna run <example> [cycles=5] [--mode M]     the cycle semantics, cycle by cycle
-         [--stimulus F]                      ... driven by the stimulus F
+         [--plain] [--stimulus F]            ... driven by the stimulus F
 tuna fire <example> <rule>... [--mode M]     the kernel, one rule at a time
 tuna verilog <example> [--externs]           the design compiled to SystemVerilog
 tuna parse <file>                            whether a design file parses and elaborates
@@ -45,27 +46,37 @@ every memory larger than the backends support (`Design.unsupported`), and
 exits with 1 if there is one, as if it were a problem: such a design
 cannot run or simulate, or cannot be written down. `externs` prints the library, each extern with
 the declaration a design file makes to use it, on a placeholder clock that
-the design replaces with its own. The driver stays pure:
-`Main` reads the file of every argument that ends in `.tuna`, or that
-names an existing file and no example, and hands the contents to `exec`
-(`Files`). A file that does not parse or elaborate is reported as `tuna:
-path:line:col: message`, with exit code 2.
+the design replaces with its own. `exec` stays pure:
+`main` reads the design argument if it ends in `.tuna`, or if it names an
+existing file and no example, and the stimulus file (`filesToRead`), and
+hands the contents to `exec` (`Files`). A file that does not parse or
+elaborate is reported as `tuna: path:line:col: message`, with exit code 2.
 
-`--mode` is `fjfj` (the default) or `strict`, and may appear anywhere;
-so may `--flatten`, which makes every command take the example flattened
+The names refer to a registry, `Examples.all` unless `exec` and `main`
+are given another: the test program of `Test/Cpp.lean` is this program on
+the examples and the designs of that file, so that the `sim-*` targets
+run both programs with the same arguments.
+
+Options may appear anywhere, and each applies to some commands only
+(`optionTable`): `--mode`, `fjfj` (the default) or `strict`, to `run`
+and `fire`; `--flatten`, which makes a command take the example flattened
 (`Design.flatten`), so that `tuna verilog --flatten fifoPipe` compiles a
-design with sub-modules; `--plain`, which makes `run` print the plain
-trace (`Cpp.runEvents`) that the C++ simulator of `cpp` prints;
-`--externs`, which makes `verilog` print after the design the modules of
-the library's externs that it instantiates (`Extern.verilog`, the modules
-of `sv/tuna_externs.sv`), so that the output elaborates by itself; and
-`--stimulus F`, for `run` only. A cycle of `run` is one tick of each of
+design with sub-modules, to every command that takes an example;
+`--plain`, which makes `run` print the plain trace (`Cpp.runEvents`) that
+the C++ simulator of `cpp` prints, to `run`; `--externs`, which makes
+`verilog` print after the design the modules of the library's externs
+that it instantiates (`Extern.verilog`, the modules of
+`sv/tuna_externs.sv`), so that the output elaborates by itself, to
+`verilog`; and `--stimulus F` to `run`. An option given to any other
+command is an error rather than ignored: `tuna cpp x --mode strict` would
+print the model of `fjfj`, the only mode the simulator and the circuits
+have. A cycle of `run` is one tick of each of
 the design's clocks, in the order the design declares them, with no
 inputs driven and no resets asserted; outputs in the schedule are read
 with argument 0. With `--stimulus F` the run is the events of the
 stimulus file `F` instead (`Tuna.Stimulus`), and a number of cycles, if
 given, makes it a run of that many cycles (`Stimulus.fit`); each tick's
-line shows what the stimulus drives, reads and asserts. `Main` reads `F`
+line shows what the stimulus drives, reads and asserts. `main` reads `F`
 as it reads design files. Arguments that make no sense, an unknown
 example and an unknown rule are reported on standard error with exit code
 2, and so are a stimulus that does not parse (`tuna: F:line: message`)
@@ -111,22 +122,31 @@ def usage : String :=
   "                                            (exit 1 if problems, unbound externs or\n" ++
   "                                            unsupported memories)\n" ++
   "  tuna run <example> [cycles] [--mode M]    cycles of the cycle semantics (default 5)\n" ++
-  "           [--stimulus F]                   ... driven by the stimulus file F\n" ++
+  "           [--plain] [--stimulus F]         ... driven by the stimulus file F\n" ++
   "  tuna fire <example> <rule>... [--mode M]  rules one at a time in the kernel\n" ++
   "  tuna verilog <example> [--externs]        the design compiled to SystemVerilog\n" ++
   "  tuna parse <file>                         whether a design file parses and elaborates\n" ++
   "  tuna cpp <example>                        the design as a C++ simulator\n" ++
   "an <example> may also be a design file, path.tuna\n" ++
-  "modes: fjfj (the default), strict\n" ++
-  "--flatten: every command takes the example flattened\n" ++
+  "modes: fjfj (the default), strict, for run and fire\n" ++
+  "--flatten: a command that takes an example takes it flattened\n" ++
   "--plain: run prints the plain trace, as the C++ simulator does\n" ++
   "--externs: verilog also prints the modules of the library's externs it uses\n" ++
-  "--stimulus F: run runs the events of F, padded or cut to cycles if given\n"
+  "--stimulus F: run runs the events of F, padded or cut to cycles if given\n" ++
+  "an option given to a command it does not apply to is an error\n"
+
+/-- An error: `tuna: msg` on standard error, with exit code 2. -/
+def fail (msg : String) : Output := { err := "tuna: " ++ msg ++ "\n", code := 2 }
 
 /-- A usage error: the message and how to use the program, on standard
 error, with exit code 2. -/
 def misuse (msg : String) : Output :=
-  { err := "tuna: " ++ msg ++ "\n" ++ usage, code := 2 }
+  let o := fail msg
+  { o with err := o.err ++ usage }
+
+/-- That the file `path` cannot be read, and why if the system said. -/
+def cannotRead (path : String) (why : Option String := none) : Output :=
+  fail (s!"cannot read {path}" ++ (why.map (": " ++ ·)).getD "")
 
 /-- The options of a command line: the mode, if given, whether to
 flatten the example first, whether `run` prints the plain trace, whether
@@ -146,30 +166,59 @@ starting with `--` is an error. -/
 def splitOptions : List String → Except String (Options × List String)
   | [] => .ok ({}, [])
   | ["--mode"] => .error "--mode needs a value: fjfj or strict"
-  | "--mode" :: m :: rest =>
-    match Mode.ofString? m, splitOptions rest with
-    | none, _ => .error s!"unknown mode {m}; the modes are fjfj and strict"
-    | _, .error e => .error e
-    | some mode, .ok (opts, args) =>
-      if opts.mode.isSome then .error "--mode given twice"
-      else .ok ({ opts with mode := some mode }, args)
+  | "--mode" :: m :: rest => do
+    let some mode := Mode.ofString? m
+      | throw s!"unknown mode {m}; the modes are fjfj and strict"
+    let (opts, args) ← splitOptions rest
+    if opts.mode.isSome then throw "--mode given twice"
+    return ({ opts with mode := some mode }, args)
   | ["--stimulus"] => .error "--stimulus needs a file"
-  | "--stimulus" :: f :: rest =>
-    match splitOptions rest with
-    | .error e => .error e
-    | .ok (opts, args) =>
-      if opts.stimulus.isSome then .error "--stimulus given twice"
-      else .ok ({ opts with stimulus := some f }, args)
-  | a :: rest =>
-    match splitOptions rest with
-    | .error e => .error e
-    | .ok (opts, args) =>
-      if a == "--help" || a == "-h" then .ok (opts, "help" :: args)
-      else if a == "--flatten" then .ok ({ opts with flatten := true }, args)
-      else if a == "--plain" then .ok ({ opts with plain := true }, args)
-      else if a == "--externs" then .ok ({ opts with externs := true }, args)
-      else if a.startsWith "--" then .error s!"unknown option {a}"
-      else .ok (opts, a :: args)
+  | "--stimulus" :: f :: rest => do
+    let (opts, args) ← splitOptions rest
+    if opts.stimulus.isSome then throw "--stimulus given twice"
+    return ({ opts with stimulus := some f }, args)
+  | a :: rest => do
+    let (opts, args) ← splitOptions rest
+    if a == "--help" || a == "-h" then return (opts, "help" :: args)
+    else if a == "--flatten" then return ({ opts with flatten := true }, args)
+    else if a == "--plain" then return ({ opts with plain := true }, args)
+    else if a == "--externs" then return ({ opts with externs := true }, args)
+    else if a.startsWith "--" then throw s!"unknown option {a}"
+    else return (opts, a :: args)
+
+/-- The commands, as `usage` lists them. -/
+def commands : List String :=
+  ["list", "externs", "print", "flatten", "check", "run", "fire", "verilog", "parse", "cpp"]
+
+/-- The commands that take an example or a design file: all but `list` and
+`externs`. -/
+def designCommands : List String :=
+  ["print", "flatten", "check", "run", "fire", "verilog", "parse", "cpp"]
+
+/-- Every option: as the command line writes it, whether `Options` has it,
+and the commands it applies to. `exec` refuses an option given to any
+other command (`misapplied`), which would otherwise ignore it. -/
+def optionTable : List (String × (Options → Bool) × List String) :=
+  [("--mode", (·.mode.isSome), ["run", "fire"]),
+   ("--flatten", (·.flatten), designCommands),
+   ("--plain", (·.plain), ["run"]),
+   ("--externs", (·.externs), ["verilog"]),
+   ("--stimulus", (·.stimulus.isSome), ["run"])]
+
+/-- Names joined as a sentence lists them: `a`, `a and b`, `a, b and c`. -/
+def andList : List String → String
+  | [] => ""
+  | [a] => a
+  | [a, b] => s!"{a} and {b}"
+  | a :: rest => s!"{a}, {andList rest}"
+
+/-- The first option of `opts`, in the order of `optionTable`, that the
+command `cmd` does not take, as the error that says which commands take
+it: `--mode is an option of run and fire only`. -/
+def misapplied (opts : Options) (cmd : String) : Option String :=
+  optionTable.findSome? fun (name, given, cmds) =>
+    if given opts && !cmds.contains cmd then some s!"{name} is an option of {andList cmds} only"
+    else none
 
 /-- `n` things, with the plural when `n ≠ 1`: `1 lint`, `2 lints`. -/
 def count (n : Nat) (what : String) : String :=
@@ -177,9 +226,9 @@ def count (n : Nat) (what : String) : String :=
 
 /-! ## Commands -/
 
-/-- `tuna list`: the name of every example, one per line. -/
-def list : Output :=
-  { out := String.join (all.map (·.name ++ "\n")) }
+/-- `tuna list`: the name of every entry of the registry, one per line. -/
+def list (entries : List Entry := all) : Output :=
+  { out := joinLines (entries.map (·.name)) }
 
 /-- `tuna externs`: the library's externs, each with what it is and the
 declaration a design makes to use it (`Externs.listing`). -/
@@ -193,7 +242,7 @@ backends support (`Design.unsupported`): then that the example cannot be
 def supported (e : Entry) (what : String) (k : Unit → Output) : Output :=
   match e.design.unsupported with
   | [] => k ()
-  | whys => { err := s!"tuna: {e.name} cannot be {what}: {"; ".intercalate whys}\n", code := 2 }
+  | whys => fail s!"{e.name} cannot be {what}: {"; ".intercalate whys}"
 
 /-- `tuna print`: the design in the concrete syntax (`Design.toString`),
 which writes every memory the backends support exactly, and no other. -/
@@ -230,7 +279,7 @@ def check (e : Entry) : Output :=
       us.map ("  unbound extern: " ++ ·) ++
       ms.map ("  unsupported: " ++ ·) ++
       ls.map (fun l => "  lint: " ++ toString l.format)
-  { out := String.join (lines.map (· ++ "\n")),
+  { out := joinLines lines,
     code := if ps.isEmpty && us.isEmpty && ms.isEmpty then 0 else 1 }
 
 /-- What one tick did, as `cycle k @c` (`k` its number among the ticks of
@@ -294,7 +343,7 @@ first error, `tuna: path:line: message`, with exit code 2. -/
 def runStimulus (mode : Mode) (e : Entry) (path text : String) (n : Option Nat)
     (plain : Bool := false) : Output :=
   match Stimulus.parse e.design text with
-  | .error err => { err := s!"tuna: {path}:{err.line}: {err.msg}\n", code := 2 }
+  | .error err => fail s!"{path}:{err.line}: {err.msg}"
   | .ok evs =>
     let evs := match n with
       | some n => Stimulus.fit e.design n evs
@@ -332,9 +381,8 @@ def fire (mode : Mode) (e : Entry) (rules : List String) : Output :=
   match rules.filter (!e.design.ruleNames.contains ·) with
   | [] => { out := render (fireDesign mode e.oracle e.design rules) }
   | unknown =>
-    { err := s!"tuna: {e.name} has no rule named {", ".intercalate unknown}; " ++
-        s!"its rules are {", ".intercalate e.design.ruleNames}\n",
-      code := 2 }
+    fail (s!"{e.name} has no rule named {", ".intercalate unknown}; " ++
+      s!"its rules are {", ".intercalate e.design.ruleNames}")
 
 /-- `tuna verilog`: the design compiled to circuits and printed as a
 SystemVerilog module (`Design.toVerilog`), its instances of the library's
@@ -344,7 +392,7 @@ method of an instance of a library extern with several arguments). -/
 def verilog (e : Entry) (externs : Bool := false) : Output :=
   match e.design.toVerilog Externs.all externs with
   | .ok v => { out := v }
-  | .error why => { err := s!"tuna: {e.name} cannot be compiled: {why}\n", code := 2 }
+  | .error why => fail s!"{e.name} cannot be compiled: {why}"
 
 /-- `tuna cpp`: the design as one C++ translation unit that simulates it
 (`Design.toCpp`), with values of any width, if its top module is flat and
@@ -352,15 +400,15 @@ its memories are of a size every backend supports. -/
 def cpp (e : Entry) : Output :=
   match e.design.toCpp with
   | .ok code => { out := code }
-  | .error why => { err := s!"tuna: {e.name} cannot be compiled to C++: {why}\n", code := 2 }
+  | .error why => fail s!"{e.name} cannot be compiled to C++: {why}"
 
-/-- Runs `k` on the example called `name`, flattened if `flat`, or reports
-that there is none. -/
-def withEntry (flat : Bool) (name : String) (k : Entry → Output) : Output :=
-  match find name with
+/-- Runs `k` on the entry of `entries` called `name`, the first if there
+are several, flattened if `flat`, or reports that there is none. -/
+def withEntry (entries : List Entry) (flat : Bool) (name : String) (k : Entry → Output) :
+    Output :=
+  match entries.find? (·.name == name) with
   | some e => k (if flat then { e with design := e.design.flatten } else e)
-  | none =>
-    { err := s!"tuna: no example named {name}; `tuna list` lists them\n", code := 2 }
+  | none => fail s!"no example named {name}; `tuna list` lists them"
 
 /-! ## Design files -/
 
@@ -373,27 +421,26 @@ abbrev Files := List (String × Except String String)
 def isDesignFile (arg : String) : Bool := arg.endsWith ".tuna"
 
 /-- Runs `k` on the design `arg` names, flattened if `flat`: the file of
-that path if `Main` read one, and otherwise the example of that name
-(`withEntry`). A file's design is named as it says, and its externs are
-the library's (`Entry.of`). -/
-def withDesign (files : Files) (flat : Bool) (arg : String) (k : Entry → Output) : Output :=
+that path if `main` read one, and otherwise the entry of `entries` of that
+name (`withEntry`). A file's design is named as it says, and its externs
+are the library's (`Entry.of`). -/
+def withDesign (entries : List Entry) (files : Files) (flat : Bool) (arg : String)
+    (k : Entry → Output) : Output :=
   match files.lookup arg with
   | some (.ok text) =>
     match Design.parse text with
     | .ok d => k (.of (if flat then d.flatten else d))
-    | .error e => { err := s!"tuna: {arg}:{e.toString}\n", code := 2 }
-  | some (.error msg) => { err := s!"tuna: cannot read {arg}: {msg}\n", code := 2 }
-  | none =>
-    if isDesignFile arg then { err := s!"tuna: cannot read {arg}\n", code := 2 }
-    else withEntry flat arg k
+    | .error e => fail s!"{arg}:{e.toString}"
+  | some (.error msg) => cannotRead arg (some msg)
+  | none => if isDesignFile arg then cannotRead arg else withEntry entries flat arg k
 
-/-- Runs `k` on the contents of the stimulus file `path`, which `Main`
+/-- Runs `k` on the contents of the stimulus file `path`, which `main`
 read, or reports that it could not be read. -/
 def withStimulus (files : Files) (path : String) (k : String → Output) : Output :=
   match files.lookup path with
   | some (.ok text) => k text
-  | some (.error msg) => { err := s!"tuna: cannot read {path}: {msg}\n", code := 2 }
-  | none => { err := s!"tuna: cannot read {path}\n", code := 2 }
+  | some (.error msg) => cannotRead path (some msg)
+  | none => cannotRead path
 
 /-- `tuna parse`: the design file parsed and elaborated, which is all
 there is to say. -/
@@ -401,25 +448,29 @@ def parse (arg : String) (e : Entry) : Output :=
   { out := s!"{arg}: design {e.name}, {count e.design.size "instance"}, " ++
       s!"{count e.design.rules.length "rule"}\n" }
 
-/-- The program: what it prints and its exit code, given its arguments and
-the design files among them (`Files`). -/
-def exec (args : List String) (files : Files := []) : Output :=
+/-- The program: what it prints and its exit code, given its arguments, the
+files among them (`Files`), and the registry its names refer to, the
+examples unless told otherwise (a test program adds designs of its own). -/
+def exec (args : List String) (files : Files := []) (entries : List Entry := all) : Output :=
   match splitOptions args with
   | .error msg => misuse msg
   | .ok (opts, positional) =>
     let mode := opts.mode.getD .fjfj
-    let withEntry := withDesign files opts.flatten
+    let withEntry := withDesign entries files opts.flatten
     -- `run` with a number of cycles, if given, and the stimulus, if any.
     let runWith (n : Option Nat) (e : Entry) : Output :=
       match opts.stimulus with
       | none => run mode e (n.getD 5) opts.plain
       | some path => withStimulus files path fun text => runStimulus mode e path text n opts.plain
-    if opts.stimulus.isSome && positional.head? != some "run" then
-      misuse "--stimulus is an option of run only"
+    -- Without a command the program prints its usage, which takes no
+    -- option; an unknown command is reported as such below.
+    let cmd := positional.head?.getD "help"
+    let wrongOption := if cmd == "help" || commands.contains cmd then misapplied opts cmd else none
+    if let some msg := wrongOption then misuse msg
     else
     match positional with
     | [] | ["help"] => { out := usage }
-    | ["list"] => list
+    | ["list"] => list entries
     | ["externs"] => externs
     | ["print", name] => withEntry name print
     | ["flatten", name] => withEntry name flatten
@@ -434,9 +485,46 @@ def exec (args : List String) (files : Files := []) : Output :=
     | ["parse", name] => withEntry name (parse name)
     | ["cpp", name] => withEntry name cpp
     | cmd :: _ =>
-      if ["list", "externs", "print", "flatten", "check", "run", "fire", "verilog", "parse",
-          "cpp"].contains cmd then
-        misuse s!"wrong arguments for {cmd}"
+      if commands.contains cmd then misuse s!"wrong arguments for {cmd}"
       else misuse s!"unknown command {cmd}"
+
+/-! ## The program -/
+
+/-- The files that `exec` looks up among the arguments `args`, read as
+`splitOptions` reads them, for `main` to read first; each with whether to
+read it only if it exists. They are the stimulus file, whatever its name,
+and the design argument of a command that takes one: always if it ends in
+`.tuna` (`isDesignFile`), only if it exists if it names no entry of
+`entries`, and never if it names one. Arguments that do not split name no
+file, as `exec` refuses them. -/
+def filesToRead (args : List String) (entries : List Entry := all) : List (String × Bool) :=
+  match splitOptions args with
+  | .error _ => []
+  | .ok (opts, positional) =>
+    let design := match positional with
+      | cmd :: arg :: _ =>
+        if !designCommands.contains cmd then []
+        else if isDesignFile arg then [(arg, false)]
+        else if entries.any (·.name == arg) then []
+        else [(arg, true)]
+      | _ => []
+    opts.stimulus.toList.map (·, false) ++ design
+
+/-- The contents of the file `path`, or why it could not be read. -/
+def readFile (path : String) : IO (Except String String) := do
+  try return .ok (← IO.FS.readFile path)
+  catch e => return .error (toString e)
+
+/-- The program on the registry `entries`, as `tuna` (`Main.lean`) and the
+test program of `Test/Cpp.lean` run it: reads the files its arguments name
+(`filesToRead`), prints what `exec` says to, and returns its exit code. -/
+def main (args : List String) (entries : List Entry := all) : IO UInt32 := do
+  let files ← (filesToRead args entries).filterMapM fun (path, ifExists) => do
+    if ifExists && !(← System.FilePath.pathExists path) then return none
+    return some (path, ← readFile path)
+  let r := exec args files entries
+  IO.print r.out
+  IO.eprint r.err
+  return r.code
 
 end Tuna.Driver
