@@ -25,7 +25,9 @@ reset of its clock. Then the instances of the library's externs, which
 are instances of the library's modules (`dma`), what does not compile
 for them, ports told apart by what they carry, and `--externs`. Then checks of every design: which compile,
 and that every wire declared is used; and the designs with sub-modules,
-flattened.
+flattened. Last, every rule's fire wire, the testbench that reads them
+(`tuna testbench`), and the trace it is compared with (`tuna run
+--rtl`).
 -/
 
 -- Exposed so that the code generator sees the definitions here as other
@@ -61,6 +63,8 @@ module collatzEhr (
   // Logic
   wire [7:0] n0 = (r[0] == 1'b0) ? (r >> 8'h01) : r;
   wire [7:0] r_next = (n0[0] == 1'b1) ? ((8'h03 * n0) + 8'h01) : n0;
+  wire divide_fired = 1'b1;
+  wire multiply_fired = 1'b1;
 
   // Updates
   always_ff @(posedge clk) r <= r_next;
@@ -87,6 +91,7 @@ module io (
   wire [7:0] v_next = get_ret + 8'h01;
   assign get_ok = 1'b1;
   assign put_ok = 1'b1;
+  wire bump_fired = 1'b1;
 
   // Updates
   always_ff @(posedge clk) v <= v_next;
@@ -109,6 +114,9 @@ module twoClocks (
 
   // Logic
   wire [7:0] a_next = a + 8'h01;
+  wire countA_fired = 1'b1;
+  wire sync2_fired = 1'b1;
+  wire sync1_fired = 1'b1;
 
   // Updates
   always_ff @(posedge clkA)
@@ -147,21 +155,30 @@ module pipeline (
 
   // Logic
   wire [7:0] clock_next = clock + 8'h01;
-  wire [7:0] out_next = ~empty ? f2_apply_ret : out;
+  wire do_f2_fired = ~empty;
+  wire [7:0] out_next = do_f2_fired ? f2_apply_ret : out;
+  wire feed_pipeline_fired = 1'b1;
+  wire do_f1_fired = 1'b1;
 
   // Externs
   input_stream input_stream (
     .clk(clk),
+    .rst(1'b0),
+    .arst(1'b0),
     .apply_arg(clock),
     .apply_ret(input_stream_apply_ret)
   );
   f1 f1 (
     .clk(clk),
+    .rst(1'b0),
+    .arst(1'b0),
     .apply_arg(input_stream_apply_ret),
     .apply_ret(f1_apply_ret)
   );
   f2 f2 (
     .clk(clk),
+    .rst(1'b0),
+    .arst(1'b0),
     .apply_arg(r),
     .apply_ret(f2_apply_ret)
   );
@@ -200,6 +217,7 @@ module keywords (
 
   // Logic
   wire [7:0] new__next = new_ + logic_;
+  wire step_fired = 1'b1;
 
   // Updates
   always_ff @(posedge clk) begin
@@ -283,10 +301,15 @@ module accum_top (
 
   // Logic
   wire [7:0] acc_add_arg = acc_add_rdy ? 8'h01 : 8'h00;
+  wire look_fired = 1'b1;
+  wire add_seen_fired = 1'b0;
+  wire add_one_fired = acc_add_rdy;
 
   // Externs
   accum acc (
     .clk(clk),
+    .rst(1'b0),
+    .arst(1'b0),
     .add_rdy_arg(8'h01),
     .add_rdy(acc_add_rdy),
     .peek_ret(acc_peek_ret),
@@ -392,11 +415,14 @@ module resetAcc (
 
   // Logic
   wire [7:0] acc_add_arg = acc_add_rdy ? 8'h01 : 8'h00;
+  wire look_fired = 1'b1;
+  wire add_one_fired = acc_add_rdy;
 
   // Externs
   accum acc (
     .clk(clk),
     .rst(rst),
+    .arst(1'b0),
     .add_rdy_arg(8'h01),
     .add_rdy(acc_add_rdy),
     .peek_ret(acc_peek_ret),
@@ -411,16 +437,17 @@ endmodule
 
 -- On two clocks with a synchronous and an asynchronous reset each
 -- (`resetDomains`), each accumulator's instance gets its clock and both of
--- its resets, and none of the other clock's.
+-- its resets, and none of the other clock's, on ports named by what they
+-- carry, so that both are instances of one module `accum`.
 #guard match resetDomains.design.toVerilog with
   | .ok v =>
     let ls := v.splitOn "\n"
     let ports (inst : String) : List String :=
       ((ls.dropWhile (· != s!"  accum {inst} (")).drop 1).take 4
     ports "accA" ==
-        ["    .clkA(clkA),", "    .rstA(rstA),", "    .arstA(arstA),", "    .add_rdy_arg(8'h01),"] &&
+        ["    .clk(clkA),", "    .rst(rstA),", "    .arst(arstA),", "    .add_rdy_arg(8'h01),"] &&
       ports "accB" ==
-        ["    .clkB(clkB),", "    .rstB(rstB),", "    .arstB(arstB),", "    .add_rdy_arg(8'h02),"]
+        ["    .clk(clkB),", "    .rst(rstB),", "    .arst(arstB),", "    .add_rdy_arg(8'h02),"]
   | .error _ => false
 
 /-! ## The library's externs
@@ -462,17 +489,21 @@ module dma (
   wire [47:0] n1 = {{13'h0000, waddr}, (t_count_ret ^ rng_value_ret)};
   wire [2:0] waddr_next = mem_write_rdy ? (waddr + 3'h1) : waddr;
   wire n2 = rng_value_ret[0];
-  wire mem_deq_en = (~n2 | mem_deq_rdy) & n2;
+  wire drain_fired = ~n2 | mem_deq_rdy;
+  wire mem_deq_en = drain_fired & n2;
   wire [31:0] sum_next = mem_deq_en ? (sum + mem_data_ret) : sum;
   wire [7:0] count_next = mem_deq_en ? (count + 8'h01) : count;
   wire [15:0] mem_read_arg = mem_read_rdy ? n0 : 16'h0000;
   wire [47:0] mem_write_arg = mem_write_rdy ? n1 : 48'h000000000000;
   wire n3 = t_count_ret[3:0] == 4'hf;
   wire n4 = ~n3;
-  wire rng_seed_en = ((n4 | rng_seed_rdy) & (n4 | ~mem_deq_en)) & n3;
+  wire reseed_fired = (n4 | rng_seed_rdy) & (n4 | ~mem_deq_en);
+  wire rng_seed_en = reseed_fired & n3;
   wire [31:0] rng_seed_arg = rng_seed_en ? sum : 32'h00000000;
   assign checksum_ret = sum;
   assign checksum_ok = 1'b1;
+  wire reader_fired = mem_read_rdy;
+  wire writer_fired = mem_write_rdy;
 
   // Externs
   ddr mem (
@@ -572,10 +603,14 @@ module rdy (
 
   // Logic
   wire [7:0] e_x_arg = e_x_rdy ? e_x_rdy_ret : 8'h00;
+  wire look_fired = 1'b1;
+  wire put_fired = e_x_rdy;
 
   // Externs
   myext e (
     .clk(clk),
+    .rst(1'b0),
+    .arst(1'b0),
     .x_rdy_ret(e_x_rdy_ret),
     .x_rdy_arg(e_x_rdy_ret),
     .x_rdy(e_x_rdy),
@@ -648,17 +683,21 @@ def unusedWires (v : String) : List String :=
     if (lines.filter (· != line)).any fun l => (idents l).contains w then none else some w
 
 -- Every wire is read: by another wire, an output, an instance, or an
--- update.
-#guard designs.all fun D => (D.toVerilog.toOption.map unusedWires).getD [] == []
+-- update; or it is a rule's fire wire, `<rule>_fired`, which a testbench
+-- reads (`Tuna.Testbench`).
+#guard designs.all fun D =>
+  ((D.toVerilog.toOption.map unusedWires).getD []).all (·.endsWith "_fired")
 #guard unusedWires "  wire a = b;\n  wire c = a;\n" == ["c"]
 
 /-! ## Memories
 
-A memory's initial contents are in its declaration's assignment pattern:
-one value, every entry (`memFwd` above), or, when fewer, the most common
-value and the entries that differ, by address (`Mem.image`). Not in an
-`initial` block, which slang rightly refuses for a variable that an
-`always_ff` writes. -/
+A memory's initial contents are every entry, in its declaration's
+assignment pattern, or, when fewer, an `initial` block
+that fills it with the most common value and writes the entries that
+differ, by address (`Mem.image`), which Yosys reads as it does not read
+`'{default: v, 3: x}`. Its write ports are then in an `always`, not an
+`always_ff`, which slang rightly refuses for a variable that another
+process writes. -/
 
 /-- A design whose only state is `m`, which a rule writes. The bounds are
 proved by hand, since `decide` cannot see through a variable `m`. -/
@@ -673,14 +712,25 @@ def memWith (m : Mem) : Design where
         (Body.singleClock "clk" [.ruleAt 0 Nat.zero_lt_one]))
       (.cons "m" (.mem m) .nil)
 
-/-- The line of `D`'s SystemVerilog that declares `m`, and those after it
-up to the end of its pattern. -/
+/-- The lines of `D`'s SystemVerilog that declare `m` and give it its
+initial contents: the declaration, up to the end of its pattern, and the
+`initial` block after it, if there is one. -/
 def memDecl (D : Design) : List String :=
   let ls := (D.toVerilog.toOption.getD "").splitOn "\n"
-  let from_ := ls.dropWhile (!·.startsWith "  logic [7:0] m ")
-  match from_ with
+  match ls.dropWhile (!·.startsWith "  logic [7:0] m ") with
   | [] => []
-  | l :: rest => if l.endsWith ";" then [l] else l :: (rest.takeWhile (· != "  };")) ++ ["  };"]
+  | l :: rest =>
+    let (decl, rest) :=
+      if l.endsWith ";" then ([l], rest)
+      else
+        let body := rest.takeWhile (· != "  };")
+        (l :: body ++ ["  };"], rest.drop (body.length + 1))
+    match rest with
+    | i :: more =>
+      if i == "  initial begin" then decl ++ i :: more.takeWhile (· != "  end") ++ ["  end"]
+      else if i.startsWith "  initial " then decl ++ [i]
+      else decl
+    | [] => decl
 
 /-- 16 bytes: 0, but 0x10 at 3 and 0x22 at 9. -/
 def sparse16 : Mem where
@@ -689,18 +739,26 @@ def sparse16 : Mem where
   clock := "clk"
   init a := if a = 3 then 0x10 else if a = 9 then 0x22 else 0
 
-#guard memDecl (memWith (.mk' 9 8 0x5a)) == ["  logic [7:0] m [0:511] = '{default: 8'h5a};"]
-#guard memDecl (memWith sparse16) == ["  logic [7:0] m [0:15] = '{default: 8'h00, 3: 8'h10, 9: 8'h22};"]
+#guard memDecl (memWith (.mk' 9 8 0x5a)) ==
+  ["  logic [7:0] m [0:511];", "  initial for (int a = 0; a < 512; a++) m[a] = 8'h5a;"]
+#guard memDecl (memWith sparse16) ==
+  ["  logic [7:0] m [0:15];", "  initial begin", "    for (int a = 0; a < 16; a++) m[a] = 8'h00;",
+   "    m[3] = 8'h10; m[9] = 8'h22;", "  end"]
 -- Every entry when the entries that differ are as many: 4 entries, 3 of
 -- them not the smallest of the most common.
 #guard memDecl (memWith { addr := 2, data := 8, clock := "clk", init := fun a => a.setWidth 8 }) ==
   ["  logic [7:0] m [0:3] = '{8'h00, 8'h01, 8'h02, 8'h03};"]
--- Eight items a line.
+-- Four writes a line.
 #guard memDecl (memWith { sparse16 with addr := 5, init := fun a => if a.toNat % 3 = 0 then 1 else 0 }) ==
-  ["  logic [7:0] m [0:31] = '{",
-   "    default: 8'h00, 0: 8'h01, 3: 8'h01, 6: 8'h01, 9: 8'h01, 12: 8'h01, 15: 8'h01, 18: 8'h01,",
-   "    21: 8'h01, 24: 8'h01, 27: 8'h01, 30: 8'h01",
-   "  };"]
+  ["  logic [7:0] m [0:31];", "  initial begin", "    for (int a = 0; a < 32; a++) m[a] = 8'h00;",
+   "    m[0] = 8'h01; m[3] = 8'h01; m[6] = 8'h01; m[9] = 8'h01;",
+   "    m[12] = 8'h01; m[15] = 8'h01; m[18] = 8'h01; m[21] = 8'h01;",
+   "    m[24] = 8'h01; m[27] = 8'h01; m[30] = 8'h01;", "  end"]
+-- The loop's variable is fresh, so that it hides no name of the design.
+#guard ((Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok ("design d\nclock clk\n" ++
+    "module top : {}\n  reg a : bits 8 @clk = 0\n  mem m : [bits 2] bits 8 @clk = 0x05#8\n" ++
+    "  rule r @clk =\n    a.wr0(m.rd0(slice[0,2](a.rd0)))\n  schedule clk = [r]\n"))]).out.splitOn "\n").contains
+  "  initial for (int a_1 = 0; a_1 < 4; a_1++) m[a_1] = 8'h05;"
 -- 0-bit entries have no state.
 #guard ((memWith (.mk' 3 0 0)).toVerilog.toOption.getD "").splitOn "\n" |>.contains
   "  // m: 0 bits, no state"
@@ -735,6 +793,8 @@ module fifoPipe (
   // Logic
   wire [7:0] counter_next = counter + 8'h01;
   wire [7:0] sink_next = q_valid ? q_data : sink;
+  wire consume_fired = q_valid;
+  wire produce_fired = 1'b1;
 
   // Updates
   always_ff @(posedge clk) begin
@@ -756,13 +816,87 @@ module fjfjViolation (
   // State
   logic q_valid = 1'b0;
   logic [7:0] q_data = 8'h00;
+
+  // Logic
+  wire enq_deq_fired = 1'b0;
 endmodule
 "# }
 
 -- Every example compiles once flattened, and every wire is read.
 #guard designs.all fun D => D.flatten.toVerilog.toOption.isSome
-#guard designs.all fun D => (D.flatten.toVerilog.toOption.map unusedWires).getD [] == []
+#guard designs.all fun D =>
+  ((D.flatten.toVerilog.toOption.map unusedWires).getD []).all (·.endsWith "_fired")
 -- A design without sub-modules is its own flattening, and prints the same.
 #guard designs.all fun D => !D.top.isFlat || D.flatten.toVerilog.toOption == D.toVerilog.toOption
+
+/-! ## Fire wires and the testbench
+
+Every rule's `fire` is a wire `<rule>_fired`, in every design, which
+the testbench of `tuna testbench` reads (`Tuna.Testbench`), by the names
+the emitter chose (`Verilog.Emitted`), as Verilator writes them in C++. -/
+
+-- Every rule of a clock's schedule has its wire: the rules the semantics
+-- says fired or failed in a tick of the clock.
+#guard designs.all fun D =>
+  let F := D.flatten
+  match F.emitVerilog with
+  | .ok E => (Stimulus.run .fjfj Externs.oracle F (Stimulus.cycles F 1)).all fun
+    | .tick _ c _ r _ =>
+      let wires := ((E.schedules.find? (·.clock == c)).map (·.fired.map (·.1))).getD []
+      let rules := r.fired.fired ++ r.fired.failed.map (·.1)
+      wires.length == rules.length && rules.all wires.contains
+    | .async _ _ => true
+  | .error _ => false
+#guard designs.all fun D =>
+  match D.flatten.emitVerilog with
+  | .ok E => (E.schedules.flatMap (·.fired)).all fun (_, w) =>
+      (E.text.splitOn "\n").any (·.startsWith s!"  wire {w} = ")
+  | .error _ => false
+
+-- Verilator encodes `__` in C++ names, and nothing else the emitter prints.
+#guard Testbench.verilatorName "a__b" == "a___05Fb"
+#guard Testbench.verilatorName "q___r" == "q___05F_r"
+#guard Testbench.verilatorName "_x" == "_x" && Testbench.verilatorName "new_" == "new_"
+
+/-- The lines of `tuna testbench` of an example. -/
+def benchLines (args : List String) : List String :=
+  (Driver.exec ("testbench" :: args)).out.splitOn "\n"
+
+-- The program is the C++ simulator's prelude, verbatim, and its `describe()`.
+#guard (Driver.exec ["testbench", "io"]).out.contains Cpp.prelude
+#guard (Driver.exec ["testbench", "io"]).out.contains (joinLines (Cpp.describeCode io.design))
+-- A tick of `io`: the input and its enable, the rule's wire and the
+-- outputs before the edge, then the edge; the state by path.
+#guard ["    top.put_en = e.driven[0];", "    top.put_arg = word(e.in_args[0], 0);",
+    "      if (r.io__DOT__bump_fired) std::printf(\" %s\", \"bump\"); else failed += \" bump\";",
+    "      if (top.get_ok) std::printf(\"; %s = %s\", \"get\", " ++
+      "hex(uint64_t(top.get_ret), 8).c_str());",
+    "      if (e.driven[0]) std::printf(top.put_ok ? \"; %s ok\" : \"; %s failed\", \"put\");",
+    "      top.clk = 1;",
+    "    std::printf(\"  %s = %s\\n\", \"v\", hex(uint64_t(r.io__DOT__v), 8).c_str());"].all
+  (benchLines ["io"]).contains
+-- `twoClocks`: the synchronous reset of `clkA` is set with the inputs, the
+-- asynchronous one of `clkB` rises with its clock, and as an event alone.
+#guard ["    top.rstA = e.asserted[0];", "    top.rstB = 0;", "      top.rstB = e.asserted[1];",
+    "    if (i == 1) { top.rstB = 1; top.eval(); top.rstB = 0; top.eval(); }"].all
+  (benchLines ["twoClocks"]).contains
+-- `dma`: the registers, and no line for the externs, whose modules keep
+-- their state in their own form.
+#guard ((benchLines ["--flatten", "dma"]).filter (·.startsWith "    std::printf(\"  %s = %s")).length ==
+  4
+-- What does not compile has no testbench, with `tuna verilog`'s message.
+#guard (Driver.exec ["testbench", "fifoPipe"]).err.startsWith "tuna: fifoPipe cannot be compiled"
+#guard (Driver.exec ["testbench", "fifoPipe", "--flatten"]).code == 0
+
+-- `tuna run --rtl` is the plain trace without what the RTL cannot show:
+-- the reasons of failures and the state of externs.
+#guard (Driver.exec ["run", "--rtl", "aborts", "1"]).out ==
+  "initial\n  r = 0x0#2\n  s = 0x0#2\ntick 1 clk: fired; failed aborts\n  r = 0x0#2\n  s = 0x0#2\n"
+#guard Driver.exec ["run", "--plain", "--rtl", "aborts", "1"] ==
+  Driver.exec ["run", "--rtl", "aborts", "1"]
+#guard ((Driver.exec ["run", "--rtl", "--flatten", "dma", "3"]).out.splitOn "\n").all fun l =>
+  !l.startsWith "  mem = " && !l.startsWith "  t = " && !l.startsWith "  rng = "
+-- Without externs or failures, the two traces are one.
+#guard Driver.exec ["run", "--rtl", "io", "8"] == Driver.exec ["run", "--plain", "io", "8"]
 
 end

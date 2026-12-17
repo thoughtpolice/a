@@ -1244,8 +1244,8 @@ def design : Design where
     (.cons "k" (.reg k) (.cons "acc" (.reg acc) (.cons "m" (.mem m) .nil)))
 
 -- The contents are 0xbeef and 64 entries that differ: the C++ fills the
--- array and then writes those 64 from a table, the SystemVerilog declares
--- it with a pattern of the default and the 64 by address.
+-- array and then writes those 64 from a table, and so does the
+-- SystemVerilog's `initial` block, four a line.
 #guard m.image.default == 0xbeef && m.image.exceptions.size == 64
 #guard
   let ls := cppLines design
@@ -1253,10 +1253,9 @@ def design : Design where
     ls.contains "      this->m.fill(0xbeefull);"
 #guard
   let ls := (design.toVerilog.toOption.getD "").splitOn "\n"
-  ls.contains "  logic [15:0] m [0:4095] = '{" &&
-    ls.contains
-      ("    default: 16'hbeef, 37: 16'h6dcf, 101: 16'he68f, 165: 16'h5f4f, 229: 16'hd80f, " ++
-        "293: 16'h50cf, 357: 16'hc98f, 421: 16'h424f,")
+  ls.contains "  logic [15:0] m [0:4095];" &&
+    ls.contains "    for (int a = 0; a < 4096; a++) m[a] = 16'hbeef;" &&
+    ls.contains "    m[37] = 16'h6dcf; m[101] = 16'he68f; m[165] = 16'h5f4f; m[229] = 16'hd80f;"
 
 -- The trace shows writes beyond the entries it lists by the digest alone:
 -- in some cycle, the listing stays as it was and the digest changes. And
@@ -1431,6 +1430,19 @@ def design : Design where
 #guard
   let trace := Cpp.runPlain .fjfj oracle design 32
   digestOnly trace && someFails trace
+
+-- Its testbench drives and reads the values of more than 64 bits through
+-- Verilator's arrays of 32-bit words, as the prelude's `wide` values.
+#guard
+  let ls := ((Testbench.program design).toOption.getD "").splitOn "\n"
+  ["    vl_set(top.get_arg, e.out_args[0]);", "    vl_set(top.put_arg, e.in_args[0]);",
+    "      if (top.get_ok) std::printf(\"; %s = %s\", \"get\", " ++
+      "hex(vl_wide<512>(top.get_ret), 512).c_str());",
+    "    std::printf(\"  %s = %s\\n\", \"big\", " ++
+      "hex(vl_wide<512>(r.wideState__DOT__big), 512).c_str());",
+    "      static std::array<wide<256>, 512> m;",
+    "      for (std::size_t i = 0; i < m.size(); i++) m[i] = vl_wide<256>(r.wideState__DOT__m[i]);"].all
+    ls.contains
 
 end wideState
 

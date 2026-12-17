@@ -376,11 +376,12 @@ fixed by one rule that all of them follow, as for the resets of externs
 kernel, the cycle semantics and the circuits (theorems 1 and 3). The
 `sim-*` comparisons tie the C++ simulator to the cycle semantics, trace
 for trace, on every example and on stimuli (*Simulator (C++)*). The
-SystemVerilog is printed from the proved circuits, but the library's
-modules are transcribed by hand from the specifications, and only their
-interfaces are checked, by slang's elaboration and the `verilog-externs`
-port test; their behaviour is not yet simulated against the
-specifications (*Externs*).
+SystemVerilog is printed from the proved circuits by an unverified
+emitter, and the library's modules are transcribed by hand from the
+specifications; the `rtl-*` comparisons tie both to the cycle semantics,
+trace for trace, on the same designs and stimuli as the `sim-*` ones,
+by simulating the SystemVerilog with Verilator (*SystemVerilog*), and the
+`synth-*` targets check that Yosys synthesizes it.
 
 What ties each pair of artifacts, and what enforces it:
 
@@ -390,8 +391,8 @@ What ties each pair of artifacts, and what enforces it:
 | a design ↔ its flattening | `flatten_tick`, `flatten_denot` (and `flatten_isFlat`), so every backend can take flat designs only |
 | cycle semantics ↔ circuits | the compiler's theorems (`compile_step`, `compile_outputs`, `compile_fired`, theorem 3) |
 | cycle semantics ↔ C++ simulator | the `sim-*-trace` and `sim-*-stim` targets: the plain trace of `tuna run --plain` against the program's, line for line (rules fired and failed with why, outputs, every register, every memory's first 256 entries and the FNV-1a digest of all of them, every extern's state), on every example flattened, the designs of `Test/Cpp.lean` and the stimuli; `sim-stim-errors` for the stimulus reader's errors |
-| circuits ↔ SystemVerilog | nothing mechanical: the emitter is unverified, as Kôika's is; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
-| library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*` and `sim-clockDomains-*` comparisons; modules: transcription, and the `verilog-externs` test of their ports and every instance's connections; their behaviour is not simulated until a Verilog simulator is in the dev shell |
+| circuits ↔ SystemVerilog (the emitter is unverified, as Kôika's is), and so cycle semantics ↔ RTL | the `rtl-*-trace` and `rtl-*-stim` targets: the trace of `tuna run --plain --rtl` against Verilator's simulation of `tuna verilog --externs`, driven by the generated testbench, byte for byte (rules fired and failed, outputs, every register, every memory's first 256 entries and the digest of all of them), on every design the `sim-*` targets compare and every stimulus; the `synth-*` targets, Yosys synthesizing it for no device and checking the netlist, on all of them but four (*SystemVerilog*); Verilator's `-Wall`, every warning an error but four said spurious in `BUILD`; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
+| library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*` and `sim-clockDomains-*` comparisons; modules: transcription, the `rtl-dma-*` and `rtl-clockDomains-*` comparisons, cycle by cycle through the registers and outputs that read them, and the `verilog-externs` test of their ports and every instance's connections |
 | sizes and widths: what one backend takes, the others take or refuse alike | the table below, from one place in the library for memories (`Mem.maxAddr`, `Mem.unsupported?`); every backend takes values of every width, the C++ simulator's of more than 128 bits compared by `wideOps` and `wideState` |
 
 Supported sizes. Every backend takes values of any width, in state, in
@@ -417,11 +418,30 @@ fit its method's width, whatever that is, both readers saying so alike.
 
 Known gaps, where agreement rests on reading rather than on a check:
 
-- The library's Verilog modules are transcribed from the specifications
-  and never simulated; neither is any emitted design.
+- The RTL trace is the plain trace less what the RTL cannot show, which
+  `tuna run --rtl` leaves out (`Cpp.runEvents` with `rtl`, the one
+  definition of it, and the testbench prints the rest): the reasons of
+  failures, ` (why)` after each rule that failed and `: why` after an
+  output or input that failed (`get failed`), since the circuits compute
+  whether a rule fires or a method succeeds and not why; and the line of
+  every extern instance, its state as its oracle's `format` prints it,
+  since its module keeps that state in a form of its own (the library's
+  in arrays and lengths, a user's as the user writes it) that the
+  harness cannot print. An extern's state is compared only through the
+  registers and outputs that read it: a difference that no value method
+  shows during the run is not seen (in `dma` and `clockDomains`, `ddr`'s
+  responses feed `sum`, and `tick`'s and `random`'s values
+  feed registers or the arguments of calls every cycle).
+- An extern's module sees the resets that reach the instance by kind and
+  clock, `rst` and `arst` per clock, the OR of those of one kind: an
+  oracle that tells two resets of one kind on one clock apart by name has
+  no module (none here does; `calls`' tells apart two of different
+  clocks).
 - A design's own externs (not the library's) have whatever C++ and
   Verilog their user supplies, which only the user can keep in step with
-  the oracle that `tuna run` uses; the generated stubs (value 0, every
+  the oracle that `tuna run` uses (the test designs' own, in
+  `Test/*Externs.cpp` and `Test/*Externs.sv`, are compared by the `sim-*`
+  and `rtl-*` targets); the generated stubs (value 0, every
   call accepted) agree with `Oracle.empty`, not with an example's oracle.
 - `Mode.strict` exists only in the semantics: the C++ simulator and the
   circuits are `Mode.fjfj`, so `tuna run --mode strict` has nothing to be
@@ -1024,35 +1044,50 @@ value method, `<m>_en`, `<m>_arg`, `<m>_ok` per action method (ports of
 width 0 left out); registers as `logic` with their initial value and an
 `always_ff` per clock and reset (an asynchronous reset in the
 sensitivity list); a memory as an unpacked array initialized in its
-declaration, read combinationally, written by its two ports in an
-`always_ff` (port 1 last, so it wins); an extern as an instance of a
+declaration or an `initial` block, read combinationally, written by its
+two ports in an `always` (port 1 last, so it wins; not an `always_ff`,
+below); an extern as an instance of a
 module of its name, with `<m>_arg`/`<m>_ret` per value call (numbered
 when one method is called with several arguments), `<m>_rdy_arg`/
 `<m>_rdy` per readiness query, `<m>_en`/`<m>_arg` per action method,
-and a port for each clock of its methods and each reset the design
-declares on one of those clocks, named as the design's ports and
-connected to them: the resets that reach it in the semantics, and no
-other (an extern does not see the ticks of other clocks either, which the
-semantics presents to it and the library's specifications ignore); an
-instance of a library extern as an instance of the library's module,
-every port of it connected, its resets as `rst` and `arst` (*Externs*); a
-childless node (a token) as nothing at all. The emitter knows an
+and per clock of its methods `clk`, the design's port of the clock, `rst`,
+the OR of the design's synchronous resets declared on that clock, and
+`arst`, the OR of its asynchronous ones (`1'b0` if none), numbered
+`clk_0`, `rst_0`, `arst_0`, `clk_1`, … by the clock's position among
+the instance's clocks when it has several: the resets that reach it in
+the semantics, and no other (an extern does not see the ticks of other
+clocks either, which the semantics presents to it and the library's
+specifications ignore). The ports are named by what they carry, never
+after the design's clocks and resets, so that two instances of one
+extern on two clocks are instances of one module: until the RTL was
+simulated, `resetDomains` instantiated `accum` once with ports `clkA`,
+`rstA`, `arstA` and once with `clkB`, `rstB`, `arstB`, which no one
+module can have. A reset is presented by its kind, not its name: an
+oracle that tells apart two resets of one kind on one clock has no
+module. An instance of a library extern is an instance of the library's
+module, every port of it connected (*Externs*); a childless node (a
+token) is nothing at all. The emitter knows an
 instance's port by what it carries (`Verilog.ExtPort`), which names it,
 for the library's modules (`libraryPorts`) and the instances alike, so
 that a value method `x_rdy` has `x_rdy_ret` and is not taken for the
 readiness of an action method `x`.
-A memory's initial contents (`Mem.image`) are the assignment pattern of
-its declaration, for every memory, eight items a line: `'{default: v}`
-when every entry holds `v`; every entry, `'{8'ha0, 8'ha1, 8'ha2, 8'ha3}`;
-or, when that writes fewer items, the most common value and the entries
-that differ by address, `'{default: 16'hbeef, 37: 16'h6dcf, …}`. Not
-`'{default: v}` and an `initial` block assigning the others: a variable
-that an `always_ff` writes may not be written by another process
-(IEEE 1800 §9.2.2.4, which slang enforces), and a declaration's
-initializer is not one; it is how the registers get their initial values
-too. The most common value as the default rather than 0 writes the
-fewest items, and every entry of a pattern is a constant, so the
-contents are the same whichever form is printed.
+A memory's initial contents (`Mem.image`) are every entry, in the
+assignment pattern of its declaration, eight items a line, `'{8'ha0,
+8'ha1, 8'ha2, 8'ha3}`; or, when that writes more, an `initial` block that
+fills the memory with the most common value and writes the entries that
+differ, four a line: `initial for (int a = 0; a < 512; a++) m[a] =
+8'h5a;` when every entry holds one value, else `initial begin`, the loop,
+`m[37] = 16'h6dcf; …`, `end`, the loop's variable fresh. Until Yosys read
+the output, the default and the exceptions were a pattern too, `'{default:
+16'hbeef, 37: 16'h6dcf, …}`, which Verilator and slang read and Yosys's
+front end does not. A memory's write ports are therefore in an `always
+@(posedge clk)`, not an `always_ff`: a variable that an `always_ff` writes
+may not be written by another process (IEEE 1800 §9.2.2.4, which slang
+enforces), as the `initial` block would. A register's initial value is its
+declaration's initializer, which is not a process, and its updates stay
+in an `always_ff`. The most common value as the default rather than 0
+writes the fewest items, and every value is a constant, so the contents
+are the same whichever form is printed.
 `Design.toVerilog` returns the text or why there is none: a top module
 that is not flat, a memory of more than `2 ^ 20` entries (the C++
 simulator's message, *Agreement*), a method of a library instance
@@ -1070,13 +1105,114 @@ operators, Boolean identities, Boolean multiplexers as gates, Kôika's
 §6.4 rules for a multiplexer in a branch of another (which the compiler
 cannot apply across stages, reading the previous log by name; with them
 every example prints as it did when the compiler's circuits were trees),
-the halves of a memory write's concatenation. Nodes used once are
-printed inline, others as wires. Names are sanitized: a character other
+the halves of a memory write's concatenation, absorption (`(a | b) & b`
+is `b`, which a rule's `fire` would otherwise keep from its `wf`), a shift
+by a constant of the operand's width or more (0, or copies of the sign
+bit, which slang otherwise warns of). A part-select of all of a value's
+bits is the value, so that a 1-bit wire, a scalar, is never indexed:
+`{{63{n[0]}}, n}`, the sign extension of 1 bit, was an error of slang's
+and of Verilator's, which the shift's folding first printed. Nodes
+used once are printed inline, others as wires, and each rule's `fire` is
+a wire of its own, `<rule>_fired` (`1'b1` for a rule that always fires),
+which nothing in the module reads: it says which rules a cycle fires, to
+a reader and to the testbench. The goldens of `Test/Verilog.lean` and
+`Test/Chain.lean` were printed again once for these wires, the ports of
+other externs' clocks and resets, and absorption. Names are sanitized: a character other
 than a letter, a digit or `_` becomes `_`, a leading digit gets a `_`
 before it, and a reserved word, any of the 248 of IEEE 1800-2017's
 Annex B (`Verilog.keywords`, Verilog's and SystemVerilog's), a `_` after
 it (`input` becomes `input_`, `new` `new_`). The emitter is not
 verified, as Kôika's is not.
+
+**The testbench** (`Tuna/Testbench.lean`, `tuna testbench <design>`, and
+`cpp--bin testbench` for the designs of `Test/Cpp.lean`) is a C++
+harness for Verilator's model of what `tuna verilog --flatten --externs`
+prints (`verilator --cc --prefix Vtuna --public-flat-rw`), so that the
+SystemVerilog is run as the C++ simulator is and its trace compared
+byte for byte with the cycle semantics'. It is the simulator's prelude
+(`Cpp.prelude`, verbatim: the stimulus reader, `fit`, `run_events`,
+`bracket`, `read_args`, `bits`, `wide`, `hex`, `entries` and its digest)
+and the design's `describe()` (`Cpp.describeCode`, which the simulator
+prints too), then the harness: it takes the simulator's command line,
+`[cycles] [--stimulus file]`, with the same errors, and drives the model
+through its ports and reads it through its signals by the names the
+emitter chose (`Verilog.Emitted`: ports, leaves, each clock's fire wires
+and the methods of its schedule), as Verilator writes them in C++ (`__`
+becomes `___05F`, `Testbench.verilatorName`). A signal of up to 64 bits is
+an integer and a wider one a `VlWide` of 32-bit words, which `vl_u128`
+and `vl_wide` read into the prelude's types, so `wideOps` and
+`wideState` print with the same `hex`. A tick of a clock `c` sets the
+tick's inputs (enables and arguments of the action methods, arguments of
+the value methods) and synchronous resets, every asynchronous reset low,
+and evaluates: the cycle's circuits are combinational in the state the
+cycle started in and those inputs, and the harness reads there which
+rules fired (`<rule>_fired`) and what the outputs of `c`'s schedule
+returned (`<m>_ret`, `<m>_ok`). Then the rising edge of `c`, in one
+evaluation with the asynchronous resets the tick asserts, so that a
+register or module sensitive to `posedge c or posedge arst` takes the
+reset at the edge, as the commit does, and not before the circuits are
+read; then `c` falls. An `async rs` event raises the reset's port,
+evaluates, lowers it and evaluates, with no clock edge. The state after
+each event is a line per register (one of 0 bits has no signal) and per
+memory (its entries copied into the simulator's `std::array` and printed
+by `entries`). What the RTL cannot show, the Lean side leaves out, in one
+place (`Cpp.runEvents` with `rtl`, `tuna run --rtl`, which `--plain`
+may accompany): the reasons of failures, since the circuits say whether
+a rule fired or a method succeeded and not why (`failed d e`, `get
+failed`), and the state of externs, which their modules keep in a form
+of their own (*Agreement*). Verilator and its runtime are compiled with
+the dev shell's `c++` (Verilator's makefile defaults to `g++`, here the
+system's, with which a program built against the Nix store's Verilator
+aborts at its start, `stack smashing detected`).
+
+**RTL targets.** For every row of `SIMS` in `BUILD`, `rtl-<name>` is the
+testbench built by Verilator (`--cc --exe --build -Wall`) with the
+design's SystemVerilog and its library modules (`verilog --externs`) and,
+for the designs whose externs are their own, the modules of
+`Test/*Externs.sv` (the row's C++ file with `.sv` for `.cpp`): `pipeline`'s
+three byte functions, `resetDomains`' `accum`, `calls`' `acc` on its two
+clocks and `wideState`'s `ring` of 256 bits, transcribed from the oracles
+as the C++ ones are. `rtl-<name>-trace` compares its trace with `<program>
+run --plain --rtl` for the row's cycles, byte for byte (`cmp`), and
+`rtl-<name>-stim` does so on every stimulus of `SIM_STIMULI`, as it is,
+cut to 3 cycles and padded to 12, as the `sim-*` targets do. Every
+example and every design of `Test/Cpp.lean` is simulated, none left out:
+29 traces and 9 stimuli. `-Wall` makes Verilator's warnings errors; four
+are left out, each spurious for the emitted text and said why in `BUILD`
+(`PROCASSINIT`, a register's initializer, the only way to give a variable
+an `always_ff` writes its power-on value; `PINCONNECTEMPTY`, a library
+module's output left open on purpose; `DECLFILENAME`, a file of several
+modules; `VARHIDDEN`, an instance named as a variable of its module), and
+`UNUSEDSIGNAL` cannot arise with every signal public, so the emitted text
+was checked for it apart, once: the only unused wires were those of the
+write ports of a memory of 0-bit entries (`corners`' `m1_wa0`), no longer
+printed; the other unused signals are state that only the trace reads,
+inputs of a design that nothing reads (the clock of `aborts`, whose state
+never changes) and the readiness arguments of the library's modules whose
+readiness does not depend on them. Each `rtl-*` program builds in about
+2 s and runs in milliseconds.
+
+**Synthesis.** `synth-<name>`, for the same rows, runs Yosys on the same
+SystemVerilog: `read_verilog -sv`, `hierarchy -check -top <name>`,
+`proc`, `synth` for no device and `check -assert` (no multiple drivers,
+logic loops or undriven cell inputs), as a smoke test that what the
+emitter prints is hardware and that a synthesis tool reads it, whatever
+slang and Verilator accept. It found that Yosys's front end reads
+neither the assignment patterns `'{default: v, 3: x}` that memories were
+initialized with (now an `initial` block, above) nor a function's
+`return` (`random`'s `xorshift32` now assigns its name); no latch,
+multiple driver or loop. Four rows have no target. Three for what their
+modules are: `dma` and `clockDomains`, whose library module `ddr`
+transcribes a specification whose reset empties all `2 ^ 16` words of
+its memory at once, which no RAM does (`2 ^ 21` flip-flops), written with
+what Yosys does not read (assignment patterns, whole unpacked arrays
+assigned); and `calls`, whose test module counts the ticks of two clocks
+in one register, as its specification does. One for time: a memory
+synthesizes to flip-flops for no device, as its reads are combinational,
+and `wideState`'s 512 entries of 256 bits (`2 ^ 17` flip-flops) took
+about 30 s, most of the suite's run, so it is left out until memories
+map to a device's RAM (*Cost*, *Next steps*); the others take a few
+seconds at most.
 
 ### Cost
 
@@ -1125,6 +1261,12 @@ evaluating a stage takes its size times the length of the scope at
 worst; and `beq`, the specification of equality, walks circuits as trees,
 which only proofs and tests of small circuits use. Equality also walks two
 equal circuits built apart, as far as their copies go.
+
+Of the hardware itself nothing is measured yet: the `synth-*` targets
+check that Yosys synthesizes each design for no device, not its size or
+speed. `nextpnr-generic`, `nextpnr-ice40` and `nextpnr-ecp5` are in the
+dev shell for a later step, placing and routing the synthesized netlists
+for a device and reporting their area and frequency.
 
 ## Simulator (C++)
 
@@ -1381,7 +1523,8 @@ environment supplies a meaning for that name. As in the Kôika prototype
 - a **Verilog module** of the extern's name, which the SystemVerilog
   emitter instantiates (*SystemVerilog*): for a library extern, the
   library's module (`Extern.verilog`, `sv/tuna_externs.sv`), and for
-  another, one the synthesis or RTL simulation flow supplies.
+  another, one the synthesis or RTL simulation flow supplies (for the
+  test designs, `Test/*Externs.sv`, beside the C++ of `Test/*Externs.cpp`).
 
 **The library** (`Tuna/Externs.lean`) is a list of blessed externs
 (`Externs.all`), each a name, a one-line summary, an interface and a
@@ -1529,7 +1672,11 @@ rules that call `rng.seed` with `a` and with `b`) does not compile:
 `Design.toVerilog` says so (`rng = random asks whether seed would accept
 2 different arguments, and the library's module random has one port
 seed_rdy_arg for them`) and `tuna verilog` exits with 2. The instances of
-other externs are as before, with numbered ports. `tuna verilog
+other externs have numbered ports for a method called with several
+arguments, and the same clock and reset ports as the library's (`clk`,
+`rst`, `arst`, numbered per clock when they have several clocks), so that
+a user's module is written once for every clock it is instantiated on, as
+the library's are. `tuna verilog
 --externs` appends the library's modules the design instantiates, in the
 library's order, after a comment; `sv/tuna_externs.sv` is the modules
 after a header, `Externs.verilogFile`, for flows that take the design and
@@ -1543,8 +1690,22 @@ event and a tick asserting `r` are. So in `clockDomains` `rstSlow`
 resets `mem` and `st` and neither `ft` nor `rng`, and `rstFast` the
 other way round, in `tuna run`, in the simulator and in the modules.
 
-**Verification.** No Verilog simulator is in the build or the dev shell,
-so the modules are elaborated and type-checked, not simulated. The
+**Verification.** The modules are simulated against the specifications
+cycle by cycle, as the providers are: the `rtl-dma-*` and
+`rtl-clockDomains-*` targets run Verilator's model of `tuna verilog
+--flatten --externs` of `dma` and `clockDomains` for 80 cycles and on
+their stimuli (`rst` asserted at the 40th tick of `dma`; the two clocks
+of `clockDomains` interleaved unevenly, `rstSlow` asserted at ticks,
+`rstFast` as an event and at a tick) and compare the traces with `tuna
+run --plain --rtl`, byte for byte (*SystemVerilog*). The trace has no
+line for an extern, whose module keeps its state in a form of its own,
+so a module is compared through what its methods return to the design,
+every cycle: `ddr`'s responses, which `sum` accumulates, its readiness,
+which decides which rules fire, `tick`'s count and `random`'s values,
+which the rules and the registers read. Printing the modules' state as
+`format` does would take a second printer of each specification, in
+each module, kept in step by hand; what the trace leaves out is the Lean
+side's to say instead, in one definition (*Agreement*). The
 `verilog-externs` test reads `sv/tuna_externs.sv`, checks that it is
 `Externs.verilogFile`, and that every module declares exactly the ports
 `libraryPorts` derives from its extern's interface (direction, width and
@@ -1557,25 +1718,16 @@ the reset of its other clock); `Test/Verilog.lean` has `dma`'s module as
 a golden, the error of two arguments for one port, and `--externs`, and
 `Test/Externs.lean` the reset ports of `clockDomains`' instances. By
 hand, with slang 12: `slang <file> --top <design> -Wextra` elaborates
-`tuna verilog --flatten --externs` of `dma`, `clockDomains` (with an
-asynchronous reset on the clock of `ft` and `rng`) and every other
-example but `pipeline` and `resetDomains` (whose externs are their own
-and have no modules), and `tuna verilog --flatten` of `dma`,
-`clockDomains` and the `ddr`-only design (a synchronous and an
-asynchronous reset on the instance's clock) with `sv/tuna_externs.sv`,
-and each module of `sv/tuna_externs.sv` as the top, with 0 errors and 0
-warnings (slang 12 has no `-Wall`: it warns that the option is unknown).
-`-Weverything` adds, besides the designs' own unused inputs, only
-warnings about the convention itself: the `m_rdy_arg` inputs that a
-readiness independent of its argument does not read, and outputs left
-open on purpose. A simulation would need verilator or iverilog in the dev
-shell and a testbench, generated from a design and a stimulus as the C++
-program is, that drives the inputs and resets of each tick at an edge of
-its clock and prints the plain trace, with a `show` per module printing
-what `format` prints; then a `sim-*-sv` target could compare it with
-`tuna run --plain` as the `sim-*` targets compare the C++ simulator.
-Until then the modules are checked against the specifications by reading
-only.
+`tuna verilog --flatten --externs` of every example and every design of
+`Test/Cpp.lean`, with the modules of `Test/*Externs.sv` for those whose
+externs are their own, and each module of `sv/tuna_externs.sv` and of
+`Test/*Externs.sv` as the top, with 0 errors and 0 warnings (slang 12 has
+no `-Wall`: it warns that the option is unknown). `-Weverything` adds,
+besides the designs' own unused inputs, only warnings about the
+convention itself: the `m_rdy_arg` inputs that a readiness independent
+of its argument does not read, and outputs left open on purpose. Yosys
+synthesizes `tick` and `random` (the `synth-*` targets, with the designs
+that use them); `ddr` it does not (*SystemVerilog*, Synthesis).
 
 **Adding an extern** to the library: its specification in
 `Tuna/Externs.lean` (an interface and a `Denot` for every clock `c`, the
@@ -1591,9 +1743,10 @@ their widths as `struct externs` does (`uint64_t` for every method of the
 library's, which have at most 64 bits), and a `show()` that prints what
 `format` prints; `#guard`s on the
 specification (`Test/Externs.lean`); and an example that uses it,
-registered for `sim-*` and `sim-*-stim` targets that compare `tuna run
---plain --flatten` with the simulator, as `dma` and `clockDomains` do
-for the library's three.
+registered in `SIMS` and `SIM_STIMULI` of `BUILD`, whose `sim-*` targets
+compare `tuna run --plain --flatten` with the simulator and `rtl-*`
+targets `tuna run --plain --rtl --flatten` with the module simulated, as
+`dma` and `clockDomains` do for the library's three.
 
 **Tests.** `Test/Externs.lean` checks each method of each specification
 (the counter, the xorshift32 sequence and seeding, the controller's
@@ -1888,10 +2041,10 @@ if the pattern matters. We keep the core honest about ORAAT first.
 - `Examples.all` lists every example design with its oracle, the
   library's after the example's own externs. The `tuna` program (`list`,
   `externs`, `print`, `flatten`, `check`, `run`, `fire`, `verilog`,
-  `cpp`, `parse`, on an example or a design file, and the options
-  `--mode`, for `run` and `fire`, `--flatten`, for every command that
-  takes an example, `--plain` and `--stimulus <file>`, for `run`, and
-  `--externs`, for `verilog`) is
+  `cpp`, `testbench`, `parse`, on an example or a design file, and the
+  options `--mode`, for `run` and `fire`, `--flatten`, for every command
+  that takes an example, `--plain`, `--rtl` and `--stimulus <file>`, for
+  `run`, and `--externs`, for `verilog`) is
   `Driver.exec`, a pure function from arguments to output and exit code,
   tested with `#guard`s; `Driver.main`, which `Main` runs, reads the design
   and stimulus files it names. Both take the registry the names refer to,
@@ -1946,13 +2099,22 @@ modules for the library's externs, which the emitter instantiates and
 appends; memories written down exactly by the printer, the C++ and the
 SystemVerilog up to one limit that all of them refuse alike above, the
 plain trace digesting every entry, and a clock or reset declared twice
-made a problem (*Agreement*).
+made a problem (*Agreement*); the SystemVerilog simulated with Verilator
+by a generated testbench (`tuna testbench`) that runs the simulator's
+stimuli and prints the plain trace the RTL can show, compared byte for
+byte with `tuna run --plain --rtl` on every design the C++ simulator is
+compared on, the library's modules with the specifications cycle by
+cycle as the providers are, each rule's fire a named wire, and every
+design but four synthesized by Yosys (*SystemVerilog*).
 
-In rough order: a Verilog simulator in the dev shell and a generated
-testbench, so that the library's modules are compared with the
-specifications cycle by cycle as the providers are; libraries of externs
-outside Tuna (a design
-file naming a Lean module of specifications, a header of providers and a
-file of modules), and externs parametric in their widths; sharing within a stage (a `let` wire) if
-evaluation within a rule ever matters; a clocked wire primitive if
-needed.
+In rough order: a `ddr` module that synthesizes (a RAM without reset
+behind one valid bit per word, which the reset clears), so that `dma` and
+`clockDomains` synthesize too, and memories mapped to a device's RAM
+rather than flip-flops, so that `wideState` synthesizes in seconds and
+gets its target back; placement and routing of the synthesized
+designs with nextpnr, for their area and frequency on a device (*Cost*);
+libraries of externs outside Tuna (a design file naming a Lean module of
+specifications, a header of providers and a file of modules), and
+externs parametric in their widths; sharing within a stage (a `let`
+wire) if evaluation within a rule ever matters; a clocked wire primitive
+if needed.

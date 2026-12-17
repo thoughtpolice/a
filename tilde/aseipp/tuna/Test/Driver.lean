@@ -165,8 +165,11 @@ given to any other is an error, rather than ignored. -/
 #guard (exec ["fire", "oraat", "incr", "--plain"]).code == 2
 #guard (exec ["run", "collatz", "--externs"]).err.startsWith
   "tuna: --externs is an option of verilog only\nusage:"
+#guard (exec ["verilog", "collatz", "--rtl"]).err.startsWith
+  "tuna: --rtl is an option of run only\nusage:"
 #guard (exec ["list", "--flatten"]).err.startsWith
-  "tuna: --flatten is an option of print, flatten, check, run, fire, verilog, parse and cpp only\n"
+  ("tuna: --flatten is an option of print, flatten, check, run, fire, verilog, parse, cpp and " ++
+    "testbench only\n")
 -- Nor does the usage take one.
 #guard (exec ["--plain"]).err.startsWith "tuna: --plain is an option of run only\n"
 -- The option is refused before the command's arguments are looked at, and

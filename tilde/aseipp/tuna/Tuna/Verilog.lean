@@ -34,10 +34,14 @@ verified:
    gates, Kôika's §6.4 rules for a multiplexer in a branch of another
    (which the compiler cannot apply across stages, reading the previous
    log by name), slices of a concatenation (a memory's write port), shifts
-   by zero; a value of width 0 is the constant `0` of width 0, and is
-   never printed.
+   by zero and by constants of the width or more, absorption; a value of
+   width 0 is the constant `0` of width 0, and is never printed.
 2. Every node reachable from the outputs is printed: leaves and constants
    inline, other nodes inline if used once and as named wires otherwise.
+   Each rule's `fire` is a wire of its own, `<rule>_fired`, whatever it
+   is (a constant `1'b1` for a rule that always fires), which nothing in
+   the module needs to read: a reader and a testbench (`Tuna.Testbench`)
+   see which rules a cycle fires.
 
 The module has a port per clock and per reset, `<m>_arg`, `<m>_ret` and
 `<m>_ok` per value method, `<m>_en`, `<m>_arg` and `<m>_ok` per action
@@ -45,19 +49,24 @@ method (`<m>_ok`: whether a call succeeds, if made), leaving out ports of
 width 0. Registers are `logic` with their initial value and update in an
 `always_ff` per clock and reset (an asynchronous reset is in the
 sensitivity list); a memory is an unpacked array initialized in its
-declaration (one value, every entry, or the most common value and the
-entries that differ, `Mem.Image.layout`), with its two write ports in an
-`always_ff` of its clock (port 1 last, so it wins) and its reads
+declaration (every entry) or in an `initial` block (one value, or the most
+common value and the entries that differ, `Mem.Image.layout`), with its two
+write ports in an `always` of its clock (port 1 last, so it wins; not an
+`always_ff`, since the `initial` block writes it too) and its reads
 combinational; an extern is an instance of a module named after it, with
 ports `<m>_arg`/`<m>_ret` per value call (numbered `_0`, `_1`… when one
 method is called with several arguments), `<m>_rdy_arg`/`<m>_rdy` per
 query of whether an action call would be accepted, `<m>_en`/`<m>_arg`
-per action method, one port per clock of its methods, and one port per
-reset of the design on one of those clocks, the resets that reach it (a
-tick of the reset's clock presents it, `Module.commitExtern`, and an
-asynchronous one also reaches it at once, `Design.asyncReset`; the resets
-of other clocks never do); clock and reset ports are
-named as the design's and connected to them. The emitter knows a port by
+per action method, and per clock of its methods `clk`, connected to the
+design's port of the clock, `rst`, the OR of the design's synchronous
+resets on that clock, and `arst`, the OR of its asynchronous ones (`1'b0`
+if none), numbered `clk_0`, `rst_0`, `arst_0`, `clk_1`, … by the clock's
+position among the instance's clocks when it has several: the resets that
+reach it (a tick of the reset's clock presents it, `Module.commitExtern`,
+and an asynchronous one also reaches it at once, `Design.asyncReset`; the
+resets of other clocks never do), on ports named by what they carry and
+not after the design's names, so that two instances of one extern on two
+clocks are instances of one module (`resetDomains`). The emitter knows a port by
 what it carries (`ExtPort`), which names it: an instance two of whose
 ports would have one name, such as the arguments of a value method
 `x_rdy` and of the readiness of an action method `x`, does not compile.
@@ -309,6 +318,9 @@ def simplify : Nat → Node → StateM Builder Nat
           -- `(a & b) & b` is `a & b`.
           if let .gate .and _ [p, q] := b.get k then
             if p == other || q == other then return k
+          -- Absorption: `(a | b) & b` is `b`.
+          if let .gate .or _ [p, q] := b.get k then
+            if p == other || q == other then return other
       | .or, [x, y] =>
         if x == y then return x
         for (k, other) in [(x, y), (y, x)] do
@@ -317,6 +329,9 @@ def simplify : Nat → Node → StateM Builder Nat
           if b.get k == .gate .not w [other] then return ← insert (.const w (ones w))
           if let .gate .or _ [p, q] := b.get k then
             if p == other || q == other then return k
+          -- Absorption: `(a & b) | b` is `b`.
+          if let .gate .and _ [p, q] := b.get k then
+            if p == other || q == other then return other
       | .xor, [x, y] =>
         for (k, other) in [(x, y), (y, x)] do
           if b.const? k == some 0 then return other
@@ -326,6 +341,16 @@ def simplify : Nat → Node → StateM Builder Nat
         if lo ≥ b.width a then return ← insert (.const w 0)
       | .shl, [a, k] | .lshr, [a, k] | .ashr, [a, k] =>
         if b.const? k = some 0 then return a
+        -- A constant amount of the width or more, which SystemVerilog
+        -- computes as the IR does but slang warns of: 0, or copies of the
+        -- sign bit.
+        if let some v := b.const? k then
+          if w ≤ v then
+            match op with
+            | .ashr =>
+              let s ← simplify fuel (.gate (.slice (w - 1)) 1 [a])
+              return ← simplify fuel (.gate .sext w [s])
+            | _ => return ← insert (.const w 0)
       | .concat, [x, y] =>
         if b.width x = 0 then return y
         if b.width y = 0 then return x
@@ -575,24 +600,26 @@ namespace Printer
 /-- The expression of a node, its operands read by `r`. -/
 def exprWith (p : Printer) (r : Nat → String) (n : Node) : String :=
   let w := n.width
+  -- Bits `hi` down to `lo` of `x`, of `n` bits: `x` itself if those are
+  -- all its bits, so that a 1-bit wire, a scalar, is never indexed.
+  let part (x : String) (n hi lo : Nat) : String :=
+    if hi + 1 = n ∧ lo = 0 then x else if hi = lo then s!"{x}[{lo}]" else s!"{x}[{hi}:{lo}]"
   match n with
   | .gate op _ args =>
     match op, args with
     | .not, [a] => s!"~{r a}"
     | .zext, [a] =>
       let n := p.b.width a
-      if w ≤ n then s!"{r a}[{w - 1}:0]" else s!"\{{literal (w - n) 0}, {r a}}"
+      if w ≤ n then part (r a) n (w - 1) 0 else s!"\{{literal (w - n) 0}, {r a}}"
     | .sext, [a] =>
       let n := p.b.width a
-      if w ≤ n then s!"{r a}[{w - 1}:0]"
+      if w ≤ n then part (r a) n (w - 1) 0
+      else if n = 1 then s!"\{{w}\{{r a}}}"
       else s!"\{\{{w - n}\{{r a}[{n - 1}]}}, {r a}}"
     | .slice lo, [a] =>
       let n := p.b.width a
-      if lo + w ≤ n then
-        r a ++ (if w = 1 then s!"[{lo}]" else s!"[{lo + w - 1}:{lo}]")
-      else
-        let sel := if n - 1 = lo then s!"[{lo}]" else s!"[{n - 1}:{lo}]"
-        s!"\{{literal (lo + w - n) 0}, {r a}{sel}}"
+      if lo + w ≤ n then part (r a) n (lo + w - 1) lo
+      else s!"\{{literal (lo + w - n) 0}, {part (r a) n (n - 1) lo}}"
     | .repeat k, [a] => s!"\{{k}\{{r a}}}"
     | .and, [a, b] => s!"{r a} & {r b}"
     | .or, [a, b] => s!"{r a} | {r b}"
@@ -611,7 +638,7 @@ def exprWith (p : Printer) (r : Nat → String) (n : Node) : String :=
     | .sle, [a, b] => s!"$signed({r a}) <= $signed({r b})"
     | .sel, [a, b] =>
       match p.b.const? b with
-      | some k => if k < p.b.width a then s!"{r a}[{k}]" else "1'b0"
+      | some k => if k < p.b.width a then part (r a) (p.b.width a) k k else "1'b0"
       | none => s!"1'({r a} >> {r b})"
     | .mux, [c, t, e] => s!"{r c} ? {r t} : {r e}"
     | _, _ => "/* malformed gate */"
@@ -679,9 +706,11 @@ structure MemPlan where
   ports : List (Nat × Nat × Nat)
 
 /-- A port of an extern instance, by what it carries, which names it
-(`ExtPort.name`): the instance's clock and resets, `clk`, `rst` and
-`arst` for a library extern's module, and for another extern's the
-design's clock and reset ports, named as those; per value method `m`
+(`ExtPort.name`): per clock of the instance's methods, the clock, `clk`,
+and the resets that reach the instance on it, the OR of the synchronous
+ones, `rst`, and of the asynchronous ones, `arst`, numbered by the clock's
+position among the instance's clocks (`clk_0`, `rst_0`, `arst_0`, `clk_1`,
+…) when it has several (a library extern's has one); per value method `m`
 called, `m_arg` and `m_ret`; per action method `m` whose readiness is
 asked, `m_rdy_arg` and `m_rdy`; per action method `m`, `m_en` and `m_arg`.
 The ports of a method's call are numbered by `k` (`m_arg_0`, `m_ret_0`, …)
@@ -690,14 +719,14 @@ when the method is called with several arguments, and not otherwise
 names, so that the result of a value method `x_rdy` is on `x_rdy_ret`
 and not taken for the readiness of an action method `x`; the library's
 module and its instances name their ports by this one function, and two
-ports of one name (the arguments of those two) are an error. -/
+ports of one name (the arguments of those two) are an error. No port is
+named after the design's clocks or resets, so that two instances of one
+extern on different clocks (`resetDomains`' `accum`) are instances of one
+module. -/
 inductive ExtPort where
-  | clk
-  | rst
-  | arst
-  /-- A clock or reset of an instance of another extern than the
-  library's: its port of the design. -/
-  | design (port : String)
+  | clk (k : Option Nat)
+  | rst (k : Option Nat)
+  | arst (k : Option Nat)
   | valueArg (m : String) (k : Option Nat)
   | valueRet (m : String) (k : Option Nat)
   | readyArg (m : String) (k : Option Nat)
@@ -706,14 +735,13 @@ inductive ExtPort where
   | actionArg (m : String)
   deriving BEq, Hashable, Repr, Inhabited
 
-/-- The name of a port: `clk`; the design's port; `m_arg`, `m_ret`,
+/-- The name of a port: `clk`, `rst`, `arst`, `m_arg`, `m_ret`,
 `m_rdy_arg`, `m_rdy`, numbered `_k` if `k` is given; `m_en` and `m_arg`.
 Names are sanitized as the emitter's are. -/
 def ExtPort.name : ExtPort → String
-  | .clk => "clk"
-  | .rst => "rst"
-  | .arst => "arst"
-  | .design port => port
+  | .clk k => numbered "clk" k
+  | .rst k => numbered "rst" k
+  | .arst k => numbered "arst" k
   | .valueArg m k => numbered (m ++ "_arg") k
   | .valueRet m k => numbered (m ++ "_ret") k
   | .readyArg m k => numbered (m ++ "_rdy_arg") k
@@ -728,16 +756,20 @@ where
 
 /-- What a port carries, as an error message says it. -/
 def ExtPort.what : ExtPort → String
-  | .clk => "the clock"
-  | .rst => "the synchronous reset"
-  | .arst => "the asynchronous reset"
-  | .design port => s!"the design's port {port}"
+  | .clk k => "the clock" ++ ofClock k
+  | .rst k => "the synchronous reset" ++ ofClock k
+  | .arst k => "the asynchronous reset" ++ ofClock k
   | .valueArg m _ => s!"the argument of value method {m}"
   | .valueRet m _ => s!"the result of value method {m}"
   | .readyArg m _ => s!"the argument of the readiness of action method {m}"
   | .ready m _ => s!"the readiness of action method {m}"
   | .en m => s!"the enable of action method {m}"
   | .actionArg m => s!"the argument of action method {m}"
+where
+  /-- Which clock of the instance, if it has several. -/
+  ofClock : Option Nat → String
+    | none => ""
+    | some k => s!" of its clock {k}"
 
 /-- A port of the module of a library extern: what it carries (which
 names it), whether it is an input, its width, and what an instance
@@ -765,7 +797,7 @@ def libraryPorts (I : Interface) : List ModulePort :=
     if w = 0 then [] else [⟨p, true, w, idle⟩]
   let output (p : ExtPort) (w : Nat) : List ModulePort :=
     if w = 0 then [] else [⟨p, false, w, ""⟩]
-  [⟨.clk, true, 1, "1'b0"⟩, ⟨.rst, true, 1, "1'b0"⟩, ⟨.arst, true, 1, "1'b0"⟩] ++
+  [⟨.clk none, true, 1, "1'b0"⟩, ⟨.rst none, true, 1, "1'b0"⟩, ⟨.arst none, true, 1, "1'b0"⟩] ++
     I.values.flatMap (fun s => input (.valueArg s.name none) s.arg.width "'0" ++
       output (.valueRet s.name none) s.ret.width) ++
     I.actions.flatMap fun s =>
@@ -782,16 +814,16 @@ structure LibraryModule where
 
 /-- An extern instance: its name, the extern's name and its module's,
 the clocks of its methods, the design's resets on those clocks (in
-declaration order, each with whether it is asynchronous), all as the
-design's port names, the nodes of its action ports (the method's name,
-enable, argument and argument width), and if it is an instance of a
-library extern, the library's module. -/
+declaration order, each with whether it is asynchronous and its clock),
+all as the design's port names, the nodes of its action ports (the
+method's name, enable, argument and argument width), and if it is an
+instance of a library extern, the library's module. -/
 structure ExternPlan where
   inst : String
   ext : String
   module : String
   clocks : List String
-  resets : List (String × Bool)
+  resets : List (String × Bool × String)
   actions : List (String × Nat × Nat × Nat)
   library : Option LibraryModule := none
 
@@ -853,7 +885,8 @@ def planLeaf (j : Nat) (name : String) (clockName : String → String)
       | none => return (J.actions[k].name, ← node (.const 1 0), ← node (.const 0 0), 0)
     -- The resets that reach the extern: those declared on the clocks of
     -- its methods (`Module.reset`, `Module.externResets`).
-    let resets := (J.reachingResets rdecls).map fun d => (resetName d.name, d.kind == .async)
+    let resets := (J.reachingResets rdecls).map fun d =>
+      (resetName d.name, d.kind == .async, clockName d.clock)
     let library := (Externs.findIn lib e J).map fun (x, clk) =>
       ⟨x.name, clockName clk, libraryPorts J⟩
     return .extern ⟨name, e, sanitize e, J.clocks.map clockName, resets, actions, library⟩
@@ -888,15 +921,55 @@ def resultPort (c : ExtCall) (k : Option Nat) : ExtPort :=
 
 end ExtCall
 
+/-- What a leaf is in the module, for a testbench that reads it: a
+register (its name and width; one of 0 bits has no declaration), a memory
+(its name and widths; one of 0-bit entries has none), an extern instance or
+a childless node, of which a testbench reads nothing. -/
+inductive LeafName where
+  | reg (name : String) (width : Nat)
+  | mem (name : String) (addr data : Nat)
+  | extern
+  | childless
+  deriving Repr, Inhabited
+
+/-- A clock's schedule as the module computes it: each rule's `fire`
+wire, `<rule>_fired`, in schedule order, with the rule's name, and the
+positions of the value and action methods that the schedule calls. -/
+structure ClockNames where
+  clock : String
+  fired : List (String × String)
+  values : List Nat
+  actions : List Nat
+  deriving Repr, Inhabited
+
+/-- An emitted module: its text, and the names the emitter chose, which a
+testbench (`Tuna.Testbench`) drives and reads: the module's, the ports
+of each clock and reset of the design, by name, of each value method
+(argument, result, `ok`) and action method (enable, argument, `ok`), in
+the interface's order, ports of 0 bits none; each leaf, by its name in
+the design (its path); and each clock's schedule (`ClockNames`), in the
+order the design declares the clocks. -/
+structure Emitted where
+  text : String
+  module : String
+  clocks : List (String × String)
+  resets : List (String × String)
+  values : List (Option String × Option String × String)
+  actions : List (String × Option String × String)
+  leaves : List (String × LeafName)
+  schedules : List ClockNames
+  deriving Inhabited
+
 /-- The SystemVerilog module of a compiled design (see the module's
 documentation), its instances of the externs of `lib` bound to their
-modules, followed by those modules if `withModules`; or why it cannot be
-printed: a memory larger than the backends support (`Mem.unsupported?`,
-the C++ simulator's message), a method of an instance of a library
-extern called with several arguments, or an extern instance that would
-have two ports of one name (`ExtPort`). -/
+modules, followed by those modules if `withModules`, with the names it
+chose (`Emitted`); or why it cannot be printed: a memory larger than the
+backends support (`Mem.unsupported?`, the C++ simulator's message), a
+method of an instance of a library extern called with several arguments,
+or an extern instance that would have two ports of one name
+(`ExtPort`). -/
 def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all)
-    (withModules : Bool := false) : Except String String := Id.run do
+    (withModules : Bool := false) : Except String Emitted := Id.run do
   let F := C.flat
   let I := D.iface
   let n := F.S.length
@@ -963,8 +1036,22 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
       match found with
       | some (cv, k, ok) => return some (← addIn F.leaves cv k ok)
       | none => return none
-    return (plans, values, actions)
-  let ((plans, values, actions), (b, _)) := build.run ({}, {})
+    -- Per clock, each rule's `fire` in schedule order, and the methods its
+    -- schedule calls.
+    let schedules ← circuits.mapM fun (c, cc, cv) => do
+      let fires ← ((List.range cc.stages.length).zip cc.stages).filterMapM fun (k, s) =>
+        match s.out with
+        | .rule name fire => do return some (name, ← addIn F.leaves cv k fire)
+        | _ => return none
+      let vals := cc.stages.filterMap fun s => match s.out with
+        | .value m _ => some m.val
+        | _ => none
+      let acts := cc.stages.filterMap fun s => match s.out with
+        | .action m _ => some m.val
+        | _ => none
+      return (c, fires, vals, acts)
+    return (plans, values, actions, schedules)
+  let ((plans, values, actions, schedules), (b, _)) := build.run ({}, {})
   -- Roots, with the name each gives its node if it is a wire: the
   -- outputs, then the registers', memories' and externs' inputs.
   let mut roots : Array (Nat × String) := #[]
@@ -986,14 +1073,20 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
   let inputs : List (Nat × String) := plans.flatMap fun
     | .reg p => if p.changes then [(p.next, p.name ++ "_next")] else []
     | .mem p =>
-      -- A port that never writes needs no wires.
+      -- A port that never writes needs no wires, nor does a memory of
+      -- 0-bit entries, which has no state.
       (List.range p.ports.length).zip p.ports |>.flatMap fun (k, (en, a, d)) =>
-        if b.const? en == some 0 then []
+        if b.const? en == some 0 || p.data = 0 then []
         else [(en, p.name ++ s!"_we{k}"), (a, p.name ++ s!"_wa{k}"), (d, p.name ++ s!"_wd{k}")]
     | .extern p => p.actions.flatMap fun (meth, en, arg, _) =>
       [(en, p.inst ++ "_" ++ meth ++ "_en"), (arg, p.inst ++ "_" ++ meth ++ "_arg")]
     | .childless => []
-  let rootNodes := roots.toList.map (·.1) ++ inputs.map (·.1)
+  -- Each rule's `fire`, named `<rule>_fired` before it is made fresh: not
+  -- read by anything outside the module, but what a testbench shows of a
+  -- tick, and what a reader looks for first.
+  let fireRoots : List (Nat × String) := schedules.flatMap fun (_, fires, _, _) =>
+    fires.map fun (name, i) => (i, name ++ "_fired")
+  let rootNodes := roots.toList.map (·.1) ++ inputs.map (·.1) ++ fireRoots.map (·.1)
   -- Uses of each node from the roots: which nodes are printed, and how.
   let mut uses : Array Nat := Array.replicate b.nodes.size 0
   let mut named : Array Bool := Array.replicate b.nodes.size false
@@ -1031,32 +1124,36 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
       (acc.1.push (c, if counts.getD c.method 0 = 1 then none else some k),
         acc.2.insert c.method (k + 1))) (#[], {})).1.toList
   -- The ports of an instance, each with what it is connected to: a node
-  -- (an argument, a result's wire, an enable) or text. An instance of a
-  -- library extern connects every port of the library's module, in its
-  -- order, those the design does not use idle: `rst` is the OR of the
-  -- synchronous resets of the instance's clock and `arst` of the
-  -- asynchronous ones, and an action never called has a constant enable
-  -- of 0 and an idle argument.
+  -- (an argument, a result's wire, an enable) or text. Per clock of the
+  -- instance, `clk` is the design's port of the clock, `rst` the OR of the
+  -- synchronous resets of that clock that reach the instance and `arst` of
+  -- the asynchronous ones (`1'b0` if none), numbered if the instance has
+  -- several clocks. An instance of a library extern connects every port of
+  -- the library's module, in its order, those the design does not use
+  -- idle: an action never called has a constant enable of 0 and an idle
+  -- argument.
   let connections (j : Nat) (e : ExternPlan) : List (ExtPort × (Nat ⊕ String)) :=
     let calls := (numbered[j]?.getD []).flatMap fun (c, k) =>
       (if b.width c.arg = 0 then [] else [(c.argPort k, .inl c.arg)]) ++
         [(c.resultPort k, .inl c.result)]
+    let anyOf (rs : List String) : String := match rs with
+      | [] => "1'b0"
+      | rs => " | ".intercalate rs
+    let clockPorts (clocks : List String) : List (ExtPort × (Nat ⊕ String)) :=
+      (List.range clocks.length).zip clocks |>.flatMap fun (i, c) =>
+        let k := if clocks.length = 1 then none else some i
+        let resets (async : Bool) : String :=
+          anyOf (e.resets.filterMap fun (r : String × Bool × String) =>
+            if r.2.1 == async && r.2.2 == c then some r.1 else none)
+        [(.clk k, .inr c), (.rst k, .inr (resets false)), (.arst k, .inr (resets true))]
     match e.library with
     | none =>
-      (e.clocks.map fun c => (.design c, .inr c)) ++
-        (e.resets.map fun (r : String × Bool) => (.design r.1, .inr r.1)) ++ calls ++
+      clockPorts e.clocks ++ calls ++
         e.actions.flatMap fun (meth, en, arg, w) =>
           [(.en meth, .inl en)] ++ (if w = 0 then [] else [(.actionArg meth, .inl arg)])
     | some m =>
-      let anyOf (rs : List String) : String := match rs with
-        | [] => "1'b0"
-        | rs => " | ".intercalate rs
-      let resets (async : Bool) : String :=
-        anyOf (e.resets.filterMap fun (r : String × Bool) =>
-          if r.2 == async then some r.1 else none)
       let given : List (ExtPort × (Nat ⊕ String)) :=
-        [(.clk, .inr m.clock), (.rst, .inr (resets false)), (.arst, .inr (resets true))] ++
-          calls ++
+        clockPorts [m.clock] ++ calls ++
           e.actions.flatMap fun (meth, en, arg, w) =>
             [(.en meth, .inl en)] ++
               (if w = 0 || b.const? en == some 0 then [] else [(.actionArg meth, .inl arg)])
@@ -1110,18 +1207,21 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
   -- a wire per extern call's result, then `n<k>` for the wires of no root.
   let naming : StateM Names _ := do
     let inputNames ← inputs.mapM fun (i, base) => return (i, ← fresh base)
+    let fireNames ← fireRoots.mapM fun (i, base) => return (i, ← fresh base)
     let results ← (List.range n).flatMap (fun j => (numbered[j]!.map (j, ·))) |>.mapM
       fun (j, c, k) => return (c, ← fresh (leafName j ++ "_" ++ (c.resultPort k).name))
     let others ← (wires.filter (!rooted.contains ·)).mapIdxM fun k i =>
       return (i, ← fresh s!"n{k}")
-    return (inputNames, results, others)
-  let (inputNames, results, others) := naming.run' taken
+    -- The variable of the loops that fill memories, which hides nothing.
+    let loop ← fresh "a"
+    return (inputNames, fireNames, results, others, loop)
+  let (inputNames, fireNames, results, others, loop) := naming.run' taken
   let extResults : HashMap Nat String := HashMap.ofList (results.map fun (c, w) => (c.result, w))
   let extDecls := results.map fun (c, w) => s!"  wire {range c.width}{w};"
   -- A wire of a root has the root's name (the first root's, if several
   -- give it one).
   let nodeNames : HashMap Nat String :=
-    ((roots.toList ++ inputNames).foldl (fun (names : HashMap Nat String) (i, name) =>
+    ((roots.toList ++ inputNames ++ fireNames).foldl (fun (names : HashMap Nat String) (i, name) =>
       if isLeaf i || names.contains i then names else names.insert i name) {}).insertMany others
   let env : Env :=
     { leafName := leafName
@@ -1158,13 +1258,14 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
      | [] => []
      | _ => [",\n".intercalate (ports.map ("  " ++ ·))]) ++
     [");"]
-  -- State, with its initial values. A memory's are in an assignment
-  -- pattern of its declaration: one value (`'{default: v}`), every entry,
-  -- or the most common value and the entries that differ, by address
-  -- (`'{default: v, 3: x, 300: y}`), if those are fewer than the entries;
-  -- eight items a line. Not an `initial` block: a variable that an
-  -- `always_ff` writes may not be written by another process, which an
-  -- initializer is not.
+  -- State, with its initial values. A register's is its declaration's
+  -- initializer. A memory's are every entry, in an assignment pattern of
+  -- its declaration, eight items a line; or, when fewer, an `initial`
+  -- block that fills it with one value, the most common, and then writes
+  -- the entries that differ, by address, four a line. The memory's write
+  -- ports are then in an `always`, not an `always_ff`, whose variables no
+  -- other process may write (IEEE 1800 §9.2.2.4); not `'{default: v, 3:
+  -- x}`, which Yosys does not read.
   let state := plans.flatMap fun
     | .reg r =>
       if r.width = 0 then [s!"  // {r.name}: 0 bits, no state"]
@@ -1176,13 +1277,17 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
         else
           let rows := (chunks 8 items).map fun row => "    " ++ ", ".intercalate row
           [decl ++ " = '{"] ++ [",\n".intercalate rows] ++ ["  };"]
+      let fill (d : Nat) : String :=
+        s!"for (int {loop} = 0; {loop} < {2 ^ m.addr}; {loop}++) {m.name}[{loop}] = " ++
+          s!"{literal m.data d};"
       match m.init.map (·.layout) with
       | none => [s!"  // {m.name}: 0 bits, no state"]
-      | some (.fill d) => [decl ++ s!" = '\{default: {literal m.data d}};"]
+      | some (.fill d) => [decl ++ ";", s!"  initial {fill d}"]
       | some (.dense entries) => pattern (entries.toList.map (literal m.data))
       | some (.sparse d exceptions) =>
-        pattern (s!"default: {literal m.data d}" ::
-          exceptions.toList.map fun (a, v) => s!"{a}: {literal m.data v}")
+        let writes := exceptions.toList.map fun (a, v) => s!"{m.name}[{a}] = {literal m.data v};"
+        [decl ++ ";", "  initial begin", "    " ++ fill d] ++
+          (chunks 4 writes).map (fun row => "    " ++ " ".intercalate row) ++ ["  end"]
     | _ => []
   -- Wires, in netlist order, each after its operands.
   let wireDecls := wires.map fun i =>
@@ -1193,6 +1298,10 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
   -- Outputs that are not wires: leaves and constants.
   let outAssigns := roots.toList.filterMap fun (i, port) =>
     if nodeNames[i]? == some port then none else some s!"  assign {port} = {ref i};"
+  -- Fire wires whose node is not a wire of that name: a constant, a leaf,
+  -- or a node another root names.
+  let fireAssigns := fireNames.filterMap fun (i, name) =>
+    if nodeNames[i]? == some name then none else some s!"  wire {name} = {ref i};"
   -- Unused outputs: methods not in any schedule.
   let unscheduled :=
     ((List.finRange I.values.length).zip valuePorts |>.flatMap fun (m, (_, ret, ok)) =>
@@ -1239,7 +1348,8 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
       | rs, us =>
         [head, s!"    if ({rport}) begin"] ++ rs.map ("      " ++ ·) ++ ["    end else begin"] ++
           us.map ("      " ++ ·) ++ ["    end"]
-  -- Memories: their write ports, port 1 last.
+  -- Memories: their write ports, port 1 last, in an `always`, since an
+  -- `initial` block may give the memory its initial contents.
   let memBlocks := plans.flatMap fun
     | .mem m =>
       if m.data = 0 then []
@@ -1252,8 +1362,8 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
           | none => some s!"if ({ref en}) {m.name}[{index a}] <= {ref d};"
         match writes with
         | [] => []
-        | [w] => [s!"  always_ff @(posedge {m.clock}) {w}"]
-        | ws => [s!"  always_ff @(posedge {m.clock}) begin"] ++ ws.map ("    " ++ ·) ++ ["  end"]
+        | [w] => [s!"  always @(posedge {m.clock}) {w}"]
+        | ws => [s!"  always @(posedge {m.clock}) begin"] ++ ws.map ("    " ++ ·) ++ ["  end"]
     | _ => []
   let part (title : String) (body : List String) : List String :=
     if body.isEmpty then [] else ["", s!"  // {title}"] ++ body
@@ -1268,9 +1378,26 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
         String.join (ms.map ("\n" ++ ·.verilog))
   -- An extern's results are declared before the logic that reads them,
   -- its instance after the logic that drives it.
-  return .ok (joinLines (header ++ part "State" state ++ part "Extern results" extDecls ++
-    part "Logic" (wireDecls ++ outAssigns ++ unscheduled) ++ part "Externs" instances ++
-    part "Updates" (regBlocks ++ memBlocks) ++ ["endmodule"]) ++ appended)
+  let text := joinLines (header ++ part "State" state ++ part "Extern results" extDecls ++
+    part "Logic" (wireDecls ++ outAssigns ++ fireAssigns ++ unscheduled) ++
+    part "Externs" instances ++ part "Updates" (regBlocks ++ memBlocks) ++ ["endmodule"]) ++
+    appended
+  -- The fire wires' names, clock by clock, as `fireRoots` lists them.
+  let (clockNames, _) := schedules.foldl
+    (fun (acc : Array ClockNames × List (Nat × String)) (c, fires, vals, acts) =>
+      let (mine, rest) := (acc.2.take fires.length, acc.2.drop fires.length)
+      (acc.1.push ⟨c, fires.zip mine |>.map fun ((rule, _), (_, w)) => (rule, w), vals, acts⟩,
+        rest))
+    (#[], fireNames)
+  return .ok
+    { text, module := moduleName, clocks := clockPorts, resets := resetPorts
+      values := valuePorts, actions := actionPorts
+      leaves := (List.finRange n).map fun j => (F.S[j].1, match plans[j.val]? with
+        | some (LeafPlan.reg r) => LeafName.reg r.name r.width
+        | some (LeafPlan.mem m) => LeafName.mem m.name m.addr m.data
+        | some (LeafPlan.extern _) => LeafName.extern
+        | _ => LeafName.childless)
+      schedules := clockNames.toList }
 
 end Tuna.Verilog
 
@@ -1283,6 +1410,14 @@ library extern with several arguments, or an extern instance of it would
 have two ports of one name. -/
 def Tuna.Design.toVerilog (D : Tuna.Design) (lib : List Tuna.Externs.Extern := Tuna.Externs.all)
     (withModules : Bool := false) : Except String String :=
+  match D.compile with
+  | none => .error Tuna.Design.notFlatMessage
+  | some C => (Tuna.Verilog.emit D C lib withModules).map (·.text)
+
+/-- `Design.toVerilog` with the names the emitter chose (`Verilog.Emitted`),
+for a testbench. -/
+def Tuna.Design.emitVerilog (D : Tuna.Design) (lib : List Tuna.Externs.Extern := Tuna.Externs.all)
+    (withModules : Bool := false) : Except String Tuna.Verilog.Emitted :=
   match D.compile with
   | none => .error Tuna.Design.notFlatMessage
   | some C => Tuna.Verilog.emit D C lib withModules

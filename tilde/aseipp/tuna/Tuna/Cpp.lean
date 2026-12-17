@@ -218,28 +218,48 @@ def oneLine (f : Format) : String := f.pretty 1000000
 memory and extern, in scope order, `  q.valid = 0x0#1`, named by its path
 from the top joined by dots. A childless node, such as a flattening's
 token, has no state and no line, so a design and its flattening print
-alike. -/
-def stateLines (O : Oracle) :
+alike. With `rtl`, the lines that a simulation of the SystemVerilog can
+show (`Tuna.Testbench`): an extern's state is the business of its module,
+which keeps it in a form of its own, and has no line; it shows in the
+registers and outputs that read the extern. -/
+def stateLines (O : Oracle) (rtl : Bool) :
     {I : Interface} → (M : Module I) → List String → M.State O → List String
   | _, .reg _, p, s => [s!"  {".".intercalate p} = {showValue s}"]
   | _, .mem _, p, s => [s!"  {".".intercalate p} = {showMem s}"]
-  | _, .extern e I, p, s => [s!"  {".".intercalate p} = {oneLine ((O.denot e I).format s)}"]
+  | _, .extern e I, p, s =>
+    if rtl then [] else [s!"  {".".intercalate p} = {oneLine ((O.denot e I).format s)}"]
   | _, @Module.node S _ children, p, s =>
-    (List.finRange S.length).flatMap fun j => stateLines O (children j) (p ++ [S[j].1]) (s j)
+    (List.finRange S.length).flatMap fun j =>
+      stateLines O rtl (children j) (p ++ [S[j].1]) (s j)
 
 /-- What a tick did, on one line: `tick 2 clk [put=0x05#8 rst]: fired a b;
 failed c (why); get = 0x05#8`. The tick's number among the ticks of its
 clock, the clock, what the environment did (`Stimulus.args`, left out if
 nothing), the rules that fired, those that failed with why (left out if
 none failed), then one part per output read and input driven
-(`TickOut.format`). -/
-def tickLine {I : Interface} (k : Nat) (c : String) (args : String) (fired : Fired)
+(`TickOut.format`). With `rtl`, the line a simulation of the
+SystemVerilog can show, whose circuits know whether a rule fired or a
+method succeeded and not why: the failures without their reasons, `failed
+c d`, and an output or input that failed as `get failed`. -/
+def tickLine {I : Interface} (rtl : Bool) (k : Nat) (c : String) (args : String) (fired : Fired)
     (out : TickOut I) : String :=
+  let outs := if rtl then
+      (List.finRange I.values.length).filterMap (fun m =>
+        (out.values m).map fun
+          | .ok v =>
+            oneLine (Format.text (I.values[m].name ++ " = ") ++ I.values[m].ret.prettyValue v)
+          | .error _ => I.values[m].name ++ " failed") ++
+      (List.finRange I.actions.length).filterMap (fun m =>
+        (out.actions m).map fun
+          | .ok () => I.actions[m].name ++ " ok"
+          | .error _ => I.actions[m].name ++ " failed")
+    else out.format.map oneLine
   s!"tick {k} {c}{args}: fired" ++ String.join (fired.fired.map (" " ++ ·)) ++
     (if fired.failed.isEmpty then ""
      else "; failed" ++
-       String.join (fired.failed.map fun (r, f) => s!" {r} ({oneLine f.format})")) ++
-    String.join (out.format.map fun f => "; " ++ oneLine f)
+       String.join (fired.failed.map fun (r, f) =>
+         if rtl then s!" {r}" else s!" {r} ({oneLine f.format})")) ++
+    String.join (outs.map ("; " ++ ·))
 
 /-- The events `evs` of `D` under `O` in the cycle semantics as the plain
 trace prints them (`tuna run --plain`, with a stimulus or without):
@@ -248,24 +268,27 @@ state after it. A tick's line is `tickLine`, numbered among the ticks of
 its clock (`Stimulus.run`); an asynchronous reset's is `async rstB`. The
 run tabulates every memory the trace digests after each event
 (`Stimulus.run` up to `Mem.maxAddr`), so that its listing and its digest
-read the table. -/
-def runEvents (mode : Mode) (O : Oracle) (D : Design) (evs : List (Design.CycleEvent D)) :
-    String :=
+read the table. With `rtl` (`tuna run --rtl`), the trace that a
+simulation of the SystemVerilog prints (`Tuna.Testbench`): no reasons
+for failures and no state of externs (`tickLine`, `stateLines`). -/
+def runEvents (mode : Mode) (O : Oracle) (D : Design) (evs : List (Design.CycleEvent D))
+    (rtl : Bool := false) : String :=
   let lines := (Stimulus.run mode O D evs Mem.maxAddr).foldl
     (fun (acc : Array String) step =>
       let line := match step with
-        | .tick k c args r _ => tickLine k c args r.fired r.out
+        | .tick k c args r _ => tickLine rtl k c args r.fired r.out
         | .async rs _ => s!"async {rs}"
-      (acc.push line) ++ (stateLines O D.top [] step.state).toArray)
-    (#["initial"] ++ (stateLines O D.top [] (D.init O)).toArray)
+      (acc.push line) ++ (stateLines O rtl D.top [] step.state).toArray)
+    (#["initial"] ++ (stateLines O rtl D.top [] (D.init O)).toArray)
   joinLines lines.toList
 
 /-- `n` cycles of `D` under `O` as the plain trace prints them (`tuna run
 --plain` without a stimulus): a cycle is a tick of each clock in the order
 the design declares them, with no input driven, every output read with
-argument 0, and no reset asserted (`Stimulus.cycles`). -/
-def runPlain (mode : Mode) (O : Oracle) (D : Design) (n : Nat) : String :=
-  runEvents mode O D (Stimulus.cycles D n)
+argument 0, and no reset asserted (`Stimulus.cycles`); with `rtl`, as a
+simulation of the SystemVerilog prints them (`runEvents`). -/
+def runPlain (mode : Mode) (O : Oracle) (D : Design) (n : Nat) (rtl : Bool := false) : String :=
+  runEvents mode O D (Stimulus.cycles D n) rtl
 
 /-! ## Names -/
 
@@ -1902,6 +1925,29 @@ inline int read_args(int argc, char** argv, const design_desc& d, run_events& ev
 def enumerators (ids : List String) : String :=
   if ids.isEmpty then "" else " " ++ ", ".intercalate ids ++ " "
 
+/-- The resets of `D` by name, in declaration order, once each: what a
+stimulus asserts by position (`stim_event::asserted`). -/
+def resetNames (D : Design) : List String := (D.resets.eraseDups.map (·.name)).eraseDups
+
+/-- `describe()`, the design's clocks, inputs, outputs and resets by name
+(`design_desc`), against which the prelude reads a stimulus: the clocks
+and resets in declaration order, the inputs (action methods) and outputs
+(value methods) in the interface's. The C++ simulator and the testbench
+of the SystemVerilog (`Tuna.Testbench`) both print it. -/
+def describeCode (D : Design) : List String :=
+  ["", "// The design's clocks, inputs, outputs and resets, by name, as a stimulus",
+   "// refers to them.", "inline design_desc describe() {", "  design_desc d;"] ++
+  D.clocks.eraseDups.map (fun c => s!"  d.clocks.push_back({cstr c});") ++
+  D.iface.actions.map (fun sig =>
+    s!"  d.inputs.push_back(\{{cstr sig.name}, {sig.arg.width}u, {cstr sig.clock}});") ++
+  D.iface.values.map (fun sig =>
+    s!"  d.outputs.push_back(\{{cstr sig.name}, {sig.arg.width}u, {cstr sig.clock}});") ++
+  (resetNames D).map (fun rs =>
+    let clock := ((Stimulus.resetDecl? D rs).map (·.clock)).getD ""
+    s!"  d.resets.push_back(\{{cstr rs}, {cstr clock}, " ++
+      s!"{if D.isAsync rs then "true" else "false"}});") ++
+  ["  return d;", "}"]
+
 /-- The design's model, the part after `prelude` (see the module's
 documentation), for its flat top module `body` over `leaves`, or what is
 not supported: memories larger than every backend supports
@@ -1950,7 +1996,7 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
   let info (j : Fin n) : Info := infos.getD j.val default
   let clocks := D.clocks.eraseDups
   let resetDecls := D.resets.eraseDups
-  let resetNames := (resetDecls.map (·.name)).eraseDups
+  let resetNames := Cpp.resetNames D
   let (clockIds, _) := Names.initial.freshAll clocks
   let (resetIds, _) := Names.initial.freshAll resetNames
   let clockId (c : String) : String := ((clocks.zip clockIds).lookup c).getD ""
@@ -2343,19 +2389,6 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
        s!"    else std::printf(\"; %s failed: %s\", {cstr sig.name}, r.actions[{m.val}].why);",
        "  }"]) ++
     ["  std::printf(\"\\n\");", "}"]
-  let describe :=
-    ["", "// The design's clocks, inputs, outputs and resets, by name, as a stimulus",
-     "// refers to them.", "inline design_desc describe() {", "  design_desc d;"] ++
-    clocks.map (fun c => s!"  d.clocks.push_back({cstr c});") ++
-    I.actions.map (fun sig =>
-      s!"  d.inputs.push_back(\{{cstr sig.name}, {sig.arg.width}u, {cstr sig.clock}});") ++
-    I.values.map (fun sig =>
-      s!"  d.outputs.push_back(\{{cstr sig.name}, {sig.arg.width}u, {cstr sig.clock}});") ++
-    resetNames.map (fun rs =>
-      let clock := ((Stimulus.resetDecl? D rs).map (·.clock)).getD ""
-      s!"  d.resets.push_back(\{{cstr rs}, {cstr clock}, " ++
-        s!"{if D.isAsync rs then "true" else "false"}});") ++
-    ["  return d;", "}"]
   let runFn :=
     ["", "// The program: the run its arguments say, `[cycles] [--stimulus file]`",
      "// (`read_args`), printed as the plain trace of `tuna run --plain`: a tick's",
@@ -2371,8 +2404,8 @@ def designCode (D : Design) (lib : List Externs.Extern) {S : Scope} (body : Body
      "    if (e.async) std::printf(\"async %s\\n\", d.resets[e.index].name);",
      "    else print_tick(++ticks[e.index], d.clocks[e.index], bracket(d, e), rep);",
      "    m->print_state();", "  }", "  return 0;", "}"]
-  return .ok (joinLines (enums ++ externs ++ state ++ logs ++ model ++ printTick ++ describe ++
-    runFn))
+  return .ok (joinLines (enums ++ externs ++ state ++ logs ++ model ++ printTick ++
+    describeCode D ++ runFn))
 
 /-- The design's part of its model (`designCode`), with the externs of
 `lib` bound to their providers, if its top module is flat; otherwise why

@@ -75,8 +75,9 @@ initial state, which wins: `rst`, the design's synchronous resets on the
 instance's clock, at an edge, and `arst`, its asynchronous ones, at once
 and at every edge while it is high. The ports are those
 `Verilog.libraryPorts` derives from the interface, which
-`Test/VerilogExterns.lean` checks. They are elaborated with slang but not
-simulated (notes/design.md, "Externs").
+`Test/VerilogExterns.lean` checks. They are simulated with Verilator
+against the specifications cycle by cycle on `dma` and `clockDomains`, by
+the `rtl-*` targets (notes/design.md, "Externs").
 
 **Adding an extern.** A specification here (an interface and a `Denot`
 on any clock `c`, whose value methods never fail, whose `tick c'` acts
@@ -268,12 +269,14 @@ module random (
   // Random.seed0: the state at the start, after a reset, and after seed 0.
   localparam logic [31:0] SEED0 = 32'h12345678;
 
-  // Random.xorshift32: the shifts drop the bits that leave the word.
+  // Random.xorshift32: the shifts drop the bits that leave the word. The
+  // result is assigned to the function's name, which Yosys reads, and not
+  // returned, which it does not.
   function automatic logic [31:0] xorshift32(input logic [31:0] s);
     logic [31:0] t;
     t = s ^ (s << 13);
     t = t ^ (t >> 17);
-    return t ^ (t << 5);
+    xorshift32 = t ^ (t << 5);
   endfunction
 
   // The state: the current number.
@@ -803,8 +806,9 @@ def verilogFile : String :=
   "//\n" ++
   "//   buck2 run depot-tilde//aseipp/tuna:verilog-externs--bin -- print > F\n" ++
   "//\n" ++
-  "// The modules are elaborated with slang, not simulated (notes/design.md,\n" ++
-  "// \"Externs\").\n" ++
+  "// The modules are simulated with Verilator, cycle by cycle against the\n" ++
+  "// specifications, by the `rtl-dma-*` and `rtl-clockDomains-*` targets\n" ++
+  "// (notes/design.md, \"Externs\").\n" ++
   String.join (all.map ("\n" ++ ·.verilog))
 
 /-! ## What `tuna check` says of an extern -/

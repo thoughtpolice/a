@@ -108,9 +108,10 @@ open Tuna.Chain
 
 /-! ## The chain, printed -/
 
--- Rule `i`'s test of `r` is a wire (`n0`, `n2`, `n6`, `n10`), and so is
--- whether it writes `r` (`n0`, `n3`, `n7`, `n11`): if no earlier rule did
--- (`n1`, `n5`, `n9`). `r_next` is `r + 1` if one of them writes.
+-- Rule `i` fires if no earlier rule wrote `r` (`r1_fired`, `r2_fired`,
+-- `r3_fired`; `r0` always fires), and whether it writes `r` is a wire
+-- (`n0`, `n1`, `n3`, `n5`): it fires and `r` is `i`. `r_next` is `r + 1` if
+-- one of them writes.
 #guard (design 4).toVerilog.toOption == some r#"// The design chain4, compiled by Tuna. One tick of a clock is one rising edge.
 module chain4 (
   input logic clk
@@ -121,29 +122,28 @@ module chain4 (
 
   // Logic
   wire n0 = r == 16'h0000;
-  wire n1 = ~n0;
-  wire n2 = r == 16'h0001;
-  wire n3 = (n1 & (~n2 | n1)) & n2;
-  wire n4 = n0 | n3;
-  wire n5 = ~n4;
-  wire n6 = r == 16'h0002;
-  wire n7 = (n5 & (~n6 | n5)) & n6;
-  wire n8 = n4 | n7;
-  wire n9 = ~n8;
-  wire n10 = r == 16'h0003;
-  wire n11 = (n9 & (~n10 | n9)) & n10;
-  wire [15:0] r_next = (n8 | n11) ? ((n11 | (n7 | (n3 | n0))) ? (r + 16'h0001) : 16'h0000) : r;
+  wire r1_fired = ~n0;
+  wire n1 = r1_fired & (r == 16'h0001);
+  wire n2 = n0 | n1;
+  wire r2_fired = ~n2;
+  wire n3 = r2_fired & (r == 16'h0002);
+  wire n4 = n2 | n3;
+  wire r3_fired = ~n4;
+  wire n5 = r3_fired & (r == 16'h0003);
+  wire [15:0] r_next = (n4 | n5) ? ((n5 | (n3 | (n1 | n0))) ? (r + 16'h0001) : 16'h0000) : r;
+  wire r0_fired = 1'b1;
 
   // Updates
   always_ff @(posedge clk) r <= r_next;
 endmodule
 "#
 
--- At 28 rules, where the trees have some 10¹³ gates: four lines per rule,
--- and each rule's test of `r` printed once.
-#guard (verilogLines 28).length == 123
+-- At 28 rules, where the trees have some 10¹³ gates: three lines per rule
+-- (whether it fires, whether it writes, whether one so far wrote), and each
+-- rule's test of `r` printed once.
+#guard (verilogLines 28).length == 97
 #guard (List.range 28).all fun i =>
-  ((verilogLines 28).filter (·.endsWith s!" = r == {Tuna.Verilog.literal 16 i};")).length == 1
+  ((verilogLines 28).filter (·.contains s!"r == {Tuna.Verilog.literal 16 i}")).length == 1
 
 -- Run by its circuits, stage by stage: from 0, rule `i` fires at tick `i`,
 -- until `r` is 28, which no rule tests.

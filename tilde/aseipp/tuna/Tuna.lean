@@ -22,6 +22,7 @@ public import Tuna.Circuit
 public import Tuna.Compile
 public import Tuna.Verilog
 public import Tuna.Cpp
+public import Tuna.Testbench
 public import Tuna.Flatten
 public import Tuna.Proofs.Oraat
 public import Tuna.Proofs.Refinement

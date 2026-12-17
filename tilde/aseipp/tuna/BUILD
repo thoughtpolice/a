@@ -41,6 +41,7 @@ depot.lean.library(
         "Tuna/Stimulus.lean",
         "Tuna/Surface.lean",
         "Tuna/Syntax.lean",
+        "Tuna/Testbench.lean",
         "Tuna/Theorems.lean",
         "Tuna/Types.lean",
         "Tuna/Verilog.lean",
@@ -174,8 +175,8 @@ depot.filegroup(
 
 # The library's modules against the emitter: sv/tuna_externs.sv is
 # `Externs.verilogFile`, every module declares the ports the emitter connects,
-# and every library instance it prints connects exactly those. No
-# SystemVerilog tool is in the build graph, so nothing here elaborates them.
+# and every library instance it prints connects exactly those. The `rtl-*`
+# targets below simulate them with Verilator.
 # `:verilog-externs--bin -- print` prints the file.
 depot.lean.test(
     name = "verilog-externs",
@@ -544,6 +545,164 @@ SIM_STIMULI = [
     )
     for (name, program, _, _) in SIMS
     if name in SIM_STIMULI
+]
+
+# The SystemVerilog of every simulator's design, simulated: `<program> verilog
+# --externs` (with the modules of Test/ for the externs that are not the
+# library's, the C++ file of `SIMS` with `.sv` for `.cpp`) and `<program>
+# testbench`, its harness for Verilator, built by Verilator into a program that
+# takes the simulator's arguments and prints the trace of `<program> run --plain
+# --rtl` (see notes/design.md, "SystemVerilog"). `-Wall` makes every warning
+# an error, and four are left out, each spurious for the emitted text:
+#
+# - PROCASSINIT: a register's or memory's initial value is its declaration's
+#   initializer, which is its value at power-on, and the only way to give one
+#   to a variable that an `always_ff` writes, which no other process may write
+#   (IEEE 1800 §9.2.2.4), as an `initial` block would;
+# - PINCONNECTEMPTY: an output of a library module that the design does not
+#   read is left open on purpose, `.valid_ret()`, so that every port of the
+#   module is visibly connected;
+# - DECLFILENAME: the file is the design followed by the modules of its externs,
+#   not one file per module;
+# - VARHIDDEN: an instance named as a variable of its module (`dma`'s `mem`, an
+#   instance of `ddr`, whose memory is `mem`), which hides nothing, the two
+#   being in different scopes.
+#
+# UNUSEDSIGNAL does not arise, since every signal is public for the harness to
+# read (`--public-flat-rw`). Verilator and its runtime are compiled with the dev
+# shell's `c++`, a clang (its makefile's default `g++` is the system's, with
+# which the program aborts at its start).
+RTL_VERILATOR = " ".join([
+    "verilator",
+    "--cc",
+    "--exe",
+    "--build",
+    "-Wall",
+    "-Wno-PROCASSINIT",
+    "-Wno-PINCONNECTEMPTY",
+    "-Wno-DECLFILENAME",
+    "-Wno-VARHIDDEN",
+    "--public-flat-rw",
+    "--prefix Vtuna",
+    "--compiler clang",
+    "-MAKEFLAGS 'CXX=c++ LINK=c++'",
+    "-CFLAGS -Wno-unknown-warning-option",
+    "-j 2",
+])
+
+[
+    depot.genrule(
+        name = "rtl-" + name,
+        srcs = ["Test/" + externs.replace(".cpp", ".sv")] if externs else [],
+        out = name,
+        cmd = """
+            set -e
+            dir="$TMP/rtl"
+            mkdir -p "$dir"
+            """ + program + " verilog --externs " + name + """ > "$dir/design.sv"
+            """ + program + " testbench " + name + """ > "$dir/testbench.cpp"
+            """ + RTL_VERILATOR + """ --Mdir "$dir/obj" -o testbench \
+                "$dir/design.sv" $SRCS "$dir/testbench.cpp" > "$dir/verilator.log" 2>&1 ||
+                { cat "$dir/verilator.log" >&2; exit 1; }
+            cp "$dir/obj/testbench" "$OUT"
+        """,
+    )
+    for (name, program, _, externs) in SIMS
+]
+
+# Each simulated design's trace for as many cycles as its simulator's, compared
+# byte for byte with the cycle semantics' as the RTL shows it (`<program> run
+# --plain --rtl`: no reasons of failures, no state of externs). Backticks as in
+# the `sim-*-trace` tests.
+[
+    depot.command_test(
+        name = "rtl-" + name + "-trace",
+        script = """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+            """ + program + " run --plain --rtl " + name + " " + str(cycles) + """ > "$tmp/expected"
+            "$(location :rtl-""" + name + """)" """ + str(cycles) + """ > "$tmp/actual"
+            if ! cmp -s "$tmp/expected" "$tmp/actual"; then
+                diff -u "$tmp/expected" "$tmp/actual"
+                exit 1
+            fi
+            head -n 3 "$tmp/actual"
+        """,
+    )
+    for (name, program, cycles, _) in SIMS
+]
+
+# Each stimulus run by the cycle semantics and by the simulated SystemVerilog,
+# as it is, cut to 3 cycles and padded to 12, as the `sim-*-stim` tests run it.
+[
+    depot.command_test(
+        name = "rtl-" + name + "-stim",
+        script = """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+            stim="$(location :stimulus-files)/stimuli/""" + name + """.stim"
+            for n in "" 3 12; do
+                """ + program + " run --plain --rtl " + name + """ $n --stimulus "$stim" > "$tmp/expected"
+                "$(location :rtl-""" + name + """)" $n --stimulus "$stim" > "$tmp/actual"
+                if ! cmp -s "$tmp/expected" "$tmp/actual"; then
+                    diff -u "$tmp/expected" "$tmp/actual"
+                    exit 1
+                fi
+                echo "same trace for $n cycles: `wc -l < "$tmp/actual"` lines"
+            done
+        """,
+    )
+    for (name, program, _, _) in SIMS
+    if name in SIM_STIMULI
+]
+
+# A synthesis smoke test of every simulator's design: Yosys reads the
+# SystemVerilog (`<program> verilog --externs`, with the modules of Test/ as for
+# the `rtl-*` targets), elaborates it from the design's module, and synthesizes
+# it for no device, then checks the netlist (no multiple drivers, no logic
+# loops, no undriven inputs of cells). A failure is a finding about the emitter
+# or a module. Not synthesized, for what the modules are rather than what the
+# emitter prints:
+#
+# - `dma` and `clockDomains`, whose library module `ddr` is a transcription of
+#   a specification whose reset empties all 2 ^ 16 words of its memory at once,
+#   which no RAM does (the memory is 2 ^ 21 flip-flops), and which is written
+#   with what Yosys's front end does not read (assignment patterns, assignments
+#   of whole unpacked arrays);
+# - `calls`, whose extern's module counts the ticks of two clocks in one
+#   register, as its specification does, which no flip-flop does;
+# - `wideState`, for time rather than for what it is: its memory of 512 entries
+#   of 256 bits synthesizes to 2 ^ 17 flip-flops for no device, about 30 s,
+#   most of the suite's run. It gets its target back when memories map to a
+#   device's RAM (design.md, *Cost*).
+SYNTH_SKIP = [
+    "dma",
+    "clockDomains",
+    "calls",
+    "wideState",
+]
+
+# The modules of the externs of the designs of Test/ that are not the library's.
+depot.filegroup(
+    name = "test-sv-files",
+    srcs = glob(["Test/*.sv"]),
+)
+
+[
+    depot.command_test(
+        name = "synth-" + name,
+        script = """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+            """ + program + " verilog --externs " + name + """ > "$tmp/design.sv"
+            """ + ("cat \"$(location :test-sv-files)/Test/" + externs.replace(".cpp", ".sv") +
+                   "\" >> \"$tmp/design.sv\"" if externs else "") + """
+            yosys -q -p "read_verilog -sv $tmp/design.sv; hierarchy -check -top """ + name + """; proc; synth -top """ + name + """; check -assert"
+            echo "synthesized """ + name + """"
+        """,
+    )
+    for (name, program, _, externs) in SIMS
+    if name not in SYNTH_SKIP
 ]
 
 # A stimulus that does not parse: `tuna run` and the simulator both exit with

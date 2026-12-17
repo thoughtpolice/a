@@ -20,9 +20,9 @@ instance of a library extern that `tuna verilog` prints, in every example
 and in the designs here, connects exactly those ports. While this module
 elaborates, the checks run on `Externs.verilogFile`; the test program
 reads `sv/tuna_externs.sv` (its path is the argument `BUILD` gives it),
-checks that it is that text, and runs the checks on what it read. No
-SystemVerilog tool is in the build, so the modules are not elaborated or
-simulated here (notes/design.md, "Externs", says how they were checked).
+checks that it is that text, and runs the checks on what it read. The
+modules are simulated by the `rtl-*` targets of `BUILD`, not here
+(notes/design.md, "Externs").
 -/
 
 -- Exposed so that the code generator sees the definitions here as other

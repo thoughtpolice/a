@@ -9,6 +9,7 @@ public import Tuna.Lint
 public import Tuna.Pretty
 public import Tuna.Verilog
 public import Tuna.Cpp
+public import Tuna.Testbench
 public import Tuna.Examples
 public import Tuna.Elab
 
@@ -32,6 +33,7 @@ tuna fire <example> <rule>... [--mode M]     the kernel, one rule at a time
 tuna verilog <example> [--externs]           the design compiled to SystemVerilog
 tuna parse <file>                            whether a design file parses and elaborates
 tuna cpp <example>                           the design as a C++ simulator
+tuna testbench <example>                     a Verilator harness for its SystemVerilog
 ```
 
 Every `<example>` may also be a design file, `path.tuna`, in the concrete
@@ -67,7 +69,10 @@ the C++ simulator of `cpp` prints, to `run`; `--externs`, which makes
 `verilog` print after the design the modules of the library's externs
 that it instantiates (`Extern.verilog`, the modules of
 `sv/tuna_externs.sv`), so that the output elaborates by itself, to
-`verilog`; and `--stimulus F` to `run`. An option given to any other
+`verilog`; `--rtl`, which makes `run` print the plain trace as a
+simulation of the SystemVerilog shows it (`Cpp.runEvents` with `rtl`:
+failures without why, no state of externs), which the program of
+`testbench` prints, to `run`; and `--stimulus F` to `run`. An option given to any other
 command is an error rather than ignored: `tuna cpp x --mode strict` would
 print the model of `fjfj`, the only mode the simulator and the circuits
 have. A cycle of `run` is one tick of each of
@@ -127,10 +132,12 @@ def usage : String :=
   "  tuna verilog <example> [--externs]        the design compiled to SystemVerilog\n" ++
   "  tuna parse <file>                         whether a design file parses and elaborates\n" ++
   "  tuna cpp <example>                        the design as a C++ simulator\n" ++
+  "  tuna testbench <example>                  a Verilator harness for its SystemVerilog\n" ++
   "an <example> may also be a design file, path.tuna\n" ++
   "modes: fjfj (the default), strict, for run and fire\n" ++
   "--flatten: a command that takes an example takes it flattened\n" ++
   "--plain: run prints the plain trace, as the C++ simulator does\n" ++
+  "--rtl: run prints the plain trace as the RTL shows it, as the testbench does\n" ++
   "--externs: verilog also prints the modules of the library's externs it uses\n" ++
   "--stimulus F: run runs the events of F, padded or cut to cycles if given\n" ++
   "an option given to a command it does not apply to is an error\n"
@@ -149,18 +156,19 @@ def cannotRead (path : String) (why : Option String := none) : Output :=
   fail (s!"cannot read {path}" ++ (why.map (": " ++ ·)).getD "")
 
 /-- The options of a command line: the mode, if given, whether to
-flatten the example first, whether `run` prints the plain trace, whether
-`verilog` appends the library's modules, and the stimulus file `run`
-runs, if given. -/
+flatten the example first, whether `run` prints the plain trace, and as
+the RTL shows it, whether `verilog` appends the library's modules, and
+the stimulus file `run` runs, if given. -/
 structure Options where
   mode : Option Mode := none
   flatten : Bool := false
   plain : Bool := false
+  rtl : Bool := false
   externs : Bool := false
   stimulus : Option String := none
 
-/-- Takes `--mode M`, `--flatten`, `--plain`, `--externs` and `--stimulus
-F` out of the arguments, wherever they are, and returns the options and
+/-- Takes `--mode M`, `--flatten`, `--plain`, `--rtl`, `--externs` and
+`--stimulus F` out of the arguments, wherever they are, and returns the options and
 the other arguments in order. `--help` is the command `help`; any other argument
 starting with `--` is an error. -/
 def splitOptions : List String → Except String (Options × List String)
@@ -182,18 +190,20 @@ def splitOptions : List String → Except String (Options × List String)
     if a == "--help" || a == "-h" then return (opts, "help" :: args)
     else if a == "--flatten" then return ({ opts with flatten := true }, args)
     else if a == "--plain" then return ({ opts with plain := true }, args)
+    else if a == "--rtl" then return ({ opts with rtl := true }, args)
     else if a == "--externs" then return ({ opts with externs := true }, args)
     else if a.startsWith "--" then throw s!"unknown option {a}"
     else return (opts, a :: args)
 
 /-- The commands, as `usage` lists them. -/
 def commands : List String :=
-  ["list", "externs", "print", "flatten", "check", "run", "fire", "verilog", "parse", "cpp"]
+  ["list", "externs", "print", "flatten", "check", "run", "fire", "verilog", "parse", "cpp",
+   "testbench"]
 
 /-- The commands that take an example or a design file: all but `list` and
 `externs`. -/
 def designCommands : List String :=
-  ["print", "flatten", "check", "run", "fire", "verilog", "parse", "cpp"]
+  ["print", "flatten", "check", "run", "fire", "verilog", "parse", "cpp", "testbench"]
 
 /-- Every option: as the command line writes it, whether `Options` has it,
 and the commands it applies to. `exec` refuses an option given to any
@@ -202,6 +212,7 @@ def optionTable : List (String × (Options → Bool) × List String) :=
   [("--mode", (·.mode.isSome), ["run", "fire"]),
    ("--flatten", (·.flatten), designCommands),
    ("--plain", (·.plain), ["run"]),
+   ("--rtl", (·.rtl), ["run"]),
    ("--externs", (·.externs), ["verilog"]),
    ("--stimulus", (·.stimulus.isSome), ["run"])]
 
@@ -330,9 +341,13 @@ def runDesign (mode : Mode) (O : Oracle) (D : Design) (n : Nat) : Format :=
 /-- `tuna run`: `runDesign` on the example under its oracle, or with
 `plain` the plain trace (`Cpp.runPlain`), which digests every entry of
 every memory and so, like the C++ simulator it is compared with, refuses a
-memory larger than the backends support. -/
-def run (mode : Mode) (e : Entry) (n : Nat) (plain : Bool := false) : Output :=
-  if plain then supported e "traced" fun _ => { out := Cpp.runPlain mode e.oracle e.design n }
+memory larger than the backends support; with `rtl` too, the plain trace
+as a simulation of the SystemVerilog shows it, which `tuna testbench`'s
+program prints. -/
+def run (mode : Mode) (e : Entry) (n : Nat) (plain : Bool := false) (rtl : Bool := false) :
+    Output :=
+  if plain || rtl then
+    supported e "traced" fun _ => { out := Cpp.runPlain mode e.oracle e.design n rtl }
   else { out := render (runDesign mode e.oracle e.design n) }
 
 /-- `tuna run --stimulus`: the events of the stimulus `text`, read from
@@ -341,14 +356,15 @@ def run (mode : Mode) (e : Entry) (n : Nat) (plain : Bool := false) : Output :=
 plain trace (`Cpp.runEvents`, refused as by `run`); or the stimulus's
 first error, `tuna: path:line: message`, with exit code 2. -/
 def runStimulus (mode : Mode) (e : Entry) (path text : String) (n : Option Nat)
-    (plain : Bool := false) : Output :=
+    (plain : Bool := false) (rtl : Bool := false) : Output :=
   match Stimulus.parse e.design text with
   | .error err => fail s!"{path}:{err.line}: {err.msg}"
   | .ok evs =>
     let evs := match n with
       | some n => Stimulus.fit e.design n evs
       | none => evs
-    if plain then supported e "traced" fun _ => { out := Cpp.runEvents mode e.oracle e.design evs }
+    if plain || rtl then
+      supported e "traced" fun _ => { out := Cpp.runEvents mode e.oracle e.design evs rtl }
     else
       { out := render (runEvents mode e.oracle e.design
           s!"{count evs.length "event"} of a stimulus on {clockList e.design}" evs) }
@@ -401,6 +417,15 @@ def cpp (e : Entry) : Output :=
   match e.design.toCpp with
   | .ok code => { out := code }
   | .error why => fail s!"{e.name} cannot be compiled to C++: {why}"
+
+/-- `tuna testbench`: the C++ harness for Verilator's model of the design's
+SystemVerilog (`Design.toTestbench`), which prints the trace of `tuna run
+--plain --rtl`, or why the design cannot be compiled, as `tuna verilog`
+says it. -/
+def testbench (e : Entry) : Output :=
+  match e.design.toTestbench with
+  | .ok code => { out := code }
+  | .error why => fail s!"{e.name} cannot be compiled: {why}"
 
 /-- Runs `k` on the entry of `entries` called `name`, the first if there
 are several, flattened if `flat`, or reports that there is none. -/
@@ -460,8 +485,9 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
     -- `run` with a number of cycles, if given, and the stimulus, if any.
     let runWith (n : Option Nat) (e : Entry) : Output :=
       match opts.stimulus with
-      | none => run mode e (n.getD 5) opts.plain
-      | some path => withStimulus files path fun text => runStimulus mode e path text n opts.plain
+      | none => run mode e (n.getD 5) opts.plain opts.rtl
+      | some path => withStimulus files path fun text =>
+        runStimulus mode e path text n opts.plain opts.rtl
     -- Without a command the program prints its usage, which takes no
     -- option; an unknown command is reported as such below.
     let cmd := positional.head?.getD "help"
@@ -484,6 +510,7 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
     | ["verilog", name] => withEntry name (verilog · opts.externs)
     | ["parse", name] => withEntry name (parse name)
     | ["cpp", name] => withEntry name cpp
+    | ["testbench", name] => withEntry name testbench
     | cmd :: _ =>
       if commands.contains cmd then misuse s!"wrong arguments for {cmd}"
       else misuse s!"unknown command {cmd}"

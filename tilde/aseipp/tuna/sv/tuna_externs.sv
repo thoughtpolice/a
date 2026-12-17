@@ -28,8 +28,9 @@
 //
 //   buck2 run depot-tilde//aseipp/tuna:verilog-externs--bin -- print > F
 //
-// The modules are elaborated with slang, not simulated (notes/design.md,
-// "Externs").
+// The modules are simulated with Verilator, cycle by cycle against the
+// specifications, by the `rtl-dma-*` and `rtl-clockDomains-*` targets
+// (notes/design.md, "Externs").
 
 // tick (Externs.Tick.denot): the number of ticks of clk since the start or
 // the last reset, modulo 2^32.
@@ -70,12 +71,14 @@ module random (
   // Random.seed0: the state at the start, after a reset, and after seed 0.
   localparam logic [31:0] SEED0 = 32'h12345678;
 
-  // Random.xorshift32: the shifts drop the bits that leave the word.
+  // Random.xorshift32: the shifts drop the bits that leave the word. The
+  // result is assigned to the function's name, which Yosys reads, and not
+  // returned, which it does not.
   function automatic logic [31:0] xorshift32(input logic [31:0] s);
     logic [31:0] t;
     t = s ^ (s << 13);
     t = t ^ (t >> 17);
-    return t ^ (t << 5);
+    xorshift32 = t ^ (t << 5);
   endfunction
 
   // The state: the current number.
