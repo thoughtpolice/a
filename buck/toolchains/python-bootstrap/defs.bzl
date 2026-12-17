@@ -86,13 +86,23 @@ def _windows_python_download(ctx):
     # directory on sys.path, where a bootstrap binary's modules are, and
     # ignoring PYTHONPATH. Without it, the interpreter finds its standard
     # library in the zip beside it, and its extension modules beside that.
+    #
+    # Without it, though, getpath also reads the registry: with no Lib
+    # directory beside the interpreter, it takes its standard library as not
+    # found and puts the paths an installed Python of the same minor version
+    # registers under HKLM\Software\Python\PythonCore\3.x\PythonPath (its
+    # Lib and DLLs) ahead of the interpreter's own directory. A runner with
+    # Python 3.15.3 installed then gave this 3.15.2 interpreter its
+    # _socket.pyd, which refuses to load ("incompatible internal ABI"). An
+    # empty Lib directory counts as found, and getpath then leaves out the
+    # key's own value, which is where an install's paths are.
     out_dir = ctx.actions.declare_output("dir", ctx.label.name, dir = True)
     ctx.actions.run(
         cmd_args(
             "cmd.exe",
             "/c",
             "mkdir",
-            out_dir.as_output(),
+            cmd_args(out_dir.as_output(), format = "{}\\Lib"),
             "&&",
             "%SystemRoot%\\System32\\tar.exe",
             "-x",
@@ -108,8 +118,7 @@ def _windows_python_download(ctx):
 
     # As for standalone_python_download: python.exe needs its DLLs, zipped
     # standard library and extension modules beside it, so the subtarget
-    # brings the whole directory along. Without them, it finds whatever
-    # python315.dll and _socket.pyd the host has, which need not match.
+    # brings the whole directory along.
     python = out_dir.project("python.exe")
     return [
         DefaultInfo(
