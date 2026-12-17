@@ -20,6 +20,7 @@ public import Tuna.Flat.Basic
 public import Tuna.Flat.Flatten
 public import Tuna.Opt.Basic
 public import Tuna.Opt.Local
+public import Tuna.Opt.Schedule
 public import Tuna.Circuit.Basic
 public import Tuna.Circuit.Compile
 public import Tuna.Backend.Netlist
@@ -63,6 +64,7 @@ public import Tuna.Proofs.Schedule
 public import Tuna.Proofs.Reads
 public import Tuna.Proofs.Reorder
 public import Tuna.Proofs.Guard
+public import Tuna.Proofs.Scheduler
 public import Tuna.Theorems
 
 /-!

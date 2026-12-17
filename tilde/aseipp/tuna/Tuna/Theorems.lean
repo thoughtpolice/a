@@ -19,6 +19,7 @@ public import Tuna.Proofs.Schedule
 public import Tuna.Proofs.Reads
 public import Tuna.Proofs.Guard
 public import Tuna.Proofs.Reorder
+public import Tuna.Proofs.Scheduler
 public import Tuna.Proofs.NetlistNames
 
 /-!
@@ -89,9 +90,13 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   `itemsCommute_of_independent`, `exclusive_of_guards`,
   `itemsCommute_of_conflictFree`, and the passes, `foldConsts_sound`,
   `dropDeadRules_sound`, `reorder_sound` and the rules a reordered
-  schedule reports, `reorder_fired` (`Tuna.Proofs.Equiv`,
-  `Tuna.Proofs.KernelEquiv`, `Tuna.Proofs.Schedule`, `Tuna.Proofs.Reads`,
-  `Tuna.Proofs.Guard`, `Tuna.Proofs.Reorder`).
+  schedule reports, `reorder_fired`; the scheduler, which changes the
+  schedules only, `schedule_scheduleOnly`, each into a permutation of
+  itself, `schedule_permutes`, which keeps well-formedness, `opt_wf`, and
+  ORAAT with externs through a change of the schedule, `oraat_opt_externs`
+  (`Tuna.Proofs.Equiv`, `Tuna.Proofs.KernelEquiv`, `Tuna.Proofs.Schedule`,
+  `Tuna.Proofs.Reads`, `Tuna.Proofs.Guard`, `Tuna.Proofs.Reorder`,
+  `Tuna.Proofs.Scheduler`).
 
 Nothing is left to prove: a theorem still to prove would be stated here
 as a proposition (`def … : Prop`), with what it is waiting for, and the
@@ -1346,6 +1351,51 @@ theorem reorder_fired {S : Scope} {I : Interface} (O : Oracle)
     (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (c : String)
     (order : List Nat) (p : Body.Parts S I) : Body.PermFired O cs p (Opt.reorder c order p) :=
   Opt.reorder_permFired_of_leafChildren O cs hcs c order p
+
+/-- **ORAAT with externs through an optimization of the schedule**
+(`Design.oraat_externs_applyTop`): every tick of a node-shaped design whose
+top body's schedule an optimization changed is replayed by the original's
+kernel, under `oraat_externs`'s hypotheses for the optimized design (flat
+with externs, well formed, the rule names distinct, the externs
+call-driven, a declared clock), from the state the tick starts in to the
+state it commits, in either mode. With `opt_denot`, the kernel replaying it
+is the optimized design's as well. -/
+theorem oraat_opt_externs (o : BodyOpt) (ho : o.ScheduleOnly) (mode : Mode) (O : Oracle)
+    {S : Scope} {I : Interface} (name : String) (p : Body.Parts S I)
+    (cs : (j : Fin S.length) → Module S[j].2)
+    (hflat : ((Design.ofTopParts name cs p).applyTop o).top.flatExt)
+    (hwf : ((Design.ofTopParts name cs p).applyTop o).WF)
+    (hnames : (((Design.ofTopParts name cs p).applyTop o).rules.map (·.2.1)).Nodup)
+    (hO : O.CallDrivenOn ((Design.ofTopParts name cs p).applyTop o)) {c : String}
+    (hc : c ∈ I.clocks) {rs : String → Bool}
+    (env : TickEnv I) (R : (j : Fin S.length) → (cs j).State O) :
+    Design.Replays mode O (Design.ofTopParts name cs p)
+      (((Design.ofTopParts name cs p).applyTop o).tickSteps mode O c env R rs)
+      R (((Design.ofTopParts name cs p).applyTop o).tick mode O c env R rs).1 :=
+  Design.oraat_externs_applyTop o ho mode O name p cs hflat hwf hnames hO hc env R
+
+/-- **An optimization that permutes the schedules keeps well-formedness**
+(`Design.wf_applyTop`): a design's problems read a schedule only through
+how often each rule, instance and method occurs in it, so a design with its
+top's schedules permuted (`BodyOpt.Permutes`) has the design's problems. -/
+theorem opt_wf (o : BodyOpt) (ho : o.Permutes) (D : Design) : (D.applyTop o).WF ↔ D.WF :=
+  Design.wf_applyTop o ho D
+
+/-- **The scheduler changes the schedules only** (`Opt.schedule_scheduleOnly`,
+`Tuna.Opt.Schedule`): whatever order its analysis of the ports chooses,
+for whatever kinds of children, so `opt_denot`, `oraat_opt` and
+`oraat_opt_externs` apply to it. -/
+theorem schedule_scheduleOnly (kind : Nat → Opt.ChildKind) :
+    BodyOpt.ScheduleOnly (Opt.schedule kind) :=
+  Opt.schedule_scheduleOnly kind
+
+/-- **The scheduler permutes each schedule** (`Opt.schedule_permutes`): the
+order chosen is applied by a stable sort of the items, so each schedule of
+a clock port is a permutation of itself and every other is kept, and
+`opt_wf` applies: `Design.schedule` keeps well-formedness. -/
+theorem schedule_permutes (kind : Nat → Opt.ChildKind) :
+    BodyOpt.Permutes (Opt.schedule kind) :=
+  Opt.schedule_permutes kind
 
 end Tuna.Theorems
 

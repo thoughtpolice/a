@@ -1,0 +1,757 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// The eGPU of examples/egpu/egpu.tuna written again, as a Bluespec user
+// would write it: the same machine (the ISA subset, the host port and the
+// outputs, 8 SPs serving 16 lanes as two slots a wavefront, the register
+// files' layout and the instances' names), but every pipeline stage a rule
+// that takes from its input FIFO (`first`, `deq`) and puts into its output
+// FIFO (`enq`), whose readiness is the FIFOs' guards and nothing else, and
+// every schedule listing the rules from the first stage to the last. See
+// notes/design.md, "The eGPU, Bluespec style".
+//
+// Two library modules come first (a design file cannot import one): `fifo`,
+// Bluespec's two-entry `mkFIFO`, whose `enq` and `deq` fire together in
+// either order (examples/egpu/fifo.tuna tries it), and `bramServer`,
+// Bluespec's `mkBRAMServer`: a block RAM behind a `request` method and a
+// response FIFO, which takes a request only when its response has room.
+// Their port-1 reads and writes are the only ones in the design: a call of
+// one of their methods leaves a mark at port 0 that a rule of the module,
+// run when its instance's item comes in its parent's schedule, reads at
+// port 1 (Kôika's wires), so an instance of either comes after every rule
+// and method that calls it.
+//
+// The pipeline, for a slot issued in cycle k: the sequencer (`issue`)
+// hands it to the eight SPs (`sp.put`), which request its operands from
+// their register files and queue it; in k + 1 each SP decodes it
+// (`decode`) while the register files' words go into their response FIFOs;
+// in k + 2 it executes the ALU's first stage (`exec1`: the comparison, the
+// predicate update, the products in blocks of one multiplier, every other
+// result, and a load's or a store's address), in k + 3 the second
+// (`exec2`) while the top takes the memory requests of all eight SPs
+// (`memory`: a load's four bank reads, or a store's lane) and their ANY
+// flags (`flag`), in k + 4 the third (`exec3`) while the top writes a
+// store's word to the four banks (`store`), and in k + 5 the result is
+// written back (`writeback`, or for a load the top's `load`, which hands
+// each SP its bank's word). A result is therefore visible six slots after
+// issue (the model allows 9, and 17 for a load), a store to a load two slots
+// after it (4), the ANY flag as in egpu.tuna (12). Programs are assumed free
+// of hazards, as for egpu.tuna: nothing here waits for a result.
+
+design egpu_bsv
+// The opcodes (isa.md, section 5). IF.cc is 0x38 to 0x3d and WHILE.cc 0x1a
+// to 0x1f, the condition in the low three bits (minus 2 for WHILE): EQ, NE,
+// LT, LE, GT, GE.
+const NOP = 0x00#6
+const ADD = 0x01#6
+const SUB = 0x02#6
+const NEG = 0x03#6
+const ABS = 0x04#6
+const MAX = 0x05#6
+const MIN = 0x06#6
+const MUL16LO = 0x08#6
+const MUL16HI = 0x09#6
+const MUL24LO = 0x0a#6
+const MUL24HI = 0x0b#6
+const AND = 0x10#6
+const OR = 0x11#6
+const XOR = 0x12#6
+const NOT = 0x13#6
+const CNOT = 0x14#6
+const BVS = 0x15#6
+const POP = 0x16#6
+const SHL = 0x18#6
+const SHR = 0x19#6
+const LOD = 0x20#6
+const STO = 0x21#6
+const LODI = 0x23#6
+const TDX = 0x24#6
+const TDY = 0x25#6
+const JMP = 0x30#6
+const JSR = 0x31#6
+const RTS = 0x32#6
+const LOOP = 0x33#6
+const INIT = 0x34#6
+const STOP = 0x35#6
+const JANY = 0x36#6
+const JNONE = 0x37#6
+const ELSE = 0x3e#6
+const ENDIF = 0x3f#6
+// The types.
+const INT32 = 0x0#2
+const UINT32 = 0x1#2
+const FP32 = 0x2#2
+// An instruction word, the first field the most significant.
+type word = { ts : bits 4; op : bits 6; ty : bits 2; rd : bits 5; ra : bits 5; rb : bits 5; imm : bits 16 }
+// A slot, as the sequencer hands it to the SPs: the instruction's fields (`rb` the register a store stores), the wavefront `w`
+// and `half` of the lanes, the slot's phase `ph` (a load's quarter in its
+// low bit, a store's lane), the TS width code `wc`, whether it is the
+// instruction's first slot (the ANY flag starts over), and log2 of the x
+// extent for TDX/TDY. Only slots of thread-space instructions are handed
+// on.
+type slot = {
+    op : bits 6; ty : bits 2; rd : bits 5; ra : bits 5; rb : bits 5; imm : bits 16;
+    w : bits 5; half : bool; ph : bits 4; wc : bits 2; first : bool; dxl : bits 4 }
+// A slot as an SP takes it: with the SP's index.
+type spslot = { s : bits 3; c : slot }
+// A thread's predicate state: the stack, bit i the level i (unused levels
+// hold 1, so the thread is active when every bit is 1), and its depth.
+type pstate = { stk : bits 8; dep : bits 4 }
+// A slot as an SP decodes it: whether the SP takes part (its lane is in
+// the thread space, and the slot is the lane's quarter of a load or its
+// lane of a store), the operation, the type's signedness, whether it writes
+// Rd, whether it is a load or a store, the predicate instructions (IF,
+// ELSE, ENDIF; `isPred` any of them or WHILE; `isFlag` those that set ANY)
+// and their condition, whether it is the first slot, a load's quarter
+// (`q`), which result (`sel`, as `cand`), the register, the thread, the
+// immediate (a load's or a store's offset) and the result of LOD #imm, TDX
+// and TDY (`imm32`).
+type spdec = { part : bool; op : bits 6; signed : bool; writes : bool; isLoad : bool;
+    isStore : bool; isPred : bool; isIf : bool; isElse : bool; isEndif : bool; isFlag : bool;
+    first : bool; q : bool; cc : bits 3; sel : bits 3; rd : bits 5; idx : bits 6; imm : bits 16;
+    imm32 : bits 32 }
+// A slot between the ALU's first and second stages: whether its result is
+// written, whether it is a load (the data comes from the bank), the
+// register, the thread (wavefront ++ half), which result (`sel`: 0 the
+// first stage's, 1 to 4 the products, low or high half of the 16- and the
+// 24-bit one) with the type's signedness for the high halves, the first
+// stage's result (every operation but the multiplies), and the multiplies
+// as the first stage computes them: unsigned products that fit one
+// multiplier block each, the 16 × 16 one (`pu16`) and the four 12 × 12 of
+// the 24-bit one (`ll`, `lh`, `hl`, `hh`: a = ah·2^12 + al, so a·b =
+// hh·2^24 + (lh + hl)·2^12 + ll), and the corrections that make them signed
+// when the type is (as egpu.tuna's `cand` says).
+type cand = { we : bool; isLoad : bool; rd : bits 5; idx : bits 6; sel : bits 3; signed : bool;
+    res : bits 32; pu16 : bits 32; ll : bits 24; lh : bits 24; hl : bits 24; hh : bits 24;
+    corr16 : bits 16; corr24 : bits 24 }
+// A slot between the second and the third stage: as above, the first
+// stage's result (`val`), the unsigned products summed (`pu16`, `pu24`)
+// and their corrections.
+type cand2 = { we : bool; isLoad : bool; rd : bits 5; idx : bits 6; sel : bits 3; signed : bool;
+    val : bits 32; pu16 : bits 32; pu24 : bits 48; corr16 : bits 16; corr24 : bits 24 }
+// A result due in the register file: whether it is written, whether it is a
+// load's (the word comes from the top), the register, the thread and the
+// value.
+type res = { we : bool; isLoad : bool; rd : bits 5; idx : bits 6; val : bits 32 }
+// An SP's memory request: a load's (its quarter `q`) or a store's, whether
+// the thread takes part and is active (`on`, a store's), the effective
+// address and the word to store.
+type mreq = { ld : bool; q : bool; on : bool; ea : bits 16; v : bits 32 }
+// What an SP tells the ANY flag of a slot of IF, WHILE or ELSE: whether it
+// is the instruction's first slot, and whether the SP's thread is active
+// after the predicate update.
+type flagv = { first : bool; act : bool }
+// A store's lane, as the top selects it: the address and the word.
+type sto = { ea : bits 16; v : bits 32 }
+// The host's start command: the number of wavefronts and log2 of dim_x.
+type startarg = { d : bits 6; dxl : bits 4 }
+// Bluespec's `mkFIFO`: two entries in two registers, the head entry's
+// index and the count. `enq` writes the tail entry and `first` reads the
+// head one, and `enq` and `deq` only mark that they happened (at port 0),
+// which `count` applies at the end of the cycle (reading the marks at port
+// 1 and clearing them at port 1, Kôika's wires, which cost no flip-flop as
+// `count` always fires); so with one entry `enq` and `deq` both fire, in
+// either order, and an entry enqueued in a cycle is first from the next
+// one. With two entries `enq` is not ready, whatever `deq` does, as in
+// `mkFIFO`.
+module fifo(t) @(clk) : {
+    value first : unit -> t @clk;
+    value full : unit -> bool @clk;
+    action enq : t @clk;
+    action deq : unit @clk }
+  reg d0 : t @clk = 0
+  reg d1 : t @clk = 0
+  reg head : bool @clk = 0
+  reg cnt : bits 2 @clk = 0
+  reg enqd : bool @clk = 0
+  reg deqd : bool @clk = 0
+  method first(arg) when cnt.rd0 != 0 =
+    if head.rd0 then d1.rd0 else d0.rd0
+  method full(arg) =
+    cnt.rd0 == 2
+  // The tail entry: the head's with no entry, the other with one.
+  method enq(x) when cnt.rd0 != 2 =
+    if head.rd0 == (cnt.rd0 == 1) then d0.wr0(x) else d1.wr0(x);
+    enqd.wr0(1)
+  method deq(arg) when cnt.rd0 != 0 =
+    deqd.wr0(1)
+  rule count @clk =
+    let e = enqd.rd1 in
+    let d = deqd.rd1 in
+    if d then head.wr0(not(head.rd0));
+    if e && not(d) then cnt.wr0(cnt.rd0 + 1)
+    else if d && not(e) then cnt.wr0(cnt.rd0 - 1);
+    enqd.wr1(0);
+    deqd.wr1(0)
+  schedule clk = [count]
+// Bluespec's `mkBRAMServer`: a block RAM of `a`-bit addresses and `d`-bit
+// words (`w` is `a` and `d` together, a write's argument), whose read
+// requests are answered in its response FIFO, `first` and `deq`. A word
+// read is at the RAM's output the cycle after its request and in the FIFO
+// the cycle after that, if it has room; until then the word waits at the
+// RAM's output (`pend`), and `request` is not ready while it would replace
+// a word waiting there, so no response is ever lost: the FIFO's two entries
+// and the RAM's output hold every word requested and not yet taken. At full
+// rate, a request every cycle and every response taken the cycle it is
+// first, at most one word waits in the FIFO and nothing waits at the RAM's
+// output. `respond` moves the word at the RAM's output into the FIFO (a
+// value of the RAM, before its actions). `request`, `peek` and `write`
+// leave their arguments at port 0; `serve` makes the read and `store` the
+// write (`read_req` before `write`, and a rule makes one action call on an
+// instance), each clearing at port 1 what it read there, the arguments too:
+// a register read at port 1 in a cycle that does not write it gives what it
+// holds, so an argument left there would be a flip-flop. Cleared by a rule
+// that cannot abort, which is why `respond`, whose `enq` can, is a rule of
+// its own, its next value is a constant and synthesis removes it. `peek` and
+// `out` are the host's port: a read without a response, its word at the
+// RAM's output.
+module bramServer(a, d, w) @(clk) : {
+    value first : unit -> d @clk;
+    value out : unit -> d @clk;
+    action deq : unit @clk;
+    action request : a @clk;
+    action peek : a @clk;
+    action write : w @clk }
+  extern ram = bram : {
+      value read_resp : unit -> d @clk;
+      action read_req : a @clk;
+      action write : w @clk } @(clk)
+  inst resp = fifo(d) @(clk)
+  reg pend : bool @clk = 0
+  reg reqv : bool @clk = 0
+  reg peekv : bool @clk = 0
+  reg reqa : a @clk = 0
+  reg wrv : bool @clk = 0
+  reg wra : w @clk = 0
+  method first(arg) =
+    resp.first
+  method out(arg) =
+    ram.read_resp
+  method deq(arg) =
+    resp.deq()
+  method request(x) when not(pend.rd0 && resp.full) =
+    reqa.wr0(x);
+    reqv.wr0(1)
+  method peek(x) =
+    reqa.wr0(x);
+    peekv.wr0(1)
+  method write(x) =
+    wra.wr0(x);
+    wrv.wr0(1)
+  rule respond @clk =
+    if pend.rd0 && not(resp.full) then resp.enq(ram.read_resp)
+  rule serve @clk =
+    let moved = pend.rd0 && not(resp.full) in
+    let r = reqv.rd1 in
+    if r || peekv.rd1 then ram.read_req(reqa.rd1);
+    pend.wr0(r || pend.rd0 && not(moved));
+    reqv.wr1(0);
+    peekv.wr1(0);
+    reqa.wr1(0)
+  rule store @clk =
+    if wrv.rd1 then ram.write(wra.rd1);
+    wrv.wr1(0);
+    wra.wr1(0)
+  schedule clk = [respond; serve; store; inst resp]
+// A scalar processor: two lanes of every wavefront, with their registers,
+// their predicate stacks and the ALU, a stage a rule. The top hands it a
+// slot (`put`), and takes its memory requests (`memOut`, `memTake`) and its
+// ANY flags (`flagOut`, `flagTake`), and a load's word (`load`).
+module sp() @(clk) : {
+    value memOut : unit -> mreq @clk;
+    value flagOut : unit -> flagv @clk;
+    action put : spslot @clk;
+    action memTake : unit @clk;
+    action flagTake : unit @clk;
+    action load : bits 32 @clk }
+  // The register file, one copy per operand, written alike: 32 registers of
+  // 32 wavefronts of 2 lanes, a word at `reg ++ wavefront ++ half`.
+  inst rfa = bramServer(bits 11, bits 32, bits 43) @(clk)
+  inst rfb = bramServer(bits 11, bits 32, bits 43) @(clk)
+  // The slots between the stages: issued, decoded, in the ALU's second and
+  // third stages, and due in the register file; the memory requests and the
+  // ANY flags, for the top.
+  inst cq = fifo(spslot) @(clk)
+  inst dq = fifo(spdec) @(clk)
+  inst e2q = fifo(cand) @(clk)
+  inst e3q = fifo(cand2) @(clk)
+  inst wq = fifo(res) @(clk)
+  inst mq = fifo(mreq) @(clk)
+  inst fq = fifo(flagv) @(clk)
+  // The predicate state of the 64 threads, every level 1 and depth 0.
+  mem pstack : [bits 6] pstate @clk = 0xff0#12
+  method memOut(arg) =
+    mq.first
+  method flagOut(arg) =
+    fq.first
+  // Issue a slot: read its operands, and queue it.
+  method put(x) =
+    rfa.request(x.c.ra ++ x.c.w ++ x.c.half);
+    rfb.request(x.c.rb ++ x.c.w ++ x.c.half);
+    cq.enq(x)
+  method memTake(arg) =
+    mq.deq()
+  method flagTake(arg) =
+    fq.deq()
+  // Write back a load's word, from the top: the slot due is a load.
+  method load(v) =
+    let r = wq.first in
+    if r.isLoad then
+      wq.deq();
+      if r.we then
+        rfa.write(r.rd ++ r.idx ++ v);
+        rfb.write(r.rd ++ r.idx ++ v)
+    else abort
+  // Decode the slot: nothing the ALU needs comes from the sequencer.
+  rule decode @clk =
+    let x = cq.first in
+    cq.deq();
+    let s = x.s in
+    let c = x.c in
+    let nop = c.op in
+    let lane = c.half ++ s in
+    let t = c.w ++ lane in
+    // The lanes of the thread space: all, the first four, or lane 0.
+    let inW = match c.wc with
+      | 1 => not(c.half) && s <u 4
+      | 2 => not(c.half) && s == 0
+      | _ => 1 end in
+    // Whether this SP takes part in the slot: a load's quarter has four
+    // lanes, a store's slot one.
+    let part = (if nop == LOD then inW && slice[0,1](c.ph) == slice[2,1](s)
+      else if nop == STO then lane == c.ph
+      else inW) in
+    let nIsIf = slice[3,3](nop) == 0b111 && slice[0,3](nop) <=u 5 in
+    let nIsWhile = slice[3,3](nop) == 0b011 && slice[0,3](nop) >=u 2 in
+    let nsel = match nop with
+      | MUL16LO => 1#3
+      | MUL16HI => 2#3
+      | MUL24LO => 3#3
+      | MUL24HI => 4#3
+      | _ => 0#3 end in
+    // The operations that write Rd; FP32 arithmetic is not implemented.
+    let isAlu = nop >=u ADD && nop <=u MIN || nop >=u MUL16LO && nop <=u MUL24HI ||
+      nop >=u AND && nop <=u POP || nop == SHL || nop == SHR in
+    let writes = isAlu && c.ty != FP32 || nop == LODI || nop == TDX || nop == TDY || nop == LOD in
+    let imm32 = match nop with
+      | LODI => match c.ty with
+        | INT32 => sext[32](c.imm)
+        | UINT32 => zext[32](c.imm)
+        | _ => c.imm ++ 0x0000#16 end
+      | TDX => zext[32](t) & ((0x1#32 << c.dxl) - 1)
+      | _ => zext[32](t) >> c.dxl end in
+    dq.enq(spdec { part, op = nop, signed = c.ty == INT32, writes, isLoad = nop == LOD,
+      isStore = nop == STO, isPred = nIsIf || nIsWhile || nop == ELSE || nop == ENDIF,
+      isIf = nIsIf, isElse = nop == ELSE, isEndif = nop == ENDIF,
+      isFlag = nIsIf || nIsWhile || nop == ELSE, first = c.first, q = slice[0,1](c.ph) == 1,
+      cc = (if nIsIf then slice[0,3](nop) else slice[0,3](nop) - 2), sel = nsel, rd = c.rd,
+      idx = c.w ++ c.half, imm = c.imm, imm32 })
+  // The ALU's first stage, from the operands and the decoded slot: the
+  // products' blocks, their corrections, every other result, the memory
+  // request, and the predicates, read and written in this cycle so that
+  // the next slot sees them.
+  rule exec1 @clk =
+    let d = dq.first in
+    let a = rfa.first in
+    let b = rfb.first in
+    dq.deq();
+    rfa.deq();
+    rfb.deq();
+    let op = d.op in
+    let signed = d.signed in
+    let p = (pstack.rd0(d.idx) : pstate) in
+    let stk = p.stk in
+    let dep = p.dep in
+    let active = stk == 0xff in
+    let x16 = slice[0,16](a) in
+    let y16 = slice[0,16](b) in
+    let pu16 = zext[32](x16) * zext[32](y16) in
+    let corr16 = (if signed && slice[15,1](a) == 1 then y16 else 0) +
+      (if signed && slice[15,1](b) == 1 then x16 else 0) in
+    let al = zext[24](slice[0,12](a)) in
+    let ah = zext[24](slice[12,12](a)) in
+    let bl = zext[24](slice[0,12](b)) in
+    let bh = zext[24](slice[12,12](b)) in
+    let x24 = slice[0,24](a) in
+    let y24 = slice[0,24](b) in
+    let corr24 = (if signed && slice[23,1](a) == 1 then y24 else 0) +
+      (if signed && slice[23,1](b) == 1 then x24 else 0) in
+    let lt = (if signed then a <s b else a <u b) in
+    let eq = a == b in
+    let res = match op with
+      | ADD => a + b
+      | SUB => a - b
+      | NEG => 0 - a
+      | ABS => if signed && slice[31,1](a) == 1 then 0 - a else a
+      | MAX => if (if signed then b <s a else b <u a) then a else b
+      | MIN => if lt then a else b
+      | AND => a & b
+      | OR => a | b
+      | XOR => a ^ b
+      | NOT => not(a)
+      | CNOT => zext[32](a == 0)
+      | BVS =>
+        slice[0,1](a) ++ slice[1,1](a) ++ slice[2,1](a) ++ slice[3,1](a) ++ slice[4,1](a) ++
+        slice[5,1](a) ++ slice[6,1](a) ++ slice[7,1](a) ++ slice[8,1](a) ++ slice[9,1](a) ++
+        slice[10,1](a) ++ slice[11,1](a) ++ slice[12,1](a) ++ slice[13,1](a) ++ slice[14,1](a) ++
+        slice[15,1](a) ++ slice[16,1](a) ++ slice[17,1](a) ++ slice[18,1](a) ++ slice[19,1](a) ++
+        slice[20,1](a) ++ slice[21,1](a) ++ slice[22,1](a) ++ slice[23,1](a) ++ slice[24,1](a) ++
+        slice[25,1](a) ++ slice[26,1](a) ++ slice[27,1](a) ++ slice[28,1](a) ++ slice[29,1](a) ++
+        slice[30,1](a) ++ slice[31,1](a)
+      | POP =>
+        let x1 = (a & 0x55555555) + ((a >> 1#1) & 0x55555555) in
+        let x2 = (x1 & 0x33333333) + ((x1 >> 2#2) & 0x33333333) in
+        let x3 = (x2 & 0x0f0f0f0f) + ((x2 >> 4#3) & 0x0f0f0f0f) in
+        let x4 = x3 + (x3 >> 8#4) in
+        let x5 = x4 + (x4 >> 16#5) in
+        x5 & 0x3f
+      | SHL => a << b
+      | SHR => if signed then a >>> b else a >> b
+      | LODI => d.imm32
+      | TDX => d.imm32
+      | TDY => d.imm32
+      | _ => a end in
+    e2q.enq(cand { we = d.part && active && d.writes, isLoad = d.isLoad, rd = d.rd, idx = d.idx,
+      sel = d.sel, signed, res, pu16, ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh,
+      corr16, corr24 });
+    if d.isLoad || d.isStore then
+      mq.enq(mreq { ld = d.isLoad, q = d.q, on = d.part && active, ea = slice[0,16](a) + d.imm,
+        v = b });
+    // The predicates: IF pushes the condition, ELSE inverts the top, ENDIF
+    // pops it, WHILE ands the condition into it; for every thread of the
+    // thread space, active or not.
+    let cond = match d.cc with
+      | 0 => eq
+      | 1 => not(eq)
+      | 2 => lt
+      | 3 => lt || eq
+      | 4 => not(lt || eq)
+      | _ => not(lt) end in
+    let tp = dep - 1 in
+    let bitTop = 0x01#8 << tp in
+    let newp = (if d.isIf then
+        pstate { stk = (stk & not(0x01#8 << dep)) | (zext[8](cond) << dep), dep = dep + 1 }
+      else if d.isElse then pstate { stk = stk ^ bitTop, dep }
+      else if d.isEndif then pstate { stk = stk | bitTop, dep = tp }
+      else pstate { stk = stk & not(zext[8](not(cond)) << tp), dep }) in
+    if d.part && d.isPred then pstack.wr0(d.idx, newp);
+    if d.isFlag then fq.enq(flagv { first = d.first, act = d.part && newp.stk == 0xff })
+  // The second stage: the 24-bit product summed from its four.
+  rule exec2 @clk =
+    let e = e2q.first in
+    e2q.deq();
+    let mid = zext[48](e.lh) + zext[48](e.hl) in
+    let pu24 = (e.hh ++ 0x000000#24) + (mid << 12#6) + zext[48](e.ll) in
+    e3q.enq(cand2 { we = e.we, isLoad = e.isLoad, rd = e.rd, idx = e.idx, sel = e.sel,
+      signed = e.signed, val = e.res, pu16 = e.pu16, pu24, corr16 = e.corr16,
+      corr24 = e.corr24 })
+  // The third stage: the products made signed by their corrections (on
+  // their high halves only), and the result selected.
+  rule exec3 @clk =
+    let f = e3q.first in
+    e3q.deq();
+    let p16 = (slice[16,16](f.pu16) - f.corr16) ++ slice[0,16](f.pu16) in
+    let p24 = (slice[24,24](f.pu24) - f.corr24) ++ slice[0,24](f.pu24) in
+    let val = match f.sel with
+      | 1 => p16
+      | 2 => if f.signed then p16 >>> 16#5 else p16 >> 16#5
+      | 3 => slice[0,32](p24)
+      | 4 => slice[0,32](if f.signed then p24 >>> 24#5 else p24 >> 24#5)
+      | _ => f.val end in
+    wq.enq(res { we = f.we, isLoad = f.isLoad, rd = f.rd, idx = f.idx, val })
+  // Write back the result due, but a load's, whose word the top hands in.
+  rule writeback @clk =
+    let r = wq.first in
+    if r.isLoad then abort
+    else
+      wq.deq();
+      if r.we then
+        rfa.write(r.rd ++ r.idx ++ r.val);
+        rfb.write(r.rd ++ r.idx ++ r.val)
+  schedule clk = [decode; exec1; exec2; exec3; writeback; inst cq; inst dq; inst e2q; inst e3q;
+    inst wq; inst mq; inst fq; inst rfa; inst rfb]
+module top @(clk) : {
+    value halted : unit -> bool @clk;
+    value cycles : unit -> bits 32 @clk;
+    value pc : unit -> bits 16 @clk;
+    value host_data : unit -> bits 32 @clk;
+    action host_imem : bits 53 @clk;
+    action host_mem : bits 44 @clk;
+    action host_addr : bits 12 @clk;
+    action host_start : startarg @clk }
+  inst sp0 = sp() @(clk)
+  inst sp1 = sp() @(clk)
+  inst sp2 = sp() @(clk)
+  inst sp3 = sp() @(clk)
+  inst sp4 = sp() @(clk)
+  inst sp5 = sp() @(clk)
+  inst sp6 = sp() @(clk)
+  inst sp7 = sp() @(clk)
+  // The instruction memory, 1024 words, which the sequencer reads as
+  // egpu.tuna's does, and the shared memory's four banks of 4096 words.
+  extern imem = bram : {
+      value read_resp : unit -> bits 43 @clk;
+      action read_req : bits 10 @clk;
+      action write : bits 53 @clk } @(clk)
+  inst bank0 = bramServer(bits 12, bits 32, bits 44) @(clk)
+  inst bank1 = bramServer(bits 12, bits 32, bits 44) @(clk)
+  inst bank2 = bramServer(bits 12, bits 32, bits 44) @(clk)
+  inst bank3 = bramServer(bits 12, bits 32, bits 44) @(clk)
+  // The store's lane selected, to be written to the banks.
+  inst stq = fifo(sto) @(clk)
+  // The sequencer: the configuration, the current instruction and its slot
+  // counters, the stacks and the flag.
+  reg running : bool @clk = 0
+  reg halted : bool @clk = 0
+  reg fetching : bool @clk = 0
+  reg pc : bits 16 @clk = 0
+  reg ir : word @clk = 0
+  reg depth : bits 6 @clk = 1
+  reg dimxLog : bits 4 @clk = 0
+  reg wv : bits 5 @clk = 0
+  reg ph : bits 4 @clk = 0
+  reg cycles : bits 32 @clk = 0
+  reg any : bool @clk = 0
+  reg csp : bits 4 @clk = 0
+  reg lsp : bits 3 @clk = 0
+  mem cstack : [bits 4] bits 16 @clk
+  mem lstack : [bits 3] bits 17 @clk
+  // Count the cycles the core runs.
+  rule count @clk =
+    if running.rd0 then cycles.wr0(cycles.rd0 + 1)
+  // The sequencer: hand the next slot of the current instruction to the
+  // SPs, or run a sequencer instruction, and keep the next word fetched, as
+  // egpu.tuna's: while an instruction at `pc` runs, `imem.read_resp` holds
+  // the word at `pc + 1`; a taken branch asks for its target and takes a
+  // cycle (`fetching`) to get it.
+  rule issue @clk =
+    let wd = imem.read_resp in
+    let i = ir.rd0 in
+    let op = i.op in
+    let wc = slice[2,2](i.ts) in
+    let dc = slice[0,2](i.ts) in
+    let full = wc == 0 || wc == 3 in
+    let isSeq = slice[3,3](op) == 0b110 in
+    let isNop = op == NOP in
+    let isLoad = op == LOD in
+    let isStore = op == STO in
+    let d = depth.rd0 in
+    let dp = match dc with
+      | 0 => 0x01#6
+      | 1 => d
+      | 2 => (if d >> 1#1 == 0 then 0x01#6 else d >> 1#1)
+      | _ => (if d >> 2#2 == 0 then 0x01#6 else d >> 2#2) end in
+    let spw = (if isSeq || isNop then 0x01#5
+      else if isLoad then (if full then 0x04#5 else 1)
+      else if isStore then (if full then 0x10#5 else if wc == 1 then 4 else 1)
+      else if full then 0x02#5
+      else 1) in
+    let w = wv.rd0 in
+    let p = ph.rd0 in
+    let pcv = pc.rd0 in
+    let lastP = zext[5](p) + 1 == spw in
+    let lastW = zext[6](w) + 1 == dp in
+    let lastSlot = lastP && lastW in
+    let half = (if isLoad then slice[1,1](p) else if isStore then slice[3,1](p) else slice[0,1](p)) in
+    if running.rd0 then
+      if fetching.rd0 then
+        ir.wr0(wd);
+        fetching.wr0(0);
+        imem.read_req(slice[0,10](pcv + 1))
+      else if isSeq then
+        match op with
+        | JMP =>
+          pc.wr0(i.imm);
+          fetching.wr0(1);
+          imem.read_req(slice[0,10](i.imm))
+        | JSR =>
+          cstack.wr0(csp.rd0, pcv + 1);
+          csp.wr0(csp.rd0 + 1);
+          pc.wr0(i.imm);
+          fetching.wr0(1);
+          imem.read_req(slice[0,10](i.imm))
+        | RTS =>
+          let r = cstack.rd0(csp.rd0 - 1) in
+          csp.wr0(csp.rd0 - 1);
+          pc.wr0(r);
+          fetching.wr0(1);
+          imem.read_req(slice[0,10](r))
+        | INIT =>
+          lstack.wr0(lsp.rd0, zext[17](i.imm));
+          lsp.wr0(lsp.rd0 + 1);
+          pc.wr0(pcv + 1);
+          ir.wr0(wd);
+          imem.read_req(slice[0,10](pcv + 2))
+        | LOOP =>
+          let cnt = lstack.rd0(lsp.rd0 - 1) - 1 in
+          if cnt >s 0 then
+            lstack.wr0(lsp.rd0 - 1, cnt);
+            pc.wr0(i.imm);
+            fetching.wr0(1);
+            imem.read_req(slice[0,10](i.imm))
+          else
+            lsp.wr0(lsp.rd0 - 1);
+            pc.wr0(pcv + 1);
+            ir.wr0(wd);
+            imem.read_req(slice[0,10](pcv + 2))
+        | STOP =>
+          halted.wr0(1);
+          running.wr0(0)
+        | JANY =>
+          if any.rd0 then
+            pc.wr0(i.imm);
+            fetching.wr0(1);
+            imem.read_req(slice[0,10](i.imm))
+          else
+            pc.wr0(pcv + 1);
+            ir.wr0(wd);
+            imem.read_req(slice[0,10](pcv + 2))
+        | JNONE =>
+          if not(any.rd0) then
+            pc.wr0(i.imm);
+            fetching.wr0(1);
+            imem.read_req(slice[0,10](i.imm))
+          else
+            pc.wr0(pcv + 1);
+            ir.wr0(wd);
+            imem.read_req(slice[0,10](pcv + 2))
+        | _ =>
+          pc.wr0(pcv + 1);
+          ir.wr0(wd);
+          imem.read_req(slice[0,10](pcv + 2))
+        end
+      else
+        // A slot of a thread-space instruction: count it, and at the last
+        // one move to the next word; hand it to the SPs, but a NOP's.
+        if lastSlot then
+          wv.wr0(0);
+          ph.wr0(0);
+          pc.wr0(pcv + 1);
+          ir.wr0(wd);
+          imem.read_req(slice[0,10](pcv + 2))
+        else if lastP then
+          wv.wr0(w + 1);
+          ph.wr0(0)
+        else ph.wr0(p + 1);
+        if not(isNop) then
+          let c = slot { op, ty = i.ty, rd = i.rd, ra = i.ra, rb = (if isStore then i.rd else i.rb),
+            imm = i.imm, w, half, ph = p, wc, first = w == 0 && p == 0, dxl = dimxLog.rd0 } in
+          sp0.put(spslot { s = 0, c });
+          sp1.put(spslot { s = 1, c });
+          sp2.put(spslot { s = 2, c });
+          sp3.put(spslot { s = 3, c });
+          sp4.put(spslot { s = 4, c });
+          sp5.put(spslot { s = 5, c });
+          sp6.put(spslot { s = 6, c });
+          sp7.put(spslot { s = 7, c })
+  // The memory requests of the slot in its second stage, from every SP: a
+  // load's four lanes read through the four banks, lane l through bank l
+  // mod 4, or a store's lane selected, if its thread is active.
+  rule memory @clk =
+    let m0 = sp0.memOut in
+    let m1 = sp1.memOut in
+    let m2 = sp2.memOut in
+    let m3 = sp3.memOut in
+    let m4 = sp4.memOut in
+    let m5 = sp5.memOut in
+    let m6 = sp6.memOut in
+    let m7 = sp7.memOut in
+    sp0.memTake();
+    sp1.memTake();
+    sp2.memTake();
+    sp3.memTake();
+    sp4.memTake();
+    sp5.memTake();
+    sp6.memTake();
+    sp7.memTake();
+    if m0.ld then
+      bank0.request(slice[0,12](if m0.q then m4.ea else m0.ea));
+      bank1.request(slice[0,12](if m0.q then m5.ea else m1.ea));
+      bank2.request(slice[0,12](if m0.q then m6.ea else m2.ea));
+      bank3.request(slice[0,12](if m0.q then m7.ea else m3.ea))
+    else
+      let m = (if m0.on then m0 else if m1.on then m1 else if m2.on then m2 else if m3.on then m3
+        else if m4.on then m4 else if m5.on then m5 else if m6.on then m6 else m7) in
+      if m.on then stq.enq(sto { ea = m.ea, v = m.v })
+  // The ANY flag: IF, WHILE and ELSE set it to whether a thread of the
+  // thread space is active afterwards, over the instruction's slots.
+  rule flag @clk =
+    let f0 = sp0.flagOut in
+    let f1 = sp1.flagOut in
+    let f2 = sp2.flagOut in
+    let f3 = sp3.flagOut in
+    let f4 = sp4.flagOut in
+    let f5 = sp5.flagOut in
+    let f6 = sp6.flagOut in
+    let f7 = sp7.flagOut in
+    sp0.flagTake();
+    sp1.flagTake();
+    sp2.flagTake();
+    sp3.flagTake();
+    sp4.flagTake();
+    sp5.flagTake();
+    sp6.flagTake();
+    sp7.flagTake();
+    any.wr0((if f0.first then 0 else any.rd0) ||
+      (f0.act || f1.act || f2.act || f3.act || f4.act || f5.act || f6.act || f7.act))
+  // A store writes its lane's word to every bank.
+  rule store @clk =
+    let st = stq.first in
+    stq.deq();
+    bank0.write(slice[0,12](st.ea) ++ st.v);
+    bank1.write(slice[0,12](st.ea) ++ st.v);
+    bank2.write(slice[0,12](st.ea) ++ st.v);
+    bank3.write(slice[0,12](st.ea) ++ st.v)
+  // A load's words, to the SPs: SP s takes bank s mod 4's.
+  rule load @clk =
+    let d0 = bank0.first in
+    let d1 = bank1.first in
+    let d2 = bank2.first in
+    let d3 = bank3.first in
+    bank0.deq();
+    bank1.deq();
+    bank2.deq();
+    bank3.deq();
+    sp0.load(d0);
+    sp1.load(d1);
+    sp2.load(d2);
+    sp3.load(d3);
+    sp4.load(d0);
+    sp5.load(d1);
+    sp6.load(d2);
+    sp7.load(d3)
+  method halted(arg) =
+    halted.rd0
+  method cycles(arg) =
+    cycles.rd0
+  method pc(arg) =
+    pc.rd0
+  method host_data(arg) =
+    bank0.out
+  method host_imem(x) when not(running.rd0) =
+    imem.write(x)
+  method host_mem(x) when not(running.rd0) =
+    bank0.write(x);
+    bank1.write(x);
+    bank2.write(x);
+    bank3.write(x)
+  method host_addr(a) when not(running.rd0) =
+    bank0.peek(a)
+  method host_start(x) when not(running.rd0) =
+    depth.wr0(x.d);
+    dimxLog.wr0(x.dxl);
+    running.wr0(1);
+    halted.wr0(0);
+    fetching.wr0(1);
+    pc.wr0(0);
+    imem.read_req(0);
+    cycles.wr0(0);
+    wv.wr0(0);
+    ph.wr0(0);
+    csp.wr0(0);
+    lsp.wr0(0);
+    any.wr0(0)
+  schedule clk = [value halted; value cycles; value pc; value host_data; count; issue; memory; flag;
+    store; load; action host_imem; action host_mem; action host_addr; action host_start;
+    inst sp0; inst sp1; inst sp2; inst sp3; inst sp4; inst sp5; inst sp6; inst sp7; inst stq;
+    inst bank0; inst bank1; inst bank2; inst bank3]

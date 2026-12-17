@@ -292,6 +292,9 @@ given to any other is an error, rather than ignored. -/
 #guard (exec ["list", "--flatten"]).err.startsWith
   ("tuna: --flatten is an option of print, flatten, opt, check, run, fire, verilog, images, " ++
     "parse, cpp and testbench only\n")
+#guard (exec ["print", "collatz", "--schedule"]).err.startsWith
+  ("tuna: --schedule is an option of opt, check, run, fire, verilog, images, cpp and " ++
+    "testbench only\nusage:")
 -- `--dynamic` and `--opt` are gone: `--no-opt` is the one switch.
 #guard ["--dynamic", "--opt"].all fun o =>
   (exec ["verilog", "collatz", o]).err.startsWith s!"tuna: unknown option {o}\n"

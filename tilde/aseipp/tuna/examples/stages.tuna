@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// What the scheduler (`tuna opt --schedule`, notes/design.md,
+// "Optimizations") does with a pipeline whose stages are listed from the
+// first to the last, as a designer lists them, and with two rules that no
+// order lets fire together.
+//
+// `fetch`, `step` and `retire` pass a count through two one-entry stage
+// registers, each a valid bit and a value: a stage takes its input when
+// it is full, reading it at port 0 and emptying it at port 0, and fills its
+// output when it is empty, reading the valid bit at port 1 and writing at
+// port 1, so that it sees the next stage empty it in the same cycle. Listed
+// front to back, a stage that filled its output aborts the next one, whose
+// port-0 read comes after that write: a stage moves every other cycle. The
+// scheduler puts each stage before the one that feeds it (`retire`, `step`,
+// `fetch`), and the count moves every cycle.
+//
+// `ping` and `pong` each read at port 0 what the other writes at port 0: in
+// either order the second aborts. The scheduler keeps them as written, and
+// `tuna check --schedule` reports the cycle.
+
+design stages
+module top @(clk) : { value out : unit -> bits 8 @clk }
+  reg n : bits 8 @clk = 0
+  reg v1 : bool @clk = 0
+  reg d1 : bits 8 @clk = 0
+  reg v2 : bool @clk = 0
+  reg d2 : bits 8 @clk = 0
+  reg o : bits 8 @clk = 0
+  reg a : bits 8 @clk = 0
+  reg b : bits 8 @clk = 0
+  rule fetch @clk when not(v1.rd1) =
+    d1.wr1(n.rd0);
+    v1.wr1(1);
+    n.wr0(n.rd0 + 1)
+  rule step @clk when v1.rd0 && not(v2.rd1) =
+    v1.wr0(0);
+    d2.wr1(d1.rd0 + 1);
+    v2.wr1(1)
+  rule retire @clk when v2.rd0 =
+    v2.wr0(0);
+    o.wr0(d2.rd0)
+  rule ping @clk =
+    a.wr0(b.rd0 + 1)
+  rule pong @clk =
+    b.wr0(a.rd0 + 1)
+  method out(arg) =
+    o.rd0
+  schedule clk = [value out; fetch; step; retire; ping; pong]

@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// The two-entry FIFO of examples/egpu/egpu_bsv.tuna, Bluespec's `mkFIFO`,
+// tried in both orders: `qa` is enqueued before it is dequeued in a cycle
+// (`action enqA` before `action deqA`, a pipeline's stages listed from the
+// first to the last) and `qb` dequeued before it is enqueued. The FIFO keeps
+// its two entries in two registers, with a head bit and a count; `enq`
+// writes the tail entry and `first` reads the head one, so they touch
+// different registers whenever both can fire, and `enq` and `deq` only mark
+// that they happened (at port 0), which the FIFO's rule `count` applies at
+// the end of the cycle (reading the marks at port 1, and clearing them at
+// port 1: Kôika's wires, which cost no flip-flop since `count` always
+// fires). So with one entry `enq` and `deq` both fire in either order; with
+// none `first` and `deq` abort and `enq` fires; with two `enq` aborts and
+// `deq` fires, in either order, as `mkFIFO`'s `enq` is not ready when the
+// FIFO is full whatever `deq` does. A FIFO's instance comes after every
+// rule and method that calls it in its parent's schedule, so that `count`
+// sees the cycle's calls. The text of `fifo` is egpu_bsv.tuna's.
+
+design fifo
+module fifo(t) @(clk) : {
+    value first : unit -> t @clk;
+    value full : unit -> bool @clk;
+    action enq : t @clk;
+    action deq : unit @clk }
+  reg d0 : t @clk = 0
+  reg d1 : t @clk = 0
+  reg head : bool @clk = 0
+  reg cnt : bits 2 @clk = 0
+  reg enqd : bool @clk = 0
+  reg deqd : bool @clk = 0
+  method first(arg) when cnt.rd0 != 0 =
+    if head.rd0 then d1.rd0 else d0.rd0
+  method full(arg) =
+    cnt.rd0 == 2
+  // The tail entry: the head's with no entry, the other with one.
+  method enq(x) when cnt.rd0 != 2 =
+    if head.rd0 == (cnt.rd0 == 1) then d0.wr0(x) else d1.wr0(x);
+    enqd.wr0(1)
+  method deq(arg) when cnt.rd0 != 0 =
+    deqd.wr0(1)
+  rule count @clk =
+    let e = enqd.rd1 in
+    let d = deqd.rd1 in
+    if d then head.wr0(not(head.rd0));
+    if e && not(d) then cnt.wr0(cnt.rd0 + 1)
+    else if d && not(e) then cnt.wr0(cnt.rd0 - 1);
+    enqd.wr1(0);
+    deqd.wr1(0)
+  schedule clk = [count]
+module top @(clk) : {
+    value firstA : unit -> bits 8 @clk;
+    value firstB : unit -> bits 8 @clk;
+    action enqA : bits 8 @clk;
+    action deqA : unit @clk;
+    action deqB : unit @clk;
+    action enqB : bits 8 @clk }
+  inst qa = fifo(bits 8) @(clk)
+  inst qb = fifo(bits 8) @(clk)
+  method firstA(arg) =
+    qa.first
+  method firstB(arg) =
+    qb.first
+  method enqA(x) =
+    qa.enq(x)
+  method deqA(arg) =
+    qa.deq()
+  method deqB(arg) =
+    qb.deq()
+  method enqB(x) =
+    qb.enq(x)
+  schedule clk = [value firstA; value firstB; action enqA; action deqA; action deqB; action enqB;
+    inst qa; inst qb]

@@ -458,6 +458,26 @@ info: 'Tuna.Theorems.printed_derived' depends on axioms: [propext, Classical.cho
 #guard_msgs in
 #print axioms Theorems.reorder_fired
 
+/-- info: 'Tuna.Theorems.oraat_opt_externs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.oraat_opt_externs
+
+/-- info: 'Tuna.Theorems.opt_wf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.opt_wf
+
+/--
+info: 'Tuna.Theorems.schedule_scheduleOnly' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.schedule_scheduleOnly
+
+/--
+info: 'Tuna.Theorems.schedule_permutes' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.schedule_permutes
+
 /-! ## The printer's names -/
 
 /-- info: 'Tuna.Theorems.names_fresh' depends on axioms: [propext, Classical.choice, Quot.sound] -/

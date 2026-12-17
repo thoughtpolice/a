@@ -3458,19 +3458,39 @@ instruction memory, the banks and the sixteen register files with the
 emulator's final state, which `examples/egpu/fixtures.py` wrote with the
 toolchain's emulator, configured as the design is (the features `base`,
 `pred` and `branch`, 4096 words, 8 levels, a one-cycle branch penalty).
+An expectation's `cycles` is this design's, by its slot model. Another
+design of the same host port and outputs that spends other cycles has a
+golden of its own, `examples/egpu/<design>.cycles`, a `<program>
+<cycles>` line a program: with `--cycles <file>`, check.sh takes the
+program from the expectation's name, checks `cycles` against the golden's
+count (a program the golden lacks is an error), and runs the ticks that
+design needs, its cycles and 4 more before the read-back; the outputs,
+the memory read back and the digests are checked against the emulator
+as without it. `check.sh --report-cycles` checks nothing: it runs a
+program until the core halts (up to 4 times the expectation's run, or
+`--budget K` times) and prints its `<program> <cycles>` line, from which
+a golden is made.
 
 **The programs.** `mini` (a thread-space operation, an immediate, a store)
 and `smoke` (every implemented instruction, the three widths, the
 predicates, both loops, a subroutine, 32 threads), written for this
 design, and eight of the toolchain's examples that the integer core
 covers, unchanged: `gcd`, `isqrt`, `prefix_sum`, `fir_q15`, `cordic`,
-`hamming_knn`, `floyd_warshall` and `collatz`. Each is checked on the C++
-simulator and on the Verilator model (`egpu-<name>-sim`,
-`egpu-<name>-rtl`); `mini` is also run by the cycle semantics against
-both, tick by tick (`egpu-mini-trace`), which takes a tenth of a second a
-tick on this design, the digests of the sixteen register files in every
-tick's trace, so the others are not. The final states agree on every
-program, and the cycles are the model's:
+`hamming_knn`, `floyd_warshall` and `collatz`. The targets are rows of
+`EGPU_DESIGNS` in `BUILD`, one an eGPU design, `egpu`, `egpu_bsv` and
+`egpu_bsv_p` (*The eGPU, Bluespec style*): its name, which is its
+design's and its targets', its file (a path, or a target that makes it),
+and its golden of cycles, or none for a design that
+spends the slot model's (as this one does). Each program is checked on a design's C++ simulator and
+on its Verilator model (`<design>-<name>-sim`, `<design>-<name>-rtl`,
+`egpu-<name>-sim` and `egpu-<name>-rtl` for this design); `mini` is also
+run by the cycle semantics against both, tick by tick
+(`<design>-mini-trace`), which takes about 4 ms a tick on this design,
+the digests of the sixteen register files in every tick's trace
+included, half a second in all; the others are not in the suite, and
+`<design>-smoke-sem`, built on request, runs `smoke` by the cycle
+semantics with every digest (about half a minute). The final states agree on every program, and the
+cycles are the model's:
 
 | Program | Threads | Instructions executed | Emulator cycles | Design cycles |
 | --- | --- | --- | --- | --- |
@@ -3490,13 +3510,51 @@ full-width operations (the two slots a wavefront) and about the same on
 those dominated by loads and stores (`prefix_sum`, `floyd_warshall`),
 whose slots are the reference's.
 
-**Place and route.** `pnr-egpu-ecp5` (built on request) emits the design
-with its library modules, synthesizes it with Yosys for a Lattice ECP5
-and places and routes it with nextpnr for the 85K part, a report of cells
-and frequency. With seed 1, over the shapes the design has had, each a
-commit: the ALU fed from the register files' outputs in one cycle; the
-operand registers added; the ALU in two stages; the control decoded and
-registered in each SP; the ALU in three stages with the products one
+**Place and route.** `pnr-<design>-ecp5` (built on request, about two
+minutes on one thread) emits a design with its library modules,
+synthesizes it with Yosys for a Lattice ECP5 and places and routes it
+with nextpnr for the 85K part, seed 1, Yosys and nextpnr on one thread
+each: a report of the cells, the frequency after routing and the
+critical path, its source and sink (a cell and its port each) and its
+logic and routing, from nextpnr's last report of it (nextpnr's whole log
+is `pnr-<design>-ecp5[log]`). `pnr-<design>-ecp5-no-opt` is the same of
+the design as written, `verilog --externs --no-opt --flatten`.
+`egpu-compare`, built on request too, prints one table
+(`examples/egpu/compare.sh`): a row for each design and variant, with the
+cycles of the ten programs on the design's C++ simulator
+(`<design>-cycles`, `check.sh --report-cycles` on each program, in the
+form of a golden), the same with `--no-opt` since an optimization changes
+no tick (`opt_tick`), the cells, the frequency and the critical path;
+then the cycles of each program. Today's (Yosys 0.69, nextpnr 0.11.1):
+
+| design | variant | cycles | LUT4 | TRELLIS_FF | CCU2C | DP16KD | MULT18X18D | Fmax | logic | routing | critical path |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| egpu | optimized | 204963 | 19321 | 4725 | 1181 | 99 | 40 | 59.84 MHz | 3.23 ns | 13.48 ns | `sp7_e2_next_TRELLIS_FF_Q_25.Q` → `sp7_e2_TRELLIS_FF_Q_227.M` |
+| egpu | no-opt | 204963 | 19720 | 4725 | 1181 | 99 | 40 | 54.30 MHz | 5.50 ns | 12.91 ns | `lsp_TRELLIS_FF_Q.Q` → `imem.mem.0.1.ADB10` |
+
+The block RAMs are the register files (2 × 8 × 4), the banks (4 × 8) and
+the instruction memory (3); the multipliers, one block for each of an
+SP's five unsigned products (Yosys takes a product of zero-extended
+operands at the operands' width but not one of sign-extended operands:
+the signed products as first written took six blocks an SP with their
+combining adders on the path). The optimized design's critical path runs
+inside SP 7, from a register of its stages through the decoded control
+(`c1`) and the ALU's first stage into its candidates (`e2`); the design
+as written's from the sequencer's loop stack pointer (`lsp`) through
+LOOP's choice of the next address into the instruction memory's read
+port. Either is placement more than logic, 70 to 80% of it wire: the
+eight SPs and the four banks are spread over the part. The IR passes
+change little in this design's hardware: the netlist compiled with
+`--no-opt` differs by three wires, the dynamic conflict checks of
+`host_imem` and `host_start` that the certificate drops; placed and
+routed it has 2% more LUT4 and the same flip-flops, carry chains, block
+RAMs and multipliers, and a 9% lower frequency, about what one seed
+moves against another (`TIMING` in `BUILD`).
+
+The design got there in six shapes, each a commit, placed and routed
+with seed 1: the ALU fed from the register files' outputs in one cycle;
+the operand registers added; the ALU in two stages; the control decoded
+and registered in each SP; the ALU in three stages with the products one
 block each; and the memory paths pipelined (the load's request and the
 store's lane a stage after the address, the store's write one more):
 
@@ -3511,47 +3569,16 @@ store's lane a stage after the address, the store's write one more):
 | critical path, logic | 15.4 ns | 10.5 ns | 7.9 ns | 8.4 ns | 3.8 ns | 3.2 ns |
 | critical path, routing | 17.8 ns | 18.3 ns | 15.7 ns | 12.4 ns | 16.2 ns | 13.5 ns |
 
-The block RAMs are the register files (2 × 8 × 4), the banks (4 × 8) and
-the instruction memory (3); the multipliers, since the split, one block
-for each of an SP's five unsigned products. Yosys takes a product of
-zero-extended operands at the operands' width but not one of
-sign-extended operands: the signed products as first written took six
-blocks an SP with their combining adders on the path, and nine once
-registered. In the first shape the critical path ran from a register
-file's output (a block RAM's clock-to-output is 5.8 ns on this part)
-through the ALU and the result multiplexer into the result register. The
-operand registers took the RAM off it, at one slot of latency, which the
-model has room for (above); the path was then from the control stage
-through the predicate lookup and the ALU into the result register, the
-48-bit product, the two barrel shifters and the operation's multiplexer
-in one cycle. The second stage took the product's selection and the
-shifts by constants out of that cycle, at no latency; the path was then
-from the control stage register through the type's signedness, which
-selected the extension of the multiplier's operands in every SP, into a
-multiplier, its combining adders and the candidates register, 7 of its
-15.7 ns of routing the control's fanout to the eight SPs. The control
-copies in the SPs took that fanout off: 8.4 ns of logic and 12.4 of
-routing, the operand select, the multiplier and its adders. The third
-stage with the single-block products took the multiplier off, at one
-slot: 3.8 ns of logic and 16.2 of routing, from the sequencer's control
-stage through the store's selection of its lane's SP, the predicate state
-read from that SP's stack and the four bank writes, a path from the top
-module's registers out to every SP and back to the banks, nearly all of
-it wire. The memory stages took the stack and the selection off it: the
-path is now from an SP's registered load address through the quarter's
-select and the port's multiplexer with the host's request into a bank's
-address register, 3.2 ns of logic and 13.5 of wire from one corner of
-the part to the other; the sequencer's loop stack (`lsp`, its read, the
-17-bit decrement and the compare) is close behind. What is left is
-placement, not logic: the eight SPs and the four banks are spread over
-the part, and every path from one to the other is wire. The flip-flops
-are the registers added at each step (the operands, the control copies,
-the candidates of two stages, the memory stages); the LUT4
-count moved a few percent with Yosys's mapping each time. The IR passes
-change nothing in this design's hardware: the netlist compiled with
-`--no-opt` differs by three wires, the dynamic conflict checks of
-`host_imem` and `host_start` that the certificate drops, and the two
-place and route in 2% of each other.
+Each shape took the then critical path's worst stage off it: the operand
+registers the register file's clock-to-output (5.8 ns on this part), at
+a slot of latency the model has room for; the second stage the product's
+selection and the shifts by constants; the control copies in the SPs the
+sequencer's fanout to the eight SPs (7 of 15.7 ns of routing); the third
+stage, with the single-block products, the multiplier, at a slot; and the
+memory stages the predicate stack and the store's selection of its lane
+on the way from the top's registers to the banks. The flip-flops are the
+registers added at each step; the LUT4 count moved a few percent with
+Yosys's mapping each time.
 
 **What the port found.** The language carried the design without
 additions: bundles for the word, the slot's control and the SP's
@@ -3561,9 +3588,394 @@ name at every call site (eight lines for each of `issue`, `exec` and
 `writeback`, and a `match` of eight arms to select a store's lane), the
 16-fold form of which a construct over instance arrays would fold; the
 three-rule shape above is forced rather than chosen; and a design of 79
-instances runs at a tenth of a second a tick in the cycle semantics,
-almost all of it the digests of the block RAMs' 40K words printed in every
-tick's trace.
+instances runs at about 4 ms a tick in the cycle semantics, the digests
+of the block RAMs' 40K words printed in every tick's trace included.
+
+## The eGPU, Bluespec style
+
+`examples/egpu/egpu_bsv.tuna` is the eGPU of the section before written
+again, as a Bluespec user would write it fresh: the same machine (the ISA
+subset, the host port and the outputs, 8 SPs serving 16 lanes as two
+slots a wavefront, the register files' layout and the instances' names,
+so `check.sh` and the fixtures apply unchanged), with the same assumption
+that programs are free of hazards (nothing waits for a result), but no
+stage register, valid bit or port-1 read of its own. Every pipeline stage
+is a rule that takes from its input FIFO (`first`, `deq`) and puts into
+its output FIFO (`enq`), so that its readiness is the FIFOs' guards, and
+every schedule lists the rules from the first stage to the last. It is
+the first half of an experiment: how far Tuna's passes bring such a
+design towards the hand-scheduled one, and which pass is missing (a
+scheduler, *Optimizations*). 757 lines against `egpu.tuna`'s 702 (590
+and 516 without comments).
+
+**Two library modules**, at the top of the file since a design file
+cannot import another, the only places with port-1 reads and writes, as
+inside a library:
+
+- `fifo(t)`, Bluespec's `mkFIFO`: two entries in two registers, the head
+  entry's index, a count, and a rule `count`. `first` reads the head
+  entry and `enq` writes the tail one; `enq` and `deq` only mark that
+  they happened, at port 0, and `count`, which always fires, reads the
+  marks at port 1, moves the head and the count, and clears the marks at
+  port 1 (Kôika's wires, as `cc_fifo`'s `count`, *The cclib cells*: they
+  cost no flip-flop). `first` and `deq` are guarded by a count other
+  than 0 and `enq` by one other than 2. So with one entry `enq` and `deq`
+  touch different registers and both fire in either order; with none,
+  `first` and `deq` abort and `enq` fires; with two, `enq` aborts and
+  `deq` fires, in either order (as in `mkFIFO`, whose `enq` is not ready
+  when it is full, whatever `deq` does). An entry enqueued in a cycle is
+  first from the next: a FIFO between two stages is a register's latency,
+  and at full rate it holds one entry. `examples/egpu/fifo.tuna` has the
+  module's text and two instances, one enqueued then dequeued in a cycle,
+  the other dequeued then enqueued, under one stimulus; its trace
+  (`egpu-fifo-trace`, a golden) is the same for both.
+- `bramServer(a, d, w)`, Bluespec's `mkBRAMServer`: a `bram` of `a`-bit
+  addresses and `d`-bit words (`w` a write's argument, both; the widths are
+  type parameters, which an extern's interface takes as any other type,
+  since a named module is read again for each instance), with `request`,
+  `write`, and a response FIFO (`first`, `deq`, a `fifo(d)`). A word
+  requested is at the RAM's output the cycle after and in the FIFO the
+  cycle after that, if it has room; until then it waits at the RAM's
+  output (`pend`), and `request` is not ready while it would replace a
+  word waiting there (the FIFO full and a word pending), so the FIFO's two
+  entries and the RAM's output hold every word requested and not yet
+  taken: no response is lost to a stall, Bluespec's credit. At full rate
+  (a request every cycle, every response taken the cycle it is first) a
+  word is in the FIFO for one cycle and none waits at the output. The rule
+  `respond` moves the RAM's output into the FIFO; the methods leave their
+  arguments at port 0, and the rules `serve` and `store` make the read and
+  the write, each clearing at port 1 what it read there, the arguments
+  too. A register read at port 1 in a cycle that does not write it gives
+  what it holds, so an argument not cleared is a flip-flop whose output
+  reaches the RAM's argument; cleared by a rule that cannot abort, its next
+  value is a constant and synthesis removes it. A first version moved the
+  word in `serve`, whose `enq` can abort, so that its `serve_fired` was no
+  constant, though the rule never aborts (`enq` is called only when the
+  FIFO is not full, which no analysis sees): the read addresses stayed
+  flip-flops, and placed and routed it had 264 more of them (12,655) and
+  529 more LUT4. The netlist leaves a fired signal of `~x | 1'b1` for
+  Yosys to fold. `peek` (a read with no response) and `out` (the
+  RAM's output) are the host's port.
+
+**The structure.** An SP is a module of five rules over seven FIFOs and
+two servers (`rfa`, `rfb`): `put` (from the top) requests a slot's
+operands from both register files and queues the slot (`cq`); `decode`
+decodes it into `dq`, while the servers move the words into their
+response FIFOs (the operand registers of `egpu.tuna`, `opa` and `opb`);
+`exec1`, the ALU's first stage, takes the decoded slot and both operands,
+reads and writes the predicate stack (so an `IF.t0` and the next slot see
+each other, as before) and puts the candidates into `e2q`, a load's or a
+store's request into `mq`, and an IF's, WHILE's or ELSE's thread activity
+into `fq`; `exec2` and `exec3` are the second and third stages (`e3q`,
+`wq`); `writeback` writes the result due into both register files, but a
+load's. The top's sequencer (`issue`) is `egpu.tuna`'s, reading the
+instruction memory directly as Bluespec's `BRAMCore` would (a server's
+response FIFO would cost a taken branch a second cycle and the prefetch
+an epoch), and hands each slot of a thread-space instruction to all
+eight SPs in one rule (`sp.put`, a NOP's to none); `memory` takes the
+eight SPs' memory requests in one rule and makes a load's four bank reads
+(lane l through bank l mod 4) or queues a store's lane (`stq`); `flag`
+takes their activities and sets ANY; `store` writes the lane to the four
+banks, each a `bramServer`; `load` takes the four banks' responses and
+hands SP s bank s mod 4's word (`sp.load`, which writes it back); `count`
+counts the cycles, a rule of its own so that a stalled sequencer would
+not stop it. The top's rules that take from all eight SPs keep them in
+lockstep by the FIFOs' guards alone: if one SP's FIFO cannot take or give,
+the rule waits for all.
+
+**What the semantics forced.** Every rule list is front to back:
+`count; issue; memory; flag; store; load` in the top and `decode; exec1;
+exec2; exec3; writeback` in an SP; nothing is ordered back to front, and
+the FIFOs make the order of a producer and its consumer irrelevant. The
+orders and splits the semantics still forced, which are the edges a
+scheduler must find (Bluespec's compiler finds them from the methods'
+conflict matrices):
+
+1. *An instance after its callers.* A FIFO's `count` and a server's
+   `serve` and `store` read at port 1 the marks and arguments their
+   methods wrote at port 0 in the cycle, so each instance's item comes
+   after every rule, method and environment action that calls it:
+   `inst cq` … `inst rfb` after the five rules in an SP, `inst resp`
+   after `respond` in a server, and in the top `inst sp0` … `inst sp7`
+   after `issue`, `memory`, `flag` and `load` (which call the SPs' FIFOs
+   and servers through the SPs' methods), `inst stq` after `memory` and
+   `store`, and `inst bank0` … `inst bank3` after `memory`, `store`,
+   `load` and the host's actions. A write at port 0 before a read or a
+   write at port 1 of the same register.
+2. *Values first.* The top's `value` items come before the rules: they
+   read at port 0 registers the rules write (`cycles`, `pc`, `halted`),
+   and `host_data` reads bank 0's RAM's output (`bank0.out`) before any
+   action on that RAM. A port-0 read before a port-0 write; an extern's
+   value before its actions.
+3. *Method order inside a server.* `respond` (the RAM's `read_resp`)
+   before `serve` (`read_req`) before `store` (`write`), the `bram`'s
+   method order; the
+   host's actions after `issue`, whose `imem.read_req` precedes
+   `host_imem`'s `imem.write`. An extern's actions in declaration order.
+4. *One action call on an instance per rule.* A server's read and write
+   are two rules (`serve`, `store`) because one rule cannot call both of
+   one RAM's actions (and `respond` a third, for the flip-flops above); the top's `issue`, `memory`, `flag` and `load` call
+   one action of every SP each, so they could not be one rule even where
+   their stages coincide (`memory` and `flag`). A load's word reaches the
+   SP through a method (`sp.load`, from the top's `load`), exclusive with
+   the SP's `writeback` by the kind of the slot at the head of `wq`,
+   because the word is the top's banks' and an SP cannot call its parent:
+   through an SP's FIFO it would arrive a cycle after the other results,
+   out of order. This is the one split the hand-written design does not
+   have in some form (it had `wb` for the same reason).
+
+None of them is a back-to-front order of stages. What a scheduler
+(*Optimizations*, the scheduler) must see is therefore orders between rules and instances by port
+(1 and 2), between rules by an extern's method order (3), and, from the
+FIFOs, edges it should not need: statically `first` reads both entries
+and `enq` writes both, so a per-register analysis sees a consumer that
+reads at port 0 what its producer writes at port 0 and would put the
+consumer first, a back-to-front order that is valid but unnecessary here.
+
+**Timing, and why the emulator's programs run.** A slot issued in cycle
+*k* has its register-file reads requested in *k* (`put`), its words in
+the response FIFOs and its control decoded in *k* + 1, the ALU's three
+stages in *k* + 2, *k* + 3 and *k* + 4, and its result written back in
+*k* + 5, visible to a read request in *k* + 6: six slots after issue
+(five in `egpu.tuna`; the stage between the third and the write-back is
+the FIFO that replaces `s4`, a wire there). A load's bank reads are
+requested in *k* + 3 (`memory`), its words are in the banks' response
+FIFOs in *k* + 4 and written back in *k* + 5 (`load`), in order with the
+other results; a store's lane is selected in *k* + 3 and its word written
+in *k* + 4 (`store`), visible to a load's request in *k* + 5, so a load
+slot two or more after a store's sees it; a predicate update is visible
+to the next slot's first stage; ANY is set in *k* + 3 (`flag`) and read
+by the sequencer from *k* + 4, as in `egpu.tuna`. Against the
+toolchain's model (*The eGPU*): six slots within 9 (17 for a load), two
+within 4, and the flag's three within 12, so a hazard-free program runs as
+the emulator runs it. At full rate every FIFO holds at most one entry
+(each is enqueued in one cycle and dequeued in the next) and nothing
+back-pressures: every stage's consumer is ready whenever its input is,
+the servers have at most two words outstanding of their three places,
+and so the sequencer never waits. If a stage did stall, its input FIFO
+would fill to two, the stage before would wait on `enq`, and so on back
+to `issue`, which would stop the sequencer (only `count` goes on); a
+server takes no request whose word would have nowhere to go, so no RAM
+response is dropped.
+
+**Results.** All ten programs agree with the emulator on the C++
+simulator with every digest (`egpu_bsv-<name>-sim`) and on the Verilator
+model with the memory read back (`egpu_bsv-<name>-rtl`), against the
+golden `examples/egpu/egpu_bsv.cycles` (made by `egpu_bsv-cycles`). The
+register files and the banks are their servers' `ram`, so their state
+lines are `sp3.rfa.ram` and `bank0.ram`, which `check.sh` reads as
+`sp3.rfa`'s and `bank0`'s. `mini` runs by the cycle semantics against
+both, tick by tick, and `smoke` by the cycle semantics with every digest,
+both built on request (`egpu_bsv-mini-trace`, `egpu_bsv-smoke-sem`): the
+cycle semantics takes about 60 ms a tick on this design, 13 times
+`egpu.tuna`'s, for the rules of its 77 FIFOs and 20 servers (`mini`'s
+trace 11 s, `smoke` with its digests 6 minutes, against 25 s for
+`egpu.tuna`). The cycles are `egpu.tuna`'s on every program, since the
+sequencer issues at the same rate and is never held back:
+
+| Program | egpu | egpu_bsv |
+| --- | --- | --- |
+| mini | 60 | 60 |
+| smoke | 1275 | 1275 |
+| gcd | 11588 | 11588 |
+| isqrt | 10226 | 10226 |
+| prefix_sum | 6530 | 6530 |
+| fir_q15 | 10402 | 10402 |
+| cordic | 23234 | 23234 |
+| hamming_knn | 39570 | 39570 |
+| floyd_warshall | 7738 | 7738 |
+| collatz | 94340 | 94340 |
+
+`tuna check` finds the design well formed, with no lint.
+
+**Place and route** (`egpu-compare`, with `egpu.tuna`'s rows of *The
+eGPU*):
+
+| design | variant | cycles | LUT4 | TRELLIS_FF | CCU2C | DP16KD | MULT18X18D | Fmax | logic | routing | critical path |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| egpu | optimized | 204963 | 19321 | 4725 | 1181 | 99 | 40 | 59.84 MHz | 3.23 ns | 13.48 ns | `sp7_e2_next_TRELLIS_FF_Q_25.Q` → `sp7_e2_TRELLIS_FF_Q_227.M` |
+| egpu | no-opt | 204963 | 19720 | 4725 | 1181 | 99 | 40 | 54.30 MHz | 5.50 ns | 12.91 ns | `lsp_TRELLIS_FF_Q.Q` → `imem.mem.0.1.ADB10` |
+| egpu_bsv | optimized | 204963 | 27251 | 12391 | 1232 | 99 | 40 | 48.67 MHz | 3.16 ns | 17.39 ns | `sp7_rfb_resp_cnt_TRELLIS_FF_Q.Q` → `sp5_wq_d1_TRELLIS_FF_Q_41.CE` |
+| egpu_bsv | no-opt | 204963 | 27230 | 12391 | 1228 | 99 | 40 | 50.33 MHz | 3.36 ns | 16.51 ns | `sp1_rfa_pend_TRELLIS_FF_Q.Q` → `sp4_rfa_ram.mem.0.2_ADA8_TRELLIS_FF_Q_1.DI` |
+
+Against the hand-scheduled design, at the same cycles: 41% more LUT4,
+2.6 times the flip-flops, 4% more carry chains, the same block RAMs and
+multipliers, and a fifth less frequency. The flip-flops are the FIFOs'
+second entries: where `egpu.tuna` has one register between two stages
+(`c1`, `e2`, `e3`, `s4`, `opa`, `opb`, `stq`), each FIFO here has two
+entries of the same bundle and a count, and a slot's decoded control,
+its memory request and its ANY flag each have a FIFO of their own. The
+LUT4 are mostly the FIFOs' too (the head's selection in `first`, the
+tail's write enables in `enq`, the counts), with the rules' firing
+conditions. The critical path runs from the count of SP 7's `rfb`
+response FIFO to an entry of SP 5's `wq`: a FIFO's readiness through the
+rules' firing conditions, which the top's rules, taking from all eight
+SPs, join across the part; 85% of it is wire, more than the hand design's
+80%.
+
+The IR passes do nothing for this design either: `tuna opt` prints its
+flattening unchanged (no constant to fold, no dead rule, and no pass
+reorders), and the netlist compiled with `--no-opt` has 11 more wires
+than the optimized one (writes of one register by two rules merged by
+priority rather than gated, and the checks the certificate drops), the
+same named signals and the same flip-flops. Placed and routed, the
+difference is within a seed's (`TIMING`): the design as written has 21
+fewer LUT4 and a 3% higher frequency. What the passes would have to do
+to close the gap is to order consumers before producers, so that
+one-entry FIFOs (`fifoParam`'s, Bluespec's `mkPipelineFIFO`) run at full
+rate and the second entries go: the scheduler, opt-in (`--schedule`,
+*Optimizations*).
+
+**Scheduled.** The scheduler finds the edges of *What the semantics
+forced* and orders the stages back to front where an order lets it. In
+an SP: `writeback`, `exec3`, `exec2`, `exec1`, `decode` (`exec1` and
+`decode` placed with the top's loop, below), then the FIFOs' rules, each
+instance's `count` after every caller of `first`, `enq` and `deq` (which
+read the count and the head at port 0, which `count` writes at port 0,
+and mark at port 0 what it reads at port 1), and each server's
+`respond`, `serve`, `store` and its response FIFO's `count`, in that
+order (an extern's value before its actions, `read_req` before `write`).
+In the top: the outputs, `count`, `store`, `memory`, `load`, the host's
+`host_mem` and `host_addr`, the SPs' `writeback`, `exec3` and `exec2`,
+then `issue`, `flag`, `host_imem`, `host_start` and each SP's `exec1`
+and `decode`, then the instances' rules, the banks' last. That group is
+a cycle: `issue` reads `any` at port 0, which `flag` writes at port 0, so
+`issue` comes first; `flag` takes from `fq`, which `exec1` fills,
+`exec1` from `dq`, which `decode` fills, and `decode` from `cq`, which
+`issue` fills (`sp.put`), each consumer before its producer. The ANY
+flag is a path back from the third stage to the sequencer, so no order
+puts every stage before the one that feeds it. The scheduler breaks the
+loop at its most urgent item, `issue`, written first: the orders of the
+SPs' `decode` before it (`sp0.cq.d0` … `sp7.cq.d1`) are dropped, and the
+rest of the loop goes consumer first, `flag`, then each `exec1` before its
+`decode`. So `cq` is the one link of the pipeline left producer first, as
+`tuna check --schedule` reports. The host's `host_imem` and `host_start`
+join the loop: `host_imem` reads `running` at port 0, which `issue`
+writes when the program halts, so it should come before `issue` (an
+order dropped too, reported), and its `imem.write` must follow
+`host_start`'s `imem.read_req`, while `host_start` writes `running` at
+port 0, which `host_imem` reads: a cycle of the two host methods alone,
+broken at `host_imem`, the order of `host_start` before it through
+`imem` dropped, harmless since the host never calls both in a cycle.
+With the two-entry FIFOs the scheduled design takes the same cycles on
+every program, 204963 in all, its results and digests the emulator's
+(`egpu_bsv-schedule-cycles`, built on request): no FIFO stalls in either
+order.
+
+**Pipeline FIFOs: `egpu_bsv_p`.** The second half of the experiment.
+`examples/egpu/pfifo.tuna` has `pfifo(t)`, Bluespec's `mkPipelineFIFO`:
+one entry, a valid bit and the data, and no rule. `first` and `deq` read
+the valid bit at port 0, and `deq` clears it at port 0; `enq` reads it at
+port 1, so that it sees a `deq` earlier in the cycle, and writes it and
+the data at port 1; `full` is what `enq` sees, the valid bit at port 1.
+Its interface is `fifo`'s, so it is a drop-in. Dequeued first, a full
+`pfifo` is dequeued and enqueued in one cycle; enqueued first, its `enq`
+aborts while it is full and its `deq` after an `enq` (a port-0 read after
+a port-1 write), so it moves every other cycle. Its static edges come out
+consumer first: `first` and `deq` (port 0) before `enq` (port 1). The
+file's two instances, one in each order, under one stimulus
+(`egpu-pfifo-trace`, a golden) show both, and scheduled, both run at the
+full rate. `egpu_bsv_p.tuna` is not checked in: a genrule
+(`egpu_bsv_p-file`) runs `examples/egpu/pipeline.sh` on `egpu_bsv.tuna`,
+which adds `pfifo`'s text from `pfifo.tuna` after `fifo` and makes every
+instance of `fifo` one of `pfifo` but those it is told to keep, and names
+the design `egpu_bsv_p`. So the design is written once. The rows of
+`EGPU_DESIGNS` take a target as well as a path, so `egpu_bsv_p` has every
+target that `egpu_bsv` has.
+
+Two kinds of FIFO stay two-entry. `cq`, in each SP, is the link that the
+scheduler's lint names as dropped: the loop through the ANY flag is
+broken at `issue`, so `issue` puts into `cq` before `decode` takes from
+it. A pipeline FIFO there would make `decode` abort in every cycle that
+`issue` enqueued, and the loop would run at half rate. Bluespec's
+compiler breaks the loop in the same place, and there its designer puts
+an `mkFIFO`, which takes either order. The servers' response FIFOs
+(`resp`) are the other kind. A one-entry `resp` would not lose a word,
+since `request`'s guard (`not(pend && resp.full)`) holds as long as the
+FIFO and the RAM's output register have room. But a full-rate server
+holds two words: one in the FIFO, taken this cycle, and one at the RAM's
+output. Its `request` is made by `issue` (through `sp.put`), which comes
+before the `deq` of `exec1`, so with one entry the guard would see the
+FIFO full and refuse every other request. With two entries, the
+response's credit covers the full rate.
+
+The cycles (`egpu_bsv_p.cycles`, `egpu_bsv_p-schedule.cycles`, both
+goldens; the scheduled design's ten programs run in the suite as
+`egpu_bsv_p-schedule-<program>-sim`, against the emulator with every
+digest). In source order, every pipeline FIFO between two stages written
+front to back takes turns, and the design runs at half rate or a little
+better: 404701 cycles in all, 1.58 to 2.00 times `egpu.tuna`'s, with the
+emulator's results and digests on every program, in the simulator and in
+the Verilator model. A stall slows it but does not break it. Scheduled,
+it runs at the hand design's cycles on every program, 204963. With
+`cq` a `pfifo` too (`egpu_bsv_pall`, scheduled, `egpu_bsv_pall-schedule-cycles`),
+it is back to half rate, 405419: the loop's one producer-first link
+paces the whole pipeline.
+
+| Program | egpu | egpu_bsv | egpu_bsv_p | egpu_bsv_p scheduled | all `pfifo`, scheduled |
+| --- | --- | --- | --- | --- | --- |
+| mini | 60 | 60 | 95 | 60 | 101 |
+| smoke | 1275 | 1275 | 2170 | 1275 | 2236 |
+| gcd | 11588 | 11588 | 22932 | 11588 | 22964 |
+| isqrt | 10226 | 10226 | 20365 | 10226 | 20384 |
+| prefix_sum | 6530 | 6530 | 13055 | 6530 | 13057 |
+| fir_q15 | 10402 | 10402 | 20735 | 10402 | 20752 |
+| cordic | 23234 | 23234 | 46349 | 23234 | 46376 |
+| hamming_knn | 39570 | 39570 | 77581 | 39570 | 77776 |
+| floyd_warshall | 7738 | 7738 | 15031 | 7738 | 15097 |
+| collatz | 94340 | 94340 | 186388 | 94340 | 186676 |
+
+**The table** (`egpu-compare`, which now takes one row per design and
+variant, `EGPU_COMPARE`; `egpu_bsv_p` is placed and routed optimized and
+scheduled, `pnr-egpu_bsv_p-ecp5` and `pnr-egpu_bsv_p-ecp5-schedule`, not
+as written):
+
+| design | variant | cycles | LUT4 | TRELLIS_FF | CCU2C | DP16KD | MULT18X18D | Fmax | logic | routing | critical path |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| egpu | optimized | 204963 | 19321 | 4725 | 1181 | 99 | 40 | 59.84 MHz | 3.23 ns | 13.48 ns | `sp7_e2_next_TRELLIS_FF_Q_25.Q` → `sp7_e2_TRELLIS_FF_Q_227.M` |
+| egpu | no-opt | 204963 | 19720 | 4725 | 1181 | 99 | 40 | 54.30 MHz | 5.50 ns | 12.91 ns | `lsp_TRELLIS_FF_Q.Q` → `imem.mem.0.1.ADB10` |
+| egpu_bsv | optimized | 204963 | 27251 | 12391 | 1232 | 99 | 40 | 48.67 MHz | 3.16 ns | 17.39 ns | `sp7_rfb_resp_cnt_TRELLIS_FF_Q.Q` → `sp5_wq_d1_TRELLIS_FF_Q_41.CE` |
+| egpu_bsv | no-opt | 204963 | 27230 | 12391 | 1228 | 99 | 40 | 50.33 MHz | 3.36 ns | 16.51 ns | `sp1_rfa_pend_TRELLIS_FF_Q.Q` → `sp4_rfa_ram.mem.0.2_ADA8_TRELLIS_FF_Q_1.DI` |
+| egpu_bsv_p | optimized | 404701 | 24015 | 7820 | 1226 | 99 | 40 | 52.30 MHz | 6.38 ns | 12.74 ns | `sp6_rfa_resp_head_TRELLIS_FF_Q.Q` → `sp6_e2q_data_TRELLIS_FF_Q_42.M` |
+| egpu_bsv_p | scheduled | 204963 | 24295 | 7820 | 1228 | 99 | 40 | 51.89 MHz | 6.39 ns | 12.88 ns | `sp1_rfa_resp_cnt_TRELLIS_FF_Q_1.Q` → `sp1_e2q_data_TRELLIS_FF_Q_43.M` |
+
+**What it says.** At the hand design's cycles, the scheduled
+`egpu_bsv_p` has 37% fewer flip-flops than `egpu_bsv` (7820 against
+12391) and 11% fewer LUT4 (24295 against 27251). Against `egpu.tuna` it
+still has 65% more flip-flops and 26% more LUT4, and 13% less frequency
+(51.89 against 59.84 MHz). The scheduler's own cost is the order: 280
+LUT4 more than the same design in source order, within a seed's noise,
+and the same flip-flops. So the pass does what it was built for. It
+recovers the hand design's timing from a design written front to back
+without one valid bit of its own, and it is what lets the cheaper FIFOs
+run. What it cannot recover is area. That is left to the netlist and to
+the rest of the gap:
+
+- *Flip-flops.* The second entries that stay: `cq`'s (a 59-bit
+  `spslot` in each of 8 SPs, 472 bits) and the 20 response FIFOs'
+  (32 bits each, 640), with their heads and counts; and a valid bit and
+  an entry for each stage's FIFO where `egpu.tuna` shares stage
+  registers between streams (a slot's decoded control, its memory
+  request and its ANY flag each have a FIFO of their own here).
+- *The critical path* now starts at a response FIFO's head or count
+  (the operand that `exec1` takes) and ends at an entry of `e2q`. It is
+  twice `egpu.tuna`'s logic (6.4 ns against 3.2) and less wire (67%,
+  against 80% and `egpu_bsv`'s 85%): `exec1` fires on every SP's FIFOs at
+  once, and the ALU's operands come through the two-entry FIFO's head
+  selection.
+- *What the passes leave* (step 5): each `first` call is inlined again
+  in every rule that reads it (repeated value calls); the 8-arm `st`
+  match and `lea` call one method in exclusive branches; the netlist
+  nests multiplexers whose selects imply one another; the 56 SP call
+  sites are written out (instance arrays); guards imply conditions that
+  are tested again (`respond`'s `pend && not(full)` and `request`'s
+  guard); and fired signals of `~x | 1` that are left for Yosys to fold.
+- *The scheduler itself* leaves the loop link to the designer, as
+  Bluespec does: the lint names it, and nothing else that is dropped is
+  a FIFO (`running`, and the host's `imem` between `host_imem` and
+  `host_start`, which never fire together). The two-entry `fifo`'s
+  consumer-first edges (*What it does not see*, *Optimizations*) cost
+  nothing here, since that FIFO takes either order.
 
 ## The cclib cells
 
@@ -4075,7 +4487,20 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
      `Design.flatten_reorder_fired`), since two commuting items report
      the two rules in either order (`Body.ItemsCommute` says so); the
      failures by name, as a rule failing after one whose guard excludes
-     its own may fail for another reason than before it.
+     its own may fail for another reason than before it;
+   - the scheduler (`Tuna/Proofs/Scheduler.lean`):
+     `schedule_scheduleOnly`, it changes the schedules only, so
+     `opt_denot` and `oraat_opt` apply to it; `schedule_permutes`, each
+     schedule of a clock port into a permutation of itself
+     (`BodyOpt.Permutes`), and `opt_wf`, an optimization that permutes
+     the schedules keeps a design's problems (`Design.problems_applyTop`,
+     which read a schedule only through how often each item occurs in
+     it), so a well-formed design scheduled is well formed; and
+     `oraat_opt_externs`, ORAAT with externs through an optimization of
+     the schedule: under `oraat_externs`'s hypotheses for the optimized
+     flat design, every tick of it is replayed by the original's kernel
+     (`Design.oraat_externs_applyTop`, `oraat_externs` carried back by
+     `Design.replays_schedule`).
 6. **The emitter's netlist**, proved in `Tuna/Proofs/NetlistBuild.lean`,
    `Tuna/Proofs/NetlistRules.lean`, `Tuna/Proofs/NetlistWF.lean` and, for
    the derived resets' wires, `Tuna/Proofs/NetlistDerived.lean`: the
@@ -4454,8 +4879,9 @@ compiler*), so that the analysis has a second client besides
 optimized by flattening first; an optimization of a child in place would
 need the cycle-level analogue of the refinement congruence (`Body.denot_refines`),
 relating the states of two trees. Well-formedness of the optimized design
-is checked by `tuna check` (when the design as written is well formed) rather than proved preserved, and ORAAT for the
-optimized design assumes it. The conflict analysis holds over leaf
+is checked by `tuna check` (when the design as written is well formed) rather than proved preserved, but for
+an optimization that only permutes the schedules, such as the scheduler
+(`opt_wf`), and ORAAT for the optimized design assumes it. The conflict analysis holds over leaf
 children only, which is where optimizations run; within a tree it would
 need the same facts of a node's methods, which a childless node's have
 trivially. It tells reads from writes and no finer: on one register, only
@@ -4477,6 +4903,136 @@ what it compiles; the environment's items are certified as rules are, when
 independent of the rule (`Action.Independent`), so one of them before the
 rules, at a leaf they share, keeps the check there only if it or the rule
 writes the leaf.
+
+### The scheduler
+
+`Opt.schedule` (`Tuna/Opt/Schedule.lean`) is Bluespec's scheduler as a
+pass: it puts each schedule of a clock port of the top module in an order
+in which items that would abort each other in the order written fire
+together where some order lets them, by a static analysis of the ports
+each item uses. It changes the schedules only, so the kernel is the
+design's (`opt_denot`) and every tick it makes is a run of the design's
+rules (`oraat_opt`, `oraat_opt_externs`); what it changes is which rules
+fire together in a tick, the design's timing, so a tick of the scheduled
+design is in general no tick of the design. That is why it is opt-in:
+`--schedule` runs it after the default passes, on the design flattened
+(with `--no-opt` or in mode `strict`, on the design flattened only), for
+`opt` and every command that runs, compiles, simulates or checks a
+design (`Driver.prepare`), and without it nothing changes: `Test/Opt.lean`'s
+comparison of the default with `--no-opt --flatten`, tick by tick, holds
+as before, and so does every golden.
+
+**Footprints.** For each item of a schedule, once: the methods it may
+call at each instance (`Opt.Use`), every branch of a conditional
+counted, a rule's body or the body of the method a `value` or `action`
+item calls; an `inst` item is its instance's own schedule. What a call
+means depends on what the child is (`Opt.ChildKind`), which the scheduler
+takes from the module (`Module.childKinds`), not from the parts, where a
+register and an extern with methods of the same names would look alike.
+A register and a memory have Kôika's ports, `rd0`, `rd1`, `wr0`, `wr1`
+(the memory as one unit, as its conflicts are); an extern has its
+methods, ports in the order of its interface. A reset level and a
+childless node, such as a flattening's token, abort nothing: a level's
+read records nothing (`Module.rstInvoker`), and a token's methods are
+`skip` over no children, so its call makes a second action call on one
+former sub-module within a rule abort (Fjfj's α) and nothing across
+rules. A node with children (in a tree, which the driver flattens first)
+is not analysed. The `inst` item of a leaf runs nothing
+(`Module.runSchedule`), so it orders nothing.
+
+**Edges** (`Opt.ChildKind.aborts`). `x` must come before `y` when `y`
+then `x` aborts and `x` then `y` does not, by the semantics' rules for
+ports. On a register or a memory, a port-0 read aborts after a write of
+either port (`RegLog.read0`), a port-1 read after a port-1 write
+(`read1`), a port-0 write after a write of either port or a port-1 read
+(`write0`), a port-1 write after a port-1 write (`write1`); so `rd0`
+comes before `wr0` and `wr1`, `wr0` before `rd1` and `wr1`, `rd1` before
+`wr1`, Kôika's port order. On an extern, a value call aborts after an
+action call of an earlier rule, and an action call after a call of the
+same or a later action method (`Module.externInvoker`); so its value
+calls come before its action calls, and its action methods in the order
+declared (`read_req` before `write`). Two items that abort each other in
+either order, two `wr0`s of one register or two calls of one action
+method, keep the order written: they fire together only when one of them
+does not reach its call, and when both would, the first wins, Bluespec's
+urgency, which is textual order. On a node with children, any two items
+that call it keep the order written, but for two that call value methods
+only, which read.
+
+**The order** (`Opt.plan`, `Opt.orderWithin`). The items in topological
+order of the edges, ties broken by the order written: an item takes its
+place as soon as everything that must precede it has, the first such in
+the order written first. Items in a cycle of edges, a strongly connected
+component, are placed together as soon as everything outside the cycle
+that must precede one of them has been, and the cycle is broken as
+Bluespec's compiler breaks one, by urgency: its most urgent item, the
+earliest written, goes first, the edges into it from the cycle are
+dropped, and the rest of the cycle is ordered by the same rules without
+it, a cycle left among them broken the same way. In a feedback loop of
+pipeline stages, each a consumer that must precede its producer, the
+loop is cut before its most urgent stage and every other link is put
+consumer first. The cycle is reported, `tuna check --schedule` listing
+its items in the order chosen and the edges dropped, each item that
+should have preceded the first with the instances whose ports ask for it
+(`Lint.scheduleCycle`, `Design.scheduleLints`): those are the links on
+which the two items may abort each other, where a Bluespec designer puts
+a FIFO that takes either order (`mkFIFO`) rather than one that needs its
+consumer first (`mkPipelineFIFO`). The order is applied by a stable sort
+of the items by their places (`Opt.permuteBy`), so each schedule is a
+permutation of itself whatever the plan says (`schedule_permutes`).
+Scheduling a scheduled design changes nothing: the edges are the same (an
+edge between two items that abort each other in either order goes from
+the one written first, and none goes into the first item of a cycle,
+which is written first, so none is dropped and the order chosen keeps
+it), and with the order chosen as the order written, every component is
+ready in turn, has the same first item and drops the same edges. The
+analysis is a footprint per item, the pairs of items calling one
+instance, and Warshall's closure over the items of each cycle again
+without its first item: on the flattened `egpu_bsv.tuna`, 191 items, `tuna
+opt --schedule` takes about as long as `tuna opt`, 70 ms in all.
+
+**What it does not see.** Guards: two rules whose guards exclude each
+other abort each other in neither order, but every call of both is
+counted, so they are ordered or kept as their calls say; the
+conflict-free rules of `Opt.reorder` (`Rule.ConflictFree`) remove no
+edge. What a call touches dynamically: a two-entry FIFO's `first` reads
+both entries and its `enq` writes both, so a consumer comes before its
+producer, though the two touch different registers whenever both fire
+(*The eGPU, Bluespec style*). Tokens, which abort nothing across rules.
+And no edge weighs more than another: urgency, the order written, decides
+where a cycle is broken, whatever the edges dropped there.
+
+**Theorems** (*Theorems*, item 5). `schedule_scheduleOnly`, so
+`opt_denot`, `oraat_opt` and, with externs, `oraat_opt_externs`: every
+tick of the scheduled flat design is replayed by the original's kernel,
+under `oraat_externs`'s hypotheses for the scheduled design;
+`schedule_permutes` and `opt_wf`: well-formedness reads a schedule only
+through how often each item occurs in it, so a well-formed design
+scheduled is well formed, proved rather than checked. `Test/Opt.lean`
+checks the orders on small bodies (a one-entry pipeline register put
+consumer first, an extern's value before its actions and `read_req`
+before `write`, a cycle broken at its most urgent item and reported with
+the edge dropped, placed after what must precede it, a loop of three
+stages broken at its most urgent and the rest put consumer first, a cycle
+left once that item goes broken again and reported too, ties as written,
+scheduling twice as once, with the same cycles) and every example
+scheduled: well formed, its cycles the same before and after, changed
+only in `blocked` (written with its writer first), with a cycle only in
+`dma` (`reseed` reads `sum` at port 0, which `drain` writes at port 0,
+and `drain`'s `rng.value` comes before `reseed`'s `rng.seed`).
+`Test/Oraat.lean` replays the ticks of every example scheduled by the
+kernel of the example as written, wherever the example's own ticks are
+(`dma` and `clockDomains` are not either way: their externs change with
+the clock, not through their calls only). `cli-schedule` runs the driver
+on `examples/egpu/fifo.tuna`, whose callers come before the FIFOs' rules
+already and stay, and on `examples/stages.tuna`, a pipeline of one-entry
+stage registers listed front to back, which the scheduler puts back to
+front so that its count moves every cycle rather than every other, and
+two rules that abort each other in either order, broken at the first and
+reported; and on `egpu_bsv.tuna`, whose cycles it checks as reported (the
+loop through the ANY flag broken at `issue`, *The eGPU, Bluespec style*)
+and whose scheduled flattening it schedules again, the schedules
+unchanged.
 
 ## Why no wires
 
@@ -4559,7 +5115,11 @@ settle sets.
   (`Flags.plain`: every check kept, writes merged by priority, no
   folding), as they do in mode `strict`, since the optimizations are
   proved for `fjfj` only (`Driver.prepare` makes the design a command
-  takes, `Options.optimizes` says whether), `--plain`, `--rtl` and
+  takes, `Options.optimizes` says whether), `--schedule`, for `opt` and
+  the same commands, which take the design so made, flattened if it is
+  not, with its schedules ordered by the scheduler (*Optimizations*, the
+  scheduler; `check` then also reports the cycles it keeps as written),
+  `--plain`, `--rtl` and
   `--stimulus <file>`, for `run`, and `--externs`, for `verilog`; `check`
   reports each problem and lint once: the problems of the design as
   written, which its check sees all of (a sub-module's binding that does

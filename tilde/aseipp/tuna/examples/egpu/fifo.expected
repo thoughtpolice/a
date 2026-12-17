@@ -1,0 +1,72 @@
+fifo: 9 events of a stimulus on clk, mode fjfj
+initial: { qa.d0 := 0x00#8, qa.d1 := 0x00#8, qa.head := 0x0#1, qa.cnt := 0x0#2,
+  qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x00#8,
+  qb.d1 := 0x00#8, qb.head := 0x0#1, qb.cnt := 0x0#2, qb.enqd := 0x0#1,
+  qb.deqd := 0x0#1, qb.tok := {} }
+cycle 1 @clk [enqA=0x01#8 deqA=0x0#0 deqB=0x0#0 enqB=0x01#8]
+  fired: qa.count, qb.count
+  outputs: firstA failed: abort, firstB failed: abort, enqA ok, deqA failed: abort, deqB failed: abort, enqB ok
+  state: { qa.d0 := 0x01#8, qa.d1 := 0x00#8, qa.head := 0x0#1, qa.cnt := 0x1#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x01#8,
+    qb.d1 := 0x00#8, qb.head := 0x0#1, qb.cnt := 0x1#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+cycle 2 @clk [enqA=0x02#8 deqA=0x0#0 deqB=0x0#0 enqB=0x02#8]
+  fired: qa.count, qb.count
+  outputs: firstA = 0x01#8, firstB = 0x01#8, enqA ok, deqA ok, deqB ok, enqB ok
+  state: { qa.d0 := 0x01#8, qa.d1 := 0x02#8, qa.head := 0x1#1, qa.cnt := 0x1#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x01#8,
+    qb.d1 := 0x02#8, qb.head := 0x1#1, qb.cnt := 0x1#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+cycle 3 @clk [enqA=0x03#8 enqB=0x03#8]
+  fired: qa.count, qb.count
+  outputs: firstA = 0x02#8, firstB = 0x02#8, enqA ok, enqB ok
+  state: { qa.d0 := 0x03#8, qa.d1 := 0x02#8, qa.head := 0x1#1, qa.cnt := 0x2#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x03#8,
+    qb.d1 := 0x02#8, qb.head := 0x1#1, qb.cnt := 0x2#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+cycle 4 @clk [enqA=0x04#8 deqA=0x0#0 deqB=0x0#0 enqB=0x04#8]
+  fired: qa.count, qb.count
+  outputs: firstA = 0x02#8, firstB = 0x02#8, enqA failed: abort, deqA ok, deqB ok, enqB failed: abort
+  state: { qa.d0 := 0x03#8, qa.d1 := 0x02#8, qa.head := 0x0#1, qa.cnt := 0x1#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x03#8,
+    qb.d1 := 0x02#8, qb.head := 0x0#1, qb.cnt := 0x1#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+cycle 5 @clk [enqA=0x05#8 deqA=0x0#0 deqB=0x0#0 enqB=0x05#8]
+  fired: qa.count, qb.count
+  outputs: firstA = 0x03#8, firstB = 0x03#8, enqA ok, deqA ok, deqB ok, enqB ok
+  state: { qa.d0 := 0x03#8, qa.d1 := 0x05#8, qa.head := 0x1#1, qa.cnt := 0x1#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x03#8,
+    qb.d1 := 0x05#8, qb.head := 0x1#1, qb.cnt := 0x1#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+cycle 6 @clk [enqA=0x06#8 deqA=0x0#0 deqB=0x0#0 enqB=0x06#8]
+  fired: qa.count, qb.count
+  outputs: firstA = 0x05#8, firstB = 0x05#8, enqA ok, deqA ok, deqB ok, enqB ok
+  state: { qa.d0 := 0x06#8, qa.d1 := 0x05#8, qa.head := 0x0#1, qa.cnt := 0x1#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x06#8,
+    qb.d1 := 0x05#8, qb.head := 0x0#1, qb.cnt := 0x1#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+cycle 7 @clk [deqA=0x0#0 deqB=0x0#0]
+  fired: qa.count, qb.count
+  outputs: firstA = 0x06#8, firstB = 0x06#8, deqA ok, deqB ok
+  state: { qa.d0 := 0x06#8, qa.d1 := 0x05#8, qa.head := 0x1#1, qa.cnt := 0x0#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x06#8,
+    qb.d1 := 0x05#8, qb.head := 0x1#1, qb.cnt := 0x0#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+cycle 8 @clk [deqA=0x0#0 deqB=0x0#0]
+  fired: qa.count, qb.count
+  outputs: firstA failed: abort, firstB failed: abort, deqA failed: abort, deqB failed: abort
+  state: { qa.d0 := 0x06#8, qa.d1 := 0x05#8, qa.head := 0x1#1, qa.cnt := 0x0#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x06#8,
+    qb.d1 := 0x05#8, qb.head := 0x1#1, qb.cnt := 0x0#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+cycle 9 @clk [deqA=0x0#0 deqB=0x0#0]
+  fired: qa.count, qb.count
+  outputs: firstA failed: abort, firstB failed: abort, deqA failed: abort, deqB failed: abort
+  state: { qa.d0 := 0x06#8, qa.d1 := 0x05#8, qa.head := 0x1#1, qa.cnt := 0x0#2,
+    qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x06#8,
+    qb.d1 := 0x05#8, qb.head := 0x1#1, qb.cnt := 0x0#2, qb.enqd := 0x0#1,
+    qb.deqd := 0x0#1, qb.tok := {} }
+final: { qa.d0 := 0x06#8, qa.d1 := 0x05#8, qa.head := 0x1#1, qa.cnt := 0x0#2,
+  qa.enqd := 0x0#1, qa.deqd := 0x0#1, qa.tok := {}, qb.d0 := 0x06#8,
+  qb.d1 := 0x05#8, qb.head := 0x1#1, qb.cnt := 0x0#2, qb.enqd := 0x0#1,
+  qb.deqd := 0x0#1, qb.tok := {} }

@@ -4,6 +4,7 @@
 module
 
 public import Tuna.Opt.Local
+public import Tuna.Opt.Schedule
 public import Tuna.Flat.Flatten
 public import Tuna.Concrete.Pretty
 public import Tuna.Check.WellFormed
@@ -14,6 +15,7 @@ public import Tuna.Driver
 meta import Tuna.IR.Syntax
 meta import Tuna.Opt.Basic
 meta import Tuna.Opt.Local
+meta import Tuna.Opt.Schedule
 meta import Tuna.Flat.Flatten
 meta import Tuna.Concrete.Pretty
 meta import Tuna.Check.WellFormed
@@ -26,8 +28,12 @@ meta import Tuna.Driver
 
 The pieces of `Tuna.Opt.Basic` on small inputs (the equality of actions,
 the footprints and the static conflict analysis), the passes of
-`Tuna.Opt.Local` on them, and every example flattened and optimized, or
-reordered, compared with the flattened example tick by tick: the same
+`Tuna.Opt.Local` on them, the scheduler of `Tuna.Opt.Schedule` on them
+(the orders of ports and of an extern's methods, a cycle broken at its most
+urgent item and reported, ties and orders already good kept, scheduling
+twice the same as once), and
+every example flattened and optimized, or reordered, compared with the
+flattened example tick by tick: the same
 registers, the same printed state and log, the same rules fired (in some
 order, after a reordering), the same results for the environment up to
 failures (what `Design.applyTop_tick` says), and still well formed. The
@@ -483,6 +489,175 @@ def firstTick (D : Design) : Fired :=
 #guard (firstTick reasonDesign).failed !=
   (firstTick (reasonDesign.applyTop (Opt.reorder "clk" [1, 0]))).failed
 
+/-! ## The scheduler
+
+`Opt.schedule` orders each clock's items by the ports they use: an item
+before another when the other, first, would make it abort, and otherwise
+as written. -/
+
+/-- The parts with the rules `rules`, on the clock `clk`, scheduled in
+the order `order`. -/
+def onClk {S : Scope} (rules : List (Rule S)) (order : List Nat) :
+    Body.Parts S (.onClocks ["clk"]) where
+  rules := rules
+  values := fun m => m.elim0
+  actions := fun m => m.elim0
+  schedule := Body.singleClock "clk" (SchedItem.rulesAt rules.length order)
+
+/-- The rule items of the schedule of `clk` of `p` scheduled, the children
+of the kinds `kind`, by name. -/
+def scheduled {S : Scope} (kind : Nat → Opt.ChildKind) (p : Body.Parts S (.onClocks ["clk"])) :
+    List String :=
+  let q := Opt.schedule kind p
+  (q.schedule "clk").map q.itemName
+
+/-- The cycles the plan of the schedule of `clk` of `p` breaks, as the names
+of their items in the order chosen and the orders dropped, by the name of
+the item and the positions of the instances. -/
+def cyclesOf {S : Scope} (kind : Nat → Opt.ChildKind) (p : Body.Parts S (.onClocks ["clk"])) :
+    List (List String × List (String × List Nat)) :=
+  let items := p.schedule "clk"
+  let name (k : Nat) : Option String := (items[k]?).map p.itemName
+  (p.schedulePlan kind items).cycles.map fun c =>
+    (c.items.filterMap name, c.dropped.filterMap fun (x, js) => (name x).map (·, js))
+
+/-- Registers and memories, as the scope's are. -/
+def regs : Nat → Opt.ChildKind := fun _ => .ports
+
+/-- A one-entry pipeline register, `x` its valid bit and `y` its value: the
+producer fills it when it is empty, reading the valid bit at port 1 and
+writing both at port 1; the consumer takes it when it is full, emptying it
+at port 0. After the producer, the consumer's port-0 read aborts. -/
+def produce : Rule scope2 :=
+  ⟨"produce", "clk",
+    .ite (.binop .eq (.rd .p1 0) (.const 0#8))
+      (.seq (.wr .p1 1 (.const 7#8)) (.wr .p1 0 (.const 1#8))) .abort⟩
+
+/-- The consumer of `produce`'s register. -/
+def consume : Rule scope2 := ⟨"consume", "clk",
+  .ite (.binop .eq (.rd .p0 0) (.const 1#8)) (.wr .p0 0 (.const 0#8)) .abort⟩
+
+-- Written producer first, the consumer is put first; written so, it stays.
+#guard scheduled regs (onClk [produce, consume] [0, 1]) == ["consume", "produce"]
+#guard scheduled regs (onClk [produce, consume] [1, 0]) == ["consume", "produce"]
+#guard cyclesOf regs (onClk [produce, consume] [0, 1]) == []
+
+-- Ties keep the order written: rules on different registers, in either
+-- order, and two writes of one register at port 0, which abort each other
+-- in either order.
+#guard scheduled regs (onClk [writesX "a", writesY "b"] [0, 1]) == ["a", "b"]
+#guard scheduled regs (onClk [writesX "a", writesY "b"] [1, 0]) == ["b", "a"]
+#guard scheduled regs (onClk [writesX "a", writesX "c"] [1, 0]) == ["c", "a"]
+
+/-- `ping` reads `y` and writes `x`, `pong` reads `x` and writes `y`, both at
+port 0: in either order the second aborts. -/
+def ping : Rule scope2 := ⟨"ping", "clk", .wr .p0 0 (.binop .add (.rd .p0 1) (.const 1#8))⟩
+def pong : Rule scope2 := ⟨"pong", "clk", .wr .p0 1 (.binop .add (.rd .p0 0) (.const 1#8))⟩
+
+-- A cycle is broken at its most urgent item, the earliest written, which
+-- goes first, and reported with the order dropped: `pong` before `ping`, for
+-- `x`.
+#guard scheduled regs (onClk [ping, pong] [0, 1]) == ["ping", "pong"]
+#guard scheduled regs (onClk [ping, pong] [1, 0]) == ["pong", "ping"]
+#guard cyclesOf regs (onClk [ping, pong] [0, 1]) == [(["ping", "pong"], [("pong", [0])])]
+#guard cyclesOf regs (onClk [ping, pong] [1, 0]) == [(["pong", "ping"], [("ping", [1])])]
+/-- Reads `x` at port 0: before `ping`, which writes it at port 0. -/
+def early : Rule scope2 := ⟨"early", "clk", .ifThen (.binop .eq (.rd .p0 0) (.const 0#8)) .skip⟩
+
+/-- Reads `y` at port 1: after `pong`, which writes it at port 0. -/
+def late : Rule scope2 := ⟨"late", "clk", .ifThen (.binop .eq (.rd .p1 1) (.const 0#8)) .skip⟩
+
+-- A cycle is placed whole once what must precede it is: here after `early`
+-- and before `late`, whatever the order written.
+#guard scheduled regs (onClk [ping, pong, early, late] [3, 0, 1, 2]) ==
+  ["early", "ping", "pong", "late"]
+#guard scheduled regs (onClk [ping, pong, early, late] [2, 0, 1, 3]) ==
+  ["early", "ping", "pong", "late"]
+
+/-- The scope of three byte registers. -/
+def scope3 : Scope := scope2 ++ [("z", (Reg.mk' (.bits 8) 0).iface)]
+
+/-- A loop of three one-register stages, each reading at port 0 what the one
+before writes at port 0, as the ANY flag closes the eGPU's pipeline: `ring1`
+reads `z` and writes `x`, `ring2` reads `x` and writes `y`, `ring3` reads `y`
+and writes `z`. Each must come before the one before it, around the loop. -/
+def ring1 : Rule scope3 := ⟨"ring1", "clk", .wr .p0 0 (.binop .add (.rd .p0 2) (.const 1#8))⟩
+def ring2 : Rule scope3 := ⟨"ring2", "clk", .wr .p0 1 (.binop .add (.rd .p0 0) (.const 1#8))⟩
+def ring3 : Rule scope3 := ⟨"ring3", "clk", .wr .p0 2 (.binop .add (.rd .p0 1) (.const 1#8))⟩
+
+-- The loop is broken at its most urgent item, which goes first, the order of
+-- its consumer before it dropped; the rest are put consumer first.
+#guard scheduled regs (onClk [ring1, ring2, ring3] [0, 1, 2]) == ["ring1", "ring3", "ring2"]
+#guard cyclesOf regs (onClk [ring1, ring2, ring3] [0, 1, 2]) ==
+  [(["ring1", "ring3", "ring2"], [("ring2", [0])])]
+#guard scheduled regs (onClk [ring1, ring2, ring3] [1, 2, 0]) == ["ring2", "ring1", "ring3"]
+#guard cyclesOf regs (onClk [ring1, ring2, ring3] [1, 2, 0]) ==
+  [(["ring2", "ring1", "ring3"], [("ring3", [1])])]
+
+/-- Three stages each reading at port 0 what both others write at port 0:
+`tri1` writes `x`, `tri2` `y`, `tri3` `z`. Every pair is a cycle. -/
+def tri1 : Rule scope3 := ⟨"tri1", "clk", .wr .p0 0 (.binop .add (.rd .p0 1) (.rd .p0 2))⟩
+def tri2 : Rule scope3 := ⟨"tri2", "clk", .wr .p0 1 (.binop .add (.rd .p0 0) (.rd .p0 2))⟩
+def tri3 : Rule scope3 := ⟨"tri3", "clk", .wr .p0 2 (.binop .add (.rd .p0 0) (.rd .p0 1))⟩
+
+-- A cycle left once the first item goes is broken the same way, and reported
+-- too: `tri1` first, against both others for `x`, then `tri2`, against
+-- `tri3` for `y`.
+#guard scheduled regs (onClk [tri1, tri2, tri3] [0, 1, 2]) == ["tri1", "tri2", "tri3"]
+#guard cyclesOf regs (onClk [tri1, tri2, tri3] [0, 1, 2]) ==
+  [(["tri1", "tri2", "tri3"], [("tri2", [0]), ("tri3", [0])]), (["tri2", "tri3"], [("tri3", [1])])]
+#guard scheduled regs (onClk [tri1, tri2, tri3] [2, 0, 1]) == ["tri3", "tri1", "tri2"]
+
+/-- An extern with a value method and two action methods, as the library's
+`bram` has `read_resp`, `read_req` and `write`. -/
+def ramIface : Interface :=
+  ⟨["clk"], [], [⟨"read_resp", .unit, .bits 8, "clk"⟩],
+    [⟨"read_req", .bits 8, "clk"⟩, ⟨"write", .bits 8, "clk"⟩]⟩
+
+/-- A scope of the extern alone. -/
+def ramScope : Scope := [("ram", ramIface)]
+
+/-- The extern's kind. -/
+def ramKind : Nat → Opt.ChildKind := fun _ => .extern
+
+/-- Calls the extern's value method. -/
+def respond : Rule ramScope :=
+  ⟨"respond", "clk", .ifThen (.binop .eq (.call 0 0 .skip) (.const 0#8)) .skip⟩
+
+/-- Calls the extern's first action method. -/
+def request : Rule ramScope := ⟨"request", "clk", .act 0 0 (.const 1#8)⟩
+
+/-- Calls the extern's second action method. -/
+def store : Rule ramScope := ⟨"store", "clk", .act 0 1 (.const 2#8)⟩
+
+-- An extern's value calls come before its action calls, and its action
+-- methods in the order declared, `read_req` before `write`.
+#guard scheduled ramKind (onClk [request, respond] [0, 1]) == ["respond", "request"]
+#guard scheduled ramKind (onClk [store, request] [0, 1]) == ["request", "store"]
+#guard scheduled ramKind (onClk [store, request, respond] [0, 1, 2]) ==
+  ["respond", "request", "store"]
+-- A child that aborts nothing, such as a flattening's token, orders nothing.
+#guard scheduled (fun _ => .inert) (onClk [store, request, respond] [0, 1, 2]) ==
+  ["store", "request", "respond"]
+
+-- Scheduling twice is scheduling once, and a schedule is a permutation of
+-- itself: here with a rule written twice. A cycle broken is broken alike
+-- the second time, and its items are reported in the same order.
+#guard [onClk [ping, pong, early, late] [3, 0, 1, 2], onClk [produce, consume] [0, 1, 0],
+    onClk [writesX "a", writesY "b", produce, consume] [3, 2, 1, 0]].all fun p =>
+  ((Opt.schedule regs (Opt.schedule regs p)).schedule "clk").map p.itemName ==
+      ((Opt.schedule regs p).schedule "clk").map p.itemName &&
+    List.isPerm (((Opt.schedule regs p).schedule "clk").map p.itemName)
+      ((p.schedule "clk").map p.itemName)
+#guard [onClk [ring1, ring2, ring3] [0, 1, 2], onClk [ring1, ring2, ring3] [1, 2, 0],
+    onClk [tri1, tri2, tri3] [2, 0, 1], onClk [tri1, ring2, ring3, tri3] [3, 1, 0, 2]].all fun p =>
+  let q := Opt.schedule regs p
+  ((Opt.schedule regs q).schedule "clk").map q.itemName == (q.schedule "clk").map q.itemName &&
+    cyclesOf regs q == cyclesOf regs p &&
+    List.isPerm ((q.schedule "clk").map p.itemName) ((p.schedule "clk").map p.itemName)
+-- Other clocks are kept.
+#guard ((Opt.schedule regs (onClk [produce, consume] [0, 1])).schedule "slow").isEmpty
+
 /-! ## Every example, flattened and optimized -/
 
 /-- Runs `n` silent ticks of `clk` on `D` and on `D'` from their initial
@@ -524,6 +699,25 @@ def reverseClk : BodyOpt := Opt.reorder "clk" (List.range 64).reverse
 -- Optimizing twice is optimizing once, on the examples.
 #guard all.all fun e =>
   e.design.flatten.optimize.optimize.toString == e.design.flatten.optimize.toString
+
+-- Every example scheduled is well formed (`Theorems.opt_wf`), and its rules
+-- are reported in another order where they fire together, with the same
+-- state ticks of the examples where the scheduler changes nothing; it
+-- changes `blocked`, written with its writer first. Scheduling twice is
+-- scheduling once, and the cycles reported are the same before and after.
+#guard all.all fun e => e.design.flatten.optimize.schedule.wf
+#guard all.all fun e =>
+  e.design.flatten.optimize.schedule.schedule.toString ==
+    e.design.flatten.optimize.schedule.toString
+#guard all.all fun e =>
+  e.design.flatten.optimize.schedule.scheduleLints == e.design.flatten.optimize.scheduleLints
+#guard (all.filter fun e =>
+    e.design.flatten.optimize.schedule.toString != e.design.flatten.optimize.toString).map
+  (·.name) == ["blocked"]
+-- `dma` has a cycle: `reseed` reads `sum`, which `drain` writes, at port 0,
+-- and `drain`'s `rng.value` comes before `reseed`'s `rng.seed`.
+#guard (all.filter fun e => !e.design.flatten.optimize.scheduleLints.isEmpty).map (·.name) ==
+  ["dma"]
 
 /-! ## The program: `run --plain` against `run --plain --no-opt --flatten`
 

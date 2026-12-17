@@ -1,0 +1,45 @@
+pfifo: 8 events of a stimulus on clk, mode fjfj
+initial: { qa.valid := 0x0#1, qa.data := 0x00#8, qa.tok := {},
+  qb.valid := 0x0#1, qb.data := 0x00#8, qb.tok := {} }
+cycle 1 @clk [enqA=0x01#8 deqA=0x0#0 deqB=0x0#0 enqB=0x01#8]
+  fired: nothing
+  outputs: firstA failed: abort, firstB failed: abort, enqA ok, deqA failed: qa.valid.rd0 after a write earlier in the cycle, deqB failed: abort, enqB ok
+  state: { qa.valid := 0x1#1, qa.data := 0x01#8, qa.tok := {},
+    qb.valid := 0x1#1, qb.data := 0x01#8, qb.tok := {} }
+cycle 2 @clk [enqA=0x02#8 enqB=0x02#8]
+  fired: nothing
+  outputs: firstA = 0x01#8, firstB = 0x01#8, enqA failed: abort, enqB failed: abort
+  state: { qa.valid := 0x1#1, qa.data := 0x01#8, qa.tok := {},
+    qb.valid := 0x1#1, qb.data := 0x01#8, qb.tok := {} }
+cycle 3 @clk [enqA=0x03#8 deqA=0x0#0 deqB=0x0#0 enqB=0x03#8]
+  fired: nothing
+  outputs: firstA = 0x01#8, firstB = 0x01#8, enqA failed: abort, deqA ok, deqB ok, enqB ok
+  state: { qa.valid := 0x0#1, qa.data := 0x01#8, qa.tok := {},
+    qb.valid := 0x1#1, qb.data := 0x03#8, qb.tok := {} }
+cycle 4 @clk [enqA=0x04#8 deqA=0x0#0 deqB=0x0#0 enqB=0x04#8]
+  fired: nothing
+  outputs: firstA failed: abort, firstB = 0x03#8, enqA ok, deqA failed: qa.valid.rd0 after a write earlier in the cycle, deqB ok, enqB ok
+  state: { qa.valid := 0x1#1, qa.data := 0x04#8, qa.tok := {},
+    qb.valid := 0x1#1, qb.data := 0x04#8, qb.tok := {} }
+cycle 5 @clk [enqA=0x05#8 deqA=0x0#0 deqB=0x0#0 enqB=0x05#8]
+  fired: nothing
+  outputs: firstA = 0x04#8, firstB = 0x04#8, enqA failed: abort, deqA ok, deqB ok, enqB ok
+  state: { qa.valid := 0x0#1, qa.data := 0x04#8, qa.tok := {},
+    qb.valid := 0x1#1, qb.data := 0x05#8, qb.tok := {} }
+cycle 6 @clk [enqA=0x06#8 deqA=0x0#0 deqB=0x0#0 enqB=0x06#8]
+  fired: nothing
+  outputs: firstA failed: abort, firstB = 0x05#8, enqA ok, deqA failed: qa.valid.rd0 after a write earlier in the cycle, deqB ok, enqB ok
+  state: { qa.valid := 0x1#1, qa.data := 0x06#8, qa.tok := {},
+    qb.valid := 0x1#1, qb.data := 0x06#8, qb.tok := {} }
+cycle 7 @clk [deqA=0x0#0 deqB=0x0#0]
+  fired: nothing
+  outputs: firstA = 0x06#8, firstB = 0x06#8, deqA ok, deqB ok
+  state: { qa.valid := 0x0#1, qa.data := 0x06#8, qa.tok := {},
+    qb.valid := 0x0#1, qb.data := 0x06#8, qb.tok := {} }
+cycle 8 @clk [deqA=0x0#0 deqB=0x0#0]
+  fired: nothing
+  outputs: firstA failed: abort, firstB failed: abort, deqA failed: abort, deqB failed: abort
+  state: { qa.valid := 0x0#1, qa.data := 0x06#8, qa.tok := {},
+    qb.valid := 0x0#1, qb.data := 0x06#8, qb.tok := {} }
+final: { qa.valid := 0x0#1, qa.data := 0x06#8, qa.tok := {}, qb.valid := 0x0#1,
+  qb.data := 0x06#8, qb.tok := {} }

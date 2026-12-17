@@ -37,6 +37,7 @@ depot.lean.library(
         "Tuna/IR/Types.lean",
         "Tuna/Opt/Basic.lean",
         "Tuna/Opt/Local.lean",
+        "Tuna/Opt/Schedule.lean",
         "Tuna/Proofs/Certificate.lean",
         "Tuna/Proofs/Certify.lean",
         "Tuna/Proofs/Circuit.lean",
@@ -63,6 +64,7 @@ depot.lean.library(
         "Tuna/Proofs/Refinement.lean",
         "Tuna/Proofs/Reorder.lean",
         "Tuna/Proofs/Schedule.lean",
+        "Tuna/Proofs/Scheduler.lean",
         "Tuna/Proofs/Semantics.lean",
         "Tuna/Proofs/Spec.lean",
         "Tuna/Proofs/Tactics.lean",
@@ -410,6 +412,64 @@ CCLIB = [
     "cc_dp_sram",
 ]
 
+# The eGPU designs (notes/design.md, "The eGPU"), each with the host port and
+# outputs of examples/egpu/egpu.tuna, so that the programs of
+# examples/egpu/programs and examples/egpu/check.sh apply to every one: the
+# name of its targets, which is its top module's, its file, and its golden of
+# cycles a program (check.sh `--cycles`), or None for a design that spends
+# the cycles of egpu.tuna's slot model, which the programs' expectations
+# have. Each is a design file that `cli-files` round-trips, a simulated
+# design (`SIM_FILES`: `sim-<name>`, `rtl-<name>`), whose programs are run
+# (`<name>-<program>-sim`, `<name>-<program>-rtl`, `<name>-mini-trace`),
+# placed and routed (`pnr-<name>-ecp5`, `pnr-<name>-ecp5-no-opt`) and
+# compared (`egpu-compare`), below. A file is a path under examples/, or a
+# target that makes it (`:<name>-file`, as `egpu_bsv_p`'s, which
+# examples/egpu/pipeline.sh makes from egpu_bsv.tuna, below).
+EGPU_DESIGNS = [
+    ("egpu", "examples/egpu/egpu.tuna", None),
+    ("egpu_bsv", "examples/egpu/egpu_bsv.tuna", "examples/egpu/egpu_bsv.cycles"),
+    ("egpu_bsv_p", ":egpu_bsv_p-file", "examples/egpu/egpu_bsv_p.cycles"),
+]
+
+# The design file of a row of `EGPU_DESIGNS`, as a command names it (BUILD
+# files allow no `def`).
+egpu_file = lambda path: (
+    "$(location " + path + ")" if path.startswith(":") else "$(location :example-files)/" + path
+)
+
+# egpu_bsv.tuna over pipeline FIFOs (notes/design.md, "The eGPU, Bluespec
+# style"), each made by examples/egpu/pipeline.sh, which adds the module
+# `pfifo` of examples/egpu/pfifo.tuna and makes every instance of `fifo` one
+# of it but those named: `egpu_bsv_p` keeps `cq`, the link of the loop through
+# the ANY flag that the scheduler leaves producer first (`tuna check
+# --schedule` names it), and `resp`, the servers' response FIFOs, whose
+# second entry their credit counts on; `egpu_bsv_pall` keeps `resp` only, to
+# measure what the loop's link costs (`egpu_bsv_pall-schedule-cycles`).
+EGPU_PIPELINE = [
+    (
+        "egpu_bsv_p",
+        [
+            "cq",
+            "resp",
+        ],
+    ),
+    (
+        "egpu_bsv_pall",
+        ["resp"],
+    ),
+]
+
+[
+    depot.genrule(
+        name = name + "-file",
+        out = name + ".tuna",
+        cmd = 'sh "$(location :egpu-files)/examples/egpu/pipeline.sh" ' + name +
+              ' "$(location :example-files)/examples/egpu/egpu_bsv.tuna"' +
+              ' "$(location :example-files)/examples/egpu/pfifo.tuna" ' + " ".join(keep) + ' > "$OUT"',
+    )
+    for (name, keep) in EGPU_PIPELINE
+]
+
 # The design files of examples/, in the concrete syntax.
 depot.filegroup(
     name = "example-files",
@@ -425,8 +485,9 @@ depot.filegroup(
 # module, as `fifoPipe`), and every other command takes it. `dma`, whose
 # externs are the library's, also runs its stimulus as the example does, and
 # compiles to the same simulator. The designs that are files only, `bram`,
-# `cpu`, `fsm` and `decode`, and the cells of examples/cclib, parse, check,
-# flatten, and print to a text that parses and prints the same.
+# `cpu`, `fsm`, `decode` and `stages`, the eGPU designs (`EGPU_DESIGNS`) and the FIFOs of
+# examples/egpu/fifo.tuna and examples/egpu/pfifo.tuna, and the cells of examples/cclib,
+# parse, check, flatten, and print to a text that parses and prints the same.
 depot.command_test(
     name = "cli-files",
     script = """
@@ -452,9 +513,25 @@ depot.command_test(
         "$tuna" check "$dir/dma.tuna"
         tmp="`mktemp -d`"
         trap 'rm -rf "$tmp"' EXIT
-        for design in bram cpu fsm decode bound lowReset derived cascade egpu/egpu """ + " ".join(["cclib/" + name for name in CCLIB]) + """; do
-            file="$dir/$design.tuna"
-            base="${design##*/}"
+        for file in """ + " ".join(
+        ['"$dir/' + name + '.tuna"' for name in [
+            "bram",
+            "cpu",
+            "fsm",
+            "decode",
+            "bound",
+            "lowReset",
+            "derived",
+            "cascade",
+            "stages",
+            "egpu/fifo",
+            "egpu/pfifo",
+        ]] +
+        ['"' + egpu_file(path) + '"' for (_, path, _) in EGPU_DESIGNS] +
+        ['"$dir/cclib/' + name + '.tuna"' for name in CCLIB],
+    ) + """; do
+            base="${file##*/}"
+            base="${base%.tuna}"
             "$tuna" parse "$file"
             "$tuna" check "$file"
             "$tuna" flatten "$file" >/dev/null
@@ -661,6 +738,60 @@ depot.command_test(
     """,
 )
 
+# The scheduler (`--schedule`; notes/design.md, "Optimizations"): `tuna opt
+# --schedule` prints the schedules it orders, and `check --schedule` checks the
+# design scheduled and reports the cycles it breaks, each at its most urgent
+# item, with the orders dropped. The FIFO of examples/egpu/fifo.tuna, whose
+# callers come before its rule already, keeps its order; the pipeline of
+# examples/stages.tuna, listed front to back, is put back to front and retires
+# its count every cycle rather than every other, and its rules `ping` and
+# `pong`, which abort each other in either order, are a cycle broken at `ping`.
+# egpu_bsv.tuna's loop through its ANY flag is broken at `issue`, the orders of
+# the SPs' `decode` before it dropped (their `cq`), and scheduling its
+# scheduled flattening changes no schedule.
+depot.command_test(
+    name = "cli-schedule",
+    script = """
+        tuna="$(exe :tuna)"
+        dir="$(location :example-files)/examples"
+        # The lines of the schedules of a printed design, and of those `tuna opt
+        # --schedule` prints.
+        lines() {
+            awk '/^  schedule / { on = 1 } on { print } /\\]$/ { on = 0 }' "$@"
+        }
+        schedules() {
+            "$tuna" opt --schedule "$1" | lines
+        }
+        diff <(schedules "$dir/egpu/fifo.tuna") - <<'END'
+  schedule clk = [value firstA; value firstB; action enqA; action deqA;
+      action deqB; action enqB; qa.count; qb.count]
+END
+        diff <("$tuna" check --schedule "$dir/egpu/fifo.tuna") - <<'END'
+fifo: well formed, 0 lints
+END
+        diff <(schedules "$dir/stages.tuna") - <<'END'
+  schedule clk = [value out; retire; step; fetch; ping; pong]
+END
+        diff <("$tuna" check --schedule "$dir/stages.tuna") - <<'END'
+stages: well formed, 1 lint
+  lint: (top): the schedule of clk breaks the cycle ping, pong at its most urgent item, ping, dropping the orders before it of pong through a
+END
+        # As written: no lint, and the count retired every other cycle.
+        "$tuna" check "$dir/stages.tuna" | grep -q '^stages: well formed, 0 lints$'
+        "$tuna" run --plain "$dir/stages.tuna" 8 | grep -q '^tick 8 clk: .*out = 0x03#8$'
+        "$tuna" run --plain --schedule "$dir/stages.tuna" 8 | grep -q '^tick 8 clk: .*out = 0x05#8$'
+        tmp="`mktemp -d`"
+        trap 'rm -rf "$tmp"' EXIT
+        "$tuna" check --schedule "$dir/egpu/egpu_bsv.tuna" > "$tmp/lints"
+        grep -q '^egpu_bsv: well formed, 2 lints$' "$tmp/lints"
+        grep -q 'breaks the cycle issue, flag, .* at its most urgent item, issue, dropping the orders before it of action host_imem through running; sp0.decode through sp0.cq.d0, sp0.cq.d1; .*; sp7.decode through sp7.cq.d0, sp7.cq.d1$' "$tmp/lints"
+        grep -q 'breaks the cycle action host_imem, action host_start at its most urgent item, action host_imem, dropping the orders before it of action host_start through imem$' "$tmp/lints"
+        "$tuna" opt --schedule "$dir/egpu/egpu_bsv.tuna" > "$tmp/once.tuna"
+        diff <(lines "$tmp/once.tuna") <(schedules "$tmp/once.tuna")
+        echo "fifo kept as written, stages put back to front, cycles broken and reported"
+    """,
+)
+
 SIM_DESIGNS = [
     "ops",
     "ports",
@@ -728,7 +859,8 @@ SIM_CPP_BIN = '"$(exe :cpp--bin)" --no-opt'
 # `cascade`, a cascade of derived resets, a power-on reset asserting an
 # active-low asynchronous one through a stage it resets, which asserts a
 # third through another, and that a synchronous one, every stage in reset at
-# once when the first is asserted.
+# once when the first is asserted; and the eGPU designs (`EGPU_DESIGNS`) and
+# the cclib cells, for 8.
 SIM_FILES = [
     ("bram", "$(location :example-files)/examples/bram.tuna", 40),
     ("cpu", "$(location :example-files)/examples/cpu.tuna", 150),
@@ -738,12 +870,18 @@ SIM_FILES = [
     ("lowReset", "$(location :example-files)/examples/lowReset.tuna", 8),
     ("derived", "$(location :example-files)/examples/derived.tuna", 16),
     ("cascade", "$(location :example-files)/examples/cascade.tuna", 16),
-    ("egpu", "$(location :example-files)/examples/egpu/egpu.tuna", 8),
 ] + [(
     name,
-    "$(location :example-files)/examples/cclib/" + name + ".tuna",
+    egpu_file(path),
     8,
-) for name in CCLIB]
+) for (name, path, _) in EGPU_DESIGNS] + [
+    (
+        name,
+        "$(location :example-files)/examples/cclib/" + name + ".tuna",
+        8,
+    )
+    for name in CCLIB
+]
 
 # Every simulator: the name of its targets, its program (above), the cycles
 # they are compared for, the file of Test/ that implements its externs, if
@@ -1059,17 +1197,16 @@ RTL_NO_OPT = [
 #   of 256 bits synthesizes to 2 ^ 17 flip-flops for no device, about 30 s,
 #   most of the suite's run. It gets its target back when memories map to a
 #   device's RAM (design.md, *Cost*);
-# - `egpu`, for time too: its sixteen register files and four banks are 2 ^ 20
-#   bits of block RAM, flip-flops for no device, minutes of synthesis. The
-#   ECP5 target `pnr-egpu-ecp5` synthesizes it for a device (design.md, *The
-#   eGPU*).
+# - `egpu`, and every eGPU design of `EGPU_DESIGNS`, for time too: its
+#   sixteen register files and four banks are 2 ^ 20 bits of block RAM,
+#   flip-flops for no device, minutes of synthesis. The ECP5 targets
+#   `pnr-<design>-ecp5` synthesize each for a device (design.md, *The eGPU*).
 SYNTH_SKIP = [
     "dma",
     "clockDomains",
     "calls",
     "wideState",
-    "egpu",
-]
+] + [name for (name, _, _) in EGPU_DESIGNS]
 
 # The modules of the externs of the designs of Test/ that are not the library's.
 depot.filegroup(
@@ -1212,26 +1349,46 @@ TIMING = [
     for name in TIMING
 ]
 
-# The eGPU example (examples/egpu/egpu.tuna; notes/design.md, "The eGPU"):
-# its programs, in examples/egpu/programs, each with the stimulus that loads
-# and starts it and the final state the eGPU toolchain's emulator reaches,
-# which examples/egpu/fixtures.py wrote (the emulator is not in this
-# repository; the script says how to run it). `egpu-<program>-sim` runs a
-# program on the C++ simulator and `egpu-<program>-rtl` on the Verilator
-# model, each checked by examples/egpu/check.sh: the design halts where the
-# emulator does, in the cycles its slot model predicts, with the emulator's
+# The eGPU designs (`EGPU_DESIGNS`, examples/egpu; notes/design.md, "The
+# eGPU"): the programs of examples/egpu/programs, each with the stimulus that
+# loads and starts it and the final state the eGPU toolchain's emulator
+# reaches, which examples/egpu/fixtures.py wrote (the emulator is not in this
+# repository; the script says how to run it). `<design>-<program>-sim` runs a
+# program on the design's C++ simulator and `<design>-<program>-rtl` on its
+# Verilator model, each checked by examples/egpu/check.sh: the design halts
+# where the emulator does, in the cycles its slot model predicts (egpu.tuna's,
+# in the expectations) or its golden says (`--cycles`), with the emulator's
 # shared memory read back through the host port, and (the simulator, which
-# sees inside the block RAMs) the emulator's register files. `egpu-mini-trace`
-# runs the smallest program by the cycle semantics too, against the simulator
-# and, as the RTL shows it, against the Verilator model, tick by tick; the
-# cycle semantics takes a tenth of a second a tick on this design (the digests
-# of sixteen register files in every tick's trace), so the other programs are
-# not run by it. `pnr-egpu-ecp5` synthesizes the design for a Lattice ECP5-85K
-# and places and routes it, a report of the cells and the frequency; built on
-# request, about two minutes.
+# sees inside the block RAMs) the emulator's register files.
+# `<design>-mini-trace` runs the smallest program by the cycle semantics too,
+# against the simulator and, as the RTL shows it, against the Verilator model,
+# tick by tick; the cycle semantics takes about 4 ms a tick on egpu.tuna and
+# 60 on egpu_bsv.tuna (the digests of sixteen register files in every tick's
+# trace, and the FIFOs' rules), so the other programs are not run by it in
+# the suite, and egpu_bsv's and egpu_bsv_p's traces are built on request. Built on request, never
+# by the suite: `<design>-smoke-sem` runs `smoke` by the cycle semantics with
+# every digest; `pnr-<design>-ecp5` synthesizes the design for a Lattice
+# ECP5-85K and places and routes it, a report of the cells, the frequency and
+# the critical path, and `pnr-<design>-ecp5-no-opt` the same of the design as
+# written (`verilog --no-opt`), a few minutes each, on one thread; `<design>-cycles`
+# runs every program on the simulator and writes the cycles it takes, in the
+# form of a golden (check.sh `--report-cycles`, nothing checked); and
+# `egpu-compare` prints the table of the designs' cycles and place and route,
+# a row for each design and variant of `EGPU_COMPARE` (examples/egpu/compare.sh).
 depot.filegroup(
     name = "egpu-files",
-    srcs = glob(["examples/egpu/programs/*"]) + ["examples/egpu/check.sh"],
+    srcs = glob([
+        "examples/egpu/programs/*",
+        "examples/egpu/*.cycles",
+    ]) + [
+        "examples/egpu/check.sh",
+        "examples/egpu/compare.sh",
+        "examples/egpu/fifo.expected",
+        "examples/egpu/fifo.stim",
+        "examples/egpu/pfifo.expected",
+        "examples/egpu/pfifo.stim",
+        "examples/egpu/pipeline.sh",
+    ],
 )
 
 EGPU_PROGRAMS = [
@@ -1247,69 +1404,343 @@ EGPU_PROGRAMS = [
     "collatz",
 ]
 
+# The `--cycles` option of check.sh for a design's golden, by its row of
+# `EGPU_DESIGNS`, or nothing.
+EGPU_CYCLES = {
+    name: '--cycles "$(location :egpu-files)/' + cycles + '" ' if cycles else ""
+    for (name, _, cycles) in EGPU_DESIGNS
+}
+
 [
     depot.command_test(
-        name = "egpu-" + name + "-sim",
+        name = design + "-" + name + "-sim",
         script = """
             dir="$(location :egpu-files)/examples/egpu"
-            sh "$dir/check.sh" --digests "$dir/programs/""" + name + """.expected" \
-                "$dir/programs/""" + name + """.stim" "$(exe :sim-egpu)"
+            sh "$dir/check.sh" --digests """ + EGPU_CYCLES[design] + """"$dir/programs/""" + name + """.expected" \
+                "$dir/programs/""" + name + """.stim" "$(exe :sim-""" + design + """)"
         """,
     )
+    for (design, _, _) in EGPU_DESIGNS
     for name in EGPU_PROGRAMS
 ]
 
 [
     depot.command_test(
-        name = "egpu-" + name + "-rtl",
+        name = design + "-" + name + "-rtl",
         script = """
             dir="$(location :egpu-files)/examples/egpu"
-            sh "$dir/check.sh" "$dir/programs/""" + name + """.expected" \
-                "$dir/programs/""" + name + """.stim" "$(location :rtl-egpu)"
+            sh "$dir/check.sh" """ + EGPU_CYCLES[design] + """"$dir/programs/""" + name + """.expected" \
+                "$dir/programs/""" + name + """.stim" "$(location :rtl-""" + design + """)"
         """,
     )
+    for (design, _, _) in EGPU_DESIGNS
     for name in EGPU_PROGRAMS
 ]
 
+# The script of `<design>-mini-trace`, by design.
+EGPU_MINI_TRACE = {
+    name: """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+            dir="$(location :egpu-files)/examples/egpu"
+            design=\"""" + egpu_file(path) + """"
+            stim="$dir/programs/mini.stim"
+            # The loading ticks and the run: the program halts and its results
+            # are written back; the read-back of the memory is the checks' above.
+            n="`awk '$1 == "loading" || $1 == "run" { n += $2 } END { print n }' "$dir/programs/mini.expected"`"
+            """ + ("""# The design's run: its cycles and 4 more, as check.sh's.
+            loading="`awk '$1 == "loading" { print $2 }' "$dir/programs/mini.expected"`"
+            cycles="`awk '$1 == "mini" { print $2 }' "$(location :egpu-files)/""" + cycles + """"`"
+            n="`expr "$loading" + "$cycles" + 4`"
+            """ if cycles else "") + SIM_TUNA + """ run --plain "$design" $n --stimulus "$stim" > "$tmp/expected"
+            "$(exe :sim-""" + name + """)" $n --stimulus "$stim" > "$tmp/actual"
+            cmp "$tmp/expected" "$tmp/actual" || { diff -u "$tmp/expected" "$tmp/actual" | head -n 40; exit 1; }
+            echo "the cycle semantics and the simulator agree for $n ticks: `wc -l < "$tmp/actual"` lines"
+            """ + SIM_TUNA + """ run --plain --rtl "$design" $n --stimulus "$stim" > "$tmp/expected"
+            "$(location :rtl-""" + name + """)" $n --stimulus "$stim" > "$tmp/actual"
+            cmp "$tmp/expected" "$tmp/actual" || { diff -u "$tmp/expected" "$tmp/actual" | head -n 40; exit 1; }
+            echo "the cycle semantics and the RTL agree for $n ticks: `wc -l < "$tmp/actual"` lines"
+        """
+    for (name, path, cycles) in EGPU_DESIGNS
+}
+
+# The designs whose cycle semantics is too slow for `<design>-mini-trace` to
+# be in the suite (a few seconds at most): their trace is a manual target, a
+# genrule whose output is the script's report.
+EGPU_MANUAL_TRACE = [
+    "egpu_bsv",
+    "egpu_bsv_p",
+]
+
+[
+    depot.command_test(
+        name = name + "-mini-trace",
+        script = EGPU_MINI_TRACE[name],
+    )
+    for (name, _, _) in EGPU_DESIGNS
+    if name not in EGPU_MANUAL_TRACE
+]
+
+[
+    depot.genrule(
+        name = name + "-mini-trace",
+        out = "mini-trace.txt",
+        cmd = "{\n" + EGPU_MINI_TRACE[name] + '\n} > "$OUT"',
+    )
+    for (name, _, _) in EGPU_DESIGNS
+    if name in EGPU_MANUAL_TRACE
+]
+
+# `<design>-smoke-sem`, built on request: `smoke`, the program of every
+# implemented instruction, run by the cycle semantics with every digest
+# checked, as `<design>-smoke-sim` runs it on the simulator; 25 s for
+# egpu.tuna, 6 minutes for egpu_bsv.tuna.
+[
+    depot.genrule(
+        name = name + "-smoke-sem",
+        out = "smoke-sem.txt",
+        cmd = """
+            dir="$(location :egpu-files)/examples/egpu"
+            sh "$dir/check.sh" --digests """ + EGPU_CYCLES[name] + """"$dir/programs/smoke.expected" \
+                "$dir/programs/smoke.stim" """ + SIM_TUNA + """ run --plain \"""" + egpu_file(path) + """" > "$OUT"
+        """,
+    )
+    for (name, path, _) in EGPU_DESIGNS
+]
+
+# The eGPU designs scheduled (`--schedule`; notes/design.md, "Optimizations"),
+# built on request: `<design>-schedule-cycles` compiles the design flattened,
+# optimized and scheduled to the C++ simulator (`sim-<design>-schedule`), runs
+# every program on it for its cycles (check.sh `--report-cycles`) and then
+# checks each against the emulator with those cycles and every digest (check.sh
+# `--digests --cycles`): its output is the cycles, in the form of a golden, and
+# it fails if a program's results differ. A schedule changes which rules fire
+# together in a tick, so the cycles may differ from the design's own; the
+# results may not. Each by the name of its targets, its file (as in
+# `EGPU_DESIGNS`), and the golden of its cycles scheduled, or None: with one,
+# `<design>-schedule-<program>-sim` runs each program on the simulator in the
+# suite, checked as `<design>-<program>-sim` is against that golden.
+# `egpu_bsv_pall` (`EGPU_PIPELINE`) is scheduled only, for its cycles.
+EGPU_SCHEDULED = [
+    ("egpu_bsv", "examples/egpu/egpu_bsv.tuna", None),
+    ("egpu_bsv_p", ":egpu_bsv_p-file", "examples/egpu/egpu_bsv_p-schedule.cycles"),
+    ("egpu_bsv_pall", ":egpu_bsv_pall-file", None),
+]
+
+# The variants of each design that are placed and routed, by the suffix of
+# their target and the options of `tuna verilog`: optimized and compiled with
+# every optimization, and as written, compiled as Kôika would; and of each
+# design scheduled (`EGPU_SCHEDULED`, below), optimized and scheduled
+# (`pnr-<design>-ecp5-schedule`).
+EGPU_PNR = [
+    ("", "optimized", ""),
+    ("-no-opt", "no-opt", " --no-opt"),
+]
+
+EGPU_PNR_SCHEDULED = ("-schedule", "scheduled", " --schedule")
+
+# Yosys on one thread (`YOSYS_MAX_THREADS`) and nextpnr on one (`--threads
+# 1`). The report (the default output) has the cell counts, the frequency
+# after routing and the critical path's endpoints, a cell and its port each,
+# and its split, from the last of nextpnr's reports of the path; nextpnr's
+# log, with the whole path, is `pnr-<design>-ecp5[log]`.
+[
+    depot.genrule(
+        name = "pnr-" + name + "-ecp5" + suffix,
+        outs = {
+            "log": ["pnr.log"],
+            "report": ["report.txt"],
+        },
+        cmd = """
+            set -e
+            dir="$TMP/pnr"
+            mkdir -p "$dir"
+            """ + SIM_TUNA + " verilog --externs" + flags + ' "' + egpu_file(path) + '"' + """ > "$dir/design.sv"
+            YOSYS_MAX_THREADS=1 yosys -q -p "read_verilog -sv $dir/design.sv; synth_ecp5 -top """ + name + """ -json $dir/design.json; tee -q -o $dir/stat.txt stat" \
+                > "$dir/yosys.log" 2>&1 || { cat "$dir/yosys.log" >&2; exit 1; }
+            nextpnr-ecp5 --85k --package CABGA381 --json "$dir/design.json" --seed 1 --freq 100 --threads 1 \
+                --timing-allow-fail > "$dir/pnr.log" 2>&1 || { cat "$dir/pnr.log" >&2; exit 1; }
+            cp "$dir/pnr.log" "$OUT/pnr.log"
+            {
+                echo '""" + name + " " + variant + """ on an ECP5-85K (yosys synth_ecp5, nextpnr-ecp5 --85k, seed 1):'
+                awk '/^ +[0-9]+ +(CCU2C|DP16KD|L6MUX21|LUT4|MULT18X18D|PFUMX|TRELLIS_DPR16X4|TRELLIS_FF)$/ { print "  " $2 ": " $1 }' "$dir/stat.txt"
+                grep 'Max frequency' "$dir/pnr.log" | tail -n 1 | sed 's/^.*Max frequency/  max frequency/'
+                awk '
+                /Critical path report for clock / { inpath = 1; source = ""; sink = ""; next }
+                /Critical path report for / { inpath = 0; next }
+                inpath && / Source / && source == "" { source = $0; sub(/.* Source /, "", source) }
+                inpath && / Sink / { sink = $0; sub(/.* Sink /, "", sink) }
+                inpath && / ns logic, / { cost = $0; sub(/^Info: */, "", cost); inpath = 0 }
+                END {
+                    if (cost == "") { print "  critical path: none in the log"; exit }
+                    print "  critical path: " cost
+                    print "    from " source
+                    print "    to " sink
+                }' "$dir/pnr.log"
+            } > "$OUT/report.txt"
+        """,
+        default_outs = ["report.txt"],
+    )
+    for (name, path, suffix, variant, flags) in [
+        (name, path) + variant
+        for (name, path, _) in EGPU_DESIGNS
+        for variant in EGPU_PNR
+    ] + [(name, path) + EGPU_PNR_SCHEDULED for (name, path, _) in EGPU_SCHEDULED]
+]
+
+[
+    depot.genrule(
+        name = name + "-cycles",
+        out = name + ".cycles",
+        cmd = """
+            set -e
+            dir="$(location :egpu-files)/examples/egpu"
+            {
+                echo "# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp"
+                echo "# SPDX-License-Identifier: Apache-2.0"
+                echo
+                echo "# """ + name + """: the cycles each program takes on the C++ simulator; generated by"
+                echo "# examples/egpu/check.sh --report-cycles (the """ + name + """-cycles target)."
+                for p in """ + " ".join(EGPU_PROGRAMS) + """; do
+                    sh "$dir/check.sh" --report-cycles "$dir/programs/$p.expected" "$dir/programs/$p.stim" \
+                        "$(exe :sim-""" + name + """)"
+                done
+            } > "$OUT"
+        """,
+    )
+    for (name, _, _) in EGPU_DESIGNS
+]
+
+[
+    depot.genrule(
+        name = "cpp-" + name + "-schedule",
+        out = name + "_schedule.cpp",
+        cmd = SIM_TUNA + ' --schedule cpp "' + egpu_file(path) + '" > $OUT',
+    )
+    for (name, path, _) in EGPU_SCHEDULED
+]
+
+[
+    depot.cxx_binary(
+        name = "sim-" + name + "-schedule",
+        srcs = [":cpp-" + name + "-schedule"],
+        compiler_flags = SIM_FLAGS,
+        deps = [":tuna-externs"],
+    )
+    for (name, _, _) in EGPU_SCHEDULED
+]
+
+[
+    depot.genrule(
+        name = name + "-schedule-cycles",
+        out = name + "-schedule.cycles",
+        cmd = """
+            set -e
+            dir="$(location :egpu-files)/examples/egpu"
+            sim="$(exe :sim-""" + name + """-schedule)"
+            {
+                echo "# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp"
+                echo "# SPDX-License-Identifier: Apache-2.0"
+                echo
+                echo "# """ + name + """ scheduled (--schedule): the cycles each program takes on the C++"
+                echo "# simulator; generated by examples/egpu/check.sh --report-cycles (the"
+                echo "# """ + name + """-schedule-cycles target), each program then checked with them."
+                for p in """ + " ".join(EGPU_PROGRAMS) + """; do
+                    sh "$dir/check.sh" --report-cycles "$dir/programs/$p.expected" "$dir/programs/$p.stim" "$sim"
+                done
+            } > "$OUT"
+            for p in """ + " ".join(EGPU_PROGRAMS) + """; do
+                sh "$dir/check.sh" --digests --cycles "$OUT" "$dir/programs/$p.expected" \
+                    "$dir/programs/$p.stim" "$sim" >&2
+            done
+        """,
+    )
+    for (name, _, _) in EGPU_SCHEDULED
+]
+
+[
+    depot.command_test(
+        name = design + "-schedule-" + name + "-sim",
+        script = """
+            dir="$(location :egpu-files)/examples/egpu"
+            sh "$dir/check.sh" --digests --cycles "$(location :egpu-files)/""" + cycles + """" \
+                "$dir/programs/""" + name + """.expected" "$dir/programs/""" + name + """.stim" \
+                "$(exe :sim-""" + design + """-schedule)"
+        """,
+    )
+    for (design, _, cycles) in EGPU_SCHEDULED
+    if cycles
+    for name in EGPU_PROGRAMS
+]
+
+# The rows of `egpu-compare`, a design and a variant each: its cycles
+# (`<design>-cycles`, or scheduled `<design>-schedule-cycles`) and its place
+# and route (`pnr-<design>-ecp5`, `-no-opt`, `-schedule`). The pipeline
+# FIFOs' design runs as written only to show that it needs the scheduler, so
+# it is placed and routed optimized and scheduled, not as written.
+EGPU_COMPARE = [
+    ("egpu", "optimized"),
+    ("egpu", "no-opt"),
+    ("egpu_bsv", "optimized"),
+    ("egpu_bsv", "no-opt"),
+    ("egpu_bsv_p", "optimized"),
+    ("egpu_bsv_p", "scheduled"),
+]
+
+depot.genrule(
+    name = "egpu-compare",
+    out = "compare.txt",
+    cmd = 'sh "$(location :egpu-files)/examples/egpu/compare.sh"' + "".join([
+        " " + name + " " + variant +
+        ' "$(location :' + name + ("-schedule" if variant == "scheduled" else "") + '-cycles)"' +
+        ' "$(location :pnr-' + name + "-ecp5" + {
+            "optimized": "",
+            "no-opt": "-no-opt",
+            "scheduled": "-schedule",
+        }[variant] + ')"'
+        for (name, variant) in EGPU_COMPARE
+    ]) + ' > "$OUT"',
+)
+
+# The two-entry FIFO of egpu_bsv.tuna (examples/egpu/fifo.tuna, with its
+# text), enqueued and dequeued in one cycle in both orders: the trace of its
+# stimulus by the cycle semantics, checked against the golden, shows `enq` and
+# `deq` firing together with one entry, either order, and `enq` refused with
+# two.
 depot.command_test(
-    name = "egpu-mini-trace",
+    name = "egpu-fifo-trace",
     script = """
         tmp="`mktemp -d`"
         trap 'rm -rf "$tmp"' EXIT
         dir="$(location :egpu-files)/examples/egpu"
-        design="$(location :example-files)/examples/egpu/egpu.tuna"
-        stim="$dir/programs/mini.stim"
-        # The loading ticks and the run: the program halts and its results
-        # are written back; the read-back of the memory is the checks' above.
-        n="`awk '$1 == "loading" || $1 == "run" { n += $2 } END { print n }' "$dir/programs/mini.expected"`"
-        """ + SIM_TUNA + """ run --plain "$design" $n --stimulus "$stim" > "$tmp/expected"
-        "$(exe :sim-egpu)" $n --stimulus "$stim" > "$tmp/actual"
-        cmp "$tmp/expected" "$tmp/actual" || { diff -u "$tmp/expected" "$tmp/actual" | head -n 40; exit 1; }
-        echo "the cycle semantics and the simulator agree for $n ticks: `wc -l < "$tmp/actual"` lines"
-        """ + SIM_TUNA + """ run --plain --rtl "$design" $n --stimulus "$stim" > "$tmp/expected"
-        "$(location :rtl-egpu)" $n --stimulus "$stim" > "$tmp/actual"
-        cmp "$tmp/expected" "$tmp/actual" || { diff -u "$tmp/expected" "$tmp/actual" | head -n 40; exit 1; }
-        echo "the cycle semantics and the RTL agree for $n ticks: `wc -l < "$tmp/actual"` lines"
+        "$(exe :tuna)" run "$(location :example-files)/examples/egpu/fifo.tuna" \
+            --stimulus "$dir/fifo.stim" > "$tmp/actual"
+        diff -u "$dir/fifo.expected" "$tmp/actual"
+        head -n 1 "$tmp/actual"
     """,
 )
 
-depot.genrule(
-    name = "pnr-egpu-ecp5",
-    out = "report.txt",
-    cmd = """
-        set -e
-        dir="$TMP/pnr"
-        mkdir -p "$dir"
-        """ + SIM_TUNA + """ verilog --externs "$(location :example-files)/examples/egpu/egpu.tuna" > "$dir/egpu.sv"
-        yosys -q -p "read_verilog -sv $dir/egpu.sv; synth_ecp5 -top egpu -json $dir/egpu.json; tee -q -o $dir/stat.txt stat" \
-            > "$dir/yosys.log" 2>&1 || { cat "$dir/yosys.log" >&2; exit 1; }
-        nextpnr-ecp5 --85k --package CABGA381 --json "$dir/egpu.json" --seed 1 --freq 100 \
-            --timing-allow-fail > "$dir/pnr.log" 2>&1 || { cat "$dir/pnr.log" >&2; exit 1; }
-        {
-            echo "egpu on an ECP5-85K (yosys synth_ecp5, nextpnr-ecp5 --85k, seed 1):"
-            awk '/^ +[0-9]+ +(CCU2C|DP16KD|L6MUX21|LUT4|MULT18X18D|PFUMX|TRELLIS_DPR16X4|TRELLIS_FF)$/ { print "  " $2 ": " $1 }' "$dir/stat.txt"
-            grep 'Max frequency' "$dir/pnr.log" | tail -n 1 | sed 's/^.*Max frequency/  max frequency/'
-        } > "$OUT"
+# The pipeline FIFO of egpu_bsv_p.tuna (examples/egpu/pfifo.tuna, whose text
+# examples/egpu/pipeline.sh puts there), enqueued and dequeued in one cycle in
+# both orders: the trace of its stimulus, checked against the golden, shows
+# `deq` then `enq` firing together while it is full, and `enq` then `deq`
+# taking turns, the `enq` aborting while it is full and the `deq` after an
+# `enq`. Scheduled, both are dequeued first and take turns no more: `qa`'s
+# `deq` fails only while it is empty, at the start and at the end, and its
+# `enq` only while it is full and not dequeued.
+depot.command_test(
+    name = "egpu-pfifo-trace",
+    script = """
+        tmp="`mktemp -d`"
+        trap 'rm -rf "$tmp"' EXIT
+        dir="$(location :egpu-files)/examples/egpu"
+        design="$(location :example-files)/examples/egpu/pfifo.tuna"
+        "$(exe :tuna)" run "$design" --stimulus "$dir/pfifo.stim" > "$tmp/actual"
+        diff -u "$dir/pfifo.expected" "$tmp/actual"
+        "$(exe :tuna)" run --schedule "$design" --stimulus "$dir/pfifo.stim" > "$tmp/scheduled"
+        test "`grep -c 'deqA failed' "$tmp/scheduled"`" = 2
+        test "`grep -c 'enqA failed' "$tmp/scheduled"`" = 1
+        head -n 1 "$tmp/actual"
     """,
 )
 

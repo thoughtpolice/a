@@ -414,6 +414,14 @@ kernel never looks at. -/
 def ScheduleOnly (o : BodyOpt) : Prop :=
   ∀ {S : Scope} {I : Interface} (p : Body.Parts S I), ∃ sch, o p = { p with schedule := sch }
 
+/-- The optimization puts every schedule of the parts in another order and
+changes nothing else: a schedule-only optimization (`ScheduleOnly`) whose
+schedules are permutations of the original's, which is what
+well-formedness asks of a schedule (`Tuna.Proofs.Scheduler`). -/
+def Permutes (o : BodyOpt) : Prop :=
+  ∀ {S : Scope} {I : Interface} (p : Body.Parts S I),
+    ∃ sch, o p = { p with schedule := sch } ∧ ∀ c, (sch c).Perm (p.schedule c)
+
 end BodyOpt
 
 /-- The body with its parts optimized. Its interface is the body's by

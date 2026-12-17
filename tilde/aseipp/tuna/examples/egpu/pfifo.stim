@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Both FIFOs alike, qa enqueued then dequeued in a cycle and qb dequeued then
+# enqueued: empty, the deqs abort and the enqs fire; full, an enq alone
+# aborts; then an enq and a deq in every cycle, qb taking and giving one
+# entry each cycle while qa alternates, its enq aborting when it is full and
+# its deq when it was empty; then emptied, the deqs of an empty FIFO
+# aborting.
+tick clk enqA=0x01 deqA=tt deqB=tt enqB=0x01
+tick clk enqA=0x02 enqB=0x02
+tick clk enqA=0x03 deqA=tt deqB=tt enqB=0x03
+tick clk enqA=0x04 deqA=tt deqB=tt enqB=0x04
+tick clk enqA=0x05 deqA=tt deqB=tt enqB=0x05
+tick clk enqA=0x06 deqA=tt deqB=tt enqB=0x06
+tick clk deqA=tt deqB=tt
+tick clk deqA=tt deqB=tt

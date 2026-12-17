@@ -6,6 +6,7 @@ module
 public import Tuna.Semantics.Kernel
 public import Tuna.Flat.Flatten
 public import Tuna.Opt.Local
+public import Tuna.Opt.Schedule
 public import Tuna.Check.Lint
 public import Tuna.Concrete.Pretty
 public import Tuna.Backend.Verilog
@@ -27,7 +28,7 @@ tuna list                                    one example per line
 tuna externs                                 the library's externs (`Tuna.Externs`)
 tuna print <example>                         the design in the concrete syntax
 tuna flatten <example>                       the design flattened (`Design.flatten`)
-tuna opt <example>                           ... and optimized (`Design.optimize`)
+tuna opt <example> [--schedule]              ... and optimized (`Design.optimize`), scheduled
 tuna check <example>                         problems, unbound externs, unsupported memories, lints
 tuna run <example> [cycles=5] [--mode M]     the cycle semantics, cycle by cycle
          [--plain] [--stimulus F]            ... driven by the stimulus F
@@ -97,7 +98,15 @@ that it instantiates (`Extern.verilog`, the modules of
 `verilog`; `--rtl`, which makes `run` print the plain trace as a
 simulation of the SystemVerilog shows it (`Cpp.runEvents` with `rtl`:
 failures without why, no state of externs), which the program of
-`testbench` prints, to `run`; and `--stimulus F` to `run`. An option given to any other
+`testbench` prints, to `run`; `--schedule`, which runs the scheduler
+(`Design.schedule`, *Optimizations* in the notes) on the design as the
+command takes it otherwise, flattened first if it is not (so with
+`--no-opt` or `--mode strict`, the design flattened and scheduled only),
+to `opt` and the commands of `optimizedCommands`: it changes which rules
+fire together in a tick and so the design's timing, which is why it is
+asked for, and `check` then also reports the cycles of ports the
+scheduler broke, with the orders dropped (`Design.scheduleLints`); and
+`--stimulus F` to `run`. An option given to any other
 command is an error rather than ignored: `tuna cpp x --mode strict` would
 print the model of `fjfj`, the only mode the simulator and the circuits
 have. A cycle of `run` is one tick of each of
@@ -174,6 +183,10 @@ def usage : String :=
   "--plain: run prints the plain trace, as the C++ simulator does\n" ++
   "--rtl: run prints the plain trace as the RTL shows it, as the testbench does\n" ++
   "--externs: verilog also prints the modules of the library's externs it uses\n" ++
+  "--schedule: opt, check, run, fire, verilog, images, cpp and testbench take the\n" ++
+  "          design flattened (and optimized, unless --no-opt or strict) with each\n" ++
+  "          clock's rules ordered by the ports they use, which changes its timing;\n" ++
+  "          check also reports the cycles broken and the orders dropped\n" ++
   "--stimulus F: run runs the events of F, padded or cut to cycles if given\n" ++
   "an option given to a command it does not apply to is an error\n"
 
@@ -192,20 +205,21 @@ def cannotRead (path : String) (why : Option String := none) : Output :=
 
 /-- The options of a command line: the mode, if given, whether to
 flatten the example first, whether to leave every optimization out
-(`--no-opt`), whether `run` prints the plain trace, and as the RTL shows
-it, whether `verilog` appends the library's modules, and the stimulus file
-`run` runs, if given. -/
+(`--no-opt`), whether to schedule it (`--schedule`), whether `run` prints
+the plain trace, and as the RTL shows it, whether `verilog` appends the
+library's modules, and the stimulus file `run` runs, if given. -/
 structure Options where
   mode : Option Mode := none
   flatten : Bool := false
   noOpt : Bool := false
+  schedule : Bool := false
   plain : Bool := false
   rtl : Bool := false
   externs : Bool := false
   stimulus : Option String := none
 
-/-- Takes `--mode M`, `--flatten`, `--no-opt`, `--plain`, `--rtl`, `--externs`
-and `--stimulus F` out of the arguments, wherever they are, and returns the options and
+/-- Takes `--mode M`, `--flatten`, `--no-opt`, `--schedule`, `--plain`, `--rtl`,
+`--externs` and `--stimulus F` out of the arguments, wherever they are, and returns the options and
 the other arguments in order. `--help` is the command `help`; any other argument
 starting with `--` is an error. -/
 def splitOptions : List String → Except String (Options × List String)
@@ -227,6 +241,7 @@ def splitOptions : List String → Except String (Options × List String)
     if a == "--help" || a == "-h" then return (opts, "help" :: args)
     else if a == "--flatten" then return ({ opts with flatten := true }, args)
     else if a == "--no-opt" then return ({ opts with noOpt := true }, args)
+    else if a == "--schedule" then return ({ opts with schedule := true }, args)
     else if a == "--plain" then return ({ opts with plain := true }, args)
     else if a == "--rtl" then return ({ opts with rtl := true }, args)
     else if a == "--externs" then return ({ opts with externs := true }, args)
@@ -258,6 +273,7 @@ def optionTable : List (String × (Options → Bool) × List String) :=
   [("--mode", (·.mode.isSome), ["run", "fire"]),
    ("--flatten", (·.flatten), designCommands),
    ("--no-opt", (·.noOpt), optimizedCommands),
+   ("--schedule", (·.schedule), "opt" :: optimizedCommands),
    ("--plain", (·.plain), ["run"]),
    ("--rtl", (·.rtl), ["run"]),
    ("--externs", (·.externs), ["verilog"]),
@@ -314,10 +330,13 @@ def flatten (e : Entry) : Output :=
   supported e "printed" fun _ => { out := e.design.flatten.toString width ++ "\n" }
 
 /-- `tuna opt`: the design flattened and optimized (`Design.optimize`, every
-pass of `Opt.default` on the flattened top module's body), in the concrete
-syntax, refusing what `flatten` refuses. -/
-def opt (e : Entry) : Output :=
-  supported e "printed" fun _ => { out := e.design.flatten.optimize.toString width ++ "\n" }
+pass of `Opt.default` on the flattened top module's body), and with
+`schedule` scheduled (`Design.schedule`), in the concrete syntax, refusing
+what `flatten` refuses. -/
+def opt (e : Entry) (schedule : Bool := false) : Output :=
+  let D := e.design.flatten.optimize
+  supported e "printed" fun _ =>
+    { out := (if schedule then D.schedule else D).toString width ++ "\n" }
 
 /-- `tuna check`: a summary line, then every problem, every extern that
 the example's oracle does not cover (`Externs.unbound`, against
@@ -335,17 +354,20 @@ is about (`Lint.key`, which names the item as the flattening does): the
 register `y` of `k` is `k: register y is never written` in the tree and
 `(top): register k.y is never written` in the flattening, one lint, while
 a register that only a method no one calls reads is never read in the
-flattening alone. The exit code is 1 if the design is not well formed,
-has an unbound extern or has such a memory: it cannot run, simulate,
-compile or print as it is. -/
-def check (e : Entry) (tree : Design := e.design) : Output :=
+flattening alone. With `schedule`, the design scheduled, the lints end
+with the scheduler's (`Design.scheduleLints`): the items of a schedule
+whose ports order them in a cycle, each broken at its most urgent item,
+with the orders dropped. The exit
+code is 1 if the design is not well formed, has an unbound extern or has
+such a memory: it cannot run, simulate, compile or print as it is. -/
+def check (e : Entry) (tree : Design := e.design) (schedule : Bool := false) : Output :=
   let ps := (match tree.problems with
     | [] => e.design.problems
     | ps => ps).map (toString ∘ Problem.format)
   let treeLints := tree.lints
   let keys := treeLints.map Lint.key
-  let ls := (treeLints ++ e.design.lints.filter fun l => !keys.contains l.key).map
-    (toString ∘ Lint.format)
+  let ls := (treeLints ++ e.design.lints.filter (fun l => !keys.contains l.key) ++
+    (if schedule then e.design.scheduleLints else [])).map (toString ∘ Lint.format)
   let us := Externs.unbound e.externs e.design
   let ms := e.design.unsupported
   let verdict := if ps.isEmpty then "well formed" else count ps.length "problem"
@@ -533,9 +555,13 @@ def Options.optimizes (opts : Options) (cmd : String) : Bool :=
 and optimized (`Design.optimize`, which sees the top module's body only)
 for a command of `optimizedCommands`, whatever `--flatten` says, unless
 `--no-opt` is given or the mode is `strict` (`Options.optimizes`); else as
-written, flattened if `--flatten` is given. -/
+written, flattened if `--flatten` is given. With `--schedule`, a command of
+`optimizedCommands` takes that design flattened if it is not yet, and
+scheduled (`Design.schedule`); `opt` schedules what it prints itself. -/
 def prepare (opts : Options) (cmd : String) (D : Design) : Design :=
-  if opts.optimizes cmd then D.flatten.optimize
+  if opts.schedule && optimizedCommands.contains cmd then
+    (if opts.optimizes cmd then D.flatten.optimize else D.flatten).schedule
+  else if opts.optimizes cmd then D.flatten.optimize
   else if opts.flatten then D.flatten else D
 
 /-- Runs `k` on the entry of `entries` called `name`, the first if there
@@ -633,8 +659,8 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
     | ["externs"] => externs
     | ["print", name] => withEntry name print
     | ["flatten", name] => withEntry name flatten
-    | ["opt", name] => withEntry name opt
-    | ["check", name] => withTree name fun e tree => check e tree
+    | ["opt", name] => withEntry name (opt · opts.schedule)
+    | ["check", name] => withTree name fun e tree => check e tree opts.schedule
     | ["run", name] => withEntry name (runWith none)
     | ["run", name, n] =>
       match n.toNat? with

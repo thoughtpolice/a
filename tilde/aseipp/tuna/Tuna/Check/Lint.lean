@@ -32,6 +32,12 @@ module tree, a module's own in the order things appear in it):
   clock. A cascade of asynchronous derived resets is exact
   (`Design.settleAll`) and no lint; a loop of them is a problem
   (`Problem.derivedResetLoop`).
+
+One more lint is not `Design.lints`' but the scheduler's
+(`Design.scheduleLints`, `Tuna.Opt.Schedule`), which `tuna check
+--schedule` reports: items of a schedule whose ports order them in a cycle,
+which it breaks at the most urgent of them, and the orders it drops
+(`scheduleCycle`).
 -/
 
 @[expose] public section
@@ -69,6 +75,16 @@ inductive Lint where
   `abort`, or calls a value method of a sub-module that may): when it does,
   the reset is not asserted. -/
   | derivedResetMayFail (path : List String) (reset : String)
+  /-- The schedule of `clock` has the items `items`, which the ports they
+  use order in a cycle (`Opt.schedule`): each must come before another for
+  it not to abort it. The scheduler breaks the cycle as Bluespec does, by
+  urgency: the most urgent item, the earliest written, goes first, and
+  `items` are in the order it chose. Each item of `dropped`, with the
+  instances whose ports ask for it, should come before that first one: those
+  are the orders dropped, the links on which the two may abort each other
+  (where a designer puts a FIFO that takes either order). -/
+  | scheduleCycle (path : List String) (clock : String) (items : List String)
+      (dropped : List (String × List String))
   deriving DecidableEq, Repr
 
 namespace Lint
@@ -94,6 +110,10 @@ def format : Lint → Std.Format
   | derivedResetMayFail p reset =>
     s!"{formatPath p}: the condition of the derived reset {reset} may fail, and then reads " ++
       "as not asserted"
+  | scheduleCycle p clock items dropped =>
+    s!"{formatPath p}: the schedule of {clock} breaks the cycle {", ".intercalate items} " ++
+      s!"at its most urgent item, {items.headD ""}, dropping the orders before it of " ++
+      "; ".intercalate (dropped.map fun (x, through) => s!"{x} through {", ".intercalate through}")
 
 instance : Std.ToFormat Lint := ⟨format⟩
 
@@ -119,6 +139,8 @@ def key : Lint → String × String
   | methodItemsIgnored p _ => ("methodItemsIgnored", ".".intercalate p)
   | externWithoutMethods p inst => ("externWithoutMethods", ".".intercalate (p ++ [inst]))
   | derivedResetMayFail p reset => ("derivedResetMayFail", ".".intercalate (p ++ [reset]))
+  | scheduleCycle p clock items _ =>
+    ("scheduleCycle", ".".intercalate p ++ "@" ++ clock ++ ":" ++ ",".intercalate items)
 
 end Lint
 

@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// Bluespec's `mkPipelineFIFO`, the one-entry FIFO of egpu_bsv_p.tuna, tried
+// in both orders as examples/egpu/fifo.tuna tries the two-entry `fifo`: `qa`
+// is enqueued before it is dequeued in a cycle (`action enqA` before `action
+// deqA`, a pipeline's stages listed from the first to the last) and `qb`
+// dequeued before it is enqueued. The FIFO is a valid bit and an entry.
+// `first` and `deq` read the valid bit at port 0, and `deq` clears it at
+// port 0; `enq` reads it at port 1, so that it sees a `deq` earlier in the
+// cycle, and writes it and the entry at port 1. So dequeued first (`qb`),
+// a full FIFO is dequeued and enqueued in one cycle, at full rate; enqueued
+// first (`qa`), a full FIFO's `enq` aborts and its `deq` fires, and an empty
+// one's `enq` fires and its `deq` aborts (a port-0 read after a port-1
+// write), so it moves every other cycle. `full` is `enq`'s view, at port 1.
+// The scheduler (`--schedule`) puts every caller of `first` and `deq`
+// before every caller of `enq`: a port-0 read and write before a port-1 read
+// and write. The module has no rule, so its instance's item orders nothing.
+// examples/egpu/pipeline.sh takes the text of `pfifo` from this file.
+
+design pfifo
+module pfifo(t) @(clk) : {
+    value first : unit -> t @clk;
+    value full : unit -> bool @clk;
+    action enq : t @clk;
+    action deq : unit @clk }
+  reg valid : bool @clk = 0
+  reg data : t @clk = 0
+  method first(arg) when valid.rd0 =
+    data.rd0
+  method full(arg) =
+    valid.rd1
+  method enq(x) when not(valid.rd1) =
+    data.wr1(x);
+    valid.wr1(1)
+  method deq(arg) when valid.rd0 =
+    valid.wr0(0)
+module top @(clk) : {
+    value firstA : unit -> bits 8 @clk;
+    value firstB : unit -> bits 8 @clk;
+    action enqA : bits 8 @clk;
+    action deqA : unit @clk;
+    action deqB : unit @clk;
+    action enqB : bits 8 @clk }
+  inst qa = pfifo(bits 8) @(clk)
+  inst qb = pfifo(bits 8) @(clk)
+  method firstA(arg) =
+    qa.first
+  method firstB(arg) =
+    qb.first
+  method enqA(x) =
+    qa.enq(x)
+  method deqA(arg) =
+    qa.deq()
+  method deqB(arg) =
+    qb.deq()
+  method enqB(x) =
+    qb.enq(x)
+  schedule clk = [value firstA; value firstB; action enqA; action deqA; action deqB; action enqB;
+    inst qa; inst qb]

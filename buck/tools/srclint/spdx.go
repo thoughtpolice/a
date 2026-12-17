@@ -129,6 +129,9 @@ var fileTypes = []fileType{
 	// eGPU assembly (tilde/aseipp/tuna/examples/egpu/programs), whose
 	// comments are ";".
 	{".s", []commentStyle{llvmStyle}},
+	// Cycle goldens of the eGPU designs (tilde/aseipp/tuna/examples/egpu),
+	// whose comments are "#".
+	{".cycles", []commentStyle{hashStyle}},
 	{".barf", []commentStyle{hashStyle}},
 	{".test", litStyles},
 	{".check", litStyles},

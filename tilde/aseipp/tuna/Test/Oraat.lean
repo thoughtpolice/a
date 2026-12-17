@@ -5,11 +5,13 @@ module
 
 public import Tuna.Proofs.Oraat
 public import Tuna.Proofs.OraatTree
+public import Tuna.Opt.Schedule
 public import Tuna.Examples
 public import Test.Common
 -- Lets `#guard` run both semantics on the examples while this module elaborates.
 meta import Tuna.Proofs.Oraat
 meta import Tuna.Proofs.OraatTree
+meta import Tuna.Opt.Schedule
 meta import Tuna.Examples
 meta import Test.Common
 
@@ -27,7 +29,10 @@ two levels deep, whose steps include their sub-modules' rules; and
 stateful extern, whose port conflicts make rules abort, and
 `Design.oraat_externs` on externs on two clocks with resets of both
 kinds asserted (`resetDomains`), which reach the extern of their clock
-only, in the kernel as in the tick.
+only, in the kernel as in the tick. Last, every example scheduled
+(`Design.schedule`): each tick of the scheduled design is replayed by the
+kernel of the design as written (`Theorems.oraat_opt_externs`,
+`Theorems.oraat_opt`).
 -/
 
 -- Exposed so that the code generator sees the designs defined here as other
@@ -979,5 +984,57 @@ def levelsAfter (es : List (Design.CycleEvent resetLevels.design)) : resetLevels
     fun (c, rs) =>
       (bothSides resetLevels.design c (.silent _) s (rs.contains ·)).1 ==
         .ok (bothSides resetLevels.design c (.silent _) s (rs.contains ·)).2
+
+/-! ## A schedule changed: the scheduler
+
+`Design.oraat_externs_applyTop` (`Theorems.oraat_opt_externs`), and
+`Design.oraat_tree_applyTop` without externs, on every example flattened
+and scheduled (`Design.schedule`): over a few silent ticks of every clock
+from the initial state, the events of each tick of the scheduled design run
+in the kernel of the flattened design as written, which never sees the
+schedule, from the state the tick starts in to the state it commits. Not
+tick for tick against the unscheduled design: the scheduler changes which
+rules fire together (`blocked`, written with its writer first, fires both
+rules in a tick once scheduled). -/
+
+/-- Whether `n` silent ticks of each clock of `D` flattened and scheduled
+(as written, unless `sched`), from its initial state, are each replayed by
+the kernel of `D` flattened, under `O`: the kernel run of the tick's events
+ends in the state the tick commits, as printed. -/
+def scheduleReplays (O : Oracle) (D : Design) (n : Nat) (sched : Bool := true) : Bool :=
+  match D.flatten with
+  | ⟨name, _, @Module.node S b cs⟩ =>
+    let F : Design := ⟨name, b.iface, .node b cs⟩
+    let o : BodyOpt := if sched then Opt.schedule (Module.node b cs).childKinds else BodyOpt.id
+    let G : Design := ⟨name, b.iface, .node (b.apply o) cs⟩
+    b.iface.clocks.all fun c =>
+      ((List.range n).foldl
+        (fun (acc : Bool × ((j : Fin S.length) → (cs j).State O)) _ =>
+          let s := acc.2
+          let t := (G.tick .fjfj O c (.silent _) s fun _ => false).1
+          let steps := G.tickSteps .fjfj O c (.silent _) s fun _ => false
+          let replayed := match F.run .fjfj O (steps.filterMap F.stepEvent) s with
+            | .ok s' => toString (F.formatState O s') == toString (G.formatState O t)
+            | .error _ => false
+          (acc.1 && replayed, t))
+        (true, F.init O)).1
+  | _ => true
+
+-- Wherever the design as written is replayed by its kernel, so is the
+-- design scheduled. `dma` and `clockDomains` are not, either way: their
+-- externs (`tick`, `random`, `ddr`) change state with the clock, not only
+-- through their calls, which `oraat_externs` assumes (`Oracle.CallDrivenOn`).
+#guard all.all fun e =>
+  !scheduleReplays e.oracle e.design 4 false || scheduleReplays e.oracle e.design 4
+#guard (all.filter fun e => !scheduleReplays e.oracle e.design 4 false).map (·.name) ==
+  ["dma", "clockDomains"]
+#guard (all.filter fun e => !scheduleReplays e.oracle e.design 4).map (·.name) ==
+  ["dma", "clockDomains"]
+
+-- The scheduler changes `blocked`: both its rules fire in the first tick.
+#guard (blocked.design.flatten.schedule.tick .fjfj O₀ "clk" (.silent _)
+  (blocked.design.flatten.schedule.init O₀)).2.fired.fired == ["read_r", "write_r"]
+#guard (blocked.design.flatten.tick .fjfj O₀ "clk" (.silent _)
+  (blocked.design.flatten.init O₀)).2.fired.fired == ["write_r"]
 
 end
