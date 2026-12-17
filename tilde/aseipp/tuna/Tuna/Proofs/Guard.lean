@@ -372,6 +372,110 @@ theorem cycleEval_stable (hcs : Module.LeafChildren cs) (R : ChildState O cs)
     exact Module.value_stable (cs j) (hcs j) _ _ _ _ _ _ _ _ _ _ _ _ hv
       (fun h => hw j (by simpa using h)) hv'
 
+/-! ## Atoms with a bound
+
+What an atom with a bound (`Action.bound?`) computes: its expression, then
+a comparison with a constant, which changes nothing. -/
+
+/-- An action that is a constant (`Action.const?`) is that constant. -/
+theorem _root_.Tuna.Action.const?_eq_some {Γ : Ctx} {τ : Ty} {a : Action S Γ τ}
+    {c : τ.denote} (h : a.const? = some c) : a = .const c := by
+  cases a <;> simp_all [Action.const?]
+
+/-- A comparison with a bound (`Action.compareBound?`), negated if `neg`,
+that held in a run evaluated the expression it bounds to a value in the
+interval, leaving the log, α and β as that expression's run did: the
+constant changes nothing. -/
+theorem _root_.Tuna.Action.compareBound?_cycleEval {mode : Mode}
+    {inv : (j : Fin S.length) → Invoker O (cs j)} {R : ChildState O cs} {L : ChildLog cs}
+    {Γ : Ctx} {σ₁ σ₂ : Ty} {neg : Bool} {op : Binop σ₁ σ₂ .bool} {a : Action S Γ σ₁}
+    {b : Action S Γ σ₂} {τ : Ty} {e : Action S Γ τ} {lo hi : Nat}
+    (h : Action.compareBound? neg op a b = some ⟨τ, e, lo, hi⟩) {ρ : Env Γ}
+    {ℓ ℓ' : ChildLog cs} {α α' : List (Fin S.length)} {β β' : Called S} {v : Ty.bool.denote}
+    (hg : cycleEval mode inv R L (.binop op a b) ρ ℓ α β = .ok (v, ℓ', α', β'))
+    (hv : (bif neg then ~~~v else v) = 1#1) :
+    ∃ x : τ.denote, cycleEval mode inv R L e ρ ℓ α β = .ok (x, ℓ', α', β') ∧
+      lo ≤ x.toNat ∧ x.toNat ≤ hi := by
+  rw [cycleEval_binop, Except.bind_eq_ok] at hg
+  obtain ⟨⟨va, ℓa, αa, βa⟩, ha, hb⟩ := hg
+  rw [Except.map_eq_ok] at hb
+  obtain ⟨⟨vb, ℓb, αb, βb⟩, hb, he⟩ := hb
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := he
+  unfold Action.compareBound? at h
+  cases neg <;>
+    simp only [Bool.false_eq_true, ↓reduceIte, Bool.cond_false, Bool.cond_true] at h hv <;>
+    split at h <;> (try split at h) <;> (try cases h) <;>
+    obtain rfl := Action.const?_eq_some ‹_›
+  all_goals
+    first
+    | simp only [cycleEval, Except.ok.injEq, Prod.mk.injEq] at hb
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hb
+      refine ⟨va, ha, ?_⟩
+    | simp only [cycleEval, Except.ok.injEq, Prod.mk.injEq] at ha
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := ha
+      refine ⟨vb, hb, ?_⟩
+  -- What the comparison says of the value, and that it is below `2 ^ n`.
+  all_goals
+    simp only [Binop.eval] at hv
+    first
+    | have hh := Ty.ofBool_eq_one hv
+    | have hh := Ty.not_ofBool_eq_one hv
+    simp only [beq_iff_eq, BitVec.ult, BitVec.ule, decide_eq_true_eq, decide_eq_false_iff_not,
+      Nat.not_lt, Nat.not_le] at hh
+    first | have := va.isLt | have := vb.isLt
+    try subst hh
+    omega
+
+/-- A comparison with a bound (`Action.compareBound?`) calls what the
+expression it bounds calls: the other operand is a constant. -/
+theorem _root_.Tuna.Action.compareBound?_hasActionCall {Γ : Ctx} {σ₁ σ₂ : Ty} {neg : Bool}
+    {op : Binop σ₁ σ₂ .bool} {a : Action S Γ σ₁} {b : Action S Γ σ₂} {τ : Ty}
+    {e : Action S Γ τ} {lo hi : Nat} (h : Action.compareBound? neg op a b = some ⟨τ, e, lo, hi⟩) :
+    (Action.binop op a b).hasActionCall = e.hasActionCall := by
+  unfold Action.compareBound? at h
+  cases neg <;> simp only [Bool.false_eq_true, ↓reduceIte] at h <;>
+    split at h <;> (try split at h) <;> (try cases h) <;>
+    obtain rfl := Action.const?_eq_some ‹_› <;>
+    simp [Action.hasActionCall]
+
+/-- An atom with a bound (`Action.bound?`) calls what the expression it
+bounds calls. -/
+theorem _root_.Tuna.Action.bound?_hasActionCall {Γ : Ctx} {g : Action S Γ .bool} {τ : Ty}
+    {a : Action S Γ τ} {lo hi : Nat} (h : g.bound? = some ⟨τ, a, lo, hi⟩) :
+    g.hasActionCall = a.hasActionCall := by
+  unfold Action.bound? at h
+  split at h
+  · exact Action.compareBound?_hasActionCall h
+  · split at h
+    · rw [← Action.compareBound?_hasActionCall h]
+      simp [Action.hasActionCall]
+    · cases h
+  · cases h
+
+/-- An atom with a bound (`Action.bound?`) that held in a run evaluated
+the expression it bounds to a value in the interval, leaving the log, α
+and β as that expression's run did. -/
+theorem _root_.Tuna.Action.bound?_cycleEval {mode : Mode}
+    {inv : (j : Fin S.length) → Invoker O (cs j)} {R : ChildState O cs} {L : ChildLog cs}
+    {Γ : Ctx} {g : Action S Γ .bool} {τ : Ty} {a : Action S Γ τ} {lo hi : Nat}
+    (h : g.bound? = some ⟨τ, a, lo, hi⟩) {ρ : Env Γ} {ℓ ℓ' : ChildLog cs}
+    {α α' : List (Fin S.length)} {β β' : Called S}
+    (hg : cycleEval mode inv R L g ρ ℓ α β = .ok (1#1, ℓ', α', β')) :
+    ∃ x : τ.denote, cycleEval mode inv R L a ρ ℓ α β = .ok (x, ℓ', α', β') ∧
+      lo ≤ x.toNat ∧ x.toNat ≤ hi := by
+  unfold Action.bound? at h
+  split at h
+  · exact Action.compareBound?_cycleEval h hg rfl
+  · split at h
+    · rw [cycleEval_unop, Except.map_eq_ok] at hg
+      obtain ⟨⟨v, ℓ₀, α₀, β₀⟩, h₀, he⟩ := hg
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨hv, rfl, rfl, rfl⟩ := he
+      exact Action.compareBound?_cycleEval h h₀ hv
+    · cases h
+  · cases h
+
 /-! ## Conditions that exclude each other -/
 
 /-- After `g₁` held in a rule's run, `g₂` fails or is false, from any log
@@ -408,27 +512,20 @@ theorem excludes_not (hcs : Module.LeafChildren cs) {Γ : Ctx} (a : Action S Γ 
     simp only [Unop.eval]
     decide
 
-/-- Comparisons of one expression that reads only with two different
-constants exclude each other. -/
-theorem excludes_eq (hcs : Module.LeafChildren cs) {Γ : Ctx} {n : Nat} (a : Action S Γ (.bits n))
-    (hp : a.hasActionCall = false) (c₁ c₂ : BitVec n) (hne : c₁ ≠ c₂) :
-    Excludes O cs (.binop .eq a (.const c₁)) (.binop .eq a (.const c₂)) := by
-  intro R L ρ ℓ α β ℓ₁ α₁ β₁ h ℓw hw ℓ₂ α₂ β₂ r h'
-  rw [cycleEval_binop, Except.bind_eq_ok] at h h'
-  obtain ⟨⟨va, ℓa, αa, βa⟩, ha, hc⟩ := h
-  obtain ⟨⟨va', ℓa', αa', βa'⟩, ha', hc'⟩ := h'
-  simp only [cycleEval, Except.map, Except.ok.injEq, Prod.mk.injEq] at hc hc'
-  obtain ⟨hv, rfl, -, -⟩ := hc
-  subst hc'
-  have : va' = va := cycleEval_stable hcs R L a hp _ _ _ _ _ _ _ _ ha ℓw hw _ _ _ _ ha'
-  subst this
-  simp only [Binop.eval] at hv ⊢
-  by_cases hx : va' = c₁
-  · subst hx
-    rw [beq_eq_false_iff_ne.mpr hne]
-    decide
-  · rw [beq_eq_false_iff_ne.mpr hx] at hv
-    exact absurd hv (by decide)
+/-- Two atoms that bound one expression that reads only (`Action.bound?`)
+by disjoint intervals exclude each other: the expression has one value in
+both runs (`cycleEval_stable`). -/
+theorem excludes_bound (hcs : Module.LeafChildren cs) {Γ : Ctx} {g₁ g₂ : Action S Γ .bool}
+    {τ : Ty} {a : Action S Γ τ} {lo₁ hi₁ lo₂ hi₂ : Nat} (h₁ : g₁.bound? = some ⟨τ, a, lo₁, hi₁⟩)
+    (h₂ : g₂.bound? = some ⟨τ, a, lo₂, hi₂⟩) (hp : a.hasActionCall = false)
+    (hd : hi₁ < lo₂ ∨ hi₂ < lo₁) : Excludes O cs g₁ g₂ := by
+  intro R L ρ ℓ α β ℓ₁ α₁ β₁ hg ℓw hw ℓ₂ α₂ β₂ ⟨v, ℓ₂', α₂', β₂'⟩ hg' hv
+  simp only at hv
+  subst hv
+  obtain ⟨x, hx, hx₁, hx₂⟩ := Action.bound?_cycleEval h₁ hg
+  obtain ⟨y, hy, hy₁, hy₂⟩ := Action.bound?_cycleEval h₂ hg'
+  obtain rfl : y = x := cycleEval_stable hcs R L a hp _ _ _ _ _ _ _ _ hx ℓw hw _ _ _ _ hy
+  omega
 
 /-- A conjunction whose first conjunct excludes `g` excludes `g`. -/
 theorem excludes_and_left {Γ : Ctx} (a b g : Action S Γ .bool) (h : Excludes O cs a g) :
@@ -474,6 +571,37 @@ theorem excludes_of_and {Γ : Ctx} (g a b : Action S Γ .bool)
   · exact h R L ρ ℓ α β ℓ₁ α₁ β₁ h₁ ℓw hw _ _ _ _ ha rfl
   · exact h R L ρ ℓ α β ℓ₁ α₁ β₁ h₁ ℓw hw _ _ _ _ hb rfl
 
+/-- A disjunction both of whose disjuncts exclude `g` excludes `g`: the
+disjunct that held does. -/
+theorem excludes_or {Γ : Ctx} (a b g : Action S Γ .bool) (ha : Excludes O cs a g)
+    (hb : Excludes O cs b g) : Excludes O cs (.binop .or a b) g := by
+  intro R L ρ ℓ α β ℓ₁ α₁ β₁ h₁ ℓw hw ℓ₂ α₂ β₂ r h'
+  rw [cycleEval_binop, Except.bind_eq_ok] at h₁
+  obtain ⟨⟨va, ℓa, αa, βa⟩, ha', hb'⟩ := h₁
+  rw [Except.map_eq_ok] at hb'
+  obtain ⟨⟨vb, ℓb, αb, βb⟩, hb', he⟩ := hb'
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨hv, rfl, rfl, rfl⟩ := he
+  simp only [Binop.eval] at hv
+  rcases Ty.bool_or_eq_one hv with rfl | rfl
+  · exact ha R L ρ ℓ α β ℓa αa βa ha' ℓw (hw.of_run R L b hb') ℓ₂ α₂ β₂ r h'
+  · exact hb R L ρ ℓa αa βa ℓb αb βb hb' ℓw hw ℓ₂ α₂ β₂ r h'
+
+/-- `g` excludes a disjunction both of whose disjuncts it excludes: each
+fails or is false, and so is the disjunction. -/
+theorem excludes_of_or {Γ : Ctx} (g a b : Action S Γ .bool) (ha : Excludes O cs g a)
+    (hb : Excludes O cs g b) : Excludes O cs g (.binop .or a b) := by
+  intro R L ρ ℓ α β ℓ₁ α₁ β₁ h₁ ℓw hw ℓ₂ α₂ β₂ r h'
+  rw [cycleEval_binop, Except.bind_eq_ok] at h'
+  obtain ⟨⟨va, ℓa, αa, βa⟩, ha', hb'⟩ := h'
+  rw [Except.map_eq_ok] at hb'
+  obtain ⟨⟨vb, ℓb, αb, βb⟩, hb', rfl⟩ := hb'
+  simp only [Binop.eval]
+  intro hv
+  rcases Ty.bool_or_eq_one hv with hv | hv
+  · exact ha R L ρ ℓ α β ℓ₁ α₁ β₁ h₁ ℓw hw _ _ _ _ ha' hv
+  · exact hb R L ρ ℓ α β ℓ₁ α₁ β₁ h₁ ℓw hw _ _ _ _ hb' hv
+
 /-- Over leaf children, two conditions that read only and that
 `Action.disjoint` tells apart exclude each other, in either order. -/
 theorem excludes_of_disjoint (hcs : Module.LeafChildren cs) {Γ : Ctx} (g₁ g₂ : Action S Γ .bool)
@@ -482,27 +610,31 @@ theorem excludes_of_disjoint (hcs : Module.LeafChildren cs) {Γ : Ctx} (g₁ g�
   fun_induction Action.disjoint g₁ g₂
   rename_i ihl ihr
   simp only [Bool.or_eq_true] at h
-  rcases h with (h | h) | h
+  rcases h with (((h | h) | h) | h) | h
+  -- `not a` and `a`.
   · split at h
-    -- `not a` and `a`.
     · obtain ⟨-, he⟩ := Action.beqHet_spec _ _ h
       obtain rfl := eq_of_heq he
       exact excludes_not hcs _ (by simpa only [Action.hasActionCall] using h₁)
-    -- `b` and `not b`.
+    · cases h
+  -- `b` and `not b`.
+  · split at h
     · obtain ⟨-, he⟩ := Action.beqHet_spec _ _ h
       obtain rfl := eq_of_heq he
       exact (excludes_not hcs _ h₁).symm
-    -- Two comparisons of one expression with different constants.
-    · simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
-      obtain ⟨hab, hc⟩ := h
+    · cases h
+  -- Two atoms that bound one expression by disjoint intervals.
+  · split at h
+    · rename_i hb₁ hb₂
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+      obtain ⟨hab, hd⟩ := h
       obtain ⟨hτ, he⟩ := Action.beqHet_spec _ _ hab
       cases hτ
       obtain rfl := eq_of_heq he
-      simp only [Action.hasActionCall, Bool.or_false] at h₁
-      have hne : _ ≠ _ := fun e => hc (congrArg BitVec.toNat e)
-      exact ⟨excludes_eq hcs _ h₁ _ _ hne, excludes_eq hcs _ h₁ _ _ (Ne.symm hne)⟩
+      have hp := (Action.bound?_hasActionCall hb₁).symm.trans h₁
+      exact ⟨excludes_bound hcs hb₁ hb₂ hp hd, excludes_bound hcs hb₂ hb₁ hp hd.symm⟩
     · cases h
-  -- `g₁` is a conjunction.
+  -- `g₁` is a conjunction or a disjunction.
   · split at h
     · simp only [Bool.or_eq_true] at h
       simp only [Action.hasActionCall, Bool.or_eq_false_iff] at h₁
@@ -511,8 +643,13 @@ theorem excludes_of_disjoint (hcs : Module.LeafChildren cs) {Γ : Ctx} (g₁ g�
         exact ⟨excludes_and_left _ _ _ this.1, excludes_of_and _ _ _ (.inl this.2)⟩
       · have := ihl.2 h h₁.2 h₂
         exact ⟨excludes_and_right _ _ _ this.1, excludes_of_and _ _ _ (.inr this.2)⟩
+    · simp only [Bool.and_eq_true] at h
+      simp only [Action.hasActionCall, Bool.or_eq_false_iff] at h₁
+      have ha := ihl.1 h.1 h₁.1 h₂
+      have hb := ihl.2 h.2 h₁.2 h₂
+      exact ⟨excludes_or _ _ _ ha.1 hb.1, excludes_of_or _ _ _ ha.2 hb.2⟩
     · cases h
-  -- `g₂` is a conjunction.
+  -- `g₂` is a conjunction or a disjunction.
   · split at h
     · simp only [Bool.or_eq_true] at h
       simp only [Action.hasActionCall, Bool.or_eq_false_iff] at h₂
@@ -521,6 +658,11 @@ theorem excludes_of_disjoint (hcs : Module.LeafChildren cs) {Γ : Ctx} (g₁ g�
         exact ⟨excludes_of_and _ _ _ (.inl this.1), excludes_and_left _ _ _ this.2⟩
       · have := ihr.2 h h₁ h₂.2
         exact ⟨excludes_of_and _ _ _ (.inr this.1), excludes_and_right _ _ _ this.2⟩
+    · simp only [Bool.and_eq_true] at h
+      simp only [Action.hasActionCall, Bool.or_eq_false_iff] at h₂
+      have ha := ihr.1 h.1 h₁ h₂.1
+      have hb := ihr.2 h.2 h₁ h₂.2
+      exact ⟨excludes_of_or _ _ _ ha.1 hb.1, excludes_or _ _ _ ha.2 hb.2⟩
     · cases h
 
 /-- The empty log spares every read. -/

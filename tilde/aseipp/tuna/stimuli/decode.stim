@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `decode` (examples/decode.tuna) driven through its input and its reset.
+# `feed` sets the operand after the rules, so each value is read from the
+# next cycle on, until the next one; while it is 0xff `clear` fires, and the
+# opcode's rule, after it in the schedule, fails at `acc`, so the opcode
+# stays; `rst` puts the opcode back at `add` with `acc` at 1.
+tick clk feed=0x03
+tick clk
+tick clk feed=0x10
+tick clk
+tick clk feed=0xff
+tick clk                  # clear fires, and shl fails at acc
+tick clk feed=0x21
+tick clk
+tick clk
+tick clk feed=0xff
+tick clk
+tick clk feed=0x07
+tick clk rst              # the reset wins over the rules
+tick clk
+tick clk rst feed=0x40    # the reset wins over the input
+tick clk
+tick clk
+tick clk

@@ -16,7 +16,8 @@ meta import Tuna.Examples
 
 Designs compiled and printed whole, compared with the text they should
 read as: these goldens are where the emitter's output is judged. Kôika's
-`collatzEhr` is one register and its two rules' data path; `io` shows
+`collatzEhr` is one register and its two rules' data path, and `collatz`
+the one-hot merge of its two writes; `io` shows
 the ports of methods; `twoClocks` a synchronous and an asynchronous
 reset; `pipeline` externs, and a register whose name is a reserved word,
 as are three of a design file here; and three designs of this file an extern with an action method, a module
@@ -70,6 +71,15 @@ module collatzEhr (
   always_ff @(posedge clk) r <= r_next;
 endmodule
 "#
+
+-- `collatz` writes `r` through port 0 in both rules, and at most one of
+-- the writes survives a cycle: `r`'s data is the OR of the two, each
+-- gated by its rule's write (`n1`, `n2`), not a multiplexer of one over
+-- the other (`HwLog.mergeGated`).
+#guard ((Driver.exec ["verilog", "collatz"]).out.splitOn "\n").filter
+    (·.startsWith "  wire [7:0] r_next") ==
+  ["  wire [7:0] r_next = (n1 | n2) ? ((n1 ? (r >> 8'h01) : 8'h00) | " ++
+    "(n2 ? ((8'h03 * r) + 8'h01) : 8'h00)) : r;"]
 
 -- `get` reads `put`'s write through port 1, and `bump` adds one to it.
 -- Both methods always succeed.
@@ -574,7 +584,7 @@ def twoSeeds (ext : String) : String :=
     code := 2 }
 #guard ((Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok (twoSeeds "myrandom"))]).out.splitOn
     "\n").filter (·.startsWith "    .seed_rdy") ==
-  ["    .seed_rdy_arg_0(b),", "    .seed_rdy_0(rng_seed_rdy_0),", "    .seed_rdy_arg_1(a),",
+  ["    .seed_rdy_arg_0(a),", "    .seed_rdy_0(rng_seed_rdy_0),", "    .seed_rdy_arg_1(b),",
    "    .seed_rdy_1(rng_seed_rdy_1),"]
 
 /-- A design file with an instance of `myext`, whose value method `x_rdy`,

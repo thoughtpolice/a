@@ -107,10 +107,16 @@ theorem Design.flatten_denot (D : Design) (O : Oracle)
     fun m arg s => D.top.flatten_denot_action O m s arg,
     fun rs s => D.top.flatten_reset O (D.resetClocks rs) rs s⟩
 
-/-- A design compiles exactly when its top module is flat (`toFlat?`). -/
-theorem Design.compile_isSome (D : Design) : D.compile.isSome = D.toFlat?.isSome := by
-  unfold Design.compile
+/-- A design compiles under any certificate exactly when its top module is
+flat (`toFlat?`). -/
+theorem Design.compileWith_isSome (cert : Certificate) (D : Design) :
+    (D.compileWith cert).isSome = D.toFlat?.isSome := by
+  unfold Design.compileWith
   split <;> simp_all
+
+/-- A design compiles exactly when its top module is flat (`toFlat?`). -/
+theorem Design.compile_isSome (D : Design) : D.compile.isSome = D.toFlat?.isSome :=
+  D.compileWith_isSome .static
 
 /-- **Every flattening compiles.** A design whose top module is a node
 compiles after flattening (`Module.flatten_toFlat?`); one whose top is a

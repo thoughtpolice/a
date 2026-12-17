@@ -132,9 +132,12 @@ def pmem : Circuit S I (.bits 10) := .prevData ⟨1, by decide⟩ ⟨0, by decid
 
 /-! ## Smart constructors
 
-`andS`, `orS`, `notS` fold constants and repeated operands; `muxS` takes a constant condition's
-branch, folds equal branches, and flattens nested multiplexers; `muxB`
-also turns Boolean multiplexers with a constant branch into gates. -/
+`andS`, `orS`, `notS` fold constants and repeated operands, and `andS`
+an operand and an implication from it; `muxS` takes a constant
+condition's branch, folds equal branches, and flattens nested
+multiplexers; `muxB` also turns Boolean multiplexers with a constant
+branch into gates; `gateS` and `orBits`, the scheduler's one-hot merge
+of data, fold what `muxS` does and `0 ∨ x`. -/
 
 #guard (andS one putEn).beq putEn
 #guard (andS putEn zero).beq (zero : Circuit S I .bool)
@@ -159,7 +162,7 @@ also turns Boolean multiplexers with a constant branch into gates. -/
 #guard (muxB putEn one zero).beq putEn
 #guard (muxB putEn zero one).beq (not putEn)
 #guard (muxB putEn (.inputReset "rst") zero).beq (and putEn (.inputReset "rst"))
--- The scheduler's `Mux(fire, L ∨ ℓ, L) → L ∨ (fire ∧ ℓ)`.
+-- `Mux(c, L ∨ ℓ, L) → L ∨ (c ∧ ℓ)`.
 #guard (muxB putEn (orS (.inputReset "a") (.inputReset "b")) (.inputReset "a")).beq
   (or (.inputReset "a") (and putEn (.inputReset "b")))
 -- Structural equality tells types and leaves apart.
@@ -177,6 +180,18 @@ also turns Boolean multiplexers with a constant branch into gates. -/
 #guard (muxB putEn (orS (pwr 0) (prd 0)) (pwr 0)).beq (or (pwr 0) (and putEn (prd 0)))
 #guard (muxS (pwr 1) (mux (pwr 1) pdata rd0) (.const 0)).beq (mux (pwr 1) pdata (.const 0))
 #guard (muxS putEn pdata pdata).beq pdata
+-- `a ∧ (¬a ∨ b) → a ∧ b`, a guarded rule's `fire` and a check of a write
+-- whose flag is the guard; not when the implication is from another wire.
+#guard (andS putEn (impliesS putEn (pwr 0))).beq (and putEn (pwr 0))
+#guard (andS (pwr 0) (impliesS putEn (pwr 1))).beq (and (pwr 0) (or (not putEn) (pwr 1)))
+-- The one-hot merge of a data wire: a gate folds as a multiplexer with
+-- `0` does, and `orBits` drops a `0`.
+#guard (gateS (zero : Circuit S I .bool) pdata).beq (.const 0 : Circuit S I (.bits 8))
+#guard (gateS one pdata).beq pdata
+#guard (gateS putEn (.const 0 : Circuit S I (.bits 8))).beq (.const 0 : Circuit S I (.bits 8))
+#guard (gateS putEn (gateS (pwr 1) pdata)).beq (mux (and putEn (pwr 1)) pdata (.const 0))
+#guard (orBits (.const 0) pdata).beq pdata && (orBits pdata (.const 0)).beq pdata
+#guard (orBits pdata (gateS putEn rd0)).beq (binop .or pdata (mux putEn rd0 (.const 0)))
 
 -- Each smart constructor evaluates as its gate, whatever the circuits, the
 -- state and the previous log.
@@ -205,14 +220,23 @@ example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
     (st : (j : Fin S.length) → (lv j).State O) (e : TickEnv I) (rs : String → Bool) :
     (pdata.eval O lv st e rs vals, (pwr 1).eval O lv st e rs vals) = (0x21#8, 1#1) := rfl
 
--- The scheduler's `Mux(fire, L ∨ ℓ, L)` over a wire of the previous log
--- evaluates as the multiplexer, whatever that log.
+-- `Mux(fire, L ∨ ℓ, L)` over a wire of the previous log evaluates as the
+-- multiplexer, whatever that log.
 example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
     (st : (j : Fin S.length) → (lv j).State O) (e : TickEnv I) (rs : String → Bool)
     (vs : LogVals S) (fire ℓ : Circuit S I .bool) :
     (muxB fire (orS (pwr 0) ℓ) (pwr 0)).eval O lv st e rs vs =
       (mux fire (or (pwr 0) ℓ) (pwr 0)).eval O lv st e rs vs := by
   rw [eval_muxB, eval_mux, eval_mux, eval_orS]
+
+-- The one-hot merge of a data wire evaluates as an OR of a gated write.
+example (O : Oracle) (lv : (j : Fin S.length) → Leaf S[j].2)
+    (st : (j : Fin S.length) → (lv j).State O) (e : TickEnv I) (rs : String → Bool)
+    (vs : LogVals S) (g : Circuit S I .bool) (d : Circuit S I (.bits 8)) :
+    (orBits pdata (gateS g d)).eval O lv st e rs vs =
+      pdata.eval O lv st e rs vs |||
+        if g.eval O lv st e rs vs = 1#1 then d.eval O lv st e rs vs else 0 := by
+  rw [eval_orBits, eval_gateS]
 
 -- `c ∧ 0 → 0` for every `c`, by cases on what `c` is.
 example (a : Circuit S I .bool) : andS a zero = zero := by

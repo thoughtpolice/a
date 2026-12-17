@@ -577,7 +577,11 @@ hand (`fifoPipe2` with both of its FIFOs named modules, the two-element
 one instantiating the one-element one at its own type parameter), and
 `fifoParam.tuna`, `fifoPipe` again with its FIFO a named module, which the
 `cli-files` test checks print and run as those do (`dma` with its
-stimulus too, and to the same simulator), and `bram.tuna` and `cpu.tuna`,
+stimulus too, and to the same simulator), and `bram.tuna`, `cpu.tuna`,
+`fsm.tuna` (a state machine of one rule per state, whose exclusive rules
+the compiler's certificate decouples, *Certificates*) and `decode.tuna`
+(a dispatch of sixteen exclusive rules on an opcode after one rule that
+conflicts with them all, where the certificate keeps some checks, *Cost*),
 designs that are files only, which it checks parse, check, flatten and
 print to a text that parses and prints the same.
 
@@ -599,7 +603,12 @@ emitter, and the library's modules are transcribed by hand from the
 specifications; the `rtl-*` comparisons tie both to the cycle semantics,
 trace for trace, on the same designs and stimuli as the `sim-*` ones,
 by simulating the SystemVerilog with Verilator (*SystemVerilog*), and the
-`synth-*` targets check that Yosys synthesizes it.
+`synth-*` targets check that Yosys synthesizes it. The circuits it prints
+are the certified ones (`Design.compile`, *Certificates* under *The
+compiler*), the checks between conflict-free rules left out, which
+changes the logic and not the meaning (`Design.compile_step`); the
+`rtl-*` comparisons tie the emitter, which has no theorem, to the
+semantics.
 
 What ties each pair of artifacts, and what enforces it:
 
@@ -612,6 +621,7 @@ What ties each pair of artifacts, and what enforces it:
 | circuits ↔ SystemVerilog (the emitter is unverified, as Kôika's is), and so cycle semantics ↔ RTL | the `rtl-*-trace` and `rtl-*-stim` targets: the trace of `tuna run --plain --rtl` against Verilator's simulation of `tuna verilog --externs`, driven by the generated testbench, byte for byte (rules fired and failed, outputs, every register, every memory's first 256 entries and the digest of all of them), on every design the `sim-*` targets compare and every stimulus; the `synth-*` targets, Yosys synthesizing it for no device and checking the netlist, on all of them but four (*SystemVerilog*); Verilator's `-Wall`, every warning an error but four said spurious in `BUILD`; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
 | library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*`, `sim-clockDomains-*`, `sim-bramTest-*` and `sim-bram-trace` comparisons; modules: transcription, the `rtl-dma-*`, `rtl-clockDomains-*`, `rtl-bramTest-*` and `rtl-bram-trace` comparisons, cycle by cycle through the registers and outputs that read them, and the `verilog-externs` test of their ports and every instance's connections; `bram`'s three (`Bram.denot`, `tuna::ext::bram`, `tuna_bram`) compared on `bramTest`, its stimulus (a write that conflicts, a reset that reaches neither memory), `examples/bram.tuna` and the CPU of `examples/cpu.tuna` for 150 cycles, on all three sides |
 | a block RAM is a block RAM | `synth-bramTest-ice40` and `synth-cpu-ice40`: Yosys's `synth_ice40` maps `bram` to `SB_RAM40_4K` cells, with few flip-flops |
+| the certified and the dynamic circuits place and route | `timing-fsm` and `timing-decode`: each design's `tuna verilog` and `tuna verilog --dynamic` through `synth_ice40` and `nextpnr-ice40` for an HX8K, one seed, printing the maximum frequency and logic cells of each and asserting nothing of them (*Cost*) |
 | image files: one reader | `MemFile.read`, the one definition the elaborator reads `.hex`, `.bin` and `.mif` with, for memories and externs alike, and `MemFile.toHex`, which writes what the SystemVerilog's `$readmemh` reads, read back by the reader in `Test/MemFile.lean`; the C++ and the specification take the image from the IR, which keeps the contents and not the file |
 | sizes and widths: what one backend takes, the others take or refuse alike | the table below, from one place in the library for memories (`Mem.maxAddr`, `Mem.unsupported?`); every backend takes values of every width, the C++ simulator's of more than 128 bits compared by `wideOps` and `wideState` |
 
@@ -1159,8 +1169,11 @@ The compiler builds its glue with smart constructors (`notS`, `andS`,
 `orS`, `impliesS`, `allS`, `muxS`, and `muxB` for Booleans): the constant
 folding and multiplexer rules of Kôika §6.4 (`c ∧ 0 → 0`, `Mux(c, x, x)
 → x`, `Mux(c, Mux(c', x, y), y) → Mux(c ∧ c', x, y)`, …), plus `c ∧ c →
-c`, `c ∨ c → c` and, for the scheduler, `Mux(c, a ∨ b, a) → a ∨ (c ∧
-b)`. Each comes with
+c`, `c ∨ c → c`, `a ∧ (¬a ∨ b) → a ∧ b` (a guarded rule's `fire` is its
+guard and its checks, and a check is an implication from a flag of its
+log, which is often the guard's wire) and `Mux(c, a ∨ b, a) → a ∨ (c ∧
+b)`; for the scheduler's data wires, `orBits` (`0 ∨ x → x` at any width)
+and `gateS g d`, `Mux(g, d, 0)` simplified. Each comes with
 `eval (fooS …) = eval (foo …)`, so a proof rewrites them away first.
 Equality of circuits is decidable (`beq`, proved sound), comparing
 pointers first.
@@ -1201,8 +1214,21 @@ like `Body.cycleEval`. Adaptations of Figure 3, all from the semantics:
   multiplexes every wire (value, log, α, `ok`) on the condition.
 
 The scheduler folds the schedule over `L` from the empty log: a rule
-fires when `ok ∧ wf L ℓ`, and `L := Mux(fire, L ++ ℓ, L)` wire by wire
-(`HwLog.merge`: flags or-ed, `ℓ`'s data over `L`'s). A `value m` item
+fires when `ok ∧ wf L ℓ` (less the checks a certificate leaves out,
+*Certificates* below), and `L := Mux(fire, L ++ ℓ, L)`, wire by wire as
+an AND-OR (`HwLog.mergeGated`): a flag is `L ∨ (fire ∧ ℓ)`, and a data
+wire `L.data ∨ Mux(fire ∧ ℓ.wr, ℓ.data, 0)`, so that a port written by
+several items gets the OR of their gated writes, which synthesis
+balances into a tree, rather than a chain of multiplexers, each over the
+data before it, which it cannot. The OR is the write because at most one
+write of a port survives a cycle (a second fails Write0 or Write1, and an
+item merges only when `ℓ` may follow `L`, which then writes nothing where
+`ℓ` writes) and because a data wire is `0` wherever its flag is `0` (in
+the empty log, and kept by the merge: `HwLog.DataZero` in the proof). It
+is Bluespec's exclusivity-aware multiplexer without the static condition:
+the semantics makes the writes exclusive, so nothing needs to know
+which. A port that one item writes compiles as with a multiplexer, and
+one that no item writes stays a constant. A `value m` item
 compiles the method body with `inputArg m`; its result is `ret`, its
 `ok` is `ok ∧ wf ∧ ¬α` (a value method that made an action call fails,
 `valueMethodWrites`), and on success its log merges like a rule's. An
@@ -1231,14 +1257,16 @@ extern gets `(en, arg)` per action method and, if one of its methods is
 on the clock, for each reset the design declares on the clock, its name
 and `inputReset` (`ExternNext`, none for an extern of another clock
 domain), so the compiler takes the design's reset declarations
-(`FlatModule.compile rdecls`, `D.resets` in `Design.compile`).
+(`FlatModule.compile cert rdecls`, `D.resets` in `Design.compileWith`).
 
 ```
 structure Compiled (D : Design) where
   flat : FlatModule D.iface
   flat_eq : flat.toModule = D.top
   clock : String → ClockCircuits ...  -- stages (log, output), next per leaf
-Design.compile : (D : Design) → Option (Compiled D)
+Design.compileWith : Certificate → (D : Design) → Option (Compiled D)
+Design.compile D := D.compileWith .static           -- the static conflict analysis
+Design.compileDynamic D := D.compileWith .dynamic   -- every check kept
 Compiled.step C O c env resets R : D.State O    -- evaluate the stages, then every leaf's next state
 Compiled.outputs C O c env resets R : TickObs D.iface
 ```
@@ -1260,7 +1288,64 @@ clocks with resets of both kinds on each (`resetDomains`), an extern's
 ports in and out of order, every memory port conflict, methods in the
 top schedule, a value method that writes, and a chain of 20 conflicting
 rules, and of every example flattened and a design two levels deep,
-flattened.
+flattened; then all of it again under the static certificate, and a state
+machine, whose certified `fire` wires read no earlier log and are smaller
+(*Certificates*).
+
+**Certificates.** Kôika's compiler checks each rule's log against the log
+of the rules before it, leaf by leaf (`wf`), so a rule's `fire` wire
+depends on the `fire` wires of every earlier rule that touches its leaves:
+in a state machine of one rule per state, the last rule fires when its
+guard holds and none of the others fired, though the guards already say
+that at most one holds. Bluespec's scheduler knows statically that
+conflict-free rules need no logic between them. The compiler takes a
+*certificate* (`Certificate`), which says, of a body, the items before a
+rule in a schedule, the rule and a leaf, that the rule's check at that leaf
+may be left out: the rule then fires when `ok ∧ wfWith skip L ℓ`, `wf`
+with a constant `1` at the leaves `skip` names (`HwLog.wfWith`,
+`Certificate.skip`; the environment's `value` and `action` items keep
+every check). `Certificate.dynamic` names no leaf. `Certificate.static`
+is the static conflict analysis of *Optimizations*, `Body.skipCheck pre r
+k`: every item of `pre` that may call leaf `k` (`Body.itemInstances`) is
+a rule conflict-free with `r` (`Rule.ConflictFree`, `Body.certifies`), or
+one of the environment's `value` and `action` items whose method body is
+independent of `r`'s (`Action.Independent`, as `Rule.Independent` is of
+two rules' bodies), so that whenever `r`'s condition holds the earlier items have written
+nothing at `k` that `r`'s calls would conflict with. A pair that is
+conflict-free by its guards alone (`Rule.ExclusiveGuards`) has a side
+condition: no item from the earlier rule up to `r` writes through port 0
+an instance that both guards read through port 1
+(`Rule.sharedForwardReads`, `Action.readsPort1`, `Action.writesPort0`),
+since `rd1` forwards port-0 writes, and `r`'s guard could otherwise see a
+value the earlier rule's did not, and both hold. The certificate is per
+position and leaf, and the check it leaves out is against the whole log
+before the rule, so one item before `r` that is not certified keeps the
+check at the leaves it calls. Independent pairs gain nothing in the
+circuits: the smart constructors already fold the checks against wires
+that no earlier rule can set (Kôika §6.4, the `L.wr` wires constant `0`).
+Exclusive guards are what the certificate decouples: in
+`examples/fsm.tuna`, the `fire` wires of `s1` and `s2` are their guards
+alone, where with every check they read the log `s0` left, and `stall`,
+unguarded and writing what they write, keeps its checks, the only thing
+that says it fires when none of them did (`Test/Compile.lean`). What
+that buys in hardware, on `fsm` and on `examples/decode.tuna`, is in
+*Cost*, with two restructurings measured there: checks per item rather
+than against the whole log, deferred, and a one-hot merge of the log's
+data, taken up as `LeafLog.mergeGated`. What a certificate must say
+of the cycle semantics is `Certificate.Sound` (`Tuna.Proofs.Certificate`):
+after the items before it, a rule whose condition holds as the circuits
+compute it finds nothing written at the leaves the certificate names.
+`Certificate.dynamic_sound` is immediate; `Certificate.static_sound`
+(`Tuna.Proofs.Certify`) is the proof of the static one, and the compiler
+is correct under any sound certificate (`Design.compileWith_step`,
+*Theorems*), so `Design.compile`, which compiles under the static one, is
+(`Design.compile_step`), and `Design.compileDynamic`, which keeps every
+check, as well. The SystemVerilog backend compiles under the static
+certificate (`Design.toVerilog`, `Design.emitVerilog` and
+`Testbench.program` take the certificate, `.static` by default), so that
+the `rtl-*` targets compare certified circuits with the cycle semantics,
+trace for trace; `tuna verilog --dynamic` and `tuna testbench --dynamic`
+keep every check.
 
 ### SystemVerilog
 
@@ -1322,7 +1407,9 @@ ports of one name (`x_rdy_arg` for both a value method `x_rdy` that takes
 an argument and the readiness of an action method `x`); `tuna verilog`
 prints the reason with exit code 2. With `--externs` (`withModules`) the library's modules that
 the design instantiates follow its module, so that the output elaborates
-by itself.
+by itself. The circuits are compiled under a certificate, the static one
+by default (*Certificates*), and every check with `--dynamic`
+(`Certificate.dynamic`).
 The typed circuits of every clock become one hash-consed netlist,
 converted stage by stage as the roots (next states, outputs) reach them:
 a `prev*` wire is the node of the previous stage's wire, so each named
@@ -1403,11 +1490,11 @@ run --plain --rtl` for the row's cycles, byte for byte (`cmp`), and
 `rtl-<name>-stim` does so on every stimulus of `SIM_STIMULI`, as it is,
 cut to 3 cycles and padded to 12, as the `sim-*` targets do. Every
 example and every design of `Test/Cpp.lean` is simulated, none left out,
-and the design files of `SIM_FILES` (`examples/bram.tuna` and
-`examples/cpu.tuna`): a row names its design by a name of its program's
+and the design files of `SIM_FILES` (`examples/bram.tuna`,
+`examples/cpu.tuna`, `examples/fsm.tuna` and `examples/decode.tuna`): a row names its design by a name of its program's
 registry or by a file (`$(location :example-files)/examples/bram.tuna`, the
 filegroup having the images the file names), with the cycles it is compared
-for, 32 traces and 10 stimuli. Before each run the test
+for, 35 traces and 12 stimuli. Before each run the test
 writes the design's images (`<program> images <design> <dir>`) into a
 directory and runs the testbench there, where its library instances'
 `$readmemh` finds them when the model starts; Verilator reads them at run
@@ -1486,7 +1573,7 @@ the compiler, the evaluation and the emitter take time linear in it:
 - Equality of circuits (`Circuit.decEq`, by `fastBeq`) compares pointers
   at every level, not just at the top, so it never walks into one object
   twice; it first compares the top two levels (`Circuit.shape`), so that
-  the scheduler's `Mux(fire, L ∨ ℓ, L)` tells `L ∨ ℓ` from `L` at once.
+  the scheduler's `L ∨ (fire ∧ ℓ)` tells `L` from `ℓ` at once.
 - The emitter converts each stage's circuits in a context of their own,
   looking a circuit up among those of its stage by a hash of its top five
   levels and that equality, so it converts a shared subcircuit once and
@@ -1511,11 +1598,39 @@ worst; and `beq`, the specification of equality, walks circuits as trees,
 which only proofs and tests of small circuits use. Equality also walks two
 equal circuits built apart, as far as their copies go.
 
-Of the hardware itself nothing is measured yet: the `synth-*` targets
-check that Yosys synthesizes each design for no device, not its size or
-speed. `nextpnr-generic`, `nextpnr-ice40` and `nextpnr-ecp5` are in the
-dev shell for a later step, placing and routing the synthesized netlists
-for a device and reporting their area and frequency.
+Of the hardware, the `synth-*` targets check that Yosys synthesizes each
+design for no device, not its size or speed. What the certificate
+(*Certificates*) buys was measured on an iCE40 HX8K: Yosys's `synth_ice40`,
+then `nextpnr-ice40 --hx8k --package ct256 --freq 200`, the circuits under
+the static certificate (`tuna verilog`) against those keeping every check
+(`--dynamic`), the medians of eight placement seeds:
+
+| design | Fmax, certified | Fmax, every check | logic cells |
+| --- | --- | --- | --- |
+| `fsm` (three exclusive rules) | 154.3 MHz | 154.3 MHz | 60 / 60 |
+| `decode` without `clear` (sixteen exclusive rules on `op.rd1 == K`, each writing `acc.wr0` and `op.wr1`) | 113.6 MHz | 113.2 MHz | 189 / 190 |
+| `decode` (`examples/decode.tuna`, `clear` first, conflicting with all sixteen) | 98.4 MHz | 85.9 MHz | 240 / 249 |
+
+The critical path of the decoders runs from `op` through the rules'
+adders and the merged log's data multiplexers into `acc`, about 9.8 ns of
+which two thirds are routing, and not through the `fire` wires. When
+every pair is certified the certificate's effect is nil, Yosys finding
+the redundancy of constant compares on one register itself; when an item
+that is not certified precedes the certified ones, as `clear` does, it
+keeps a check chain alive at the leaves it calls, and the certificate
+gains about 15%. Checks per item (each rule's against the items that may
+conflict with it rather than the whole log) measured about 5% more on
+`decode`, within the noise, and are deferred. The one-hot merge of the
+log's data (Bluespec's exclusivity-aware multiplexer, `LeafLog.mergeGated`,
+*The compiler*) and the fold of a rule's own write flag out of its check
+(`Circuit.andS`, *Circuits*) are in: on `decode` certified they take
+240 cells to 219 and about 98 MHz to 101, the fold giving most of the
+frequency and the merge the area, and the 16 fire wires' chain through
+`clear` stays the critical logic; `fsm` loses one cell; every design
+with every check kept is unchanged. The seeds spread the figures by about
+±8%. `timing-fsm` and `timing-decode` (`TIMING` in `BUILD`) reproduce one
+seed of each design, both variants, printing their frequency and cells
+and asserting neither.
 
 ## Simulator (C++)
 
@@ -1736,7 +1851,9 @@ clock and on two, the providers against the specifications (*Externs*);
 and the design files of `SIM_FILES`: for 40 cycles `examples/bram.tuna`, a
 ROM booted from `fixtures/cpu.mif` copied into a RAM, and for 150
 `examples/cpu.tuna`, the CPU that runs that image to its `HLT` (*A larger
-example: the CPU*). The `sim-*-stim`
+example: the CPU*), for 40 `examples/fsm.tuna`, the state machine of
+*Certificates*, and for 40 `examples/decode.tuna`, the dispatch of
+*Cost*. The `sim-*-stim`
 targets run the stimuli of `stimuli/` on both sides, as they are, cut to
 3 cycles and padded to 12, and compare the traces: `io` (its input, and
 `get` forwarding the value put), `twoClocks` (interleaved clocks, a
@@ -1755,7 +1872,11 @@ accumulator on each of two clocks, every reset of both kinds asserted at
 a tick and as an event while the other domain's accumulator holds
 something, which it keeps) and `bramTest` (a write from the input that
 conflicts with the design's own, one that does not, and a reset that puts
-the design's registers back and reaches neither memory). `sim-stim-errors` checks that both report
+the design's registers back and reaches neither memory) and `fsm` (its
+counter loaded, through state 3 and `stall`, and a reset that wins over a
+load) and `decode` (its operand fed, `clear` firing while it is `0xff` and
+the opcode's rule failing at `acc`, and a reset that wins over the rules
+and over the input). `sim-stim-errors` checks that both report
 every error alike, `cli-stimulus` runs `tuna run --stimulus`, and
 `Test/Stimulus.lean` checks the reader, `fit` and the driver. The
 simulator is not verified, as the SystemVerilog emitter is not.
@@ -2426,6 +2547,30 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
      `1` are `(D.tick …).2.fired.fired`, and the others the names of
      `fired.failed`, in schedule order.
 
+   `D.compile` leaves out the checks a certificate names (*Certificates*
+   under *The compiler*), and the three are instances of the theorem
+   under any sound certificate, `Design.compileWith_step`,
+   `Design.compileWith_outputs`, `Design.compileWith_fired`, for a
+   `cert` with `cert.Sound` and `D.compileWith cert = some C`: after the
+   items before a rule, a rule whose condition holds as the circuits
+   read it (`Rule.GuardHolds`, over `Leaf.relaxed`: a port-1 read
+   forwards the earlier port-0 write, every other read is the leaf on
+   its state) finds nothing written at the leaves the certificate names,
+   and nothing at all at those it writes, so the checks left out would
+   have passed (`Tuna/Proofs/Certificate.lean`). `Certificate.dynamic_sound`
+   is immediate and gives `Design.compileDynamic_step`;
+   `Certificate.static_sound` (`Tuna/Proofs/Certify.lean`) is the static
+   conflict analysis: over a schedule's items, an independent earlier
+   rule, or one of the environment's items independent of the rule
+   (`Body.independent_step`, the same step for both), leaves the leaf
+   read-only, and one exclusive by its guard does
+   not fire, since its guard held as the circuits read it
+   (`Action.evalPure_of_cycleEval`), the later rule's does too, the
+   shared port-1 reads see the same port-0 writes (`Body.runItems_port0`,
+   the side condition on port-0 writes between them), and two conditions
+   `Action.disjoint` tells apart are never both `1` from the same reads
+   (`Action.disjoint_evalPure`).
+
    Totality is needed because a circuit reads an extern's value method as
    a wire, which has a value whatever happens; whether an action call is
    accepted is a wire too (`leafReady`), so action methods may fail. The
@@ -2578,7 +2723,15 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
      `reorder_sound` (`Tuna/Proofs/Reorder.lean`: over leaf children,
      tick-equivalent and the same kernel; the rules reported in the new
      order), with `Opt.sortBy_foldl`, that a stable insertion which only
-     passes commuting items keeps a schedule's log and results.
+     passes commuting items keeps a schedule's log and results, and
+     reports the same rules in another order; `reorder_fired`: the
+     reordered schedule fires the same rules and fails the same rules,
+     its lists a permutation of the original's (`Body.PermFired`,
+     `Fired.Perm`, `Opt.reorder_permFired`,
+     `Design.flatten_reorder_fired`), since two commuting items report
+     the two rules in either order (`Body.ItemsCommute` says so); the
+     failures by name, as a rule failing after one whose guard excludes
+     its own may fail for another reason than before it.
 
 ## Optimizations
 
@@ -2674,9 +2827,12 @@ contexts above it (`Tuna/Proofs/Equiv.lean`):
    rule runs as it would have alone and the two logs append in either
    order; two rules whose bodies are `if g then body else abort`, a
    `when` (`Action.guard?`), with guards that read only and that
-   `Action.disjoint` tells apart (`g` and `¬g`, `e == c₁` and `e == c₂`
-   with `c₁ ≠ c₂`, a conjunction with such a conjunct against the other,
-   the shared `e` found by the structural equality `Action.beqHet`) are
+   `Action.disjoint` tells apart (`g` and `¬g`; two unsigned comparisons
+   of one `e` with constants, or their negations, whose intervals of `e`
+   are disjoint, as `e == c₁` and `e == c₂` with `c₁ ≠ c₂` or `e <u 3`
+   and `e >u 5` (`Action.bound?`); a conjunction with such a conjunct
+   against the other, or a disjunction both of whose disjuncts are; the
+   shared `e` found by the structural equality `Action.beqHet`) are
    exclusive (`Rule.ExclusiveGuards`): after one fires, the other's guard
    fails or is false, since a port-1 read the guard made forbade the
    body's port-0 write of that register (Write0 checks `rd1`), a port-0
@@ -2732,9 +2888,14 @@ one branch no longer aborts the other. Aggressive implicit conditions
 (a method's readiness guarding only the branch that calls it) is what
 Tuna's semantics do already, since a call that fails aborts the rule
 wherever it is. Exclusivity-aware muxes and the scheduler's conflict
-matrix are the circuit compiler's business (*Circuits*): its logs are
-muxed per branch already, and a port that no earlier rule touches folds
-out of a rule's `wf`.
+matrix are the circuit compiler's business (*Circuits*): the writes of a
+port merge as an and-or, one-hot by the semantics with no static condition
+(`LeafLog.mergeGated`, *The compiler*), its logs are muxed per branch, a
+port that no earlier rule touches folds out of a rule's `wf`, and the
+conflict analysis is its certificate: the checks
+between conflict-free rules are left out (*Certificates*, under *The
+compiler*), so that the analysis has a second client besides
+`Opt.reorder`.
 
 **Limits, for now.** Only the top node is optimized, so sub-modules are
 optimized by flattening first; an optimization of a child in place would
@@ -2750,11 +2911,19 @@ order only), so this is the whole of what commutes; it analyses pairs of
 rules only, so the environment's `value` and `action` items and the
 `inst` items of an unflattened schedule are barriers a rule does not
 pass; and `Action.disjoint` knows the shapes above and no arithmetic
-(`x < 3` and `x > 5` are not told apart). The rules a reordered schedule
-reports come in the new order (`Body.SameFired` does not hold of it).
-Nothing in the backends uses the analysis yet: the circuit compiler still
-checks every pair of rules dynamically, and the certificate would let it
-drop the checks between conflict-free rules, as Bluespec's scheduler does.
+beyond intervals of one expression bounded by constants: `x <u 3` and
+`x >u 5` are told apart, but not signed comparisons nor a negated
+equality, which have no interval (`x <s 0` and `0 <s x`), nor two
+comparisons of two expressions (`x <u y` and `y <u x`). The rules a
+reordered schedule reports come in the new order (`Body.SameFired` does
+not hold of it), a permutation of the original's, proved
+(`Body.PermFired`, `reorder_fired`), the failures by name only.
+The circuit compiler uses the analysis as its certificate (`Body.skipCheck`,
+`Certificate.static`, proved sound), and the SystemVerilog backend emits
+what it compiles; the environment's items are certified as rules are, when
+independent of the rule (`Action.Independent`), so one of them before the
+rules, at a leaf they share, keeps the check there only if it or the rule
+writes the leaf.
 
 ## Why no wires
 
@@ -2816,8 +2985,10 @@ if the pattern matters. We keep the core honest about ORAAT first.
   design as `opt` prints it, and not in mode `strict`, since the
   optimizations are proved for `fjfj` only (`Driver.prepare` makes the
   design a command takes, flattened, optimized or neither), `--plain`,
-  `--rtl` and `--stimulus <file>`, for `run`, and `--externs`, for
-  `verilog`) is
+  `--rtl` and `--stimulus <file>`, for `run`, `--externs`, for
+  `verilog`, and `--dynamic`, for `verilog` and `testbench`, which
+  compile keeping every check rather than under the static certificate,
+  *Certificates*) is
   `Driver.exec`, a pure function from arguments to output, files to write
   (`Output.files`, which `main` writes) and exit code,
   tested with `#guard`s; `Driver.main`, which `Main` runs, reads the design

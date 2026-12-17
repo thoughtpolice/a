@@ -6,6 +6,7 @@ module
 public import Tuna.Circuit.Compile
 public import Tuna.Flat.Flatten
 public import Tuna.Proofs.Compile
+public import Tuna.Proofs.Certify
 public import Tuna.Examples
 public import Test.Common
 -- Lets `#guard` run the compiler and both semantics while this module
@@ -33,7 +34,11 @@ schedule; and `resetDomains`, externs on two clocks that the resets of
 their own clock reach and those of the other do not, with resets of both
 kinds asserted. Then every design flattened (`Design.flatten`), which
 always compiles: the examples with sub-modules, and a design two levels
-deep.
+deep. Then all of it again under the static certificate
+(`Certificate.static`, which leaves out the checks between conflict-free
+rules, and which the SystemVerilog backend compiles with), and a state
+machine whose exclusive rules it decouples: their `fire` wires no longer
+read the log of the rules before them, and are smaller.
 -/
 
 -- Exposed so that the code generator sees the designs defined here as other
@@ -119,12 +124,13 @@ def runAgrees (O : Oracle) (D : Design) (C : Compiled D) :
     tickAgrees O D C c env resets R tick :: runAgrees O D C es tick.1
   | .asyncReset rs :: es, R => runAgrees O D C es (D.asyncReset O rs R)
 
-/-- Whether the design compiles and its circuits agree with the cycle
-semantics at every tick of the run `events` from `R` (the initial state
-unless told otherwise). -/
+/-- Whether the design compiles under the certificate `cert` (every check
+kept unless told otherwise, as `Design.compile`) and its circuits agree
+with the cycle semantics at every tick of the run `events` from `R` (the
+initial state unless told otherwise). -/
 def agrees (O : Oracle) (D : Design) (events : List (Design.CycleEvent D))
-    (R : D.State O := D.init O) : Bool :=
-  match D.compile with
+    (R : D.State O := D.init O) (cert : Certificate := .dynamic) : Bool :=
+  match D.compileWith cert with
   | some C => (runAgrees O D C events R).all id
   | none => false
 
@@ -458,7 +464,7 @@ end resetAcc
 -- design's resets agree when none is asserted, and not when `rst` is.
 #guard match resetAcc.design.compile with
   | some C =>
-    let noResets : Compiled resetAcc.design := { C with clock := C.flat.compile [] }
+    let noResets : Compiled resetAcc.design := { C with clock := C.flat.compile .dynamic [] }
     let R := resetAcc.design.init resetAcc.O
     runAgrees resetAcc.O resetAcc.design noResets [.silent "clk"] R == [true] &&
       runAgrees resetAcc.O resetAcc.design noResets [.tick "clk" (.silent _) (asserted ["rst"])] R ==
@@ -488,7 +494,7 @@ end resetAcc
     let onClock (c : String) : List ResetDecl :=
       resetDomains.design.resets.map fun d => ⟨d.name, c, d.kind⟩
     let everywhere : Compiled resetDomains.design :=
-      { C with clock := fun c => C.flat.compile (onClock c) c }
+      { C with clock := fun c => C.flat.compile .dynamic (onClock c) c }
     let R := resetDomains.design.init resetDomains.oracle
     let warm : List (Design.CycleEvent resetDomains.design) :=
       [.silent "clkA", .silent "clkB"]
@@ -872,5 +878,186 @@ open blocked in
   | some C => ((C.clock "clk").fired.map fun (n, fire) => (n, fire.isConst?)) ==
       [("write_r", some 1#1), ("read_r", some 0#1)]
   | none => false
+
+/-! ## The static certificate
+
+The circuits compiled under `Certificate.static` (`Design.compile`),
+which leaves out a rule's checks against earlier rules conflict-free with
+it (`Body.skipCheck`), agree with the cycle semantics wherever those with
+every check do: every example, the designs above, from the same states. -/
+
+#guard all.all fun e =>
+  ["fifoPipe", "fifoPipe2", "fjfjViolation"].contains e.name ||
+    agrees e.oracle e.design (silent _ 12) (cert := .static)
+#guard all.all fun e => agrees e.oracle e.design.flatten (silent _ 12) (cert := .static)
+#guard [6, 7, 8, 9, 12].all fun v =>
+  agrees O₀ collatzEhr.design (silent _)
+    (withReg O₀ collatzEhr.design (collatzEhr.design.init O₀) 0 v) .static
+#guard [3, 5, 6].all fun v =>
+  agrees O₀ fwd.design (silent _) (withReg O₀ fwd.design (fwd.design.init O₀) 0 v) .static &&
+    agrees O₀ fwdRd0.design (silent _) (withReg O₀ fwdRd0.design (fwdRd0.design.init O₀) 0 v)
+      .static
+#guard [(0, 0), (0, 1), (1, 0), (1, 1)].all fun (r, s) =>
+  agrees O₀ conditionalAbort.design (silent _)
+    (withReg O₀ conditionalAbort.design
+      (withReg O₀ conditionalAbort.design (conditionalAbort.design.init O₀) 0 r) 1 s) .static
+#guard agrees O₀ oraat.design (silent _) (withReg O₀ oraat.design (oraat.design.init O₀) 0 5)
+  .static
+#guard agrees O₀ io.design
+  ([some 5, none, some 7, none, none, some 0].map fun v => .tick "clk" (ioEnv v) fun _ => false)
+  (cert := .static)
+#guard agrees O₀ twoClocks.design
+  [.silent "clkA", .silent "clkA", .silent "clkB", .tick "clkB" (.silent _) (asserted ["rstB"]),
+   .tick "clkA" (.silent _) (asserted ["rstA", "rstB"]), .asyncReset "rstA", .silent "clkB",
+   .silent "clkA"] (cert := .static)
+#guard agrees accum.O accum.design (silent _ 6) (cert := .static)
+#guard ports.schedules.all fun rules =>
+  agrees ports.O (ports.design rules) (silent _ 6) (cert := .static)
+#guard agrees resetAcc.O resetAcc.design
+  [.silent "clk", .tick "clk" (.silent _) (asserted ["rst"]),
+   .tick "clk2" (.silent _) (asserted ["rst"]), .silent "clk"] (cert := .static)
+#guard agrees resetDomains.oracle resetDomains.design
+  [.silent "clkA", .silent "clkB", .tick "clkA" (.silent _) (asserted ["rstA", "rstB"]),
+   .asyncReset "arstB", .silent "clkB", .silent "clkA"] (cert := .static)
+open memPorts in
+#guard [[w0, w1Other], [w0, w1Same], [w0, r0], [r0, w0], [w1Other, r1], [w0, r1], [r1, w0],
+    [w1Same, w1Other], [own], [wt, r1t], [r1t, wt], [wt, w1Other, r1t]].all fun rules =>
+  agrees O₀ (design rules) (silent _) (cert := .static)
+open modes in
+#guard [[bothPorts], [ownWrite], [readThenWrite], [ownWrite, readThenWrite]].all fun rules =>
+  agrees O₀ (design rules) (silent _) (cert := .static)
+open fifoTop in
+#guard agrees O₀ design
+  [tick false none, tick true none, tick false (some 3), tick false (some 4), tick true (some 5),
+   tick true none, tick true none, tick true (some 6), tick false none] (cert := .static)
+#guard agrees O₀ fifoPipe.design.flatten (silent _)
+  (withReg O₀ fifoPipe.design.flatten
+    (withReg O₀ fifoPipe.design.flatten (fifoPipe.design.flatten.init O₀) 0 1) 1 5) .static
+#guard agrees O₀ twoLevel.design.flatten (silent _) (cert := .static)
+#guard [0, 1, 7, 17, 19, 20, 300].all fun v =>
+  agrees O₀ (chain.design 20) (silent _ 3)
+    (withReg O₀ (chain.design 20) ((chain.design 20).init O₀) 0 v) .static
+
+/-! ### A state machine
+
+`examples/fsm.tuna`, built here: one rule per state, `s0`, `s1` and `s2`,
+each `when state.rd1 == c` for its own constant `c`, so that at most one of
+them fires (`Rule.ExclusiveGuards`), each writing `out` through port 0 and
+`state` through port 1; `tick`, a counter no other rule touches; and
+`stall`, unguarded, which writes `out` and `state` as they do and so fires
+only when none of them did (in state 3), which only its checks say. With
+every check, `s1`'s `fire` wire checks its log against `s0`'s, and `s2`'s
+against both; the certificate leaves those checks out, and keeps
+`stall`'s. -/
+
+namespace fsm
+
+/-- The state, from 0 to 3. -/
+def state : Reg := .mk' (.bits 2) 0
+
+/-- What the rules compute. -/
+def out : Reg := .mk' (.bits 8) 1
+
+/-- A free-running counter. -/
+def count : Reg := .mk' (.bits 8) 0
+
+/-- `state`, `out`, `count`. -/
+def scope : Scope := [("state", state.iface), ("out", out.iface), ("count", count.iface)]
+
+/-- `rule name when state.rd1 == c = out.wr0(f(out.rd0)); state.wr1(next)`. -/
+def step (name : String) (c : BitVec 2) (f : Action scope [] (.bits 8) → Action scope [] (.bits 8))
+    (next : Action scope [] (.bits 2)) : Rule scope :=
+  ⟨name, "clk",
+    .ite (.binop .eq (.rd .p1 0) (.const c)) (.seq (.wr .p0 1 (f (.rd .p0 1))) (.wr .p1 0 next))
+      .abort⟩
+
+/-- `count.wr0(count.rd0 + 1)` -/
+def tick : Rule scope := ⟨"tick", "clk", .wr .p0 2 (.binop .add (.rd .p0 2) (.const 1))⟩
+
+/-- `out + 3`, to state 1. -/
+def s0 : Rule scope := step "s0" 0 (.binop .add · (.const 3)) (.const 1)
+
+/-- `out << 1`, to state 2. -/
+def s1 : Rule scope := step "s1" 1 (.binop .shl · (.const (1#8))) (.const 2)
+
+/-- `out ^ 0x5a`, to state 3 if bit 2 of `out ^ 0x5a` is set, else to 0. -/
+def s2 : Rule scope :=
+  step "s2" 2 (.binop .xor · (.const 0x5a))
+    (.ite (.binop .eq (.unop (.slice 2 1) (.binop .xor (.rd .p0 1) (.const 0x5a))) (.const 1))
+      (.const 3) (.const 0))
+
+/-- `out.wr0(count.rd1); state.wr1(0)` -/
+def stall : Rule scope := ⟨"stall", "clk", .seq (.wr .p0 1 (.rd .p1 2)) (.wr .p1 0 (.const 0))⟩
+
+/-- The rules in schedule order. -/
+def rules : List (Rule scope) := [tick, s0, s1, s2, stall]
+
+/-- The state machine. -/
+def design : Design where
+  name := "fsm"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top :=
+    .node' (.noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule)))
+      (.cons "state" (.reg state) (.cons "out" (.reg out) (.cons "count" (.reg count) .nil)))
+
+end fsm
+
+-- Every state, and `out` with and without bit 2 after `s2`, under both
+-- certificates, a dozen ticks: through state 3 and `stall`.
+#guard [0, 1, 2, 3].all fun v => [0x01, 0xe6, 0x5e].all fun o =>
+  [Certificate.dynamic, .static].all fun cert =>
+    agrees O₀ fsm.design (silent _ 12)
+      (withReg O₀ fsm.design (withReg O₀ fsm.design (fsm.design.init O₀) 0 v) 1 o) cert
+-- Each rule fires in turn, `stall` in state 3.
+#guard [0, 1, 2, 3].map (fun v =>
+    match fsm.design.compile with
+    | some C =>
+      ((C.fired O₀ "clk" (.silent _) (fun _ => false)
+        (withReg O₀ fsm.design (fsm.design.init O₀) 0 v)).filter (·.2)).map (·.1)
+    | none => []) ==
+  [["tick", "s0"], ["tick", "s1"], ["tick", "s2"], ["tick", "stall"]]
+
+/-- The size of the circuits of the `fire` wires of the rules of clock
+`c` of `D`, as trees, compiled under `cert` (0 if `D` does not compile). -/
+def firedSize (cert : Certificate) (D : Design) (c : String := "clk") : Nat :=
+  match D.compileWith cert with
+  | some C => ((C.clock c).fired.map fun (_, fire) => fire.size).sum
+  | none => 0
+
+/-- Whether a circuit reads the log of the items before it (`prevRd`,
+`prevWr`, `prevData`). -/
+def Tuna.Circuit.mentionsPrev {S : Scope} {I : Interface} : {τ : Ty} → Circuit S I τ → Bool
+  | _, .const _ => false
+  | _, .unop _ a => a.mentionsPrev
+  | _, .binop _ a b => a.mentionsPrev || b.mentionsPrev
+  | _, .mux c t e => c.mentionsPrev || t.mentionsPrev || e.mentionsPrev
+  | _, .leafValue _ _ arg => arg.mentionsPrev
+  | _, .leafReady _ _ arg => arg.mentionsPrev
+  | _, .inputArg _ | _, .inputEn _ | _, .inputActArg _ | _, .inputReset _ => false
+  | _, .prevRd _ _ | _, .prevWr _ _ | _, .prevData _ _ => true
+
+/-- Each rule of clock `c` of `D` under `cert` with whether its `fire` wire
+reads the log of the items before it. -/
+def firedReadsLog (cert : Certificate) (D : Design) (c : String := "clk") :
+    List (String × Bool) :=
+  match D.compileWith cert with
+  | some C => (C.clock c).fired.map fun (name, fire) => (name, fire.mentionsPrev)
+  | none => []
+
+-- With every check, `s1` and `s2` read the log `s0` left, and `stall` that
+-- of all three; under the certificate, the three are their guards alone,
+-- and `stall` keeps its checks. `tick`, first, reads no log either way.
+#guard firedReadsLog .dynamic fsm.design ==
+  [("tick", false), ("s0", false), ("s1", true), ("s2", true), ("stall", true)]
+#guard firedReadsLog .static fsm.design ==
+  [("tick", false), ("s0", false), ("s1", false), ("s2", false), ("stall", true)]
+-- So the certified `fire` wires are smaller, and never larger for any
+-- example, flattened, on any of its clocks.
+#guard firedSize .static fsm.design < firedSize .dynamic fsm.design
+#guard all.all fun e =>
+  let D := e.design.flatten
+  D.clocks.all fun c => firedSize .static D c ≤ firedSize .dynamic D c
 
 end

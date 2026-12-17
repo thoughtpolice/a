@@ -11,7 +11,8 @@ public import Tuna.Externs
 /-!
 # A SystemVerilog emitter
 
-The compiled circuits of a flat design (`Design.compile`) printed as one
+The compiled circuits of a flat design (`Design.compileWith`, by default
+under the static certificate, as `Design.compile`) printed as one
 SystemVerilog module, a thin layer like Kôika's own (§6.5) that is not
 verified:
 
@@ -33,7 +34,9 @@ verified:
    operators), multiplexers with equal branches, Boolean multiplexers as
    gates, Kôika's §6.4 rules for a multiplexer in a branch of another
    (which the compiler cannot apply across stages, reading the previous
-   log by name), slices of a concatenation (a memory's write port), shifts
+   log by name), and likewise `Mux(c, d, 0) | Mux(c', d, 0) → Mux(c ∨ c',
+   d, 0)` for two writes of the same data in the scheduler's one-hot
+   merge, slices of a concatenation (a memory's write port), shifts
    by zero and by constants of the width or more, absorption; a value of
    width 0 is the constant `0` of width 0, and is never printed.
 2. Every node reachable from the outputs is printed: leaves and constants
@@ -267,7 +270,7 @@ def simplify : Nat → Node → StateM Builder Nat
         -- `Mux(c, t, c) → c ∧ t`.
         if t == c then return ← simplify fuel (.gate .or 1 [c, e])
         if e == c then return ← simplify fuel (.gate .and 1 [c, t])
-        -- The scheduler's `Mux(c, e ∨ x, e) → e ∨ (c ∧ x)`.
+        -- `Mux(c, e ∨ x, e) → e ∨ (c ∧ x)`.
         if let .gate .or _ [p, q] := b.get t then
           if p == e || q == e then
             let cx ← simplify fuel (.gate .and 1 [c, if p == e then q else p])
@@ -332,6 +335,15 @@ def simplify : Nat → Node → StateM Builder Nat
           -- Absorption: `(a & b) | b` is `b`.
           if let .gate .and _ [p, q] := b.get k then
             if p == other || q == other then return other
+        -- Two writes of the same data in the scheduler's one-hot merge
+        -- (`HwLog.mergeGated`), which the compiler cannot see as such
+        -- across the items of a schedule: `Mux(c, d, 0) | Mux(c', d, 0) →
+        -- Mux(c ∨ c', d, 0)`.
+        if let .gate .mux _ [c, t, e] := b.get x then
+          if let .gate .mux _ [c', t', e'] := b.get y then
+            if t == t' && b.const? e == some 0 && b.const? e' == some 0 then
+              let cc ← simplify fuel (.gate .or 1 [c, c'])
+              return ← simplify fuel (.gate .mux w [cc, t, e])
       | .xor, [x, y] =>
         for (k, other) in [(x, y), (y, x)] do
           if b.const? k == some 0 then return other
@@ -1462,17 +1474,23 @@ instances of their modules, followed by those modules if `withModules`;
 or why it does not compile: its top module is not flat, it has a memory
 larger than the backends support, it calls a method of an instance of a
 library extern with several arguments, or an extern instance of it would
-have two ports of one name. -/
+have two ports of one name. The circuits are compiled under the
+certificate `cert`: by default the static conflict analysis
+(`Certificate.static`, as `Design.compile`), which leaves out the
+checks between conflict-free rules; `Certificate.dynamic` keeps every
+check (`tuna verilog --dynamic`). -/
 def Tuna.Design.toVerilog (D : Tuna.Design) (lib : List Tuna.Externs.Extern := Tuna.Externs.all)
-    (withModules : Bool := false) : Except String String :=
-  match D.compile with
+    (withModules : Bool := false) (cert : Tuna.Certificate := .static) :
+    Except String String :=
+  match D.compileWith cert with
   | none => .error Tuna.Design.notFlatMessage
   | some C => (Tuna.Verilog.emit D C lib withModules).map (·.text)
 
 /-- `Design.toVerilog` with the names the emitter chose (`Verilog.Emitted`),
-for a testbench. -/
+for a testbench, under the same certificate. -/
 def Tuna.Design.emitVerilog (D : Tuna.Design) (lib : List Tuna.Externs.Extern := Tuna.Externs.all)
-    (withModules : Bool := false) : Except String Tuna.Verilog.Emitted :=
-  match D.compile with
+    (withModules : Bool := false) (cert : Tuna.Certificate := .static) :
+    Except String Tuna.Verilog.Emitted :=
+  match D.compileWith cert with
   | none => .error Tuna.Design.notFlatMessage
   | some C => Tuna.Verilog.emit D C lib withModules

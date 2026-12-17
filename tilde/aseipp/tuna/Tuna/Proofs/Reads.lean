@@ -40,6 +40,31 @@ namespace Tuna
 
 /-! ## Independent rules -/
 
+namespace Action
+
+variable {S : Scope}
+
+/-- At every instance, one of two independent actions does not call it,
+or neither writes it. -/
+theorem independent_spec {Γ τ Γ' τ'} {a : Action S Γ τ} {b : Action S Γ' τ'}
+    (h : a.Independent b = true) (j : Fin S.length) :
+    j ∉ a.instances ∨ j ∉ b.instances ∨ (j ∉ a.writes ∧ j ∉ b.writes) := by
+  unfold Action.Independent at h
+  simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+    Bool.and_eq_true, List.contains_eq_mem, decide_eq_false_iff_not] at h
+  grind
+
+/-- Independence of actions is symmetric. -/
+theorem independent_comm {Γ τ Γ' τ'} (a : Action S Γ τ) (b : Action S Γ' τ') :
+    a.Independent b = b.Independent a := by
+  unfold Action.Independent
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+    Bool.and_eq_true, List.contains_eq_mem, decide_eq_false_iff_not]
+  grind
+
+end Action
+
 namespace Rule
 
 variable {S : Scope}
@@ -48,25 +73,18 @@ variable {S : Scope}
 neither writes it. -/
 theorem independent_spec {r₁ r₂ : Rule S} (h : r₁.Independent r₂ = true) (j : Fin S.length) :
     j ∉ r₁.body.instances ∨ j ∉ r₂.body.instances ∨
-      (j ∉ r₁.body.writes ∧ j ∉ r₂.body.writes) := by
-  unfold Rule.Independent Rule.footprint Rule.writes at h
-  simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
-    Bool.and_eq_true, List.contains_eq_mem, decide_eq_false_iff_not] at h
-  grind
+      (j ∉ r₁.body.writes ∧ j ∉ r₂.body.writes) :=
+  Action.independent_spec h j
 
 /-- Independence is symmetric. -/
-theorem independent_comm (r₁ r₂ : Rule S) : r₁.Independent r₂ = r₂.Independent r₁ := by
-  unfold Rule.Independent Rule.footprint Rule.writes
-  apply Bool.eq_iff_iff.mpr
-  simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
-    Bool.and_eq_true, List.contains_eq_mem, decide_eq_false_iff_not]
-  grind
+theorem independent_comm (r₁ r₂ : Rule S) : r₁.Independent r₂ = r₂.Independent r₁ :=
+  Action.independent_comm r₁.body r₂.body
 
 /-- Disjoint rules are independent. -/
 theorem independent_of_disjoint {r₁ r₂ : Rule S} (h : r₁.Disjoint r₂ = true) :
     r₁.Independent r₂ = true := by
-  unfold Rule.Disjoint at h
-  unfold Rule.Independent
+  unfold Rule.Disjoint Rule.footprint at h
+  unfold Rule.Independent Action.Independent
   simp only [List.all_eq_true, Bool.or_eq_true] at h ⊢
   grind
 
@@ -102,17 +120,21 @@ theorem itemsCommute_of_independent (O : Oracle)
     rcases hy : cycleEval .fjfj (Module.childInvokers .fjfj O cs) R L b.rules[j].body .nil
       ChildLog.empty [] [] with f₂ | ⟨v₂, ℓ₂, α₂, β₂⟩
   · -- both fail
-    simp only [runItem, hx, hy, and_self]
+    simp only [runItem, hx, hy, true_and]
+    exact Fired.perm_fail_fail _ _ _ _ _
   · -- `i` fails and `j` fires: `i` fails after `j` too
     have h₂ := cycleEval_append_independent .fjfj _ hinv R L L _ _ hd' hy
-    simp only [runItem, hx, hy, h₂, and_self]
+    simp only [runItem, hx, hy, h₂, true_and]
+    exact Fired.Perm.refl _
   · -- `i` fires and `j` fails: `j` fails after `i` too
     have h₁ := cycleEval_append_independent .fjfj _ hinv R L L _ _ hd hx
-    simp only [runItem, hx, hy, h₁, and_self]
+    simp only [runItem, hx, hy, h₁, true_and]
+    exact Fired.Perm.refl _
   · -- both fire, each as it would have alone
     have h₁ := cycleEval_append_independent .fjfj _ hinv R L L _ _ hd hx
     have h₂ := cycleEval_append_independent .fjfj _ hinv R L L _ _ hd' hy
-    simp only [runItem, hx, hy, h₁, h₂, and_true]
+    simp only [runItem, hx, hy, h₁, h₂, true_and]
+    refine ⟨?_, Fired.perm_fire_fire _ _ _⟩
     apply ChildLog.append_comm_of_readOnly
     intro k
     rcases hd k with hk | hk | ⟨hk, hk'⟩

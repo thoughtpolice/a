@@ -44,7 +44,9 @@ public import Tuna.Proofs.FlattenCycle
 public import Tuna.Proofs.FlattenKernel
 public import Tuna.Proofs.Flatten
 public import Tuna.Proofs.OraatTree
+public import Tuna.Proofs.Certificate
 public import Tuna.Proofs.Compile
+public import Tuna.Proofs.Certify
 public import Tuna.Proofs.Equiv
 public import Tuna.Proofs.KernelEquiv
 public import Tuna.Proofs.Schedule

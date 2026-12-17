@@ -1,0 +1,107 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// A 16-way dispatch on an opcode register, one rule per opcode, and where
+// the compiler's certificate (notes/design.md, "The compiler (Figures 3–5)")
+// reaches its limit. The sixteen rules from `add` to `add3` are guarded by
+// `when op.rd1 == K` with sixteen constants, so at most one fires in a cycle
+// (`Rule.ExclusiveGuards`); each writes `acc` through port 0 and `op`, the
+// next opcode, through port 1, so nothing between two of them changes what
+// their guards read, and every pair of them is certified conflict-free.
+// `clear` is the rule the analysis declines: first in the schedule, it
+// writes `acc` through port 0 as they do, under a guard on another register
+// (`x`), so it may fire with any of them, and each of them keeps its check
+// at `acc` against the log `clear` left (one item before a rule that is not
+// certified keeps the check at the leaves it calls). Their checks at `op`,
+// which `clear` does not write, are left out.
+//
+// Measured on an iCE40 HX8K (notes/design.md, "Cost"; the `timing-decode`
+// target), the critical path runs from `op` through the rules' adders and
+// the merged log's data multiplexers into `acc`, not through the `fire`
+// wires; the check chain `clear` keeps alive costs about 15% of Fmax
+// against the certified circuits, and the same design without `clear`
+// gains nothing from the certificate, Yosys finding the redundancy of the
+// constant compares itself.
+
+design decode
+clock clk
+reset rst : sync @clk
+const ADD = 0x0#4
+const SUB = 0x1#4
+const XOR = 0x2#4
+const AND = 0x3#4
+const OR = 0x4#4
+const SHL = 0x5#4
+const SHR = 0x6#4
+const INC = 0x7#4
+const DEC = 0x8#4
+const FLIP = 0x9#4
+const ADD2 = 0xa#4
+const LOW = 0xb#4
+const TOP = 0xc#4
+const RSUB = 0xd#4
+const SHL2 = 0xe#4
+const ADD3 = 0xf#4
+module top : {
+    value result : unit -> bits 8 @clk;
+    action feed : bits 8 @clk }
+  reg op : bits 4 @clk = 0 reset rst
+  reg acc : bits 8 @clk = 1 reset rst
+  reg x : bits 8 @clk = 0 reset rst
+  // Clears the accumulator when the input is all ones, in any state.
+  rule clear @clk when x.rd0 == 0xff#8 =
+    acc.wr0(0x00#8)
+  rule add @clk when op.rd1 == ADD =
+    acc.wr0(acc.rd0 + x.rd0);
+    op.wr1(SUB)
+  rule sub @clk when op.rd1 == SUB =
+    acc.wr0(acc.rd0 - x.rd0);
+    op.wr1(XOR)
+  rule xor @clk when op.rd1 == XOR =
+    acc.wr0(acc.rd0 ^ x.rd0);
+    op.wr1(AND)
+  rule and @clk when op.rd1 == AND =
+    acc.wr0(acc.rd0 & x.rd0);
+    op.wr1(OR)
+  rule or @clk when op.rd1 == OR =
+    acc.wr0(acc.rd0 | x.rd0);
+    op.wr1(SHL)
+  rule shl @clk when op.rd1 == SHL =
+    acc.wr0(acc.rd0 << 1#8);
+    op.wr1(SHR)
+  rule shr @clk when op.rd1 == SHR =
+    acc.wr0(acc.rd0 >> 1#8);
+    op.wr1(INC)
+  rule inc @clk when op.rd1 == INC =
+    acc.wr0(acc.rd0 + 0x01#8);
+    op.wr1(DEC)
+  rule dec @clk when op.rd1 == DEC =
+    acc.wr0(acc.rd0 - 0x01#8);
+    op.wr1(FLIP)
+  rule flip @clk when op.rd1 == FLIP =
+    acc.wr0(acc.rd0 ^ 0x5a#8);
+    op.wr1(ADD2)
+  rule add2 @clk when op.rd1 == ADD2 =
+    acc.wr0(acc.rd0 + (x.rd0 << 1#8));
+    op.wr1(LOW)
+  rule low @clk when op.rd1 == LOW =
+    acc.wr0(acc.rd0 & 0x0f#8);
+    op.wr1(TOP)
+  rule top @clk when op.rd1 == TOP =
+    acc.wr0(acc.rd0 | 0x80#8);
+    op.wr1(RSUB)
+  rule rsub @clk when op.rd1 == RSUB =
+    acc.wr0(x.rd0 - acc.rd0);
+    op.wr1(SHL2)
+  rule shl2 @clk when op.rd1 == SHL2 =
+    acc.wr0(acc.rd0 << 2#8);
+    op.wr1(ADD3)
+  rule add3 @clk when op.rd1 == ADD3 =
+    acc.wr0(acc.rd0 + x.rd0 + 0x03#8);
+    op.wr1(ADD)
+  method result(arg) =
+    acc.rd1
+  // `feed` sets the operand after the rules have read it.
+  method feed(v) =
+    x.wr1(v)
+  schedule clk = [clear; add; sub; xor; and; or; shl; shr; inc; dec; flip; add2; low; top; rsub; shl2; add3; value result; action feed]

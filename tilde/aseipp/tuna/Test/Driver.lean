@@ -243,6 +243,19 @@ given to any other is an error, rather than ignored. -/
 #guard (exec ["list", "--flatten"]).err.startsWith
   ("tuna: --flatten is an option of print, flatten, opt, check, run, fire, verilog, images, " ++
     "parse, cpp and testbench only\n")
+-- `--dynamic` keeps every check of the circuits that `verilog` and
+-- `testbench` compile (`Certificate.dynamic`); without it they leave out
+-- those between conflict-free rules (`Certificate.static`).
+#guard exec ["verilog", "collatz"] == { out := collatz.design.toVerilog.toOption.get! }
+#guard exec ["verilog", "collatz", "--dynamic"] ==
+  { out := (collatz.design.toVerilog (cert := .dynamic)).toOption.get! }
+#guard exec ["testbench", "--dynamic", "collatz"] ==
+  { out := (collatz.design.toTestbench .dynamic).toOption.get! }
+#guard exec ["testbench", "collatz"] == { out := collatz.design.toTestbench.toOption.get! }
+#guard commands.all fun cmd =>
+  let o := exec [cmd, "collatz", "--dynamic"]
+  (o.err.startsWith "tuna: --dynamic is an option of verilog and testbench only\n" &&
+      o.code == 2) == !["verilog", "testbench"].contains cmd
 -- Nor does the usage take one.
 #guard (exec ["--plain"]).err.startsWith "tuna: --plain is an option of run only\n"
 -- The option is refused before the command's arguments are looked at, and

@@ -79,6 +79,16 @@ def reads {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : List (Fin S.length) :=
 def writes {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : List (Fin S.length) :=
   a.actionCalls.map Prod.fst
 
+/-- Whether two actions are independent: at every instance, at most one of
+them makes a call, or neither calls an action method. Over leaf children a
+read leaves what another read returns, and whether a write may happen, as
+they were, and the two actions' logs append in either order, so each runs
+as it would have without the other (`Tuna.Proofs.Reads`). Two rules are
+independent when their bodies are (`Rule.Independent`); a rule and one of
+the environment's method bodies when they are (`Body.certifies`). -/
+def Independent {Γ τ Γ' τ'} (a : Action S Γ τ) (b : Action S Γ' τ') : Bool :=
+  a.instances.all fun j => !b.instances.contains j || (!a.writes.contains j && !b.writes.contains j)
+
 /-! ### Guards -/
 
 /-- The condition and the body of an action written `if g then body else
@@ -88,23 +98,83 @@ def guard? {Γ : Ctx} : Action S Γ .unit → Option (Action S Γ .bool × Actio
   | ite g body abort => some (g, body)
   | _ => none
 
+/-- The constant an action is, if it is one. -/
+def const? {Γ : Ctx} {τ : Ty} : Action S Γ τ → Option τ.denote
+  | const c => some c
+  | _ => none
+
+/-- The bound (`bound?`) of the unsigned comparison `op` of `a` with `b`, or
+of its negation if `neg`, when one of the two is a constant: the other,
+and the interval its value lies in whenever the atom holds. `e == c` and
+`c == e` give `[c, c]`; `e <u c`, `e ≤u c`, `c <u e` and `c ≤u e` give
+`[0, c - 1]`, `[0, c]`, `[c + 1, 2 ^ n - 1]` and `[c, 2 ^ n - 1]` at width
+`n`, and their negations the complements; the negation of an equality has
+none. -/
+def compareBound? {Γ : Ctx} {σ₁ σ₂ : Ty} (neg : Bool) :
+    Binop σ₁ σ₂ .bool → Action S Γ σ₁ → Action S Γ σ₂ →
+      Option ((τ : Ty) × Action S Γ τ × Nat × Nat)
+  | .eq, a, b =>
+    if neg then none
+    else match b.const?, a.const? with
+      | some c, _ => some ⟨_, a, c.toNat, c.toNat⟩
+      | none, some c => some ⟨_, b, c.toNat, c.toNat⟩
+      | none, none => none
+  | .ult, a, b =>
+    match b.const?, a.const? with
+    | some c, _ => some (if neg then ⟨_, a, c.toNat, 2 ^ σ₁.width - 1⟩ else ⟨_, a, 0, c.toNat - 1⟩)
+    | none, some c =>
+      some (if neg then ⟨_, b, 0, c.toNat⟩ else ⟨_, b, c.toNat + 1, 2 ^ σ₁.width - 1⟩)
+    | none, none => none
+  | .ule, a, b =>
+    match b.const?, a.const? with
+    | some c, _ => some (if neg then ⟨_, a, c.toNat + 1, 2 ^ σ₁.width - 1⟩ else ⟨_, a, 0, c.toNat⟩)
+    | none, some c =>
+      some (if neg then ⟨_, b, 0, c.toNat - 1⟩ else ⟨_, b, c.toNat, 2 ^ σ₁.width - 1⟩)
+    | none, none => none
+  | _, _, _ => none
+
+/-- An atom comparing an expression with a constant, unsigned, or the
+negation of such a comparison other than an equality: the expression, and
+an interval `[lo, hi]` of naturals that its value (`BitVec.toNat`) lies in
+whenever the atom holds (`compareBound?`). The interval may be larger than
+the atom's truth set (`Nat` subtraction saturates: `e <u 0` gives
+`[0, 0]`, though it never holds), which keeps it sound. Anything else,
+signed comparisons among them, has no bound. -/
+def bound? {Γ : Ctx} : Action S Γ .bool → Option ((τ : Ty) × Action S Γ τ × Nat × Nat)
+  | binop op a b => compareBound? false op a b
+  | unop .not g =>
+    match g with
+    | binop op a b => compareBound? true op a b
+    | _ => none
+  | _ => none
+
 /-- Whether two conditions can never both hold, by their syntax: one is
-the negation of the other, they compare one expression with two different
-constants, or one of them is a conjunction with a conjunct that can never
-hold with the other. Sound (`Action.disjoint_spec`, `Tuna.Proofs.Guard`),
-not complete: `x < 3` and `x > 5` are not told apart. Symmetric by
+the negation of the other; they compare one expression with constants
+(`bound?`) giving disjoint intervals, as `x == 1` and `x == 2`, or
+`x <u 3` and `5 <u x`; one of them is a conjunction with a conjunct that
+can never hold with the other, or a disjunction both of whose disjuncts
+cannot. Sound (`Action.disjoint_spec`, `Tuna.Proofs.Guard`), not complete:
+a signed comparison or a negated equality has no interval, so `x <s 0` and
+`0 <s x` are not told apart, and an interval bounds an expression by
+constants only, so neither are `x <u y` and `y <u x`. Symmetric by
 construction. -/
 def disjoint {Γ : Ctx} (g₁ g₂ : Action S Γ .bool) : Bool :=
-  (match g₁, g₂ with
-    | unop .not a, b => a.beqHet b
-    | a, unop .not b => a.beqHet b
-    | binop .eq a (const c₁), binop .eq b (const c₂) => a.beqHet b && c₁.toNat != c₂.toNat
+  (match g₁ with
+    | unop .not a => a.beqHet g₂
+    | _ => false) ||
+  (match g₂ with
+    | unop .not b => g₁.beqHet b
+    | _ => false) ||
+  (match g₁.bound?, g₂.bound? with
+    | some ⟨_, a, lo₁, hi₁⟩, some ⟨_, b, lo₂, hi₂⟩ => a.beqHet b && (hi₁ < lo₂ || hi₂ < lo₁)
     | _, _ => false) ||
   (match g₁ with
     | binop .and a b => disjoint a g₂ || disjoint b g₂
+    | binop .or a b => disjoint a g₂ && disjoint b g₂
     | _ => false) ||
   (match g₂ with
     | binop .and a b => disjoint g₁ a || disjoint g₁ b
+    | binop .or a b => disjoint g₁ a && disjoint g₁ b
     | _ => false)
 termination_by g₁.size + g₂.size
 decreasing_by all_goals simp_wf <;> simp only [Action.size] <;> omega
@@ -135,9 +205,7 @@ read leaves what another read returns, and whether a write may happen, as
 they were, and the two rules' logs append in either order, so each runs as
 it would have without the other: they commute in a schedule
 (`Tuna.Proofs.Reads`). Disjoint rules are independent. -/
-def Independent (r₁ r₂ : Rule S) : Bool :=
-  r₁.footprint.all fun j =>
-    !r₂.footprint.contains j || (!r₁.writes.contains j && !r₂.writes.contains j)
+def Independent (r₁ r₂ : Rule S) : Bool := r₁.body.Independent r₂.body
 
 /-- Whether two rules are guarded (`Action.guard?`) by conditions that read
 only and can never both hold (`Action.disjoint`): over leaf children at
@@ -215,6 +283,117 @@ def conflictFree (p : Parts S I) : SchedItem S I p.rules.length → SchedItem S 
   | _, _ => false
 
 end Body.Parts
+
+/-! ## Certificates for the compiler
+
+What the compiler to circuits may rely on to leave a check out
+(`Tuna.Circuit.Compile`, `Certificate`): a rule's log need not be checked
+against the earlier items' at an instance when every earlier item of the
+schedule that calls the instance is a rule conflict-free with it, or one
+of the environment's items independent of it: the environment's items are
+certified when independent of the rule, as rules are (`Body.skipCheck`).
+For the pairs of rules that are conflict-free by their guards alone, no
+item from the earlier rule on may write through port 0 an instance both
+guards read through port 1, so that the later guard sees the values the
+earlier one saw and at most one of them holds. Sound by
+`Tuna.Proofs.Certify`. -/
+
+namespace Action
+
+variable {S : Scope}
+
+/-- The instances the action reads through value method 1: a register's
+or a memory's `rd1`, which returns what the earlier rules of the cycle
+wrote through port 0, so that its circuit depends on the cycle's log. -/
+def readsPort1 {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : List (Fin S.length) :=
+  (a.valueCalls.filter fun c => c.2 == 1).map Prod.fst
+
+/-- The instances the action writes through action method 0: a register's
+or a memory's `wr0`, what a later `rd1` of the cycle returns. -/
+def writesPort0 {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : List (Fin S.length) :=
+  (a.actionCalls.filter fun c => c.2 == 0).map Prod.fst
+
+end Action
+
+namespace Rule
+
+variable {S : Scope}
+
+/-- The instances both rules' guards (`Action.guard?`) read through port 1:
+those whose port-0 writes between the two rules could make the guards see
+different values. Empty unless both rules are guarded. -/
+def sharedForwardReads (r₁ r₂ : Rule S) : List (Fin S.length) :=
+  match r₁.body.guard?, r₂.body.guard? with
+  | some (g₁, _), some (g₂, _) => g₁.readsPort1.filter g₂.readsPort1.contains
+  | _, _ => []
+
+end Rule
+
+namespace Body
+
+variable {S : Scope}
+
+/-- The instances an item of the body's schedule may call: a rule's
+footprint, the method body's instances for one of the environment's
+items, and none for a sub-instance's schedule, which the compiler's
+leaves do not have. -/
+def itemInstances (b : Body S) : SchedItem S b.iface b.rules.length → List (Fin S.length)
+  | .rule i => b.rules[i].footprint
+  | .inst _ => []
+  | .value m => (b.values m).instances
+  | .action m => (b.actions m).instances
+
+/-- The instances an item of the body's schedule may call an action method
+of: a rule's writes, the method body's for one of the environment's
+items, and none for a sub-instance's schedule. -/
+def itemWrites (b : Body S) : SchedItem S b.iface b.rules.length → List (Fin S.length)
+  | .rule i => b.rules[i].writes
+  | .inst _ => []
+  | .value m => (b.values m).writes
+  | .action m => (b.actions m).writes
+
+/-- The instances an item of the body's schedule may write through port 0
+(`Action.writesPort0`). -/
+def itemWritesPort0 (b : Body S) : SchedItem S b.iface b.rules.length → List (Fin S.length)
+  | .rule i => b.rules[i].body.writesPort0
+  | .inst _ => []
+  | .value m => (b.values m).writesPort0
+  | .action m => (b.actions m).writesPort0
+
+/-- Whether the item `it`, followed in the schedule by `rest` and then by
+the rule `r`, is certified not to hinder `r`: it is a rule conflict-free
+with `r` (`Rule.ConflictFree`), and if it is so by their guards alone, no
+item from `it` to `r` writes through port 0 an instance both guards read
+through port 1 (`Rule.sharedForwardReads`), so that `r`'s guard sees what
+`it`'s saw; or it is one of the environment's items, whose method body is
+independent of `r`'s (`Action.Independent`), as an independent rule is. A
+sub-instance's schedule calls nothing at the body's instances and is not
+certified. -/
+def certifies (b : Body S) (it : SchedItem S b.iface b.rules.length)
+    (rest : List (SchedItem S b.iface b.rules.length)) (r : Rule S) : Bool :=
+  match it with
+  | .rule i =>
+    b.rules[i].Independent r ||
+      (b.rules[i].ExclusiveGuards r &&
+        (it :: rest).all fun h =>
+          (b.itemWritesPort0 h).all fun z => !(b.rules[i].sharedForwardReads r).contains z)
+  | .value m => (b.values m).Independent r.body
+  | .action m => (b.actions m).Independent r.body
+  | .inst _ => false
+
+/-- Whether the compiler may leave out the check of the rule `r`'s log
+against the earlier items' at the instance `k`, when the items before `r`
+in its schedule are `pre`, in order: every item of `pre` that may call `k`,
+a rule or one of the environment's items, is certified not to hinder `r`
+(`certifies`). Then, whenever `r`'s condition holds, the earlier items
+wrote nothing at `k` (`Tuna.Proofs.Certify`). -/
+def skipCheck (b : Body S) :
+    List (SchedItem S b.iface b.rules.length) → Rule S → Fin S.length → Bool
+  | [], _, _ => true
+  | it :: rest, r, k =>
+    (!(b.itemInstances it).contains k || b.certifies it rest r) && b.skipCheck rest r k
+
+end Body
 
 /-! ## Optimizations -/
 

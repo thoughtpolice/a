@@ -23,13 +23,15 @@ The relations an optimization (`Tuna.Opt`) is proved to preserve, in
   the same results for the environment (`Body.TickEquiv`), and when their
   kernel denotations refine each other (`Body.KernelEquiv`);
 - two items of a schedule commute when running them in either order
-  leaves the same log and results (`Body.ItemsCommute`), which is what
-  lets a schedule be reordered.
+  leaves the same log and results, and reports the same rules in either
+  order (`Body.ItemsCommute`, `Fired.Perm`), which is what lets a
+  schedule be reordered.
 
 Failures are compared up to their reasons (`Agree`), as the flattening
 theorems do. Which rules fired is compared separately (`Body.SameFired`):
 an optimization that drops or renames rules changes the names a tick
-reports without changing what the design does. The theorems are in
+reports without changing what the design does, and one that reorders
+them changes their order only (`Body.PermFired`). The theorems are in
 `Tuna.Proofs.Equiv`: each relation is a congruence for the contexts
 above it, up to a tick of the design.
 -/
@@ -71,6 +73,16 @@ def EvalEquiv (a a' : Action S Γ τ) : Prop :=
 def Equiv (a a' : Action S Γ τ) : Prop := EvalEquiv a a' ∧ CycleEquiv a a'
 
 end Action
+
+/-! ## Rules reported -/
+
+/-- `f'` reports the rules `f` does, in any order: the same rules fired,
+and the same failed, the failures told apart by the rules' names only,
+since a rule that fails after another fired may fail for another reason
+than before it. What a reordered schedule keeps of the rules it runs
+(`Body.PermFired`). -/
+def Fired.Perm (f f' : Fired) : Prop :=
+  f.fired.Perm f'.fired ∧ (f.failed.map (·.1)).Perm (f'.failed.map (·.1))
 
 /-! ## Nodes
 
@@ -141,6 +153,17 @@ def SameFired (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (p p' : P
     ((Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L).2.2.forget =
       ((Module.node (ofParts I p') cs).runSchedule .fjfj O c env path R L).2.2.forget
 
+/-- Over the children `cs`, the schedules of `p` and `p'` run the same
+rules, in any order (`Fired.Perm`): the same rules fire, and the same
+fail, the failures told apart by name only. What a reordering keeps of
+the rules run (`Tuna.Proofs.Reorder`). -/
+def PermFired (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (p p' : Parts S I) :
+    Prop :=
+  ∀ (c : String) (env : Option (TickEnv I)) (path : List String) (R : ChildState O cs)
+    (L : ChildLog cs),
+    ((Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L).2.2.Perm
+      ((Module.node (ofParts I p') cs).runSchedule .fjfj O c env path R L).2.2
+
 /-- Over the children's denotations `subs`, the parts `p` and `p'` mean
 the same to the kernel: each refines the other. -/
 def KernelEquiv (subs : (j : Fin S.length) → Denot S[j].2) (p p' : Parts S I) : Prop :=
@@ -156,8 +179,8 @@ def Equiv (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (p p' : Parts
 /-- Two items of the schedule of `b` for clock `c`, over the children
 `cs`, commute: run one after the other in either order, from any log and
 results so far, the cycle's log and the environment's results are the
-same. The rules run differ in order only. Items that commute may be
-swapped in the schedule (`Tuna.Opt`). -/
+same, and the rules run differ in order only (`Fired.Perm`). Items that
+commute may be swapped in the schedule (`Tuna.Opt`). -/
 def ItemsCommute (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (b : Body S)
     (c : String) (x y : SchedItem S b.iface b.rules.length) : Prop :=
   ∀ (env : Option (TickEnv b.iface)) (path : List String) (R : ChildState O cs)
@@ -165,7 +188,8 @@ def ItemsCommute (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (b : B
     let run := b.runItem .fjfj (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path)
       env path R
     (run y (run x acc)).1 = (run x (run y acc)).1 ∧
-      (run y (run x acc)).2.1 = (run x (run y acc)).2.1
+      (run y (run x acc)).2.1 = (run x (run y acc)).2.1 ∧
+      (run y (run x acc)).2.2.Perm (run x (run y acc)).2.2
 
 /-- Rules `i` and `j` of `b` over `cs` are exclusive: from any log of the
 cycle so far, at most one of them can fire, and after one of them fires

@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// A state machine of one rule per state, the case where the compiler's
+// certificate (notes/design.md, "The compiler (Figures 3–5)") pays: `s0`,
+// `s1` and `s2` are guarded by `when state.rd1 == c` with three constants,
+// so at most one of them fires in a cycle (`Rule.ExclusiveGuards`), and all
+// three write `out` through port 0. Compiled keeping every check
+// (`tuna verilog --dynamic`), each rule's `fire` wire checks its writes
+// against those of the rules before it, a chain from `s0` to `s2`; under the
+// static certificate (`tuna verilog`) the three are conflict-free, the
+// checks between them are left out, and each `fire` wire is its guard alone.
+// They write `state` through port 1, so nothing between them changes what
+// their guards read through port 1. `tick`, a free-running counter, shares
+// no register with them (`Rule.Independent`). `stall` is the rule the
+// analysis declines: unguarded, it writes `out` and `state` as they do, and
+// fires exactly when none of them did (in state 3), which only its checks
+// against them say, so the certificate keeps them.
+
+design fsm
+clock clk
+reset rst : sync @clk
+const IDLE = 0x0#2
+const SHIFT = 0x1#2
+const MIX = 0x2#2
+module top : {
+    value result : unit -> bits 8 @clk;
+    value counter : unit -> bits 8 @clk;
+    action load : bits 8 @clk }
+  reg state : bits 2 @clk = 0 reset rst
+  reg out : bits 8 @clk = 1 reset rst
+  reg count : bits 8 @clk = 0 reset rst
+  rule tick @clk =
+    count.wr0(count.rd0 + 1)
+  rule s0 @clk when state.rd1 == IDLE =
+    out.wr0(out.rd0 + 3);
+    state.wr1(SHIFT)
+  rule s1 @clk when state.rd1 == SHIFT =
+    out.wr0(out.rd0 << 1#8);
+    state.wr1(MIX)
+  // To state 3, where none of the three fires, when bit 2 of `out` is set.
+  rule s2 @clk when state.rd1 == MIX =
+    let v = out.rd0 ^ 0x5a in
+    out.wr0(v);
+    state.wr1(if slice[2,1](v) == 1 then 3 else IDLE)
+  // Restarts from the counter, which `tick` has incremented.
+  rule stall @clk =
+    out.wr0(count.rd1);
+    state.wr1(IDLE)
+  method result(arg) =
+    out.rd1
+  method counter(arg) =
+    count.rd1
+  // `load` sets the counter after `tick` has incremented it.
+  method load(x) =
+    count.wr1(x)
+  schedule clk = [tick; s0; s1; s2; stall; value result; value counter; action load]

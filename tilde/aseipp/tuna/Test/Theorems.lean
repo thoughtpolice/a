@@ -250,6 +250,38 @@ info: 'Tuna.Theorems.replace_refinesSpec' depends on axioms: [propext, Classical
 #guard_msgs in
 #print axioms Theorems.compile_fired
 
+/--
+info: 'Tuna.Theorems.compileWith_step' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.compileWith_step
+
+/--
+info: 'Tuna.Theorems.compileWith_outputs' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.compileWith_outputs
+
+/--
+info: 'Tuna.Theorems.compileWith_fired' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.compileWith_fired
+
+/-- info: 'Tuna.Theorems.static_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.static_sound
+
+/-- info: 'Tuna.Theorems.dynamic_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.dynamic_sound
+
+/--
+info: 'Tuna.Theorems.compileDynamic_step' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.compileDynamic_step
+
 /-! ## Optimizations -/
 
 /-- info: 'Tuna.Theorems.rewrite_equiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -311,3 +343,7 @@ info: 'Tuna.Theorems.replace_refinesSpec' depends on axioms: [propext, Classical
 /-- info: 'Tuna.Theorems.reorder_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Theorems.reorder_sound
+
+/-- info: 'Tuna.Theorems.reorder_fired' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.reorder_fired

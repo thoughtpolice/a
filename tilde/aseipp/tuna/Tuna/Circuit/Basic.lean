@@ -42,7 +42,8 @@ names, and evaluating the items in order (`Compiled.step`) evaluates each
 log once.
 
 The compiler builds its Boolean glue with smart constructors (`notS`,
-`andS`, `orS`, `impliesS`, `muxS`, `muxB`) that perform the constant
+`andS`, `orS`, `impliesS`, `muxS`, `muxB`, and `orBits` and `gateS` for
+data) that perform the constant
 propagation and the multiplexer simplifications of Kôika §6.4, so that
 the read/write-set tracking of rules whose footprint is known statically
 folds away. Each is proved to evaluate as the plain constructor it
@@ -516,7 +517,8 @@ def fastBeq : {τ τ' : Ty} → (a : Circuit S I τ) → (b : Circuit S I τ') �
 in memory (`decEqBy`) or if their top two levels differ (`shapeBeq`), and
 otherwise by `beq` as `fastBeq` computes it. The smart constructors ask
 this of a circuit and itself, of a circuit and another that shares most
-of it (`Mux(fire, L ∨ ℓ, L)`), and seldom of two copies; the emitter
+of it (the two branches of a multiplexer, a guard and the complement in
+a check), and seldom of two copies; the emitter
 (`Tuna.Verilog`) of a circuit and those it has converted. Two circuits
 that differ only deep down, or a circuit and a copy of it built apart,
 are still walked as trees down to where they differ or meet. -/
@@ -568,13 +570,30 @@ def notS (a : Circuit S I .bool) : Circuit S I .bool :=
     | some b => b
     | none => not a
 
-/-- `a ∧ b`, with `0 ∧ c → 0`, `c ∧ 0 → 0`, `1 ∧ c → c`, `c ∧ 1 → c`
-and `c ∧ c → c`. -/
+/-- `c` if `b` is `¬a ∨ c`: the rest of a disjunction whose first
+disjunct is the complement of `a`, as `impliesS a c` builds it. -/
+def orNotRest? (a b : Circuit S I .bool) : Option (Circuit S I .bool) :=
+  match b.asOr? with
+  | some (x, c) =>
+    match x.asNot? with
+    | some a' => if a' = a then some c else none
+    | none => none
+  | none => none
+
+/-- `a ∧ b`, with `0 ∧ c → 0`, `c ∧ 0 → 0`, `1 ∧ c → c`, `c ∧ 1 → c`,
+`c ∧ c → c` and `a ∧ (¬a ∨ c) → a ∧ c`: a rule's `fire` is its `ok` and
+its checks, and a check is an implication from a flag of the rule's log,
+which for a guarded rule is often the guard's wire, `ok` itself. -/
 def andS (a b : Circuit S I .bool) : Circuit S I .bool :=
   match a.isConst?, b.isConst? with
   | some v, _ => if v = 1#1 then b else zero
   | none, some w => if w = 1#1 then a else zero
-  | none, none => if a = b then a else and a b
+  | none, none =>
+    if a = b then a
+    else
+      match orNotRest? a b with
+      | some c => and a c
+      | none => and a b
 
 /-- `a ∨ b`, with `1 ∨ c → 1`, `c ∨ 1 → 1`, `0 ∨ c → c`, `c ∨ 0 → c`
 and `c ∨ c → c`. -/
@@ -583,6 +602,14 @@ def orS (a b : Circuit S I .bool) : Circuit S I .bool :=
   | some v, _ => if v = 1#1 then one else b
   | none, some w => if w = 1#1 then one else a
   | none, none => if a = b then a else or a b
+
+
+/-- `a ∨ b` bit by bit, at any width, with `0 ∨ c → c` and `c ∨ 0 → c`. -/
+def orBits {τ : Ty} (a b : Circuit S I τ) : Circuit S I τ :=
+  match a.isConst?, b.isConst? with
+  | some v, _ => if v = 0 then b else binop .or a b
+  | none, some w => if w = 0 then a else binop .or a b
+  | none, none => binop .or a b
 
 /-- `a ⟹ b`, as `¬a ∨ b` simplified. -/
 def impliesS (a b : Circuit S I .bool) : Circuit S I .bool := orS (notS a) b
@@ -635,10 +662,16 @@ def muxStep {τ : Ty} (c : Circuit S I .bool) (t e : Circuit S I τ) : Option (C
 def muxS {τ : Ty} (c : Circuit S I .bool) (t e : Circuit S I τ) : Circuit S I τ :=
   (muxStep c t e).getD (mux c t e)
 
+/-- `d` where `g` holds and `0` elsewhere, a multiplexer with a constant
+`0` (an AND of `g` with every bit of `d`), simplified by `muxStep`: the
+terms of the scheduler's one-hot merge of data wires, which `orBits`
+joins. -/
+def gateS {τ : Ty} (g : Circuit S I .bool) (d : Circuit S I τ) : Circuit S I τ :=
+  muxS g d (const 0)
+
 /-- The simplifications of a Boolean `mux c t e` beyond `muxStep`'s:
 `Mux(c, 1, x) → c ∨ x`, `Mux(c, x, 0) → c ∧ x`, `Mux(c, 0, x) → ¬c ∧ x`,
-`Mux(c, x, 1) → ¬c ∨ x`, and `Mux(c, a ∨ b, a) → a ∨ (c ∧ b)`, which is
-what the scheduler's `Mux(fire, L ∨ ℓ, L)` becomes. -/
+`Mux(c, x, 1) → ¬c ∨ x`, and `Mux(c, a ∨ b, a) → a ∨ (c ∧ b)`. -/
 def muxBoolStep (c t e : Circuit S I .bool) : Option (Circuit S I .bool) :=
   match t.isConst?, e.isConst? with
   | some v, _ => some (if v = 1#1 then orS c e else andS (notS c) e)

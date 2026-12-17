@@ -135,6 +135,25 @@ def gy (v : BitVec 8) : Action scope2 [] .bool := .binop .eq (.rd .p0 1) (.const
 /-- `x.rd1 == v`. -/
 def gx1 (v : BitVec 8) : Action scope2 [] .bool := .binop .eq (.rd .p1 0) (.const v)
 
+/-- `x.rd0 <u v`. -/
+def ltX (v : BitVec 8) : Action scope2 [] .bool := .binop .ult (.rd .p0 0) (.const v)
+
+/-- `x.rd0 ≤u v`. -/
+def leX (v : BitVec 8) : Action scope2 [] .bool := .binop .ule (.rd .p0 0) (.const v)
+
+/-- `v <u x.rd0`, that is `x.rd0 >u v`. -/
+def gtX (v : BitVec 8) : Action scope2 [] .bool := .binop .ult (.const v) (.rd .p0 0)
+
+/-- `v ≤u x.rd0`, that is `x.rd0 ≥u v`. -/
+def geX (v : BitVec 8) : Action scope2 [] .bool := .binop .ule (.const v) (.rd .p0 0)
+
+/-- `x.rd0 <s v`, signed. -/
+def sltX (v : BitVec 8) : Action scope2 [] .bool := .binop .slt (.rd .p0 0) (.const v)
+
+/-- The interval `Action.bound?` gives a condition, if any. -/
+def boundOf (g : Action scope2 [] .bool) : Option (Nat × Nat) :=
+  g.bound?.map fun ⟨_, _, lo, hi⟩ => (lo, hi)
+
 /-- A rule guarded by `x.rd0 == v` (`when`): `if g then body else abort`. -/
 def whenX (name : String) (v : BitVec 8) (body : Action scope2 [] .unit) : Rule scope2 :=
   ⟨name, "clk", .ite (gx v) body .abort⟩
@@ -146,6 +165,10 @@ def exB : Rule scope2 := whenX "exB" 1 (.wr .p0 1 (.const 2#8))
 
 /-- A rule under `exA`'s guard that writes `y` too: it conflicts with `exA`. -/
 def exC : Rule scope2 := whenX "exC" 0 (.wr .p0 1 (.const 3#8))
+
+/-- Two rules guarded by `x.rd0 <u 3` and `x.rd0 >u 5`, both writing `y`. -/
+def whenLow : Rule scope2 := ⟨"low", "clk", .ite (ltX 3) (.wr .p0 1 (.const 4#8)) .abort⟩
+def whenHigh : Rule scope2 := ⟨"high", "clk", .ite (gtX 5) (.wr .p0 1 (.const 5#8)) .abort⟩
 
 /-- A rule that reads `x` and `y` and writes nothing. -/
 def readsXY (name : String) : Rule scope2 :=
@@ -171,6 +194,26 @@ def readsXY (name : String) : Rule scope2 :=
 #guard (writesX "a").body.guard?.isNone
 #guard (readsXY "r").body.guard?.isNone
 
+-- The interval of an unsigned comparison with a constant, on either side,
+-- or of its negation; `Nat` subtraction saturates at `x <u 0`. A negated
+-- equality, a signed comparison and a comparison of two expressions have
+-- none.
+#guard boundOf (gx 3) == some (3, 3)
+#guard boundOf (.binop .eq (.const 3) (.rd .p0 0)) == some (3, 3)
+#guard boundOf (ltX 3) == some (0, 2)
+#guard boundOf (ltX 0) == some (0, 0)
+#guard boundOf (leX 3) == some (0, 3)
+#guard boundOf (gtX 5) == some (6, 255)
+#guard boundOf (geX 5) == some (5, 255)
+#guard boundOf (.unop .not (ltX 4)) == some (4, 255)
+#guard boundOf (.unop .not (leX 4)) == some (5, 255)
+#guard boundOf (.unop .not (gtX 4)) == some (0, 4)
+#guard boundOf (.unop .not (geX 4)) == some (0, 3)
+#guard boundOf (.unop .not (gx 3)) == none
+#guard boundOf (sltX 3) == none
+#guard boundOf (.binop .ult (.rd .p0 0) (.rd .p0 1)) == none
+#guard boundOf (.binop .and (gx 1) (gx 2)) == none
+
 -- Conditions that cannot both hold: one expression against two constants,
 -- a condition and its negation, a conjunction with such a conjunct, on
 -- either side; not two different expressions, and not the same constant.
@@ -183,6 +226,48 @@ def readsXY (name : String) : Rule scope2 :=
 #guard !(gx 0).disjoint (gy 1)
 #guard !(gx1 0).disjoint (gx 1)
 #guard !(Action.binop .and (gx 0) (gy 1)).disjoint (gy 1)
+-- Comparisons with constants, as intervals, in either operand order and on
+-- either side: `x <u 3` and `x >u 5`, `x == 3` and `x <u 3`, `x ≤u 1` and
+-- `2 ≤u x`, a negated comparison against the same comparison and against
+-- an equality outside it; not intervals that meet, nor one in the other.
+#guard (ltX 3).disjoint (gtX 5)
+#guard (gtX 5).disjoint (ltX 3)
+#guard (gx 3).disjoint (ltX 3)
+#guard (ltX 3).disjoint (gx 3)
+#guard (Action.binop .eq (.const 3) (.rd .p0 0)).disjoint (ltX 3)
+#guard (leX 1).disjoint (geX 2)
+#guard (geX 2).disjoint (leX 1)
+#guard (Action.unop .not (ltX 4)).disjoint (ltX 4)
+#guard (ltX 4).disjoint (.unop .not (ltX 4))
+#guard (Action.unop .not (ltX 4)).disjoint (gx 2)
+#guard (Action.unop .not (geX 4)).disjoint (gtX 3)
+#guard !(ltX 3).disjoint (leX 2)
+#guard !(leX 3).disjoint (geX 3)
+#guard !(ltX 3).disjoint (gx 2)
+#guard !(gtX 5).disjoint (geX 6)
+#guard !(ltX 0).disjoint (gx 0)
+-- Signed comparisons have no interval, comparisons of two different
+-- expressions are not told apart, and neither are two comparisons of two
+-- expressions.
+#guard !(sltX 3).disjoint (gtX 5)
+#guard !(sltX 3).disjoint (.binop .slt (.const 5#8) (.rd .p0 0))
+#guard !(ltX 3).disjoint (.binop .ult (.const 5#8) (.rd .p0 1))
+#guard !(ltX 3).disjoint (.binop .ult (.const 5#8) (.rd .p1 0))
+#guard !(Action.binop .ult (.rd .p0 0) (.rd .p0 1) : Action scope2 [] .bool).disjoint
+  (.binop .ult (.rd .p0 1) (.rd .p0 0))
+-- A disjunction is told apart when both disjuncts are, on either side.
+#guard (Action.binop .or (gx 1) (gx 2)).disjoint (gx 3)
+#guard (gx 3).disjoint (.binop .or (gx 1) (gx 2))
+#guard (Action.binop .or (gx 1) (ltX 1)).disjoint (geX 2)
+#guard !(Action.binop .or (gx 1) (gx 5)).disjoint (gx 5)
+#guard !(gx 5).disjoint (.binop .or (gx 1) (gx 5))
+-- Nested: a disjunction of conjunctions against a conjunction, either way.
+#guard (Action.binop .or (.binop .and (gy 0) (gx 1)) (.binop .and (ltX 1) (gy 2))).disjoint
+  (.binop .and (gy 7) (gtX 4))
+#guard (Action.binop .and (gy 7) (gtX 4)).disjoint
+  (.binop .or (.binop .and (gy 0) (gx 1)) (.binop .and (ltX 1) (gy 2)))
+#guard !(Action.binop .or (.binop .and (gy 0) (gx 1)) (.binop .and (gy 7) (gx 5))).disjoint
+  (.binop .and (gy 7) (gtX 4))
 
 -- Exclusive guards make two rules that write one register conflict-free.
 #guard exA.ExclusiveGuards exB
@@ -193,10 +278,150 @@ def readsXY (name : String) : Rule scope2 :=
 #guard !exA.ConflictFree exC
 #guard (writesX "a").ConflictFree (writesY "b")
 #guard !(writesX "a").ConflictFree (writesX "c")
+-- Guards told apart as intervals: `x <u 3` and `x >u 5`, and `x == 0`
+-- against `x >u 5` but not against `x <u 3`.
+#guard whenLow.ExclusiveGuards whenHigh
+#guard whenHigh.ExclusiveGuards whenLow
+#guard !whenLow.Independent whenHigh
+#guard whenLow.ConflictFree whenHigh
+#guard whenHigh.ConflictFree exA
+#guard !whenLow.ConflictFree exA
 
 -- A guard that writes is not a guard the analysis trusts.
 #guard !(Rule.mk "w" "clk" (.ite (.seq (.wr .p0 1 (.const 0)) (gx 0)) .skip .abort)).ExclusiveGuards
   exB
+
+/-! ### Certificates for the compiler
+
+What the circuit compiler may leave out (`Body.skipCheck`, the static
+certificate): a rule's check at an instance against the earlier items,
+when each earlier item that calls the instance is a rule conflict-free with
+it and, for a pair exclusive by guards that read through port 1, nothing
+from the earlier rule on writes through port 0 what both guards read. -/
+
+/-- `when x.rd1 == v = y.wr0(d)`: guarded through port 1. -/
+def whenX1 (name : String) (v d : BitVec 8) : Rule scope2 :=
+  ⟨name, "clk", .ite (gx1 v) (.wr .p0 1 (.const d)) .abort⟩
+
+/-- Two rules exclusive by guards that read `x` through port 1, both
+writing `y`. -/
+def fA : Rule scope2 := whenX1 "fA" 0 1
+def fB : Rule scope2 := whenX1 "fB" 1 2
+
+/-- The rules `rules`, scheduled in order. -/
+def certBody (rules : List (Rule scope2)) : Body scope2 :=
+  .noMethods rules (Body.singleClock "clk" ((List.finRange rules.length).map .rule))
+
+/-- Whether rule `i` of `certBody rules` needs no check at instance `k`
+(`Body.skipCheck` after the items before it). -/
+def skips (rules : List (Rule scope2)) (i k : Nat) : Bool :=
+  let b := certBody rules
+  match rules[i]?, (List.finRange scope2.length).find? (·.val == k) with
+  | some r, some k => b.skipCheck ((b.schedule "clk").take i) r k
+  | _, _ => false
+
+/-- `peek() = y.rd0`, a value method of `[fA; peek; fB]`. -/
+def peekIface : Interface := ⟨[⟨"peek", .unit, .bits 8, "clk"⟩], []⟩
+
+/-- `[fA; value peek; fB]`. -/
+def peekBody : Body scope2 where
+  iface := peekIface
+  rules := [fA, fB]
+  values := (ValueBodies.cons (.rd .p0 1) .nil : ValueBodies scope2 peekIface.values).get
+  actions := (ActionBodies.nil : ActionBodies scope2 peekIface.actions).get
+  schedule := Body.singleClock "clk" [.ruleAt 0, .valueAt 0, .ruleAt 1]
+
+/-- `if x.rd0 == 0 then skip`: reads `x` only. -/
+def readsX : Rule scope2 := ⟨"rx", "clk", .ifThen (.binop .eq (.rd .p0 0) (.const 0#8)) .skip⟩
+
+/-- `if y.rd0 == 0 then skip`: reads `y` only. -/
+def readsY : Rule scope2 := ⟨"ry", "clk", .ifThen (.binop .eq (.rd .p0 1) (.const 0#8)) .skip⟩
+
+/-- A value method `peekY` and two action methods `setX` and `checkX`. -/
+def envIface : Interface :=
+  ⟨[⟨"peekY", .unit, .bits 8, "clk"⟩], [⟨"setX", .unit, "clk"⟩, ⟨"checkX", .unit, "clk"⟩]⟩
+
+/-- `peekY() = y.rd0`, `setX() = x.wr0(1)`, `checkX() = if x.rd0 == 0 then
+skip else abort`, without rules; the schedule is what each test passes
+`certifies` and `skipCheck`. -/
+def envBody : Body scope2 where
+  iface := envIface
+  rules := []
+  values := (ValueBodies.cons (.rd .p0 1) .nil : ValueBodies scope2 envIface.values).get
+  actions := (ActionBodies.cons (.wr .p0 0 (.const 1#8))
+    (ActionBodies.cons (.ite (.binop .eq (.rd .p0 0) (.const 0#8)) .skip .abort) .nil) :
+      ActionBodies scope2 envIface.actions).get
+  schedule := Body.singleClock "clk" [.valueAt 0, .actionAt 0, .actionAt 1]
+
+-- The port-1 reads and the port-0 writes of an action, by instance.
+#guard fA.body.readsPort1.map (·.val) == [0]
+#guard exA.body.readsPort1.isEmpty
+#guard fA.body.writesPort0.map (·.val) == [1]
+#guard (Action.wr .p1 0 (.const 1#8) : Action scope2 [] .unit).writesPort0.isEmpty
+-- What two guards both read through port 1: nothing unless both are
+-- guarded and read so.
+#guard (fA.sharedForwardReads fB).map (·.val) == [0]
+#guard (exA.sharedForwardReads exB).isEmpty
+#guard ((writesX "a").sharedForwardReads fA).isEmpty
+-- What an item may call: a rule's footprint, a method's instances, nothing
+-- for an `inst` item.
+#guard (peekBody.itemInstances (.ruleAt 0)).map (·.val) == [0, 1]
+#guard (peekBody.itemInstances (.valueAt 0)).map (·.val) == [1]
+#guard (peekBody.itemInstances (.instAt 0)).isEmpty
+#guard (peekBody.itemWritesPort0 (.ruleAt 1)).map (·.val) == [1]
+-- An earlier rule exclusive with the later certifies it; the
+-- environment's items do when independent of it, and `peek`, which reads
+-- `y`, is not independent of `fB`, which writes it.
+#guard (certBody [fA, fB]).certifies (.ruleAt 0) [] fB
+#guard !(certBody [fA, fA]).certifies (.ruleAt 0) [] fA
+#guard !peekBody.certifies (.valueAt 0) [.ruleAt 1] fB
+
+-- Nothing before the rule: nothing to check.
+#guard (certBody [fA]).skipCheck [] fA ⟨0, by decide⟩
+#guard skips [fA] 0 0 && skips [fA] 0 1
+-- A certified pair: `fB` is checked against `fA` at neither instance.
+#guard skips [fA, fB] 1 0 && skips [fA, fB] 1 1
+-- A port-0 write of `x` between them, which `fB`'s guard would see through
+-- port 1: not certified at `x`, which `writesX` calls, nor at `y`, which it
+-- does not.
+#guard !skips [fA, writesX "w", fB] 2 0 && !skips [fA, writesX "w", fB] 2 1
+-- The same write between guards that read `x` through port 0, which would
+-- fail after it: still certified at `y`.
+#guard skips [exA, writesX "w", exB] 2 1 && !skips [exA, writesX "w", exB] 2 0
+-- After the write, through port 1, it holds again.
+#guard skips [writesX "w", fA, fB] 2 1
+-- A value method in between that reads `y`: not certified at `y`, still
+-- at `x`, which it does not call.
+#guard !peekBody.skipCheck [.ruleAt 0, .valueAt 0] fB ⟨1, by decide⟩
+#guard peekBody.skipCheck [.ruleAt 0, .valueAt 0] fB ⟨0, by decide⟩
+-- The environment's items, certified as rules are: when independent of
+-- the rule. `envBody` has the value method `peekY() = y.rd0` and the
+-- action methods `setX() = x.wr0(1)` and `checkX() = if x.rd0 == 0 then
+-- skip else abort`, which reads `x` and writes nothing, as a pure method
+-- body does.
+#guard envBody.certifies (.valueAt 0) [] readsY
+#guard (List.finRange 2).all (envBody.skipCheck [.valueAt 0] readsY)
+#guard !envBody.certifies (.valueAt 0) [] (writesY "w")
+#guard !envBody.skipCheck [.valueAt 0] (writesY "w") ⟨1, by decide⟩
+-- An action that writes `x`, before a rule that reads `x`: not certified;
+-- before one that touches only `y`, certified, and the leaf `x` needs no
+-- check anyway, since the rule does not call it.
+#guard !envBody.certifies (.actionAt 0) [] readsX
+#guard !envBody.skipCheck [.actionAt 0] readsX ⟨0, by decide⟩
+#guard envBody.certifies (.actionAt 0) [] (writesY "w")
+#guard (List.finRange 2).all (envBody.skipCheck [.actionAt 0] (writesY "w"))
+-- An action that only reads `x`, before a rule that reads `x`: certified.
+#guard envBody.certifies (.actionAt 1) [] readsX
+#guard (List.finRange 2).all (envBody.skipCheck [.actionAt 1] readsX)
+-- A sub-instance's schedule is never certified, and calls nothing.
+#guard !envBody.certifies (.instAt 0) [] readsX
+#guard (List.finRange 2).all (envBody.skipCheck [.instAt 0] (writesY "w"))
+-- Independent pairs: disjoint writes, shared reads.
+#guard skips [writesX "a", writesY "b"] 1 0 && skips [writesX "a", writesY "b"] 1 1
+#guard skips [readsXY "r", readsXY "s"] 1 0 && skips [readsXY "r", readsXY "s"] 1 1
+-- A conflicting pair: checked where both call, not elsewhere.
+#guard !skips [writesX "a", writesX "c"] 1 0 && skips [writesX "a", writesX "c"] 1 1
+#guard !skips [exA, exC] 1 0 && !skips [exA, exC] 1 1
 
 /-! ## Reordering -/
 
@@ -214,23 +439,49 @@ def partsXY : Body.Parts scope2 .empty where
   actions := fun m => m.elim0
   schedule := Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]
 
-/-- The two exclusive rules, scheduled `[exA; exB]`. -/
+/-- Three exclusive rules, scheduled `[exA; exB; whenHigh]`. -/
 def partsEx : Body.Parts scope2 .empty where
-  rules := [exA, exB]
+  rules := [exA, exB, whenHigh]
   values := fun m => m.elim0
   actions := fun m => m.elim0
-  schedule := Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]
+  schedule := Body.singleClock "clk" [.ruleAt 0, .ruleAt 1, .ruleAt 2]
 
 -- `reorder` swaps conflict-free rules and not conflicting ones; a dead
 -- rule calls nothing, so it passes everything, and a rule scheduled twice
 -- does not pass itself. Other clocks are kept.
 #guard ruleOrder ((Opt.reorder "clk" [1, 0] partsXY).schedule "clk") == [1, 0]
-#guard ruleOrder ((Opt.reorder "clk" [1, 0] partsEx).schedule "clk") == [1, 0]
+#guard ruleOrder ((Opt.reorder "clk" [1, 0] partsEx).schedule "clk") == [1, 0, 2]
+#guard ruleOrder ((Opt.reorder "clk" [2, 1, 0] partsEx).schedule "clk") == [2, 1, 0]
 #guard ruleOrder ((Opt.reorder "clk" [1, 0] parts2).schedule "clk") == [0, 1]
 #guard ruleOrder ((Opt.reorder "clk" [3, 2, 1, 0] parts3).schedule "clk") == [2, 1, 0, 0]
 #guard ruleOrder ((Opt.reorder "clk" [0, 1] partsXY).schedule "clk") == [0, 1]
 #guard ruleOrder ((Opt.reorder "slow" [1, 0] partsXY).schedule "clk") == [0, 1]
 #guard ((Opt.reorder "clk" [1, 0] partsXY).schedule "slow").isEmpty
+
+/-- `when x.rd0 == 0 = x.wr0(1)` and `when x.rd0 == 1 = skip`: exclusive by
+their guards, so `reorder` swaps them, but after the first fires the
+second's `x.rd0` comes after a port-0 write of `x` and fails there,
+where before it it fails as its guard says. -/
+def reasonDesign : Design :=
+  ⟨"reason", ["clk"], [], .empty,
+    .node (Body.noMethods [whenX "set" 0 (.wr .p0 0 (.const 1#8)), whenX "one" 1 .skip]
+        (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]))
+      fun | ⟨0, _⟩ => .reg (Reg.mk' (.bits 8) 0) | ⟨1, _⟩ => .reg (Reg.mk' (.bits 8) 0)⟩
+
+/-- The rules a tick of `D` from its initial state fired and failed. -/
+def firstTick (D : Design) : Fired :=
+  (D.tick .fjfj (.ofList []) "clk" (TickEnv.silent D.iface) (D.init (.ofList []))).2.fired
+
+-- The reordered design fires and fails the same rules (`reorder_fired`),
+-- here in the same order, but `one` fails for another reason: so the
+-- failures are compared by name.
+#guard (reasonDesign.applyTop (Opt.reorder "clk" [1, 0])).toString != reasonDesign.toString
+#guard (firstTick reasonDesign).fired == ["set"]
+#guard (firstTick (reasonDesign.applyTop (Opt.reorder "clk" [1, 0]))).fired == ["set"]
+#guard (firstTick reasonDesign).failed.map (·.1) ==
+  (firstTick (reasonDesign.applyTop (Opt.reorder "clk" [1, 0]))).failed.map (·.1)
+#guard (firstTick reasonDesign).failed !=
+  (firstTick (reasonDesign.applyTop (Opt.reorder "clk" [1, 0]))).failed
 
 /-! ## Every example, flattened and optimized -/
 

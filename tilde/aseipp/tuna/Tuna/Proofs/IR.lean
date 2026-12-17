@@ -83,8 +83,8 @@ end Mem
 
 namespace Ty
 
-/-- A value of width 1 is `0#1` or `1#1`. The three facts here are decided
-over the two values: `decide` takes a closed statement, so the value is
+/-- A value of width 1 is `0#1` or `1#1`. The facts here are decided
+over the values: `decide` takes a closed statement, so the value is
 reverted first. -/
 theorem bool_cases (x : Ty.bool.denote) : x = 0#1 ∨ x = 1#1 := by
   revert x; decide
@@ -96,6 +96,18 @@ theorem bool_and_eq_one {x y : Ty.bool.denote} (h : x &&& y = 1#1) : x = 1#1 ∧
 /-- At width 1, a negation holds when its operand does not. -/
 theorem bool_not_eq_one {x : Ty.bool.denote} (h : ~~~x = 1#1) : x ≠ 1#1 := by
   revert x; decide
+
+/-- At width 1, a disjunction holds when one of the disjuncts does. -/
+theorem bool_or_eq_one {x y : Ty.bool.denote} (h : x ||| y = 1#1) : x = 1#1 ∨ y = 1#1 := by
+  revert x y; decide
+
+/-- A comparison holds when the test it reads is true. -/
+theorem ofBool_eq_one {b : Bool} (h : BitVec.ofBool b = 1#1) : b = true := by
+  revert b; decide
+
+/-- The negation of a comparison holds when the test it reads is false. -/
+theorem not_ofBool_eq_one {b : Bool} (h : ~~~BitVec.ofBool b = 1#1) : b = false := by
+  revert b; decide
 
 end Ty
 

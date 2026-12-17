@@ -9,6 +9,7 @@ public import Tuna.Proofs.Flatten
 public import Tuna.Proofs.Refinement
 public import Tuna.Proofs.Spec
 public import Tuna.Proofs.Compile
+public import Tuna.Proofs.Certify
 public import Tuna.Proofs.Equiv
 public import Tuna.Proofs.KernelEquiv
 public import Tuna.Proofs.Schedule
@@ -46,15 +47,21 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   congruence with relational children, `body_refinesSpec`,
   `body_spec_refines`, `evalRel_ofDenot`, `body_denotRel_ofDenot`,
   `replace_refinesSpec` (`Tuna.Proofs.Spec`);
-- **Compiler** (Kôika's Theorem 2): `compile_step`, `compile_outputs`,
-  `compile_fired` (`Tuna.Proofs.Compile`);
+- **Compiler** (Kôika's Theorem 2): under any sound certificate of the
+  checks it leaves out, `compileWith_step`, `compileWith_outputs`,
+  `compileWith_fired` (`Tuna.Proofs.Compile`); the two certificates,
+  `static_sound` (`Tuna.Proofs.Certify`) and `dynamic_sound`
+  (`Tuna.Proofs.Certificate`); and so the compiler as it is used,
+  `compile_step`, `compile_outputs`, `compile_fired`, and with every
+  check kept, `compileDynamic_step`;
 - **Optimizations** (*Optimizations* in the notes): `rewrite_equiv`,
   `opt_tick_node`, `opt_tick`, `opt_fired`, `opt_compile`, `opt_denot`,
   `oraat_opt`, `itemsCommute_of_disjoint`, `itemsCommute_of_exclusive`,
   the static conflict analysis over leaf children,
   `itemsCommute_of_independent`, `exclusive_of_guards`,
   `itemsCommute_of_conflictFree`, and the passes, `foldConsts_sound`,
-  `dropDeadRules_sound`, `reorder_sound` (`Tuna.Proofs.Equiv`,
+  `dropDeadRules_sound`, `reorder_sound` and the rules a reordered
+  schedule reports, `reorder_fired` (`Tuna.Proofs.Equiv`,
   `Tuna.Proofs.KernelEquiv`, `Tuna.Proofs.Schedule`, `Tuna.Proofs.Reads`,
   `Tuna.Proofs.Guard`, `Tuna.Proofs.Reorder`).
 
@@ -567,7 +574,10 @@ the top does, `flatten_compile`) and an oracle total on the design's externs
 `Oracle.Total`, and true of every oracle for a design without externs),
 evaluating the circuits of clock `c` (`Compiled.step`) from any state,
 with any environment and resets, gives the state that a tick of the cycle
-semantics in `Mode.fjfj` commits. -/
+semantics in `Mode.fjfj` commits. The circuits leave out the checks of a
+rule against the earlier items it is conflict-free with
+(`Certificate.static`, *Certificates* in the notes): `compileWith_step`
+with `static_sound`. -/
 theorem compile_step {D : Design} {C : Compiled D} (hC : D.compile = some C) {O : Oracle}
     (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) :
@@ -597,6 +607,66 @@ theorem compile_fired {D : Design} {C : Compiled D} (hC : D.compile = some C) {O
       ((C.fired O c env resets R).filter (!·.2)).map (·.1) =
         (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
   Design.compile_fired hC hO c env resets R
+
+/-- **The compiler is correct under any sound certificate**
+(`Design.compileWith_step`): `compile_step` for the circuits compiled
+with the checks a certificate names left out (`Design.compileWith`),
+provided the certificate is sound (`Certificate.Sound`: after the items
+before a rule, if the rule's condition holds as the circuits read it, a
+leaf it names has nothing written if the rule calls it, and nothing at
+all if the rule writes it). The static conflict analysis is sound
+(`static_sound`) and gives `compile_step`; keeping every check is sound
+(`dynamic_sound`) and gives `compileDynamic_step`. -/
+theorem compileWith_step {D : Design} {cert : Certificate} (hcert : cert.Sound) {C : Compiled D}
+    (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
+    (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    C.step O c env resets R = (D.tick .fjfj O c env R resets).1 :=
+  Design.compileWith_step hcert hC hO c env resets R
+
+/-- **The compiled outputs under any sound certificate**
+(`Design.compileWith_outputs`): `compile_outputs` under
+`compileWith_step`'s hypotheses. -/
+theorem compileWith_outputs {D : Design} {cert : Certificate} (hcert : cert.Sound)
+    {C : Compiled D} (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D)
+    (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    C.outputs O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
+  Design.compileWith_outputs hcert hC hO c env resets R
+
+/-- **The compiled `fire` wires under any sound certificate**
+(`Design.compileWith_fired`): `compile_fired` under `compileWith_step`'s
+hypotheses. -/
+theorem compileWith_fired {D : Design} {cert : Certificate} (hcert : cert.Sound)
+    {C : Compiled D} (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D)
+    (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
+    ((C.fired O c env resets R).filter (·.2)).map (·.1) =
+        (D.tick .fjfj O c env R resets).2.fired.fired ∧
+      ((C.fired O c env resets R).filter (!·.2)).map (·.1) =
+        (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
+  Design.compileWith_fired hcert hC hO c env resets R
+
+/-- **The static conflict analysis is a sound certificate**
+(`Certificate.static_sound`): after the items before a rule in a
+schedule, over any leaves, when `Body.skipCheck` names a leaf for the
+rule (every earlier item that calls it is a rule conflict-free with it,
+or one of the environment's items independent of it, `Action.Independent`,
+and no port-0 write between two rules exclusive by their guards reaches
+an instance both guards read through port 1) and the rule's condition
+holds as the circuits read it, the earlier items wrote nothing at the
+leaf, and nothing at all if the rule writes it. -/
+theorem static_sound : Certificate.static.Sound := Certificate.static_sound
+
+/-- **Keeping every check is a sound certificate**
+(`Certificate.dynamic_sound`): it names no leaf. -/
+theorem dynamic_sound : Certificate.dynamic.Sound := Certificate.dynamic_sound
+
+/-- **Kôika's compiler is correct** (`Design.compileDynamic_step`):
+`compile_step` for the circuits with every check kept
+(`Design.compileDynamic`, `tuna verilog --dynamic`). -/
+theorem compileDynamic_step {D : Design} {C : Compiled D} (hC : D.compileDynamic = some C)
+    {O : Oracle} (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) :
+    C.step O c env resets R = (D.tick .fjfj O c env R resets).1 :=
+  Design.compileDynamic_step hC hO c env resets R
 
 /-! ## Optimizations -/
 
@@ -757,10 +827,13 @@ theorem itemsCommute_of_independent {S : Scope} (O : Oracle)
 /-- **Rules with exclusive guards are exclusive** (`Body.exclusive_of_guards`,
 `Tuna.Proofs.Guard`): over leaf children, two rules written `when g`
 (`Action.guard?`) whose guards read only and can never both hold by their
-syntax (`Action.disjoint`: `g` and `¬g`, `e == c₁` and `e == c₂` with
-`c₁ ≠ c₂`, a conjunction with such a conjunct against the other, the shared
-expression found by the structural equality `Action.beqHet`, sound by
-`Action.beqHet_spec`) are exclusive (`Body.Exclusive`): at most one of them
+syntax (`Action.disjoint`: `g` and `¬g`; two unsigned comparisons of one
+expression `e` with constants, or their negations, whose intervals of `e`
+do not meet (`Action.bound?`: `e == 3` and `e == 5`, `e <u 3` and `5 <u
+e`); a conjunction with such a conjunct against the other; a disjunction
+with every disjunct against the other; the shared expression found by the
+structural equality `Action.beqHet`, sound by `Action.beqHet_spec`) are
+exclusive (`Body.Exclusive`): at most one of them
 fires from any log, and after it fires the other's guard fails or is false,
 since a port-1 read the guard made forbade a port-0 write of the body, and
 a port-0 read or an extern's read after a write fails. -/
@@ -787,12 +860,28 @@ conflict freedom allows (`Opt.reorder`: a stable insertion in which an item
 passes the items it should precede while both are conflict-free rules, each
 pass a swap of two commuting items, `Opt.sortBy_foldl`) tick as the parts
 do and mean the same to the kernel (the schedule alone changed); the rules
-are reported in the new order. `Design.flatten_reorder` says it of a
-flattened design's ticks, at the same state type, with nothing to assume. -/
+are reported in the new order, the same rules fired and failed
+(`reorder_fired`). `Design.flatten_reorder` says it of a flattened
+design's ticks, at the same state type, with nothing to assume. -/
 theorem reorder_sound {S : Scope} {I : Interface} (O : Oracle)
     (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (c : String)
     (order : List Nat) (p : Body.Parts S I) : Body.Equiv O cs p (Opt.reorder c order p) :=
   ⟨Opt.reorder_tickEquiv_of_leafChildren O cs hcs c order p,
     Opt.reorder_kernelEquiv _ c order p⟩
+
+/-- **Reordering a schedule reports the same rules**
+(`Opt.reorder_permFired`, `Tuna.Proofs.Reorder`): over leaf children,
+the schedules `Opt.reorder` leaves fire the same rules and fail the same
+rules as before, in their own order (`Body.PermFired`, `Fired.Perm`: the
+lists of rules fired, and of the names of those failed, are permutations
+of each other), since each swap of two commuting items reports the two
+in the other order. A failure's reason may change: a rule that fails
+after one whose guard excludes its own may fail for another reason than
+before it. `Design.flatten_reorder_fired` says it of a flattened design's
+ticks. -/
+theorem reorder_fired {S : Scope} {I : Interface} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (c : String)
+    (order : List Nat) (p : Body.Parts S I) : Body.PermFired O cs p (Opt.reorder c order p) :=
+  Opt.reorder_permFired_of_leafChildren O cs hcs c order p
 
 end Tuna.Theorems

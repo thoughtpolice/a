@@ -33,7 +33,9 @@ The schedule side of the optimizations ("Optimizations" in
   out of what a tick reports (`Opt.dropDeadRules_fired`).
 
 A swap changes the order in which a tick reports the two rules, which
-`Body.ItemsCommute` and `Body.TickEquiv` do not compare. The lemmas on
+`Body.TickEquiv` does not compare; `Body.ItemsCommute` says it changes
+the order only (`Fired.Perm`), and so does a swap under the schedule's
+fold. The lemmas on
 bodies built from parts (`cycleValue_ofParts`, `runItem_withSchedule`,
 `TickEquiv.of_schedule`) are what a pass of the schedule alone needs.
 -/
@@ -41,6 +43,63 @@ bodies built from parts (`cycleValue_ofParts`, `runItem_withSchedule`,
 @[expose] public section
 
 namespace Tuna
+
+/-! ## Rules reported in any order -/
+
+namespace Fired
+
+/-- A report is a permutation of itself. -/
+theorem Perm.refl (f : Fired) : f.Perm f := ⟨.refl _, .refl _⟩
+
+/-- Permutations of reports are symmetric. -/
+theorem Perm.symm {f f' : Fired} (h : f.Perm f') : f'.Perm f := ⟨h.1.symm, h.2.symm⟩
+
+/-- Permutations of reports compose. -/
+theorem Perm.trans {f f' f'' : Fired} (h₁ : f.Perm f') (h₂ : f'.Perm f'') : f.Perm f'' :=
+  ⟨h₁.1.trans h₂.1, h₁.2.trans h₂.2⟩
+
+/-- A rule fired after both keeps them permutations of each other. -/
+theorem Perm.fire {f f' : Fired} (h : f.Perm f') (n : String) : (f.fire n).Perm (f'.fire n) :=
+  ⟨h.1.append_right [n], h.2⟩
+
+/-- A rule failed after both keeps them permutations of each other,
+whatever the reasons. -/
+theorem Perm.fail {f f' : Fired} (h : f.Perm f') (n : String) (r r' : Failure) :
+    (f.fail n r).Perm (f'.fail n r') := by
+  refine ⟨h.1, ?_⟩
+  simp only [Fired.fail, List.map_append, List.map_cons, List.map_nil]
+  exact h.2.append_right _
+
+/-- The same rules run after both keep them permutations of each other. -/
+theorem Perm.append {f f' : Fired} (h : f.Perm f') (g : Fired) : (f ++ g).Perm (f' ++ g) := by
+  refine ⟨h.1.append_right g.fired, ?_⟩
+  change ((f.failed ++ g.failed).map (·.1)).Perm ((f'.failed ++ g.failed).map (·.1))
+  simp only [List.map_append]
+  exact h.2.append_right _
+
+/-- Equal reports are permutations of each other. -/
+theorem Perm.of_eq {f f' : Fired} (h : f = f') : f.Perm f' := h ▸ .refl f
+
+/-- Two rules fired in either order. -/
+theorem perm_fire_fire (f : Fired) (a b : String) : ((f.fire a).fire b).Perm ((f.fire b).fire a) :=
+  ⟨by simp only [Fired.fire, List.append_assoc, List.cons_append, List.nil_append]
+      exact List.Perm.append_left _ (List.Perm.swap _ _ _), .refl _⟩
+
+/-- Two rules failed in either order. -/
+theorem perm_fail_fail (f : Fired) (a b : String) (r s : Failure) :
+    ((f.fail a r).fail b s).Perm ((f.fail b s).fail a r) := by
+  refine ⟨.refl _, ?_⟩
+  simp only [Fired.fail, List.map_append, List.map_cons, List.map_nil, List.append_assoc,
+    List.cons_append, List.nil_append]
+  exact List.Perm.append_left _ (List.Perm.swap _ _ _)
+
+/-- A rule fired and another failed, in either order, the failure for
+any reason. -/
+theorem perm_fire_fail (f : Fired) (a b : String) (r r' : Failure) :
+    ((f.fire a).fail b r).Perm ((f.fail b r').fire a) :=
+  ((Perm.refl f).fail b r r').fire a
+
+end Fired
 
 /-! ## Commuting rules -/
 
@@ -71,17 +130,21 @@ theorem itemsCommute_of_disjoint (O : Oracle) (cs : (j : Fin S.length) → Modul
     rcases hy : cycleEval .fjfj (Module.childInvokers .fjfj O cs) R L b.rules[j].body .nil
       ChildLog.empty [] [] with f₂ | ⟨v₂, ℓ₂, α₂, β₂⟩
   · -- both fail
-    simp only [runItem, hx, hy, and_self]
+    simp only [runItem, hx, hy, true_and]
+    exact Fired.perm_fail_fail _ _ _ _ _
   · -- `i` fails and `j` fires: `i` fails after `j` too
     have h₂ := cycleEval_append_disjoint .fjfj _ R L L _ _ (fun k => (hd k).symm) hy
-    simp only [runItem, hx, hy, h₂, and_self]
+    simp only [runItem, hx, hy, h₂, true_and]
+    exact Fired.Perm.refl _
   · -- `i` fires and `j` fails: `j` fails after `i` too
     have h₁ := cycleEval_append_disjoint .fjfj _ R L L _ _ hd hx
-    simp only [runItem, hx, hy, h₁, and_self]
+    simp only [runItem, hx, hy, h₁, true_and]
+    exact Fired.Perm.refl _
   · -- both fire, each as it would have alone
     have h₁ := cycleEval_append_disjoint .fjfj _ R L L _ _ hd hx
     have h₂ := cycleEval_append_disjoint .fjfj _ R L L _ _ (fun k => (hd k).symm) hy
-    simp only [runItem, hx, hy, h₁, h₂, and_true]
+    simp only [runItem, hx, hy, h₁, h₂, true_and]
+    refine ⟨?_, Fired.perm_fire_fire _ _ _⟩
     apply ChildLog.append_comm_of_disjoint
     intro k
     rcases hd k with hk | hk
@@ -102,18 +165,21 @@ theorem itemsCommute_of_exclusive (O : Oracle) (cs : (j : Fin S.length) → Modu
     rcases hy : cycleEval .fjfj (Module.childInvokers .fjfj O cs) R L b.rules[j].body .nil
       ChildLog.empty [] [] with f₂ | ⟨v₂, ℓ₂, α₂, β₂⟩
   · -- both fail
-    simp only [runItem, hx, hy, and_self]
-  · -- `j` fires, and `i` fails after it
+    simp only [runItem, hx, hy, true_and]
+    exact Fired.perm_fail_fail _ _ _ _ _
+  · -- `j` fires, and `i` fails after it, maybe for another reason
     rcases hz : cycleEval .fjfj (Module.childInvokers .fjfj O cs) R (L.append ℓ₂)
         b.rules[i].body .nil ChildLog.empty [] [] with f₃ | r₃
-    · simp only [runItem, hx, hy, hz, and_self]
+    · simp only [runItem, hx, hy, hz, true_and]
+      exact (Fired.perm_fire_fail _ _ _ _ _).symm
     · have := h2 _ hy
       rw [hz] at this
       cases this
-  · -- `i` fires, and `j` fails after it
+  · -- `i` fires, and `j` fails after it, maybe for another reason
     rcases hz : cycleEval .fjfj (Module.childInvokers .fjfj O cs) R (L.append ℓ₁)
         b.rules[j].body .nil ChildLog.empty [] [] with f₃ | r₃
-    · simp only [runItem, hx, hy, hz, and_self]
+    · simp only [runItem, hx, hy, hz, true_and]
+      exact Fired.perm_fire_fail _ _ _ _ _
     · have := h1 _ hx
       rw [hz] at this
       cases this
@@ -145,8 +211,44 @@ theorem foldl_runItem_congr (mode : Mode) (b : Body S)
     exact ih _ _ (runItem_log_out mode b inv sub env path R item L out f f').1
       (runItem_log_out mode b inv sub env path R item L out f f').2
 
+/-- What an item reports of the rules it runs is appended to what was
+reported before it, so two reports that are permutations of each other
+stay so after it. -/
+theorem runItem_perm (mode : Mode) (b : Body S)
+    (inv : (j : Fin S.length) → Invoker O (children j))
+    (sub : (j : Fin S.length) → (children j).State O → (children j).Log → (children j).Log × Fired)
+    (env : Option (TickEnv b.iface)) (path : List String) (R : ChildState O children)
+    (item : SchedItem S b.iface b.rules.length) (L : ChildLog children) (out : TickOut b.iface)
+    {f f' : Fired} (h : f.Perm f') :
+    (b.runItem mode inv sub env path R item (L, out, f)).2.2.Perm
+      (b.runItem mode inv sub env path R item (L, out, f')).2.2 := by
+  cases item <;> simp only [runItem] <;> repeat' split
+  all_goals first | exact h | exact h.fire _ | exact h.fail _ _ _ | exact h.append _
+
+/-- A schedule run from two accumulators with the same log and results,
+and reports that are permutations of each other, ends with reports that
+are permutations of each other. -/
+theorem foldl_runItem_perm (mode : Mode) (b : Body S)
+    (inv : (j : Fin S.length) → Invoker O (children j))
+    (sub : (j : Fin S.length) → (children j).State O → (children j).Log → (children j).Log × Fired)
+    (env : Option (TickEnv b.iface)) (path : List String) (R : ChildState O children)
+    (items : List (SchedItem S b.iface b.rules.length)) :
+    ∀ acc acc' : ChildLog children × TickOut b.iface × Fired, acc.1 = acc'.1 → acc.2.1 = acc'.2.1 →
+      acc.2.2.Perm acc'.2.2 →
+      (items.foldl (fun acc item => b.runItem mode inv sub env path R item acc) acc).2.2.Perm
+        (items.foldl (fun acc item => b.runItem mode inv sub env path R item acc) acc').2.2 := by
+  induction items with
+  | nil => intro acc acc' _ _ h; exact h
+  | cons item items ih =>
+    rintro ⟨L, out, f⟩ ⟨L', out', f'⟩ h₁ h₂ h₃
+    cases h₁; cases h₂
+    exact ih _ _ (runItem_log_out mode b inv sub env path R item L out f f').1
+      (runItem_log_out mode b inv sub env path R item L out f f').2
+      (runItem_perm mode b inv sub env path R item L out h₃)
+
 /-- Two adjacent commuting items of a schedule may be swapped: the
-schedule leaves the same log and results. -/
+schedule leaves the same log and results, and reports the same rules in
+another order. -/
 theorem foldl_swap_adjacent (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (b : Body S)
     (c : String) {x y : SchedItem S b.iface b.rules.length} (h : ItemsCommute O cs b c x y)
     (env : Option (TickEnv b.iface)) (path : List String) (R : ChildState O cs)
@@ -157,11 +259,16 @@ theorem foldl_swap_adjacent (O : Oracle) (cs : (j : Fin S.length) → Module S[j
         path R item acc
     ((pre ++ [x, y] ++ post).foldl run acc).1 = ((pre ++ [y, x] ++ post).foldl run acc).1 ∧
       ((pre ++ [x, y] ++ post).foldl run acc).2.1 =
-        ((pre ++ [y, x] ++ post).foldl run acc).2.1 := by
+        ((pre ++ [y, x] ++ post).foldl run acc).2.1 ∧
+      ((pre ++ [x, y] ++ post).foldl run acc).2.2.Perm
+        ((pre ++ [y, x] ++ post).foldl run acc).2.2 := by
   intro run
   simp only [List.foldl_append, List.foldl_cons, List.foldl_nil]
-  have ⟨h₁, h₂⟩ := h env path R (pre.foldl run acc)
-  exact foldl_runItem_congr .fjfj b _ _ env path R post _ _ h₁ h₂
+  have ⟨h₁, h₂, h₃⟩ := h env path R (pre.foldl run acc)
+  have ⟨h₁', h₂'⟩ := foldl_runItem_congr .fjfj b (Module.childInvokers .fjfj O cs)
+    (Module.childRun .fjfj O c cs path) env path R post _ _ h₁ h₂
+  exact ⟨h₁', h₂', foldl_runItem_perm .fjfj b (Module.childInvokers .fjfj O cs)
+    (Module.childRun .fjfj O c cs path) env path R post _ _ h₁ h₂ h₃⟩
 
 end Body
 

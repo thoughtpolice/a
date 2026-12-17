@@ -34,10 +34,11 @@ tuna run <example> [cycles=5] [--mode M]     the cycle semantics, cycle by cycle
 tuna fire <example> <rule>... [--mode M]     the kernel, one rule at a time
          [--opt]
 tuna verilog <example> [--externs]           the design compiled to SystemVerilog
+             [--dynamic]                     ... keeping every check
 tuna images <example> <dir>                  the $readmemh files its SystemVerilog reads
 tuna parse <file>                            whether a design file parses and elaborates
 tuna cpp <example>                           the design as a C++ simulator
-tuna testbench <example>                     a Verilator harness for its SystemVerilog
+tuna testbench <example> [--dynamic]         a Verilator harness for its SystemVerilog
 ```
 
 Every `<example>` may also be a design file, `path.tuna`, in the concrete
@@ -78,7 +79,11 @@ the C++ simulator of `cpp` prints, to `run`; `--externs`, which makes
 `verilog` print after the design the modules of the library's externs
 that it instantiates (`Extern.verilog`, the modules of
 `sv/tuna_externs.sv`), so that the output elaborates by itself, to
-`verilog`; `--rtl`, which makes `run` print the plain trace as a
+`verilog`; `--dynamic`, which makes `verilog` and `testbench` compile the
+design keeping every check of a rule against the earlier rules' log
+(`Certificate.dynamic`, `Design.compileDynamic`) rather than leaving out
+those between conflict-free rules (`Certificate.static`, the default, as
+`Design.compile`), to `verilog` and `testbench`; `--rtl`, which makes `run` print the plain trace as a
 simulation of the SystemVerilog shows it (`Cpp.runEvents` with `rtl`:
 failures without why, no state of externs), which the program of
 `testbench` prints, to `run`; and `--stimulus F` to `run`. An option given to any other
@@ -144,10 +149,11 @@ def usage : String :=
   "  tuna fire <example> <rule>... [--mode M]  rules one at a time in the kernel\n" ++
   "           [--opt]\n" ++
   "  tuna verilog <example> [--externs]        the design compiled to SystemVerilog\n" ++
+  "               [--dynamic]\n" ++
   "  tuna images <example> <dir>               the $readmemh files of its SystemVerilog\n" ++
   "  tuna parse <file>                         whether a design file parses and elaborates\n" ++
   "  tuna cpp <example>                        the design as a C++ simulator\n" ++
-  "  tuna testbench <example>                  a Verilator harness for its SystemVerilog\n" ++
+  "  tuna testbench <example> [--dynamic]      a Verilator harness for its SystemVerilog\n" ++
   "an <example> may also be a design file, path.tuna\n" ++
   "modes: fjfj (the default), strict, for run and fire\n" ++
   "--flatten: a command that takes an example takes it flattened\n" ++
@@ -155,6 +161,7 @@ def usage : String :=
   "--plain: run prints the plain trace, as the C++ simulator does\n" ++
   "--rtl: run prints the plain trace as the RTL shows it, as the testbench does\n" ++
   "--externs: verilog also prints the modules of the library's externs it uses\n" ++
+  "--dynamic: verilog and testbench keep every check: compile without the certificate\n" ++
   "--stimulus F: run runs the events of F, padded or cut to cycles if given\n" ++
   "an option given to a command it does not apply to is an error\n"
 
@@ -173,8 +180,9 @@ def cannotRead (path : String) (why : Option String := none) : Output :=
 
 /-- The options of a command line: the mode, if given, whether to
 flatten the example first, and to optimize it too, whether `run` prints the plain trace, and as
-the RTL shows it, whether `verilog` appends the library's modules, and
-the stimulus file `run` runs, if given. -/
+the RTL shows it, whether `verilog` appends the library's modules,
+whether `verilog` and `testbench` keep every check (`Certificate.dynamic`),
+and the stimulus file `run` runs, if given. -/
 structure Options where
   mode : Option Mode := none
   flatten : Bool := false
@@ -182,10 +190,11 @@ structure Options where
   plain : Bool := false
   rtl : Bool := false
   externs : Bool := false
+  dynamic : Bool := false
   stimulus : Option String := none
 
-/-- Takes `--mode M`, `--flatten`, `--opt`, `--plain`, `--rtl`, `--externs` and
-`--stimulus F` out of the arguments, wherever they are, and returns the options and
+/-- Takes `--mode M`, `--flatten`, `--opt`, `--plain`, `--rtl`, `--externs`,
+`--dynamic` and `--stimulus F` out of the arguments, wherever they are, and returns the options and
 the other arguments in order. `--help` is the command `help`; any other argument
 starting with `--` is an error. -/
 def splitOptions : List String → Except String (Options × List String)
@@ -210,6 +219,7 @@ def splitOptions : List String → Except String (Options × List String)
     else if a == "--plain" then return ({ opts with plain := true }, args)
     else if a == "--rtl" then return ({ opts with rtl := true }, args)
     else if a == "--externs" then return ({ opts with externs := true }, args)
+    else if a == "--dynamic" then return ({ opts with dynamic := true }, args)
     else if a.startsWith "--" then throw s!"unknown option {a}"
     else return (opts, a :: args)
 
@@ -234,6 +244,7 @@ def optionTable : List (String × (Options → Bool) × List String) :=
    ("--plain", (·.plain), ["run"]),
    ("--rtl", (·.rtl), ["run"]),
    ("--externs", (·.externs), ["verilog"]),
+   ("--dynamic", (·.dynamic), ["verilog", "testbench"]),
    ("--stimulus", (·.stimulus.isSome), ["run"])]
 
 /-- Names joined as a sentence lists them: `a`, `a and b`, `a, b and c`. -/
@@ -430,9 +441,11 @@ def fire (mode : Mode) (e : Entry) (rules : List String) : Output :=
 SystemVerilog module (`Design.toVerilog`), its instances of the library's
 externs instances of the library's modules, which follow it if `externs`;
 or why it cannot be compiled (its top module is not flat; it calls a
-method of an instance of a library extern with several arguments). -/
-def verilog (e : Entry) (externs : Bool := false) : Output :=
-  match e.design.toVerilog Externs.all externs with
+method of an instance of a library extern with several arguments). The
+circuits are compiled under `cert`, by default the static conflict analysis
+(`Certificate.static`); `--dynamic` gives `Certificate.dynamic`. -/
+def verilog (e : Entry) (externs : Bool := false) (cert : Certificate := .static) : Output :=
+  match e.design.toVerilog Externs.all externs cert with
   | .ok v => { out := v }
   | .error why => fail s!"{e.name} cannot be compiled: {why}"
 
@@ -468,9 +481,9 @@ def cpp (e : Entry) : Output :=
 /-- `tuna testbench`: the C++ harness for Verilator's model of the design's
 SystemVerilog (`Design.toTestbench`), which prints the trace of `tuna run
 --plain --rtl`, or why the design cannot be compiled, as `tuna verilog`
-says it. -/
-def testbench (e : Entry) : Output :=
-  match e.design.toTestbench with
+says it, for the SystemVerilog compiled under `cert`, as `verilog`. -/
+def testbench (e : Entry) (cert : Certificate := .static) : Output :=
+  match e.design.toTestbench cert with
   | .ok code => { out := code }
   | .error why => fail s!"{e.name} cannot be compiled: {why}"
 
@@ -551,6 +564,7 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
   | .error msg => misuse msg
   | .ok (opts, positional) =>
     let mode := opts.mode.getD .fjfj
+    let cert : Certificate := if opts.dynamic then .dynamic else .static
     let withEntry := withDesign entries files opts
     -- `run` with a number of cycles, if given, and the stimulus, if any.
     let runWith (n : Option Nat) (e : Entry) : Output :=
@@ -580,11 +594,11 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
       | some k => withEntry name (runWith (some k))
       | none => misuse s!"the number of cycles is a natural number, not {n}"
     | "fire" :: name :: rules => withEntry name (fire mode · rules)
-    | ["verilog", name] => withEntry name (verilog · opts.externs)
+    | ["verilog", name] => withEntry name (verilog · opts.externs cert)
     | ["images", name, dir] => withEntry name (images · dir)
     | ["parse", name] => withEntry name (parse name)
     | ["cpp", name] => withEntry name cpp
-    | ["testbench", name] => withEntry name testbench
+    | ["testbench", name] => withEntry name (testbench · cert)
     | cmd :: _ =>
       if commands.contains cmd then misuse s!"wrong arguments for {cmd}"
       else misuse s!"unknown command {cmd}"

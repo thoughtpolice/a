@@ -109,9 +109,10 @@ open Tuna.Chain
 /-! ## The chain, printed -/
 
 -- Rule `i` fires if no earlier rule wrote `r` (`r1_fired`, `r2_fired`,
--- `r3_fired`; `r0` always fires), and whether it writes `r` is a wire
--- (`n0`, `n1`, `n3`, `n5`): it fires and `r` is `i`. `r_next` is `r + 1` if
--- one of them writes.
+-- `r3_fired`; `r0` always fires), and it writes `r` if it fires and `r` is
+-- `i`; whether one of the rules so far wrote is a wire (`n0`, `n1`, `n2`).
+-- `r_next` is `r + 1` if one of them writes: the four writes of the same
+-- data merge into one multiplexer.
 #guard (design 4).toVerilog.toOption == some r#"// The design chain4, compiled by Tuna. One tick of a clock is one rising edge.
 module chain4 (
   input logic clk
@@ -123,14 +124,11 @@ module chain4 (
   // Logic
   wire n0 = r == 16'h0000;
   wire r1_fired = ~n0;
-  wire n1 = r1_fired & (r == 16'h0001);
-  wire n2 = n0 | n1;
-  wire r2_fired = ~n2;
-  wire n3 = r2_fired & (r == 16'h0002);
-  wire n4 = n2 | n3;
-  wire r3_fired = ~n4;
-  wire n5 = r3_fired & (r == 16'h0003);
-  wire [15:0] r_next = (n4 | n5) ? ((n5 | (n3 | (n1 | n0))) ? (r + 16'h0001) : 16'h0000) : r;
+  wire n1 = n0 | (r1_fired & (r == 16'h0001));
+  wire r2_fired = ~n1;
+  wire n2 = n1 | (r2_fired & (r == 16'h0002));
+  wire r3_fired = ~n2;
+  wire [15:0] r_next = (n2 | (r3_fired & (r == 16'h0003))) ? (r + 16'h0001) : r;
   wire r0_fired = 1'b1;
 
   // Updates
@@ -138,10 +136,10 @@ module chain4 (
 endmodule
 "#
 
--- At 28 rules, where the trees have some 10¹³ gates: three lines per rule
--- (whether it fires, whether it writes, whether one so far wrote), and each
--- rule's test of `r` printed once.
-#guard (verilogLines 28).length == 97
+-- At 28 rules, where the trees have some 10¹³ gates: two lines per rule
+-- (whether it fires, whether one so far wrote), and each rule's test of `r`
+-- printed once.
+#guard (verilogLines 28).length == 70
 #guard (List.range 28).all fun i =>
   ((verilogLines 28).filter (·.contains s!"r == {Tuna.Verilog.literal 16 i}")).length == 1
 

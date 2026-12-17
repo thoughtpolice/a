@@ -130,6 +130,19 @@ theorem eval_notS (a : Circuit S I .bool) :
     · rename_i h; rw [eq_of_asNot? h]; simp [eval, Unop.eval]
     · rfl
 
+theorem eval_of_orNotRest? {a b c : Circuit S I .bool} (h : orNotRest? a b = some c) :
+    b.eval O leaves R env resets vals = (implies a c).eval O leaves R env resets vals := by
+  unfold orNotRest? at h
+  split at h
+  · rename_i x c' ho
+    split at h
+    · rename_i a' hn
+      split at h
+      · cases h; subst_vars; rw [eq_of_asOr? ho, eq_of_asNot? hn]; rfl
+      · cases h
+    · cases h
+  · cases h
+
 theorem eval_andS (a b : Circuit S I .bool) :
     (andS a b).eval O leaves R env resets vals = (and a b).eval O leaves R env resets vals := by
   unfold andS
@@ -146,8 +159,16 @@ theorem eval_andS (a b : Circuit S I .bool) :
     rcases Ty.bool_cases w with rfl | rfl <;>
       rcases Ty.bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
       simp [*]
-  · -- `a ∧ a` is `a`
-    split <;> simp_all
+  · -- `a ∧ a` is `a`, and `a ∧ (¬a ∨ c)` is `a ∧ c`
+    split
+    · simp_all
+    · split
+      · rename_i c h
+        rw [eval_and, eval_and, eval_of_orNotRest? h, eval_implies]
+        rcases Ty.bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+          rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+          simp [ha, hc]
+      · rfl
 
 theorem eval_orS (a b : Circuit S I .bool) :
     (orS a b).eval O leaves R env resets vals = (or a b).eval O leaves R env resets vals := by
@@ -167,6 +188,25 @@ theorem eval_orS (a b : Circuit S I .bool) :
       simp [*]
   · -- `a ∨ a` is `a`
     split <;> simp_all
+
+theorem eval_orBits {τ : Ty} (a b : Circuit S I τ) :
+    (orBits a b).eval O leaves R env resets vals =
+      a.eval O leaves R env resets vals ||| b.eval O leaves R env resets vals := by
+  unfold orBits
+  split
+  · -- `a` is a constant
+    rename_i v h
+    rw [eq_of_isConst? h]
+    split
+    · rename_i hv; simp [hv]
+    · rfl
+  · -- `b` is a constant
+    rename_i w _ h
+    rw [eq_of_isConst? h]
+    split
+    · rename_i hw; simp [hw]
+    · rfl
+  · rfl
 
 theorem eval_impliesS (a b : Circuit S I .bool) :
     (impliesS a b).eval O leaves R env resets vals =
@@ -251,6 +291,11 @@ theorem eval_muxS {τ : Ty} (c : Circuit S I .bool) (t e : Circuit S I τ) :
   cases h : muxStep c t e with
   | none => rfl
   | some r => exact eval_muxStep h
+
+theorem eval_gateS {τ : Ty} (g : Circuit S I .bool) (d : Circuit S I τ) :
+    (gateS g d).eval O leaves R env resets vals =
+      if g.eval O leaves R env resets vals = 1#1 then d.eval O leaves R env resets vals else 0 := by
+  rw [gateS, eval_muxS, eval_mux, eval_const]
 
 theorem eval_muxBoolStep {c t e r : Circuit S I .bool} (h : muxBoolStep c t e = some r) :
     r.eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by

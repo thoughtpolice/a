@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `fsm` (examples/fsm.tuna) driven through its input and its reset. `load`
+# sets the counter after `tick`, so that `stall`, which restarts `out` from
+# the counter in state 3, starts from what was loaded; `rst` puts the state
+# machine back in state 0 with `out` at 1.
+tick clk
+tick clk
+tick clk load=0x40
+tick clk
+tick clk
+tick clk load=0x07
+tick clk
+tick clk
+tick clk                  # to state 3
+tick clk                  # stall: out restarts from the counter
+tick clk load=0xff
+tick clk
+tick clk                  # to state 3 again
+tick clk rst              # stall fires, and the reset wins
+tick clk
+tick clk
+tick clk
+tick clk rst load=0x10    # the reset wins over the load
+tick clk
+tick clk

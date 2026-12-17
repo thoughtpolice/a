@@ -35,6 +35,8 @@ depot.lean.library(
         "Tuna/IR/Types.lean",
         "Tuna/Opt/Basic.lean",
         "Tuna/Opt/Local.lean",
+        "Tuna/Proofs/Certificate.lean",
+        "Tuna/Proofs/Certify.lean",
         "Tuna/Proofs/Circuit.lean",
         "Tuna/Proofs/Compile.lean",
         "Tuna/Proofs/Equiv.lean",
@@ -312,9 +314,9 @@ depot.filegroup(
 # it is written after does (`fifoParam`, `fifoPipe` with its FIFO a named
 # module, as `fifoPipe`), and every other command takes it. `dma`, whose
 # externs are the library's, also runs its stimulus as the example does, and
-# compiles to the same simulator. The designs that are files only, `bram` and
-# `cpu`, parse, check, flatten, and print to a text that parses and prints the
-# same.
+# compiles to the same simulator. The designs that are files only, `bram`,
+# `cpu`, `fsm` and `decode`, parse, check, flatten, and print to a text that
+# parses and prints the same.
 depot.command_test(
     name = "cli-files",
     script = """
@@ -340,7 +342,7 @@ depot.command_test(
         "$tuna" check "$dir/dma.tuna"
         tmp="`mktemp -d`"
         trap 'rm -rf "$tmp"' EXIT
-        for design in bram cpu; do
+        for design in bram cpu fsm decode; do
             file="$dir/$design.tuna"
             "$tuna" parse "$file"
             "$tuna" check "$file"
@@ -577,11 +579,19 @@ SIM_CPP_BIN = '"$(exe :cpp--bin)"'
 # The design files of examples/ that the simulators are compared on, by the
 # name of their targets, with the file and the cycles they are compared for:
 # `bram`, the library's block RAM as a ROM booted from fixtures/cpu.mif and a
-# RAM it is copied to, and `cpu`, the Kôika prototype's pipelined CPU booted
-# from that image, which halts at its 117th cycle.
+# RAM it is copied to; `cpu`, the Kôika prototype's pipelined CPU booted from
+# that image, which halts at its 117th cycle; and `fsm`, a state machine of
+# one rule per state, whose SystemVerilog the compiler's certificate changes
+# (the checks between its exclusive rules left out, notes/design.md, "The
+# compiler (Figures 3–5)"), so that the `rtl-fsm-*` targets compare certified
+# circuits with the cycle semantics; and `decode`, a dispatch of sixteen
+# exclusive rules on an opcode after one rule that conflicts with them all,
+# whose certified circuits keep some of the checks and leave out others.
 SIM_FILES = [
     ("bram", "$(location :example-files)/examples/bram.tuna", 40),
     ("cpu", "$(location :example-files)/examples/cpu.tuna", 150),
+    ("fsm", "$(location :example-files)/examples/fsm.tuna", 40),
+    ("decode", "$(location :example-files)/examples/decode.tuna", 40),
 ]
 
 # Every simulator: the name of its targets, its program (above), the cycles
@@ -667,6 +677,8 @@ SIM_STIMULI = [
     "clockDomains",
     "resetDomains",
     "bramTest",
+    "fsm",
+    "decode",
 ]
 
 # Each stimulus run by the cycle semantics (`<program> run --plain`, as in
@@ -932,6 +944,58 @@ depot.command_test(
         fi
     """,
 )
+
+# What the compiler's certificate buys in hardware (notes/design.md, *Cost*):
+# each design of `TIMING`, by the name of its module and file in examples/,
+# compiled under the static certificate (`tuna verilog`) and keeping every
+# check (`tuna verilog --dynamic`), each synthesized by Yosys for an iCE40
+# HX8K and placed and routed by nextpnr with one seed, and one line printed
+# with each variant's maximum frequency after routing and its logic cells
+# (`ICESTORM_LC`). The target of 200 MHz is above what either reaches, and
+# `--timing-allow-fail` makes missing it exit with 0, so that the test fails
+# only when a flow does; it asserts nothing about the figures, which move by
+# about 8% from one seed to another.
+TIMING = [
+    "fsm",
+    "decode",
+]
+
+[
+    depot.command_test(
+        name = "timing-" + name,
+        script = """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+            top=""" + name + """
+            design="$(location :example-files)/examples/$top.tuna"
+            # `variant <name> <option of tuna verilog>...`: the variant's
+            # frequency and logic cells, as "<MHz> MHz, <count> LCs".
+            variant() {
+                v="$tmp/$1"
+                shift
+                """ + SIM_TUNA + """ verilog "$@" "$design" > "$v.sv"
+                yosys -q -p "read_verilog -sv $v.sv; synth_ice40 -top $top -json $v.json" \
+                    > "$v.yosys.log" 2>&1 || { cat "$v.yosys.log" >&2; exit 1; }
+                nextpnr-ice40 --hx8k --package ct256 --json "$v.json" --seed 1 --freq 200 \
+                    --timing-allow-fail --pcf-allow-unconstrained > "$v.pnr.log" 2>&1 ||
+                    { cat "$v.pnr.log" >&2; exit 1; }
+                # The last figure is the one after routing.
+                mhz="`grep 'Max frequency' "$v.pnr.log" | tail -n 1 | grep -o ': [0-9.]* MHz' | cut -d' ' -f2`"
+                lcs="`awk '$2 == "ICESTORM_LC:" { print $3; exit }' "$v.pnr.log" | cut -d/ -f1`"
+                if [ -z "$mhz" ] || [ -z "$lcs" ]; then
+                    echo "no frequency or no logic cells in nextpnr's log" >&2
+                    cat "$v.pnr.log" >&2
+                    exit 1
+                fi
+                echo "$mhz MHz, $lcs LCs"
+            }
+            certified="`variant certified`" || exit 1
+            dynamic="`variant dynamic --dynamic`" || exit 1
+            echo "$top: certified $certified; every check $dynamic"
+        """,
+    )
+    for name in TIMING
+]
 
 # A stimulus that does not parse: `tuna run` and the simulator both exit with
 # 2 and report the same line and message, after their own names.
