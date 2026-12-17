@@ -13,12 +13,15 @@ public import Tuna.Proofs.Certify
 public import Tuna.Proofs.NetlistWF
 public import Tuna.Proofs.NetlistExpr
 public import Tuna.Proofs.NetlistDerived
+public import Tuna.Proofs.NetlistReady
 public import Tuna.Proofs.Equiv
 public import Tuna.Proofs.KernelEquiv
 public import Tuna.Proofs.Schedule
 public import Tuna.Proofs.Reads
 public import Tuna.Proofs.Guard
 public import Tuna.Proofs.Reorder
+public import Tuna.Proofs.Assume
+public import Tuna.Proofs.Lift
 public import Tuna.Proofs.Scheduler
 public import Tuna.Proofs.NetlistNames
 
@@ -80,7 +83,10 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   wire equations have the netlist's values as their only solution,
   `printed_solution_unique`, and it is under any reading of its names,
   `printed_step_any`, `printed_outputs_any`, `printed_fired_any`
-  (`Tuna.Proofs.NetlistDerived`); and the names the printer invents are
+  (`Tuna.Proofs.NetlistDerived`), all of the netlist the emitter prints,
+  `buildAll`'s with the readiness of the library's instances that accept
+  every call the constant 1, under an oracle where they do
+  (`Tuna.Proofs.NetlistReady`); and the names the printer invents are
   distinct and no reserved words, `names_fresh`
   (`Tuna.Proofs.NetlistNames`);
 - **Optimizations** (*Optimizations* in the notes): `rewrite_equiv`,
@@ -89,14 +95,16 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   the static conflict analysis over leaf children,
   `itemsCommute_of_independent`, `exclusive_of_guards`,
   `itemsCommute_of_conflictFree`, and the passes, `foldConsts_sound`,
-  `dropDeadRules_sound`, `reorder_sound` and the rules a reordered
+  `dropDeadRules_sound`, `assumeConds_sound` and `liftCalls_sound` (over
+  leaf children),
+  `reorder_sound` and the rules a reordered
   schedule reports, `reorder_fired`; the scheduler, which changes the
   schedules only, `schedule_scheduleOnly`, each into a permutation of
   itself, `schedule_permutes`, which keeps well-formedness, `opt_wf`, and
   ORAAT with externs through a change of the schedule, `oraat_opt_externs`
   (`Tuna.Proofs.Equiv`, `Tuna.Proofs.KernelEquiv`, `Tuna.Proofs.Schedule`,
   `Tuna.Proofs.Reads`, `Tuna.Proofs.Guard`, `Tuna.Proofs.Reorder`,
-  `Tuna.Proofs.Scheduler`).
+  `Tuna.Proofs.Scheduler`, `Tuna.Proofs.Assume`, `Tuna.Proofs.Lift`).
 
 Nothing is left to prove: a theorem still to prove would be stated here
 as a proposition (`def … : Prop`), with what it is waiting for, and the
@@ -943,35 +951,45 @@ theorem expr_define {S : Scope} {I : Interface} (O : Oracle)
 
 /-- **The plan's expressions mean the netlist** (`Verilog.Plan.eval_unfold`,
 `Verilog.Plan.wires_sound`, `Verilog.Plan.calls_sound`, with
-`Verilog.buildAll_wf`): in the expressions the printer writes for the
-netlist of a compiled design (`Verilog.plan`), on every state, environment
+`Verilog.printed_wf`): in the expressions the printer writes for the
+netlist it prints for the externs of `lib` (`Verilog.printed`, `buildAll`'s
+with the readiness of the instances whose actions accept every call the
+constant 1) and its plan (`Verilog.plan`), on every state, environment
 and resets, every root (`Built.unfold`: a register's next value, a
 memory's or an extern's port, an output, a `fire`, a derived reset's
 wire) evaluates to its node's value, every wire's definition to its
 node's value, and every extern call's argument to the value of the call
 node's operand. -/
-theorem printed_wires {D : Design} (C : Compiled D) (O : Oracle)
+theorem printed_wires {D : Design} (C : Compiled D) (lib : List Externs.Extern) (O : Oracle)
     (R : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O) (env : TickEnv D.iface)
     (resets : String → Bool) :
-    let B := Verilog.buildAll D C
+    let B := Verilog.printed D C lib
     (∀ i, Verilog.Plan.eval B C O R env resets (B.unfold i) = B.val C O R env resets i) ∧
       (∀ p ∈ (Verilog.plan B).wires,
         Verilog.Plan.eval B C O R env resets p.2 = B.val C O R env resets p.1) ∧
       ∀ p ∈ (Verilog.plan B).calls, ∃ a ∈ (B.builder.get p.1).args,
         Verilog.Plan.eval B C O R env resets p.2 = B.val C O R env resets a :=
-  ⟨Verilog.Plan.eval_unfold (Verilog.buildAll_wf D C) C O R env resets,
-    Verilog.Plan.wires_sound (Verilog.buildAll_wf D C),
-    Verilog.Plan.calls_sound (Verilog.buildAll_wf D C)⟩
+  ⟨Verilog.Plan.eval_unfold (Verilog.printed_wf (C := C) lib) C O R env resets,
+    Verilog.Plan.wires_sound (Verilog.printed_wf (C := C) lib),
+    Verilog.Plan.calls_sound (Verilog.printed_wf (C := C) lib)⟩
 
-/-- **The printed module is the cycle semantics** (`Design.printed_step_wf`):
-under `netlist_step`'s hypotheses, the tick of `c` that the printed
-module computes from the plan's expressions (`Plan.step`: each leaf as
-its root expressions say, with every name read as its node's value,
-which `printed_wires` shows the module's wires and calls agree with, and
-`printed_solution_unique` the only reading that solves its equations)
-gives the state a tick of the cycle semantics commits. The module reads
-the resets as its text does: a register's reset and an `inputReset` of a
-derived reset as its wire at the reset's asserted level
+/-- **The printed module is the cycle semantics** (`Design.printed_ready_step`,
+from `Design.printed_step_wf` and `Verilog.Plan.specialize_step`): under
+`netlist_step`'s hypotheses and an oracle under which the instances that
+the printed module binds to library modules whose readiness is `1'b1`
+accept every call (`Verilog.ReadyOracle`, what those modules do), the tick
+of `c` that the printed module computes from the plan's expressions
+(`Plan.step`: each leaf as its root expressions say, with every name read
+as its node's value, which `printed_wires` shows the module's wires and
+calls agree with, and `printed_solution_unique` the only reading that
+solves its equations) gives the state a tick of the cycle semantics
+commits. The printed netlist is `buildAll`'s with those readinesses the
+constant 1 and every node that reads one added again by the peephole
+rules (`Verilog.Built.specialize`); where they are 1 it computes what
+`buildAll`'s does (`Verilog.Built.specialize_stepCore` and its kin), and
+its derived resets' wires are `buildAll`'s own nodes, on every oracle.
+The module reads the resets as its text does: a register's reset and an
+`inputReset` of a derived reset as its wire at the reset's asserted level
 (`Verilog.Plan.readAt`, `Verilog.Built.readReset`), of a port as the tick
 samples it, and the externs' reset ports as the tick's commit presents
 them (`Compiled.resetsAt`: the instances' `rst` and `arst`, scaffolding);
@@ -984,45 +1002,46 @@ doing. A register reads only resets of its own clock
 (`FlatModule.compile_log`). What is not proved is the text:
 `Expr.print`, the names, the sensitivity lists, and the scaffolding of
 registers, memories and instances. -/
-theorem printed_step {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
-    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
-    (resets : String → Bool) (R : D.State O) :
-    (Verilog.plan (Verilog.buildAll D C)).step (Verilog.buildAll D C) C O c env resets R =
+theorem printed_step {D : Design} {C : Compiled D} (lib : List Externs.Extern) (hwf : D.WF)
+    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) (hR : Verilog.ReadyOracle lib C O)
+    {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) :
+    (Verilog.plan (Verilog.printed D C lib)).step (Verilog.printed D C lib) C O c env resets R =
       (D.tick .fjfj O c env R resets).1 :=
-  Design.printed_step_wf (Verilog.buildAll_extending D C) (Verilog.buildAll_wf D C)
-    (Verilog.buildAll_derivedWires D C) hwf hC hO hc env resets R
+  Design.printed_ready_step lib hwf hC hO hR hc env resets R
 
-/-- **The printed module's outputs** (`Design.printed_outputs_wf`): under
-`netlist_step`'s hypotheses, what the environment sees of the printed
+/-- **The printed module's outputs** (`Design.printed_ready_outputs`): under
+`printed_step`'s hypotheses, what the environment sees of the printed
 module's tick (`Plan.outputs`, from the `ret` and `ok` expressions, on the
 state the netlist's start leaves) is what it sees of the cycle
 semantics'. -/
-theorem printed_outputs {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
-    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
-    (resets : String → Bool) (R : D.State O) :
-    (Verilog.plan (Verilog.buildAll D C)).outputs (Verilog.buildAll D C) C O c env resets R =
+theorem printed_outputs {D : Design} {C : Compiled D} (lib : List Externs.Extern) (hwf : D.WF)
+    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) (hR : Verilog.ReadyOracle lib C O)
+    {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) :
+    (Verilog.plan (Verilog.printed D C lib)).outputs (Verilog.printed D C lib) C O c env resets R =
       (D.tick .fjfj O c env R resets).2.out.observe :=
-  Design.printed_outputs_wf (Verilog.buildAll_extending D C) (Verilog.buildAll_wf D C)
-    (Verilog.buildAll_derivedWires D C) hwf hC hO hc env resets R
+  Design.printed_ready_outputs lib hwf hC hO hR hc env resets R
 
-/-- **The printed module's fire expressions** (`Design.printed_fired`):
-under `netlist_fired`'s hypotheses, the rules whose `fire` expression is
-`1` in the printed module are the rules the tick fires, and the others
-those that fail, each in schedule order. -/
-theorem printed_fired {D : Design} {C : Compiled D} (hC : D.compile = some C)
-    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
-    (resets : String → Bool) (R : D.State O) :
-    (((Verilog.plan (Verilog.buildAll D C)).fired (Verilog.buildAll D C) C O c env resets
+/-- **The printed module's fire expressions** (`Design.printed_ready_fired`):
+under `netlist_fired`'s hypotheses and `printed_step`'s on the oracle,
+the rules whose `fire` expression is `1` in the printed module are the
+rules the tick fires, and the others those that fail, each in schedule
+order. -/
+theorem printed_fired {D : Design} {C : Compiled D} (lib : List Externs.Extern)
+    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) (hR : Verilog.ReadyOracle lib C O)
+    {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) :
+    (((Verilog.plan (Verilog.printed D C lib)).fired (Verilog.printed D C lib) C O c env resets
         R).filter (·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.fired ∧
-      (((Verilog.plan (Verilog.buildAll D C)).fired (Verilog.buildAll D C) C O c env resets
+      (((Verilog.plan (Verilog.printed D C lib)).fired (Verilog.printed D C lib) C O c env resets
         R).filter (!·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
-  Design.printed_fired (Verilog.buildAll_extending D C) (Verilog.buildAll_wf D C)
-    (Verilog.buildAll_derivedWires D C) hC hO hc env resets R
+  Design.printed_ready_fired lib hC hO hR hc env resets R
 
 /-- **The printed module's wire equations have one solution**
 (`Verilog.Plan.solutionAt_unique`, from `Verilog.Plan.solution_val` and
-`Verilog.Plan.solution_unique`, with `Verilog.buildAll_wf` and
-`Verilog.buildAll_derivedWires`): in the printed module of the netlist of
+`Verilog.Plan.solution_unique`, with `Verilog.printed_wf` and
+`Verilog.printed_derivedWires`): in the printed module of the netlist of
 a compiled design, with an oracle total on its externs, on every state
 and environment, the netlist's values solve its equations as its text
 reads them (`Plan.SolutionAt`: every wire is its definition's value,
@@ -1037,105 +1056,109 @@ wire's expression evaluates in any solution as on the netlist's values
 (`Verilog.Expr.eval_congr`); and a derived reset's wire reads no reset
 (`Verilog.Built.DerivedWires.val_congr`), so the resets the expressions
 read are the same in every solution. -/
-theorem printed_solution_unique {D : Design} (C : Compiled D) {O : Oracle} (hO : O.TotalOn D)
+theorem printed_solution_unique {D : Design} (C : Compiled D) (lib : List Externs.Extern)
+    {O : Oracle} (hO : O.TotalOn D)
     (R : (j : Fin C.flat.S.length) → (C.flat.leaves j).State O) (env : TickEnv D.iface)
     (ports : String → Bool) :
-    let B := Verilog.buildAll D C
+    let B := Verilog.printed D C lib
     let rd := B.readReset C (B.val C O R env ports) ports
     (Verilog.plan B).SolutionAt B C O R env ports (B.val C O R env rd) ∧
       ∀ wire, (Verilog.plan B).SolutionAt B C O R env ports wire →
         ∀ i, ((Verilog.plan B).named i = true ∨ i ∈ B.derived.map (·.2)) →
           wire i = B.val C O R env rd i :=
-  let h := Verilog.Plan.solutionAt_unique (Verilog.buildAll_wf D C)
-    (Verilog.buildAll_derivedWires D C) (C.valueTotal hO) R env ports
+  let h := Verilog.Plan.solutionAt_unique (Verilog.printed_wf (C := C) lib)
+    (Verilog.printed_derivedWires (C := C) lib) (C.valueTotal hO) R env ports
   ⟨h.1, fun wire hsol i hi => h.2 wire hsol i (hi.elim .inl (.inr ∘ .inr))⟩
 
 /-- **The printed module is the cycle semantics under any reading of its
-names** (`Design.printed_step_any`): under `netlist_step`'s hypotheses,
-for any solution `wire` of the printed module's equations as its text
-reads them (`printed_solution_unique`), the derived resets' wires among
-them, on the state of the leaves the netlist's start leaves
+names** (`Design.printed_ready_step_any`): under `printed_step`'s
+hypotheses, for any solution `wire` of the printed module's equations as
+its text reads them (`printed_solution_unique`), the derived resets'
+wires among them, on the state of the leaves the netlist's start leaves
 (`Verilog.Built.start`: the tick's levels set, which the module reads as
 its reset ports, and the netlist settled from its wires) and with the
 ports read as the tick samples them, the tick of `c` that the module
 computes with its names read by `wire` (`Plan.stepWith`, a derived reset
 read as its wire in `wire`) gives the state a tick of the cycle
 semantics commits. -/
-theorem printed_step_any {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
-    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
-    (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
-    (hsol : (Verilog.plan (Verilog.buildAll D C)).SolutionAt (Verilog.buildAll D C) C O
+theorem printed_step_any {D : Design} {C : Compiled D} (lib : List Externs.Extern) (hwf : D.WF)
+    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) (hR : Verilog.ReadyOracle lib C O)
+    {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) {wire : Nat → Nat}
+    (hsol : (Verilog.plan (Verilog.printed D C lib)).SolutionAt (Verilog.printed D C lib) C O
       (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O)
-        ((Verilog.buildAll D C).start C O c resets R))) env
-      (C.resetsAt O c resets ((Verilog.buildAll D C).start C O c resets R)) wire) :
-    (Verilog.plan (Verilog.buildAll D C)).stepWith (Verilog.buildAll D C) C O c env resets R
+        ((Verilog.printed D C lib).start C O c resets R))) env
+      (C.resetsAt O c resets ((Verilog.printed D C lib).start C O c resets R)) wire) :
+    (Verilog.plan (Verilog.printed D C lib)).stepWith (Verilog.printed D C lib) C O c env resets R
         wire = (D.tick .fjfj O c env R resets).1 :=
-  Design.printed_step_any (Verilog.buildAll_extending D C) (Verilog.buildAll_wf D C)
-    (Verilog.buildAll_derivedWires D C) hwf hC hO hc env resets R hsol
+  Design.printed_ready_step_any lib hwf hC hO hR hc env resets R hsol
 
 /-- **The printed module's outputs under any reading of its names**
-(`Design.printed_outputs_any`): under `printed_step_any`'s hypotheses,
-what the environment sees of the printed module's tick (`Plan.outputsWith`)
-is what it sees of the cycle semantics'. -/
-theorem printed_outputs_any {D : Design} {C : Compiled D} (hwf : D.WF) (hC : D.compile = some C)
-    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
-    (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
-    (hsol : (Verilog.plan (Verilog.buildAll D C)).SolutionAt (Verilog.buildAll D C) C O
+(`Design.printed_ready_outputs_any`): under `printed_step_any`'s
+hypotheses, what the environment sees of the printed module's tick
+(`Plan.outputsWith`) is what it sees of the cycle semantics'. -/
+theorem printed_outputs_any {D : Design} {C : Compiled D} (lib : List Externs.Extern) (hwf : D.WF)
+    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) (hR : Verilog.ReadyOracle lib C O)
+    {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) {wire : Nat → Nat}
+    (hsol : (Verilog.plan (Verilog.printed D C lib)).SolutionAt (Verilog.printed D C lib) C O
       (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O)
-        ((Verilog.buildAll D C).start C O c resets R))) env
-      (C.resetsAt O c resets ((Verilog.buildAll D C).start C O c resets R)) wire) :
-    (Verilog.plan (Verilog.buildAll D C)).outputsWith (Verilog.buildAll D C) C O c env resets R
-        wire = (D.tick .fjfj O c env R resets).2.out.observe :=
-  Design.printed_outputs_any (Verilog.buildAll_extending D C) (Verilog.buildAll_wf D C)
-    (Verilog.buildAll_derivedWires D C) hwf hC hO hc env resets R hsol
+        ((Verilog.printed D C lib).start C O c resets R))) env
+      (C.resetsAt O c resets ((Verilog.printed D C lib).start C O c resets R)) wire) :
+    (Verilog.plan (Verilog.printed D C lib)).outputsWith (Verilog.printed D C lib) C O c env resets
+        R wire = (D.tick .fjfj O c env R resets).2.out.observe :=
+  Design.printed_ready_outputs_any lib hwf hC hO hR hc env resets R hsol
 
 /-- **The printed module's fire expressions under any reading of its
-names** (`Design.printed_fired_any`): under `printed_step_any`'s
+names** (`Design.printed_ready_fired_any`): under `printed_step_any`'s
 hypotheses but well-formedness, the rules whose `fire` expression is `1`
 (`Plan.firedWith`) are the rules the tick fires, and the others those
 that fail, each in schedule order. -/
-theorem printed_fired_any {D : Design} {C : Compiled D} (hC : D.compile = some C)
-    {O : Oracle} (hO : O.TotalOn D) {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface)
-    (resets : String → Bool) (R : D.State O) {wire : Nat → Nat}
-    (hsol : (Verilog.plan (Verilog.buildAll D C)).SolutionAt (Verilog.buildAll D C) C O
+theorem printed_fired_any {D : Design} {C : Compiled D} (lib : List Externs.Extern)
+    (hC : D.compile = some C) {O : Oracle} (hO : O.TotalOn D) (hR : Verilog.ReadyOracle lib C O)
+    {c : String} (hc : c ∈ D.clocks) (env : TickEnv D.iface) (resets : String → Bool)
+    (R : D.State O) {wire : Nat → Nat}
+    (hsol : (Verilog.plan (Verilog.printed D C lib)).SolutionAt (Verilog.printed D C lib) C O
       (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O)
-        ((Verilog.buildAll D C).start C O c resets R))) env
-      (C.resetsAt O c resets ((Verilog.buildAll D C).start C O c resets R)) wire) :
-    (((Verilog.plan (Verilog.buildAll D C)).firedWith (Verilog.buildAll D C) C O c env resets R
-        wire).filter (·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.fired ∧
-      (((Verilog.plan (Verilog.buildAll D C)).firedWith (Verilog.buildAll D C) C O c env resets R
-        wire).filter (!·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
-  Design.printed_fired_any (Verilog.buildAll_extending D C) (Verilog.buildAll_wf D C)
-    (Verilog.buildAll_derivedWires D C) hC hO hc env resets R hsol
+        ((Verilog.printed D C lib).start C O c resets R))) env
+      (C.resetsAt O c resets ((Verilog.printed D C lib).start C O c resets R)) wire) :
+    (((Verilog.plan (Verilog.printed D C lib)).firedWith (Verilog.printed D C lib) C O c env resets
+        R wire).filter (·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.fired ∧
+      (((Verilog.plan (Verilog.printed D C lib)).firedWith (Verilog.printed D C lib) C O c env resets
+        R wire).filter (!·.2)).map (·.1) =
+          (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
+  Design.printed_ready_fired_any lib hC hO hR hc env resets R hsol
 
 /-- **The printed derived wires are their assertions, on every clock**
-(`Design.printed_derived`): in any solution of the printed module's wire
-equations, on any state, the expression the printer gives a derived
-reset's wire (`plan`'s derived root, the unfolding of its node) evaluates
-to the node's value, at the reset's asserted level exactly when the
-reset's condition holds, whatever its clock, so that for each derived
-reset on `c` the reset the circuits of a tick of `c` read for it
-(`Compiled.resetsAt`) is whether the printed wire is at its asserted
-level (`netlist_derived`). -/
-theorem printed_derived {D : Design} {C : Compiled D} (hwf : D.WF) {O : Oracle}
-    (hO : O.TotalOn D) (R : D.State O) (env : TickEnv D.iface) (rs : String → Bool)
+(`Design.printed_ready_derived`): in any solution of the printed module's
+wire equations, on any state, the expression the printer gives a derived
+reset's wire (`plan`'s derived root, the unfolding of its node, one of
+`buildAll`'s, which the printed netlist keeps) evaluates to the node's
+value, at the reset's asserted level exactly when the reset's condition
+holds, whatever its clock, so that for each derived reset on `c` the
+reset the circuits of a tick of `c` read for it (`Compiled.resetsAt`) is
+whether the printed wire is at its asserted level (`netlist_derived`). No
+hypothesis on the readiness: the wires read `buildAll`'s nodes. -/
+theorem printed_derived {D : Design} {C : Compiled D} (lib : List Externs.Extern) (hwf : D.WF)
+    {O : Oracle} (hO : O.TotalOn D) (R : D.State O) (env : TickEnv D.iface) (rs : String → Bool)
     {wire : Nat → Nat}
-    (hsol : (Verilog.plan (Verilog.buildAll D C)).Solution (Verilog.buildAll D C) C O
+    (hsol : (Verilog.plan (Verilog.printed D C lib)).Solution (Verilog.printed D C lib) C O
       (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env rs wire) :
-    (Verilog.plan (Verilog.buildAll D C)).derived =
-        (Verilog.buildAll D C).derived.map (fun p => (p.1, (Verilog.buildAll D C).unfold p.2)) ∧
-      ∀ d ∈ C.flat.body.derived, ∀ i, (d.name, i) ∈ (Verilog.buildAll D C).derived →
-        (decide (((Verilog.buildAll D C).unfold i).eval O C.flat.leaves
+    (Verilog.plan (Verilog.printed D C lib)).derived =
+        (Verilog.printed D C lib).derived.map
+          (fun p => (p.1, (Verilog.printed D C lib).unfold p.2)) ∧
+      ∀ d ∈ C.flat.body.derived, ∀ i, (d.name, i) ∈ (Verilog.printed D C lib).derived →
+        (decide (((Verilog.printed D C lib).unfold i).eval O C.flat.leaves
             (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env rs wire % 2 = 1) ==
               d.polarity.assertedLevel) =
           d.asserted O (fun j => (C.flat.leaves j).toModule)
             (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) ∧
         ∀ (c : String) (resets : String → Bool), d.clock = c →
           C.resetsAt O c resets R d.name =
-            (decide (((Verilog.buildAll D C).unfold i).eval O C.flat.leaves
+            (decide (((Verilog.printed D C lib).unfold i).eval O C.flat.leaves
               (cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R)) env rs wire % 2 = 1) ==
                 d.polarity.assertedLevel) :=
-  Design.printed_derived hwf hO R env rs hsol
+  Design.printed_ready_derived lib hwf hO R env rs hsol
 
 /-! ## Optimizations -/
 
@@ -1276,6 +1299,42 @@ theorem dropDeadRules_sound {S : Scope} {I : Interface} (O : Oracle)
             R L).2.2.fired :=
   ⟨⟨Opt.dropDeadRules_tickEquiv O cs p, Opt.dropDeadRules_kernelEquiv _ p⟩,
     Opt.dropDeadRules_fired O cs p⟩
+
+/-- **Conditions already decided are sound** (`Opt.assumeConds_tickEquiv`,
+`Opt.assumeConds_sameFired`, `Opt.assumeConds_kernelEquiv`,
+`Tuna.Proofs.Assume`): over leaf children, the parts with every condition
+that an enclosing test or a guard already passed decides replaced by its
+value (`Opt.assumeConds`) tick as the parts do and report the same rules,
+and over any children they mean the same to the kernel. A fact is learned
+only of a condition without action calls, and used only later in the same
+run of the same body, where it runs again to the same value, succeeds and
+changes nothing but β: a leaf's read looks at the state the cycle started
+in and at the earlier rules' log, never at the rule's own, and finds its
+mark already in the rule's log; a kernel's value call reads the state the
+rule started in. -/
+theorem assumeConds_sound {S : Scope} {I : Interface} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (p : Body.Parts S I) :
+    Body.Equiv O cs p (Opt.assumeConds p) ∧ Body.SameFired O cs p (Opt.assumeConds p) :=
+  ⟨⟨Opt.assumeConds_tickEquiv O cs hcs p, Opt.assumeConds_kernelEquiv _ p⟩,
+    Opt.assumeConds_sameFired O cs hcs p⟩
+
+/-- **Calls merged across exclusive branches are sound**
+(`Opt.liftCalls_tickEquiv`, `Opt.liftCalls_sameFired`,
+`Opt.liftCalls_kernelEquiv`, `Tuna.Proofs.Lift`): over leaf children, the
+parts with the calls of one method in the two branches of a conditional
+merged into one call on the multiplexer of the arguments (`Opt.liftCalls`)
+tick as the parts do and report the same rules, and over any children they
+mean the same to the kernel. Exactly one branch runs, so one call happens
+either way, with the argument of the branch taken and in the same place
+among the rule's other calls; where the branches are split at the calls
+they share, the condition is evaluated again before each part, and a
+condition without action calls run again gives its value and changes
+nothing but β, as for `assumeConds_sound`. -/
+theorem liftCalls_sound {S : Scope} {I : Interface} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (p : Body.Parts S I) :
+    Body.Equiv O cs p (Opt.liftCalls p) ∧ Body.SameFired O cs p (Opt.liftCalls p) :=
+  ⟨⟨Opt.liftCalls_tickEquiv O cs hcs p, Opt.liftCalls_kernelEquiv _ p⟩,
+    Opt.liftCalls_sameFired O cs hcs p⟩
 
 /-- **Independent rules commute in a schedule**
 (`Body.itemsCommute_of_independent`, `Tuna.Proofs.Reads`): over leaf

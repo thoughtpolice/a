@@ -25,9 +25,12 @@ fifth tick. At each tick, from the state the cycle semantics reached,
 the netlist's next state (`Built.step`, by the values of its nodes,
 `Netlist.values`) is the circuits' (`Compiled.step`), and so are what the
 environment sees (`Built.outputs`) and the rules' `fire` nodes
-(`Built.fired`). Then the `fire` nodes of the state machine of
-`Test/Compile.lean`, which the static certificate decouples, tick by
-tick.
+(`Built.fired`). The peephole rules under a choice's condition, the bits
+and the rules with no fuel left, each on a small netlist where it applies
+and on one where it must not; the readiness that the printed netlist makes
+the constant 1 (`Built.specialize`). Then the `fire` nodes of the state
+machine of `Test/Compile.lean`, which the static certificate decouples,
+tick by tick.
 -/
 
 -- Exposed so that the code generator sees the definitions here as other
@@ -80,6 +83,170 @@ where
     | left + 1, R =>
       let (c, env, resets) := event D k
       tickAgrees O C B c env resets R && go C B (k + 1) left (D.tick .fjfj O c env R resets).1
+
+/-! ## The peephole rules under a choice's condition
+
+Each rule fires on a small netlist built by `mkNode` from the empty one,
+and a near miss does not: leaves `reg 0 1`, `reg 1 1` (`a`, `b`) and
+`reg 2 8`, `reg 3 8`, `reg 4 8` (`x`, `y`, `z`) at positions 0 to 4. -/
+
+/-- The node at the position the computation gives, in the netlist it
+builds from the empty one. -/
+def nodeOf (m : StateM Builder Nat) : Node :=
+  match m.run {} with
+  | (i, b) => b.get i
+
+/-- The leaves `a`, `b`, `x`, `y`, `z`, at positions 0 to 4. -/
+def leaves5 : StateM Builder Unit := do
+  for n in [Node.reg 0 1, .reg 1 1, .reg 2 8, .reg 3 8, .reg 4 8] do
+    discard <| mkNode n
+
+-- In the true branch of `Mux(a & b, Mux(a, x, y), z)`, `a` is 1, a
+-- conjunct of the condition: `Mux(a & b, x, z)` (`a & b` at 5).
+#guard nodeOf (do
+    leaves5
+    let c ← mkNode (.gate .and 1 [0, 1])
+    let t ← mkNode (.gate .mux 8 [0, 2, 3])
+    mkNode (.gate .mux 8 [c, t, 4])) == .gate .mux 8 [5, 2, 4]
+
+-- `a | b` true does not decide `a`: the choice stays (`a | b` at 5, the
+-- inner choice at 6).
+#guard nodeOf (do
+    leaves5
+    let c ← mkNode (.gate .or 1 [0, 1])
+    let t ← mkNode (.gate .mux 8 [0, 2, 3])
+    mkNode (.gate .mux 8 [c, t, 4])) == .gate .mux 8 [5, 6, 4]
+
+-- In the false branch of `a | b`, its disjunct `a` is 0: `Mux(a | b, z, y)`.
+#guard nodeOf (do
+    leaves5
+    let c ← mkNode (.gate .or 1 [0, 1])
+    let e ← mkNode (.gate .mux 8 [0, 2, 3])
+    mkNode (.gate .mux 8 [c, 4, e])) == .gate .mux 8 [5, 4, 3]
+
+-- `x == 3` true makes `x == 5` false: in the true branch of a choice on
+-- `x == 3`, a choice on `x == 5` is its false branch (`x == 3` at 7).
+#guard nodeOf (do
+    leaves5
+    let k3 ← mkNode (.const 8 3)
+    let k5 ← mkNode (.const 8 5)
+    let e3 ← mkNode (.gate .eq 1 [2, k3])
+    let e5 ← mkNode (.gate .eq 1 [2, k5])
+    let t ← mkNode (.gate .mux 8 [e5, 3, 4])
+    mkNode (.gate .mux 8 [e3, t, 2])) == .gate .mux 8 [7, 4, 2]
+
+-- `x == 3` false decides nothing of `x == 5`: in the false branch, the
+-- choice on `x == 5` stays (at 9).
+#guard nodeOf (do
+    leaves5
+    let k3 ← mkNode (.const 8 3)
+    let k5 ← mkNode (.const 8 5)
+    let e3 ← mkNode (.gate .eq 1 [2, k3])
+    let e5 ← mkNode (.gate .eq 1 [2, k5])
+    let e ← mkNode (.gate .mux 8 [e5, 3, 4])
+    mkNode (.gate .mux 8 [e3, 2, e])) == .gate .mux 8 [7, 2, 9]
+
+-- A node of the branch that the condition decides, under a conjunction: in
+-- `Mux(a, b & ~a, b)`, where `a` is 1 the true branch is 0, so the choice
+-- is `~a & b` (`~a` at 5).
+#guard nodeOf (do
+    leaves5
+    let na ← mkNode (.gate .not 1 [0])
+    let t ← mkNode (.gate .and 1 [1, na])
+    mkNode (.gate .mux 1 [0, t, 1])) == .gate .and 1 [5, 1]
+
+-- `a & (~a | b)`: where `a` is 1, `~a | b` is `b`: `a & b`.
+#guard nodeOf (do
+    leaves5
+    let na ← mkNode (.gate .not 1 [0])
+    let o ← mkNode (.gate .or 1 [na, 1])
+    mkNode (.gate .and 1 [0, o])) == .gate .and 1 [0, 1]
+
+-- `a | (~a & b)`: where `a` is 0, `~a & b` is `b`: `a | b`.
+#guard nodeOf (do
+    leaves5
+    let na ← mkNode (.gate .not 1 [0])
+    let o ← mkNode (.gate .and 1 [na, 1])
+    mkNode (.gate .or 1 [0, o])) == .gate .or 1 [0, 1]
+
+-- `a & (b | x[0])` says nothing of `b`: it stays (`b | x[0]` at 6).
+#guard nodeOf (do
+    leaves5
+    let x0 ← mkNode (.gate (.slice 0) 1 [2])
+    let o ← mkNode (.gate .or 1 [1, x0])
+    mkNode (.gate .and 1 [0, o])) == .gate .and 1 [0, 6]
+
+/-! ## Bits, and the rules with no fuel left -/
+
+-- A bit selected past its operand's width is 0; within it, it stays.
+#guard nodeOf (do
+    leaves5
+    let k ← mkNode (.const 4 9)
+    mkNode (.gate .sel 1 [2, k])) == .const 1 0
+#guard nodeOf (do
+    leaves5
+    let k ← mkNode (.const 4 7)
+    mkNode (.gate .sel 1 [2, k])) == .gate .sel 1 [2, 5]
+
+-- `a == 1` is `a`, `a == 0` is `~a`; `x == 1` of 8 bits stays.
+#guard nodeOf (do
+    leaves5
+    let k ← mkNode (.const 1 1)
+    mkNode (.gate .eq 1 [0, k])) == .reg 0 1
+#guard nodeOf (do
+    leaves5
+    let k ← mkNode (.const 1 0)
+    mkNode (.gate .eq 1 [k, 0])) == .gate .not 1 [0]
+#guard nodeOf (do
+    leaves5
+    let k ← mkNode (.const 8 1)
+    mkNode (.gate .eq 1 [2, k])) == .gate .eq 1 [2, 5]
+
+-- With no fuel left, a gate on constants is folded, and `a | 0` is `a`,
+-- but no rule that builds a node applies (`¬¬a` stays).
+#guard nodeOf (do
+    leaves5
+    let k ← mkNode (.const 1 0)
+    simplify 0 (.gate .or 1 [k, k])) == .const 1 0
+#guard nodeOf (do
+    leaves5
+    let k ← mkNode (.const 1 0)
+    simplify 0 (.gate .or 1 [0, k])) == .reg 0 1
+#guard nodeOf (do
+    leaves5
+    let na ← mkNode (.gate .not 1 [0])
+    simplify 0 (.gate .not 1 [na])) == .gate .not 1 [5]
+
+/-! ## The readiness that is 1
+
+A rule that calls an action of an instance under `if c` fires on `~c |
+rdy`, its readiness `rdy` (leaf 1's action 0, here on `a`). The netlist
+the emitter prints for an instance whose actions accept every call
+(`Built.specialize`) has the readiness the constant 1, and the rule's
+fire node the constant; for another, it is the node itself. -/
+
+/-- `~a | rdy`, the `fire` of rule `r`. -/
+def readyNet : Built :=
+  match (do
+      let a ← mkNode (.reg 0 1)
+      let r ← mkNode (.extReady 1 0 a)
+      let na ← mkNode (.gate .not 1 [a])
+      mkNode (.gate .or 1 [na, r])).run {} with
+  | (f, b) =>
+    { nodes := b.nodes
+      leaves := []
+      values := []
+      actions := []
+      clocks := [{ clock := "clk", fires := [("r", f)], values := [], actions := [] }] }
+
+/-- The node of rule `r`'s fire in `readyNet` specialized by `ready`. -/
+def readyFire (ready : Nat → Nat → Bool) : Node :=
+  let P := readyNet.specialize ready
+  ({ nodes := P.nodes } : Builder).get (((P.clocks.head?.bind (·.fires.head?)).map (·.2)).getD 0)
+
+#guard readyNet.nodes[3]? == some (.gate .or 1 [2, 1])
+#guard readyFire (fun j k => j == 1 && k == 0) == .const 1 1
+#guard readyFire (fun _ _ => false) == .gate .or 1 [2, 1]
 
 /-! ## The examples -/
 

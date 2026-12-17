@@ -111,7 +111,11 @@ numbers, every one connected: an input the design does not drive gets
 left unconnected. Since a module has one argument port per method, a
 design that calls a value method of such an instance, or asks the
 readiness of one of its action methods, with more than one argument does
-not compile (`emit` says why). With `withModules` (`tuna verilog
+not compile (`emit` says why), but for the readiness of an instance whose
+actions accept every call (`Extern.alwaysReady`, a block RAM): that
+module's readiness is `1'b1`, and the netlist the emitter prints has it as
+the constant 1 (`printed`, `Built.specialize`), so that the rules fold the
+`fire` of a rule that calls it under a condition, `~c | 1'b1`, to `1'b1`. With `withModules` (`tuna verilog
 --externs`), the modules the design instantiates follow its own, so that
 the text elaborates by itself.
 -/
@@ -1171,8 +1175,27 @@ def emitBuilt (D : Design) (F : FlatModule D.iface) (B : Built)
         | _ => LeafName.childless)
       schedules := clockNames.toList }
 
+/-- Whether action `k` of leaf `j` of `F` is one of an instance of an
+extern of `lib` whose actions accept every call (`Extern.alwaysReady`),
+which the printed module binds to the library's module, whose readiness
+is `1'b1`. -/
+def readyIn (lib : List Externs.Extern) {I : Interface} (F : FlatModule I) (j k : Nat) : Bool :=
+  if h : j < F.S.length then
+    match (F.leaves ⟨j, h⟩).kind with
+    | .extern e J _ => k < J.actions.length && (Externs.findIn lib e J).any (·.1.alwaysReady)
+    | _ => false
+  else false
+
+/-- The netlist the emitter prints for the externs of `lib`: `buildAll`'s,
+with the readiness of the instances whose actions accept every call the
+constant 1 (`Built.specialize`, `readyIn`). -/
+def printed (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all) : Built :=
+  (buildAll D C).specialize (readyIn lib C.flat)
+
 /-- The SystemVerilog module of a compiled design (see the module's
-documentation): its netlist (`Netlist.build`) printed (`emitBuilt`), its
+documentation): its netlist (`printed`: `buildAll`'s, with the readiness
+of the instances of `lib`'s externs that accept every call the constant 1)
+printed (`emitBuilt`), its
 instances of the externs of `lib` bound to their modules, followed by
 those modules if `withModules`, with the names it chose (`Emitted`); or
 why it cannot be printed: a memory larger than the backends support
@@ -1186,7 +1209,7 @@ def emit (D : Design) (C : Compiled D) (lib : List Externs.Extern := Externs.all
   -- enumerated, nor is the netlist built.
   let tooLarge := D.unsupported
   if !tooLarge.isEmpty then .error ("; ".intercalate tooLarge)
-  else emitBuilt D C.flat (buildAll D C) lib withModules
+  else emitBuilt D C.flat (printed D C lib) lib withModules
 
 end Tuna.Verilog
 

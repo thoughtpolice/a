@@ -62,8 +62,8 @@ module collatzEhr (
   logic [7:0] r = 8'h07;
 
   // Logic
-  wire [7:0] n0 = (r[0] == 1'b0) ? (r >> 8'h01) : r;
-  wire [7:0] r_next = (n0[0] == 1'b1) ? ((8'h03 * n0) + 8'h01) : n0;
+  wire [7:0] n0 = ~r[0] ? (r >> 8'h01) : r;
+  wire [7:0] r_next = n0[0] ? ((8'h03 * n0) + 8'h01) : n0;
   wire divide_fired = 1'b1;
   wire multiply_fired = 1'b1;
 
@@ -74,12 +74,15 @@ endmodule
 
 -- `collatz` writes `r` through port 0 in both rules, and at most one of
 -- the writes survives a cycle: `r`'s data is the OR of the two, each
--- gated by its rule's write (`n1`, `n2`), not a multiplexer of one over
--- the other (`HwLog.mergeGated`).
+-- gated by its rule's write, not a multiplexer of one over the other
+-- (`HwLog.mergeGated`). One of the two writes in every cycle: `divide`
+-- where `multiply`, which fires on an odd `r`, does not, which the netlist
+-- finds under what each operand of the choice of `r`'s next value says of
+-- the others (*SystemVerilog* of the notes).
 #guard ((Driver.exec ["verilog", "collatz"]).out.splitOn "\n").filter
     (·.startsWith "  wire [7:0] r_next") ==
-  ["  wire [7:0] r_next = (n1 | n2) ? ((n1 ? (r >> 8'h01) : 8'h00) | " ++
-    "(n2 ? ((8'h03 * r) + 8'h01) : 8'h00)) : r;"]
+  ["  wire [7:0] r_next = (~multiply_fired ? (r >> 8'h01) : 8'h00) | " ++
+    "(multiply_fired ? ((8'h03 * r) + 8'h01) : 8'h00);"]
 
 -- `get` reads `put`'s write through port 1, and `bump` adds one to it.
 -- Both methods always succeed.
@@ -360,11 +363,10 @@ module fifo (
   logic [7:0] data = 8'h00;
 
   // Logic
-  wire n0 = ~(deq_en & valid) & valid;
+  wire n0 = ~deq_en & valid;
   assign canEnq_ret = ~n0;
-  wire n1 = enq_en & canEnq_ret;
-  wire valid_next = n1 | n0;
-  wire [7:0] data_next = n1 ? enq_arg : data;
+  wire valid_next = enq_en | n0;
+  wire [7:0] data_next = (enq_en & canEnq_ret) ? enq_arg : data;
   assign first_ret = valid ? data : 8'h00;
   assign first_ok = valid;
   assign canEnq_ok = 1'b1;
@@ -545,15 +547,16 @@ module dma (
   wire [2:0] waddr_next = mem_write_rdy ? (waddr + 3'h1) : waddr;
   wire n2 = rng_value_ret[0];
   wire drain_fired = ~n2 | mem_deq_rdy;
-  wire mem_deq_en = drain_fired & n2;
+  wire mem_deq_en = mem_deq_rdy & n2;
   wire [31:0] sum_next = mem_deq_en ? (sum + mem_data_ret) : sum;
   wire [7:0] count_next = mem_deq_en ? (count + 8'h01) : count;
   wire [15:0] mem_read_arg = mem_read_rdy ? n0 : 16'h0000;
   wire [47:0] mem_write_arg = mem_write_rdy ? n1 : 48'h000000000000;
   wire n3 = t_count_ret[3:0] == 4'hf;
   wire n4 = ~n3;
-  wire reseed_fired = (n4 | rng_seed_rdy) & (n4 | ~mem_deq_en);
-  wire rng_seed_en = reseed_fired & n3;
+  wire n5 = ~mem_deq_en;
+  wire reseed_fired = (n4 | rng_seed_rdy) & (n4 | n5);
+  wire rng_seed_en = (rng_seed_rdy & n5) & n3;
   wire [31:0] rng_seed_arg = rng_seed_en ? sum : 32'h00000000;
   assign checksum_ret = sum;
   assign checksum_ok = 1'b1;

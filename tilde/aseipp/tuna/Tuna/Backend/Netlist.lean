@@ -23,9 +23,14 @@ with a circuit converted once per stage however many paths lead to it
 roots, without a name (`Built`): what each leaf takes at the end of a
 tick (`LeafRoot`), the outputs from the last stage that gives each, and
 each rule's `fire`: all the emitter prints of the design's logic, which
-it names as it prints it. What a node means is `Node.value` (`Tuna.Proofs.Netlist`),
-against which the conversion and `build` are proved
-(`Tuna.Proofs.NetlistBuild`) and the rules (`Tuna.Proofs.NetlistRules`).
+it names as it prints it. The emitter prints it specialized
+(`Built.specialize`): the readiness of an instance of a library extern
+whose actions accept every call the constant 1, and the nodes that read
+one added again, so that the rules see the constant. What a node means is
+`Node.value` (`Tuna.Proofs.Netlist`), against which the conversion and
+`build` are proved (`Tuna.Proofs.NetlistBuild`), the rules
+(`Tuna.Proofs.NetlistRules`) and the specialization
+(`Tuna.Proofs.NetlistReady`).
 -/
 
 @[expose] public section
@@ -252,7 +257,163 @@ them across the items of a schedule, whose logs it reads by name. -/
       return ← simp (.gate .mux w [cc, t, y₁])
   k
 
-/-- The rules for a choice `n` of `t` and `e` by `c`, of width `w`. -/
+/-! ### What a choice's condition says in its branches
+
+In the true branch of `Mux(c, t, e)` the condition `c` is 1, so is each
+conjunct of `c`, and a select that one of them decides decides its own
+choice; in the false branch `c` is 0, and so is each disjunct. Likewise
+the operands of a conjunction or a disjunction of one bit, each where the
+other does not already decide the gate (`x & y` is `y` where `x` is 1).
+These are BSC's mux simplification under an enclosing choice and its
+AND/OR simplification, syntactic rather than by SAT, in a bounded number
+of levels: a branch is rewritten where what it reads is decided, and the
+nodes on the paths to the rewrites are built again, the rest shared. -/
+
+/-- What the condition `c` of one bit says when its value is `v`, `d`
+levels down: `c` itself, the conjuncts of a true conjunction, the
+disjuncts of a false disjunction and the operand of a complement, each
+with its value (a list of facts, a node of one bit and its value). -/
+@[expose] def Builder.facts (b : Builder) : Nat → Nat → Bool → List (Nat × Bool)
+  | 0, c, v => [(c, v)]
+  | d + 1, c, v =>
+    (c, v) :: match b.get c with
+      | .gate .and 1 [x, y] =>
+        if v ∧ b.width x = 1 ∧ b.width y = 1 then b.facts d x true ++ b.facts d y true else []
+      | .gate .or 1 [x, y] =>
+        if !v ∧ b.width x = 1 ∧ b.width y = 1 then b.facts d x false ++ b.facts d y false else []
+      | .gate .not 1 [x] => if b.width x = 1 then b.facts d x !v else []
+      | _ => []
+
+/-- A comparison `s == k` (or `k == s`) of one bit, of a node with a
+constant of its width: the node and the constant, modulo its width. -/
+@[expose] def Builder.eqAtom? (b : Builder) (a : Nat) : Option (Nat × Nat) :=
+  match b.get a with
+  | .gate .eq 1 [x, y] =>
+    if b.width x = b.width y then
+      match b.const? y with
+      | some k => some (x, k % 2 ^ b.width y)
+      | none =>
+        match b.const? x with
+        | some k => some (y, k % 2 ^ b.width x)
+        | none => none
+    else none
+  | _ => none
+
+/-- A conjunction of two decisions: false if either is, true if both are. -/
+@[expose] def andDecision : Option Bool → Option Bool → Option Bool
+  | some false, _ => some false
+  | _, some false => some false
+  | some true, some true => some true
+  | _, _ => none
+
+/-- A disjunction of two decisions: true if either is, false if both are. -/
+@[expose] def orDecision : Option Bool → Option Bool → Option Bool
+  | some true, _ => some true
+  | _, some true => some true
+  | some false, some false => some false
+  | _, _ => none
+
+/-- Whether the fact `(a, v)` says that `s` is not `k`: `a` is `s == k'`,
+true, with `k' ≠ k`. -/
+@[expose] def Builder.excludes (b : Builder) (s k : Nat) (f : Nat × Bool) : Bool :=
+  f.2 && match b.eqAtom? f.1 with
+    | some (s', k') => s' == s && k' != k
+    | none => false
+
+/-- Whether the facts `F` decide the node `c` of one bit, `d` levels
+down, and to what: a fact about `c`, the complement of a decided node, a
+conjunction with a false conjunct or with both true, a disjunction
+likewise, and `s == k` where `s == k'` holds with `k ≠ k'`. -/
+@[expose] def Builder.decide (b : Builder) (F : List (Nat × Bool)) : Nat → Nat → Option Bool
+  | 0, c => F.lookup c
+  | d + 1, c =>
+    match F.lookup c with
+    | some v => some v
+    | none =>
+      match b.get c with
+      | .gate .not 1 [x] => if b.width x = 1 then (b.decide F d x).map (!·) else none
+      | .gate .and 1 [x, y] =>
+        if b.width x = 1 ∧ b.width y = 1 then andDecision (b.decide F d x) (b.decide F d y)
+        else none
+      | .gate .or 1 [x, y] =>
+        if b.width x = 1 ∧ b.width y = 1 then orDecision (b.decide F d x) (b.decide F d y)
+        else none
+      | .gate .eq 1 _ =>
+        match b.eqAtom? c with
+        | some (s, k) => if F.any (b.excludes s k) then some false else none
+        | none => none
+      | _ => none
+
+/-- How many levels down a condition's facts are taken (`Builder.facts`)
+and a select is decided (`Builder.decide`). -/
+@[expose] def factDepth : Nat := 8
+
+/-- `t`, a gate on `x` and `y`, built again on `x` and `y` rewritten by
+`sub` (`mk` of the two), if either changed; else `t`. -/
+@[expose] def rebuild2 (simp : Node → StateM Builder Nat) (sub : Nat → StateM Builder Nat)
+    (mk : Nat → Nat → Node) (t x y : Nat) : StateM Builder Nat := do
+  let x' ← sub x
+  let y' ← sub y
+  if x' == x && y' == y then pure t else simp (mk x' y')
+
+/-- `t`, a gate on `x`, built again on `x` rewritten by `sub` (`mk` of
+it), if it changed; else `t`. -/
+@[expose] def rebuild1 (simp : Node → StateM Builder Nat) (sub : Nat → StateM Builder Nat)
+    (mk : Nat → Node) (t x : Nat) : StateM Builder Nat := do
+  let x' ← sub x
+  if x' == x then pure t else simp (mk x')
+
+/-- The node `t` where the facts `F` hold, `d` levels down: a node of one
+bit that they decide is that constant; a choice whose select they decide
+is its branch; a choice, a conjunction, a disjunction or a complement of
+one bit is built again on its operands so rewritten, if any changed. The
+node itself if nothing did. -/
+@[expose] def underFacts (simp : Node → StateM Builder Nat) (b : Builder) (F : List (Nat × Bool)) :
+    Nat → Nat → StateM Builder Nat
+  | 0, t => pure t
+  | d + 1, t =>
+    match (if b.width t = 1 then b.decide F factDepth t else none) with
+    | some v => insert (.const 1 (if v then 1 else 0))
+    | none =>
+      match b.get t with
+      | .gate .mux w [c, x, y] =>
+        if b.width c = 1 ∧ b.width x = w ∧ b.width y = w then
+          match b.decide F factDepth c with
+          | some true => underFacts simp b F d x
+          | some false => underFacts simp b F d y
+          | none => rebuild2 simp (underFacts simp b F d) (fun x' y' => .gate .mux w [c, x', y']) t x y
+        else pure t
+      | .gate .and 1 [x, y] =>
+        if b.width x = 1 ∧ b.width y = 1 then
+          rebuild2 simp (underFacts simp b F d) (fun x' y' => .gate .and 1 [x', y']) t x y
+        else pure t
+      | .gate .or 1 [x, y] =>
+        if b.width x = 1 ∧ b.width y = 1 then
+          rebuild2 simp (underFacts simp b F d) (fun x' y' => .gate .or 1 [x', y']) t x y
+        else pure t
+      | .gate .not 1 [x] =>
+        if b.width x = 1 then
+          rebuild1 simp (underFacts simp b F d) (fun x' => .gate .not 1 [x']) t x
+        else pure t
+      | _ => pure t
+
+/-- How many levels of a branch are rewritten under its condition's
+facts (`underFacts`). -/
+@[expose] def ctxDepth : Nat := 3
+
+/-- `Mux(c, t, e)` with `t` rewritten where `c` is 1 and `e` where it is
+0 (`underFacts`), if either changes; else the netlist as it was, and `k`. -/
+@[expose] def muxCtx (simp : Node → StateM Builder Nat) (b : Builder) (w c t e : Nat)
+    (k : StateM Builder Nat) : StateM Builder Nat := do
+  let s ← get
+  let t' ← underFacts simp b (b.facts factDepth c true) ctxDepth t
+  let e' ← underFacts simp b (b.facts factDepth c false) ctxDepth e
+  if t' != t || e' != e then simp (.gate .mux w [c, t', e']) else do
+    set s
+    k
+
+/-- The rules for a choice `n` of `t` and `e` by `c`, of width `w`: its
+branches under what `c` says, then Kôika's. -/
 @[expose] def muxRules (simp : Node → StateM Builder Nat) (b : Builder) (n : Node) (w c t e : Nat) :
     StateM Builder Nat := do
   -- A condition of one bit, branches of the result's width.
@@ -261,7 +422,7 @@ them across the items of a schedule, whose logs it reads by name. -/
   match b.const? c with
   | some v => return if v % 2 = 1 then t else e
   | none => pure ()
-  let k := muxInThen simp b w c t e (muxInElse simp b w c t e (insert n))
+  let k := muxCtx simp b w c t e (muxInThen simp b w c t e (muxInElse simp b w c t e (insert n)))
   if w = 1 then muxBool simp b c t e k else k
 
 /-- The rules of `z & other`, as of `other & z`: by identities, absorption
@@ -400,9 +561,57 @@ constants. -/
   | _ => pure ()
   k
 
+/-- A bit selected past its operand's width is 0 (which the printer
+writes `1'b0`, as the IR computes it); a comparison of a bit with a
+constant is the bit, or its complement. -/
+@[expose] def bitRules (simp : Node → StateM Builder Nat) (b : Builder) (op : Op) (w : Nat)
+    (args : List Nat) (k : StateM Builder Nat) : StateM Builder Nat :=
+  match op, args with
+  | .sel, [a, i] =>
+    match b.const? i with
+    | some v => if w = 1 ∧ b.width a ≤ v % 2 ^ b.width i then insert (.const 1 0) else k
+    | none => k
+  | .eq, [x, y] =>
+    if w = 1 ∧ b.width x = 1 ∧ b.width y = 1 then
+      match b.const? y with
+      | some v => if v % 2 = 1 then pure x else simp (.gate .not 1 [x])
+      | none =>
+        match b.const? x with
+        | some v => if v % 2 = 1 then pure y else simp (.gate .not 1 [y])
+        | none => k
+    else k
+  | _, _ => k
+
+/-- `x op y`, a conjunction (`v` true) or a disjunction (`v` false) of
+one bit, with `y` rewritten where `x` is `v`, or else `x` where `y` is
+`v` (`underFacts`): where the operand assumed is not `v`, the gate is that
+operand's value whatever the other. One operand at a time, each rewritten
+under the other as it was. Else the netlist as it was, and `k`. -/
+@[expose] def andOrCtx (simp : Node → StateM Builder Nat) (b : Builder) (op : Op) (v : Bool)
+    (x y : Nat) (k : StateM Builder Nat) : StateM Builder Nat := do
+  let s ← get
+  let y' ← underFacts simp b (b.facts factDepth x v) ctxDepth y
+  if y' != y then simp (.gate op 1 [x, y']) else do
+    let x' ← underFacts simp b (b.facts factDepth y v) ctxDepth x
+    if x' != x then simp (.gate op 1 [x', y]) else do
+      set s
+      k
+
+/-- The rules of a conjunction or a disjunction of one bit under what
+each operand says of the other (`andOrCtx`). -/
+@[expose] def ctxRules (simp : Node → StateM Builder Nat) (b : Builder) (op : Op) (w : Nat)
+    (args : List Nat) (k : StateM Builder Nat) : StateM Builder Nat :=
+  match op, args with
+  | .and, [x, y] =>
+    if w = 1 ∧ b.width x = 1 ∧ b.width y = 1 then andOrCtx simp b .and true x y k else k
+  | .or, [x, y] =>
+    if w = 1 ∧ b.width x = 1 ∧ b.width y = 1 then andOrCtx simp b .or false x y k else k
+  | _, _ => k
+
 /-- The rules for a gate `n`, `op` of width `w` on `args`, but a choice:
 constant folding, then the rules of its operator, the halves of a
-concatenation, and a unary gate on a choice of constants. -/
+concatenation, a unary gate on a choice of constants, bits, and an operand
+of a conjunction or a disjunction of one bit under the other. -/
 @[expose] def gateRules (simp : Node → StateM Builder Nat) (b : Builder) (n : Node) (op : Op) (w : Nat)
     (args : List Nat) : StateM Builder Nat := do
   let consts := args.filterMap fun a => (b.const? a).map fun v => (b.width a, v)
@@ -410,12 +619,51 @@ concatenation, and a unary gate on a choice of constants. -/
     match fold op w consts with
     | some v => return ← insert (.const w v)
     | none => pure ()
-  opRules simp b op w args (halvesRules b op w args (unaryMuxRules simp b op w args (insert n)))
+  opRules simp b op w args (halvesRules b op w args (unaryMuxRules simp b op w args
+    (bitRules simp b op w args (ctxRules simp b op w args (insert n)))))
+
+/-- The rules of a gate but a choice that add no node of their own:
+constant folding and the identities of `and`, `or` and `xor`. -/
+@[expose] def basicGate (b : Builder) (n : Node) (op : Op) (w : Nat) (args : List Nat) :
+    StateM Builder Nat :=
+  let consts := args.filterMap fun a => (b.const? a).map fun v => (b.width a, v)
+  match (if consts.length = args.length then fold op w consts else none) with
+  | some v => insert (.const w v)
+  | none =>
+    match op, args with
+    | .and, [x, y] => andRules b w x y (insert n)
+    | .or, [x, y] =>
+      if b.width x = w ∧ b.width y = w then orWith b w x y (orWith b w y x (insert n)) else insert n
+    | .xor, [x, y] => xorRules b w x y (insert n)
+    | _, _ => insert n
+
+/-- A node added with no fuel left (`simplify 0`), by the rules that add
+no node of their own: a node of no bits is `0`, a constant is truncated, a
+choice of two equal branches or by a constant is that branch, and a gate
+but a choice as `basicGate` says. So that a node a rule builds at the end
+of the fuel, after rewrites under a choice's condition (`underFacts`), is
+folded where its operands are constants: `x | 0` and `~(0 | 0)` are not
+printed. -/
+@[expose] def basic (n : Node) : StateM Builder Nat := do
+  let b ← get
+  if n.width = 0 then return ← insert (.const 0 0)
+  match n with
+  | .const w v => insert (.const w (v % 2 ^ w))
+  | .gate .mux w [c, t, e] =>
+    if b.width c = 1 ∧ b.width t = w ∧ b.width e = w then
+      if t == e then pure t else
+        match b.const? c with
+        | some v => pure (if v % 2 = 1 then t else e)
+        | none => insert n
+    else insert n
+  | .gate op w args => basicGate b n op w args
+  | n => insert n
 
 /-- Adds a node, simplified (see the module's documentation); its
-position. `fuel` bounds the simplification of the nodes a rule builds. -/
+position. `fuel` bounds the simplification of the nodes a rule builds;
+with none left, a node is added by the rules that build none (`basic`). -/
 @[expose] def simplify : Nat → Node → StateM Builder Nat
-  | 0, n => insert n
+  | 0, n => basic n
   | fuel + 1, n => do
     let b ← get
     if n.width = 0 then return ← insert (.const 0 0)
@@ -790,5 +1038,98 @@ def buildAll (D : Design) (C : Compiled D) : Built :=
   let ((leaves, values, actions, clocks), s) := (buildM D C).run ({}, {})
   let (ders, (b, _)) := (buildDerivedM D C).run s
   { nodes := b.nodes, leaves, values, actions, clocks, derived := ders }
+
+/-! ## The netlist the emitter prints: readiness that is 1
+
+An instance of a library extern whose actions accept every call
+(`Extern.alwaysReady`, a block RAM) has readiness 1, whatever its state
+and argument; but the netlist reads it from the oracle (`Node.extReady`),
+for every oracle, and only the printer knew it as `1'b1`, after every rule
+had run, so that a rule's `fire` that tests it, `~c | rdy` for a call under
+`if c`, stayed `~c | 1'b1`. The netlist the emitter prints is `buildAll`'s
+with each such readiness the constant 1 and every node that reads one
+added again by `mkNode` (`Built.specialize`), so that the rules see the
+constant, after `buildAll`'s nodes, which are left as they are: what it
+computes is `buildAll`'s wherever those instances accept every call, which
+is what the printed module's instances of the library's modules, whose
+readiness is `1'b1`, do. -/
+
+/-- A node with its operands renamed by `m`. -/
+def Node.mapArgs (m : Nat → Nat) : Node → Node
+  | .gate op w args => .gate op w (args.map m)
+  | .memRead j w a => .memRead j w (m a)
+  | .extValue j k w a => .extValue j k w (m a)
+  | .extReady j k a => .extReady j k (m a)
+  | n => n
+
+/-- Whether a node is the readiness of action `k` of leaf `j` with
+`ready j k`. -/
+def Node.readyIn (ready : Nat → Nat → Bool) : Node → Bool
+  | .extReady j k _ => ready j k
+  | _ => false
+
+/-- A netlist of the nodes `nodes`, each found again by `insert` at its
+position. -/
+def Builder.ofNodes (nodes : Array Node) : Builder :=
+  { nodes,
+    index := (nodes.foldl (fun (acc : HashMap Node Nat × Nat) n => (acc.1.insert n acc.2, acc.2 + 1))
+      ({}, 0)).1 }
+
+/-- The copy of node `i` of `nodes`, after the copies `m` of the nodes
+before it: the constant 1 for the readiness of action `k` of leaf `j`
+where `ready j k`, the node itself if none of its operands was copied, and
+otherwise the node on its operands' copies, added by `mkNode`. -/
+def specializeStep (ready : Nat → Nat → Bool) (nodes : Array Node) (m : Array Nat)
+    (i : Nat) : StateM Builder (Array Nat) := do
+  let n := nodes[i]?.getD (.const 0 0)
+  let n' := if n.readyIn ready then .const 1 1 else n.mapArgs fun a => m[a]?.getD a
+  if n' == n then pure (m.push i) else m.push <$> mkNode n'
+
+/-- The copies of the nodes of `nodes`, in order (`specializeStep`). -/
+def specializeNodes (ready : Nat → Nat → Bool) (nodes : Array Node) :
+    StateM Builder (Array Nat) :=
+  (List.range nodes.size).foldlM (specializeStep ready nodes) #[]
+
+/-- The specialization of `B` (`Built.specialize`): from `B`'s nodes, the
+constant `0` of no bits added, then the copies of the nodes
+(`specializeNodes`); the constant's position and the copies'. -/
+def Built.specializeRun (ready : Nat → Nat → Bool) (B : Built) : (Nat × Array Nat) × Builder :=
+  (do
+    let z ← insert (.const 0 0)
+    let m ← specializeNodes ready B.nodes
+    return (z, m)).run (Builder.ofNodes B.nodes)
+
+/-- The position of node `i`'s copy in a specialization of `B` (`run`):
+the constant `0` of no bits past `B`'s nodes, which read so in `B`. -/
+def Built.copyIn (B : Built) (run : (Nat × Array Nat) × Builder) (i : Nat) : Nat :=
+  if i < B.nodes.size then run.1.2[i]?.getD i else run.1.1
+
+/-- The position of node `i` itself in a specialization of `B` (`run`),
+which keeps `B`'s nodes: the constant `0` of no bits past them. -/
+def Built.keepIn (B : Built) (run : (Nat × Array Nat) × Builder) (i : Nat) : Nat :=
+  if i < B.nodes.size then i else run.1.1
+
+/-- A leaf's roots, each node renamed by `f`. -/
+def LeafRoot.map (f : Nat → Nat) : LeafRoot → LeafRoot
+  | .reg r => .reg { r with next := f r.next }
+  | .mem mr => .mem ⟨mr.ports.map fun (en, a, d) => (f en, f a, f d)⟩
+  | .extern er => .extern ⟨er.actions.map fun (en, a) => (f en, f a)⟩
+  | .childless => .childless
+
+/-- The netlist `B` with the readiness of action `k` of leaf `j` the
+constant 1 where `ready j k` (see above): `B`'s nodes, then the copies of
+those that read such a readiness (`specializeNodes`); the roots of the
+leaves, the methods and the rules on the copies of their nodes
+(`Built.copyIn`), and the derived resets' roots on `B`'s own
+(`Built.keepIn`), which they read as they were, whatever the oracle. -/
+def Built.specialize (ready : Nat → Nat → Bool) (B : Built) : Built :=
+  let run := B.specializeRun ready
+  let f := B.copyIn run
+  { nodes := run.2.nodes
+    leaves := B.leaves.map (LeafRoot.map f)
+    values := B.values.map (Option.map fun (r, ok) => (f r, f ok))
+    actions := B.actions.map (Option.map f)
+    clocks := B.clocks.map fun cr => { cr with fires := cr.fires.map fun (n, i) => (n, f i) }
+    derived := B.derived.map fun (n, i) => (n, B.keepIn run i) }
 
 end Tuna.Verilog

@@ -19,6 +19,8 @@ public import Tuna.Check.Lint
 public import Tuna.Flat.Basic
 public import Tuna.Flat.Flatten
 public import Tuna.Opt.Basic
+public import Tuna.Opt.Assume
+public import Tuna.Opt.Lift
 public import Tuna.Opt.Local
 public import Tuna.Opt.Schedule
 public import Tuna.Circuit.Basic
@@ -56,6 +58,7 @@ public import Tuna.Proofs.NetlistBuild
 public import Tuna.Proofs.NetlistWF
 public import Tuna.Proofs.NetlistExpr
 public import Tuna.Proofs.NetlistDerived
+public import Tuna.Proofs.NetlistReady
 public import Tuna.Proofs.NetlistNames
 public import Tuna.Proofs.Certify
 public import Tuna.Proofs.Equiv
@@ -63,6 +66,8 @@ public import Tuna.Proofs.KernelEquiv
 public import Tuna.Proofs.Schedule
 public import Tuna.Proofs.Reads
 public import Tuna.Proofs.Reorder
+public import Tuna.Proofs.Assume
+public import Tuna.Proofs.Lift
 public import Tuna.Proofs.Guard
 public import Tuna.Proofs.Scheduler
 public import Tuna.Theorems

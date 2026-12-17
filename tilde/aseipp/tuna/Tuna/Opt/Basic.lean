@@ -98,6 +98,20 @@ def guard? {Γ : Ctx} : Action S Γ .unit → Option (Action S Γ .bool × Actio
   | ite g body abort => some (g, body)
   | _ => none
 
+/-- Whether the action aborts whatever happens: it is `abort`, or one of
+the parts every run evaluates does. A rule with such a body never fires
+and never changes a log. -/
+def alwaysFails : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Bool
+  | _, _, const _ | _, _, var _ => false
+  | _, _, abort => true
+  | _, _, let_ _ e body => e.alwaysFails || body.alwaysFails
+  | _, _, seq a b => a.alwaysFails || b.alwaysFails
+  | _, _, ite c t e => c.alwaysFails || (t.alwaysFails && e.alwaysFails)
+  | _, _, unop _ a => a.alwaysFails
+  | _, _, binop _ a b => a.alwaysFails || b.alwaysFails
+  | _, _, callValue _ _ arg => arg.alwaysFails
+  | _, _, callAction _ _ arg => arg.alwaysFails
+
 /-- The constant an action is, if it is one. -/
 def const? {Γ : Ctx} {τ : Ty} : Action S Γ τ → Option τ.denote
   | const c => some c

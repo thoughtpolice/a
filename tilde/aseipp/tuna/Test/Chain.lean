@@ -122,11 +122,11 @@ module chain4 (
   // Logic
   wire n0 = r == 16'h0000;
   wire r1_fired = ~n0;
-  wire n1 = n0 | (r1_fired & (r == 16'h0001));
+  wire n1 = n0 | (r == 16'h0001);
   wire r2_fired = ~n1;
-  wire n2 = n1 | (r2_fired & (r == 16'h0002));
+  wire n2 = n1 | (r == 16'h0002);
   wire r3_fired = ~n2;
-  wire [15:0] r_next = (n2 | (r3_fired & (r == 16'h0003))) ? (r + 16'h0001) : r;
+  wire [15:0] r_next = (n2 | (r == 16'h0003)) ? (r + 16'h0001) : r;
   wire r0_fired = 1'b1;
 
   // Updates

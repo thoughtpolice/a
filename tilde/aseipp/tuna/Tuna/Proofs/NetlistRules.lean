@@ -27,9 +27,20 @@ typed circuit always has them, and a gate of other widths is `0`, which
 no rule assumes. The nodes a rule builds are added by `simplify` with
 less fuel, sound and of the width asked by induction (`Adder`,
 `simplify_adder`), each read in the netlist it extends
-(`Builder.Adds.prior`, `Builder.Adds.prior_old`). Also `fold` as the IR's
+(`Builder.Adds.prior`, `Builder.Adds.prior_old`), and with no fuel left by
+the rules that build none (`basic_adder`). Also `fold` as the IR's
 operators at a typed circuit's widths (`fold_unop`, `fold_binop`), on
 operands modulo their widths (`fold_mod`).
+
+The rules under a choice's condition carry facts, nodes of one bit with
+their values (`FactsHold`): what a condition says when it has its value
+holds (`facts_sound`), what the facts decide is so where they hold
+(`decide_sound`, with a comparison with a constant `eqAtom_value`), and a
+node rewritten under them reads as the node wherever they hold
+(`underFacts_holds`, `Under`); so a choice whose branches are rewritten
+where its condition is 1 and 0 (`muxCtx_holds`), and a conjunction or a
+disjunction of one bit with an operand rewritten where the other is 1 or
+0 (`andOrCtx_holds`), are the node.
 -/
 
 @[expose] public section
@@ -95,6 +106,14 @@ theorem get {Q : Builder → Builder → Prop} :
     Holds (MonadState.get : StateM Builder Builder) b Q ↔ Q b b :=
   ⟨fun h => h _ _ rfl, fun h _ _ e => by cases e; exact h⟩
 
+theorem set {s : Builder} {Q : PUnit → Builder → Prop} :
+    Holds (MonadStateOf.set s : StateM Builder PUnit) b Q ↔ Q ⟨⟩ s :=
+  ⟨fun h => h _ _ rfl, fun h _ _ e => by cases e; exact h⟩
+
+theorem imp {m : StateM Builder α} {P Q : α → Builder → Prop} (h : Holds m b P)
+    (hPQ : ∀ a b', P a b' → Q a b') : Holds m b Q :=
+  fun a b' e => hPQ a b' (h a b' e)
+
 end Holds
 
 /-- A way of adding a node that gives what `Builder.Adds` says: sound,
@@ -102,6 +121,25 @@ and the position of a node of the node's width. -/
 def Adder (mk : Node → StateM Builder Nat) : Prop :=
   ∀ (b : Builder) (n : Node) (i : Nat) (b' : Builder), b.Wf → (∀ a ∈ n.args, a < b.nodes.size) →
     (mk n).run b = (i, b') → b.Adds n i b'
+
+/-- The facts `F` hold in the netlist `nodes`: each node has the value
+given. -/
+def FactsHold {S : Scope} {I : Interface} (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
+    (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+    (nodes : Array Node) (F : List (Nat × Bool)) : Prop :=
+  ∀ p ∈ F, (Netlist.prior O leaves R env resets nodes p.1).2 = p.2.toNat
+
+/-- What `underFacts` gives for the node `t` of `b`, run from a netlist
+`b₀` that extends `b`: a well-formed netlist `b'` that extends `b₀` and a
+node `t'` of it of `t`'s width that reads as `t` wherever the facts `F`
+hold in `b`. -/
+def Under (b : Builder) (F : List (Nat × Bool)) (t : Nat) (b₀ : Builder) (t' : Nat) (b' : Builder) :
+    Prop :=
+  b'.Wf ∧ b₀.Extends b' ∧ t' < b'.nodes.size ∧ b'.width t' = b.width t ∧
+    ∀ {S : Scope} {I : Interface} (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
+      (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool),
+      FactsHold O leaves R env resets b.nodes F →
+        Netlist.prior O leaves R env resets b'.nodes t' = Netlist.prior O leaves R env resets b.nodes t
 
 /-- `insert` is an `Adder`. -/
 theorem insert_adder : Adder insert := fun _ _ _ _ hwf hn h => insert_adds hwf hn h
@@ -1259,6 +1297,692 @@ theorem const_fold_adds {b b₁ : Builder} (hwf : b.Wf) {op : Op} {w v j : Nat} 
     BitVec.toNat_ofNat, Nat.mod_eq_of_lt (fold_lt hf)]
   rfl
 
+
+/-! ## What a choice's condition says in its branches -/
+
+section Facts
+
+variable {S : Scope} {I : Interface} (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
+  (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+
+theorem valueIn_eq {nodes : Array Node} {w x y : Nat} {X Y : BitVec w}
+    (hx : Netlist.prior O leaves R env resets nodes x = (w, X.toNat))
+    (hy : Netlist.prior O leaves R env resets nodes y = (w, Y.toNat)) :
+    (Node.gate .eq 1 [x, y]).valueIn O leaves R env resets nodes = (BitVec.ofBool (X == Y)).toNat := by
+  rw [valueIn_gate (op := .eq) nofun]
+  simp [hx, hy, fold, Binop.eval, BitVec.setWidth_eq]
+
+/-- A node of one bit is `0` or `1`. -/
+theorem prior_bit {b : Builder} {a : Nat} (hw : b.width a = 1) :
+    ∃ v : Bool, Netlist.prior O leaves R env resets b.nodes a = (1, v.toNat) := by
+  obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hw
+  rcases bv1_cases X with rfl | rfl
+  · exact ⟨false, hpx⟩
+  · exact ⟨true, hpx⟩
+
+theorem lookup_mem {F : List (Nat × Bool)} {c : Nat} {v : Bool} (h : F.lookup c = some v) :
+    (c, v) ∈ F := by
+  induction F with
+  | nil => simp [List.lookup] at h
+  | cons p F ih =>
+    obtain ⟨a, u⟩ := p
+    simp only [List.lookup] at h
+    split at h
+    · rename_i hca
+      simp only [beq_iff_eq] at hca
+      cases h
+      subst hca
+      exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+/-- What a condition says is so where it has its value (`Builder.facts`). -/
+theorem facts_sound {b : Builder} (hwf : b.Wf) :
+    ∀ (d c : Nat) (v : Bool), (Netlist.prior O leaves R env resets b.nodes c).2 = v.toNat →
+      FactsHold O leaves R env resets b.nodes (b.facts d c v)
+  | 0, c, v, h => by
+    intro p hp
+    simp only [Builder.facts, List.mem_singleton] at hp
+    subst hp
+    exact h
+  | d + 1, c, v, h => by
+    intro p hp
+    unfold Builder.facts at hp
+    rw [List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · exact h
+    · have hc := prior_get O leaves R env resets hwf c
+      split at hp
+      · rename_i x y hg
+        split at hp
+        · rename_i hxy
+          obtain ⟨rfl, hwx, hwy⟩ := hxy
+          obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hwx
+          obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hwy
+          rw [hg, valueIn_and hpx hpy, h] at hc
+          have hX : X = 1#1 ∧ Y = 1#1 := by
+            rcases bv1_cases X with rfl | rfl <;> rcases bv1_cases Y with rfl | rfl <;>
+              first | exact ⟨rfl, rfl⟩ | (exfalso; revert hc; decide)
+          rcases List.mem_append.mp hp with hp | hp
+          · exact facts_sound hwf d x true (by rw [hpx, hX.1]; rfl) p hp
+          · exact facts_sound hwf d y true (by rw [hpy, hX.2]; rfl) p hp
+        · simp at hp
+      · rename_i x y hg
+        split at hp
+        · rename_i hxy
+          obtain ⟨hv, hwx, hwy⟩ := hxy
+          simp only [Bool.not_eq_true'] at hv
+          subst hv
+          obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hwx
+          obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hwy
+          rw [hg, valueIn_or hpx hpy, h] at hc
+          have hX : X = 0#1 ∧ Y = 0#1 := by
+            rcases bv1_cases X with rfl | rfl <;> rcases bv1_cases Y with rfl | rfl <;>
+              first | exact ⟨rfl, rfl⟩ | (exfalso; revert hc; decide)
+          rcases List.mem_append.mp hp with hp | hp
+          · exact facts_sound hwf d x false (by rw [hpx, hX.1]; rfl) p hp
+          · exact facts_sound hwf d y false (by rw [hpy, hX.2]; rfl) p hp
+        · simp at hp
+      · rename_i x hg
+        split at hp
+        · rename_i hx
+          obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hx
+          rw [hg, valueIn_not hpx, h] at hc
+          refine facts_sound hwf d x (!v) ?_ p hp
+          rw [hpx]
+          rcases bv1_cases X with rfl | rfl <;> cases v <;>
+            first | rfl | (exfalso; revert hc; decide)
+        · simp at hp
+      · simp at hp
+
+theorem ofBool_beq_toNat {n : Nat} (X : BitVec n) (K : Nat) :
+    (BitVec.ofBool (X == BitVec.ofNat n K)).toNat = if X.toNat = K % 2 ^ n then 1 else 0 := by
+  by_cases hk : X.toNat = K % 2 ^ n
+  · have : X = BitVec.ofNat n K := BitVec.eq_of_toNat_eq (by simpa using hk)
+    simp [this]
+  · have : X ≠ BitVec.ofNat n K := fun e => hk (by rw [e]; simp)
+    simp [this, hk]
+
+/-- A comparison with a constant (`Builder.eqAtom?`) is `1` exactly when
+the node compared has the constant's value. -/
+theorem eqAtom_value {b : Builder} (hwf : b.Wf) {a s k : Nat} (h : b.eqAtom? a = some (s, k)) :
+    (Netlist.prior O leaves R env resets b.nodes a).2 =
+      if (Netlist.prior O leaves R env resets b.nodes s).2 = k then 1 else 0 := by
+  unfold Builder.eqAtom? at h
+  split at h
+  · rename_i x y hg
+    split at h
+    · rename_i hxy
+      have hc := prior_get O leaves R env resets hwf a
+      obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b (w := b.width x) rfl
+      obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b (w := b.width x) hxy.symm
+      rw [hg, valueIn_eq O leaves R env resets hpx hpy] at hc
+      rw [hc]
+      cases hK : b.const? y with
+      | some K =>
+        rw [hK] at h
+        obtain rfl := bv_of_const hwf hpy hxy.symm hK
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        rw [hpx, ← hxy]
+        exact ofBool_beq_toNat X K
+      | none =>
+        rw [hK] at h
+        cases hK' : b.const? x with
+        | some K =>
+          rw [hK'] at h
+          obtain rfl := bv_of_const hwf hpx rfl hK'
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          rw [hpy, BEq.comm]
+          exact ofBool_beq_toNat Y K
+        | none => rw [hK'] at h; cases h
+    · cases h
+  · cases h
+
+theorem andDecision_cases {u v : Option Bool} {r : Bool} (h : andDecision u v = some r) :
+    (u = some false ∧ r = false) ∨ (v = some false ∧ r = false) ∨
+      (u = some true ∧ v = some true ∧ r = true) := by
+  rcases u with _ | _ | _ <;> rcases v with _ | _ | _ <;> simp_all [andDecision]
+
+theorem orDecision_cases {u v : Option Bool} {r : Bool} (h : orDecision u v = some r) :
+    (u = some true ∧ r = true) ∨ (v = some true ∧ r = true) ∨
+      (u = some false ∧ v = some false ∧ r = false) := by
+  rcases u with _ | _ | _ <;> rcases v with _ | _ | _ <;> simp_all [orDecision]
+
+/-- What the facts decide is so where they hold (`Builder.decide`). -/
+theorem decide_sound {b : Builder} (hwf : b.Wf) {F : List (Nat × Bool)}
+    (hF : FactsHold O leaves R env resets b.nodes F) :
+    ∀ (d c : Nat) (v : Bool), b.decide F d c = some v →
+      (Netlist.prior O leaves R env resets b.nodes c).2 = v.toNat
+  | 0, c, v, h => hF _ (lookup_mem h)
+  | d + 1, c, v, h => by
+    unfold Builder.decide at h
+    split at h
+    · rename_i u hu
+      cases h
+      exact hF _ (lookup_mem hu)
+    · have hc := prior_get O leaves R env resets hwf c
+      split at h
+      · rename_i x hg
+        split at h
+        · rename_i hx
+          obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hx
+          rw [hg, valueIn_not hpx] at hc
+          rw [hc]
+          cases hd : b.decide F d x with
+          | none => rw [hd] at h; cases h
+          | some u =>
+            rw [hd] at h
+            cases h
+            have := decide_sound hwf hF d x u hd
+            rw [hpx] at this
+            rcases bv1_cases X with rfl | rfl <;> cases u <;>
+              first | rfl | (exfalso; revert this; decide)
+        · cases h
+      · rename_i x y hg
+        split at h
+        · rename_i hxy
+          obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hxy.1
+          obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hxy.2
+          rw [hg, valueIn_and hpx hpy] at hc
+          rw [hc]
+          rcases andDecision_cases h with ⟨hd, rfl⟩ | ⟨hd, rfl⟩ | ⟨hd, hd', rfl⟩
+          · have := decide_sound hwf hF d x _ hd
+            rw [hpx] at this
+            rcases bv1_cases X with rfl | rfl <;> rcases bv1_cases Y with rfl | rfl <;>
+              first | rfl | (exfalso; revert this; decide)
+          · have := decide_sound hwf hF d y _ hd
+            rw [hpy] at this
+            rcases bv1_cases X with rfl | rfl <;> rcases bv1_cases Y with rfl | rfl <;>
+              first | rfl | (exfalso; revert this; decide)
+          · have h1 := decide_sound hwf hF d x _ hd
+            have h2 := decide_sound hwf hF d y _ hd'
+            rw [hpx] at h1
+            rw [hpy] at h2
+            rcases bv1_cases X with rfl | rfl <;> rcases bv1_cases Y with rfl | rfl <;>
+              first | rfl | (exfalso; revert h1; decide) | (exfalso; revert h2; decide)
+        · cases h
+      · rename_i x y hg
+        split at h
+        · rename_i hxy
+          obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hxy.1
+          obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hxy.2
+          rw [hg, valueIn_or hpx hpy] at hc
+          rw [hc]
+          rcases orDecision_cases h with ⟨hd, rfl⟩ | ⟨hd, rfl⟩ | ⟨hd, hd', rfl⟩
+          · have := decide_sound hwf hF d x _ hd
+            rw [hpx] at this
+            rcases bv1_cases X with rfl | rfl <;> rcases bv1_cases Y with rfl | rfl <;>
+              first | rfl | (exfalso; revert this; decide)
+          · have := decide_sound hwf hF d y _ hd
+            rw [hpy] at this
+            rcases bv1_cases X with rfl | rfl <;> rcases bv1_cases Y with rfl | rfl <;>
+              first | rfl | (exfalso; revert this; decide)
+          · have h1 := decide_sound hwf hF d x _ hd
+            have h2 := decide_sound hwf hF d y _ hd'
+            rw [hpx] at h1
+            rw [hpy] at h2
+            rcases bv1_cases X with rfl | rfl <;> rcases bv1_cases Y with rfl | rfl <;>
+              first | rfl | (exfalso; revert h1; decide) | (exfalso; revert h2; decide)
+        · cases h
+      · split at h
+        · rename_i s' k hat
+          split at h
+          · rename_i hany
+            cases h
+            obtain ⟨f, hmem, hp⟩ := List.any_eq_true.mp hany
+            unfold Builder.excludes at hp
+            simp only [Bool.and_eq_true] at hp
+            obtain ⟨hf2, hp⟩ := hp
+            split at hp
+            · rename_i s'' k' hat'
+              simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hp
+              obtain ⟨rfl, hk⟩ := hp
+              have ha := hF _ hmem
+              rw [hf2, eqAtom_value O leaves R env resets hwf hat'] at ha
+              have hs : (Netlist.prior O leaves R env resets b.nodes s'').2 = k' := by
+                by_cases hne : (Netlist.prior O leaves R env resets b.nodes s'').2 = k'
+                · exact hne
+                · simp [hne] at ha
+              rw [eqAtom_value O leaves R env resets hwf hat, hs]
+              simp [hk]
+            · cases hp
+          · cases h
+        · cases h
+      · cases h
+
+end Facts
+
+/-! ### Rewriting a node where facts hold -/
+
+namespace Under
+
+variable {b b₀ b₁ b' : Builder} {F : List (Nat × Bool)} {t t' : Nat}
+
+/-- `t` itself, in any netlist that extends `b`. -/
+theorem refl (hwf : b.Wf) (ht : t < b.nodes.size) (hwf₀ : b₀.Wf) (hext : b.Extends b₀) :
+    Under b F t b₀ t b₀ :=
+  ⟨hwf₀, Builder.Extends.refl _, Nat.lt_of_lt_of_le ht hext.1, hext.width ht,
+    fun _ _ _ _ _ _ => Netlist.prior_extends hwf hext ht⟩
+
+/-- `t` itself, in a netlist `b'` that extends both `b` and `b₀`. -/
+theorem keep (hwf : b.Wf) (ht : t < b.nodes.size) (hwf' : b'.Wf) (h₀ : b₀.Extends b')
+    (hext : b.Extends b') : Under b F t b₀ t b' :=
+  ⟨hwf', h₀, Nat.lt_of_lt_of_le ht hext.1, hext.width ht,
+    fun _ _ _ _ _ _ => Netlist.prior_extends hwf hext ht⟩
+
+/-- A node read in a netlist that extends the one it came in. -/
+theorem prior_after (h : Under b F t b₀ t' b₁) (hext : b₁.Extends b') {S : Scope} {I : Interface}
+    (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
+    (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+    (hF : FactsHold O leaves R env resets b.nodes F) :
+    Netlist.prior O leaves R env resets b'.nodes t' = Netlist.prior O leaves R env resets b.nodes t :=
+  (Netlist.prior_extends h.1 hext h.2.2.1).trans (h.2.2.2.2 O leaves R env resets hF)
+
+end Under
+
+/-- `rebuild2`: `t` itself, or the gate `mk` on the operands rewritten,
+whose value is `t`'s where they read as `x` and `y`. -/
+theorem rebuild2_holds {s : Node → StateM Builder Nat} (hs : Adder s) {sub : Nat → StateM Builder Nat}
+    {b : Builder} (hwf : b.Wf) {F : List (Nat × Bool)} {mk : Nat → Nat → Node} {t x y : Nat}
+    (ht : t < b.nodes.size) (hx : x < b.nodes.size) (hy : y < b.nodes.size)
+    (hsub : ∀ z b₀, z < b.nodes.size → b₀.Wf → b.Extends b₀ → Holds (sub z) b₀ (Under b F z b₀))
+    (hargs : ∀ x' y' n, b.nodes.size ≤ n → x' < n → y' < n → ∀ a ∈ (mk x' y').args, a < n)
+    (hw : ∀ x' y', (mk x' y').width = b.width t)
+    (hv : ∀ {S : Scope} {I : Interface} (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
+      (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+      (b₂ : Builder) (x' y' : Nat), b.Extends b₂ →
+      Netlist.prior O leaves R env resets b₂.nodes x' = Netlist.prior O leaves R env resets b.nodes x →
+      Netlist.prior O leaves R env resets b₂.nodes y' = Netlist.prior O leaves R env resets b.nodes y →
+      (mk x' y').valueIn O leaves R env resets b₂.nodes =
+        (Netlist.prior O leaves R env resets b.nodes t).2)
+    {b₀ : Builder} (hwf₀ : b₀.Wf) (hext : b.Extends b₀) :
+    Holds (rebuild2 s sub mk t x y) b₀ (Under b F t b₀) := by
+  unfold rebuild2
+  rw [Holds.bind]
+  intro x' b₁ e₁
+  have h₁ := hsub x b₀ hx hwf₀ hext x' b₁ e₁
+  rw [Holds.bind]
+  intro y' b₂ e₂
+  have h₂ := hsub y b₁ hy h₁.1 (hext.trans h₁.2.1) y' b₂ e₂
+  have h02 := h₁.2.1.trans h₂.2.1
+  split
+  · exact Holds.pure.mpr (Under.keep hwf ht h₂.1 h02 (hext.trans h02))
+  · refine Holds.add hs h₂.1 (hargs _ _ _ (hext.trans h02).1 (Nat.lt_of_lt_of_le h₁.2.2.1 h₂.2.1.1)
+      h₂.2.2.1) fun i b' h => ⟨h.1, h02.trans h.2.1, h.2.2.1, h.2.2.2.1.trans (hw _ _),
+        fun O leaves R env resets hF => ?_⟩
+    rw [h.prior, hw]
+    refine Prod.ext (prior_fst b t).symm ?_
+    exact hv O leaves R env resets _ _ _ (hext.trans h02)
+      (h₁.prior_after h₂.2.1 O leaves R env resets hF) (h₂.2.2.2.2 O leaves R env resets hF)
+
+/-- `rebuild1`: `t` itself, or the gate `mk` on the operand rewritten,
+whose value is `t`'s where it reads as `x`. -/
+theorem rebuild1_holds {s : Node → StateM Builder Nat} (hs : Adder s) {sub : Nat → StateM Builder Nat}
+    {b : Builder} (hwf : b.Wf) {F : List (Nat × Bool)} {mk : Nat → Node} {t x : Nat}
+    (ht : t < b.nodes.size) (hx : x < b.nodes.size)
+    (hsub : ∀ z b₀, z < b.nodes.size → b₀.Wf → b.Extends b₀ → Holds (sub z) b₀ (Under b F z b₀))
+    (hargs : ∀ x' n, b.nodes.size ≤ n → x' < n → ∀ a ∈ (mk x').args, a < n)
+    (hw : ∀ x', (mk x').width = b.width t)
+    (hv : ∀ {S : Scope} {I : Interface} (O : Oracle) (leaves : (j : Fin S.length) → Leaf S[j].2)
+      (R : (j : Fin S.length) → (leaves j).State O) (env : TickEnv I) (resets : String → Bool)
+      (b₂ : Builder) (x' : Nat), b.Extends b₂ →
+      Netlist.prior O leaves R env resets b₂.nodes x' = Netlist.prior O leaves R env resets b.nodes x →
+      (mk x').valueIn O leaves R env resets b₂.nodes = (Netlist.prior O leaves R env resets b.nodes t).2)
+    {b₀ : Builder} (hwf₀ : b₀.Wf) (hext : b.Extends b₀) :
+    Holds (rebuild1 s sub mk t x) b₀ (Under b F t b₀) := by
+  unfold rebuild1
+  rw [Holds.bind]
+  intro x' b₁ e₁
+  have h₁ := hsub x b₀ hx hwf₀ hext x' b₁ e₁
+  split
+  · exact Holds.pure.mpr (Under.keep hwf ht h₁.1 h₁.2.1 (hext.trans h₁.2.1))
+  · refine Holds.add hs h₁.1 (hargs _ _ (hext.trans h₁.2.1).1 h₁.2.2.1)
+      fun i b' h => ⟨h.1, h₁.2.1.trans h.2.1, h.2.2.1, h.2.2.2.1.trans (hw _),
+        fun O leaves R env resets hF => ?_⟩
+    rw [h.prior, hw]
+    exact Prod.ext (prior_fst b t).symm
+      (hv O leaves R env resets _ _ (hext.trans h₁.2.1) (h₁.2.2.2.2 O leaves R env resets hF))
+
+/-- `underFacts` gives a node that reads as the one it was given wherever
+the facts hold. -/
+theorem underFacts_holds {s : Node → StateM Builder Nat} (hs : Adder s) {b : Builder} (hwf : b.Wf)
+    (F : List (Nat × Bool)) :
+    ∀ (d t : Nat) (b₀ : Builder), t < b.nodes.size → b₀.Wf → b.Extends b₀ →
+      Holds (underFacts s b F d t) b₀ (Under b F t b₀)
+  | 0, t, b₀, ht, hwf₀, hext => Holds.pure.mpr (Under.refl hwf ht hwf₀ hext)
+  | d + 1, t, b₀, ht, hwf₀, hext => by
+    have ih := underFacts_holds hs hwf F d
+    unfold underFacts
+    split
+    · rename_i v hv
+      split at hv
+      · rename_i hw1
+        refine Holds.add insert_adder hwf₀ args_const fun i b' h =>
+          ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.trans (by simp [Node.width, hw1]),
+            fun O' leaves' R' env' resets' hF => ?_⟩
+        rw [h.prior]
+        have := decide_sound O' leaves' R' env' resets' hwf hF _ _ _ hv
+        refine Prod.ext (by simp [Node.width, prior_fst, hw1]) ?_
+        rw [this, valueIn_const]
+        cases v <;> rfl
+      · cases hv
+    · split
+      · rename_i w c x y hg
+        have ha := get_args hwf hg
+        simp only [Node.args, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+          forall_eq] at ha
+        have hwt : b.width t = w := by rw [width_get hg]; rfl
+        split
+        · rename_i hw
+          obtain ⟨hwc, hwx, hwy⟩ := hw
+          split
+          · rename_i hd
+            refine Holds.imp (ih x b₀ ha.2.1 hwf₀ hext) fun x' b' h =>
+              ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.trans (hwx.trans hwt.symm),
+                fun O' leaves' R' env' resets' hF => ?_⟩
+            rw [h.2.2.2.2 O' leaves' R' env' resets' hF]
+            have hc := decide_sound O' leaves' R' env' resets' hwf hF _ _ _ hd
+            obtain ⟨X, hpx⟩ := prior_bv O' leaves' R' env' resets' b hwx
+            refine Prod.ext (by rw [prior_fst, prior_fst, hwx, hwt]) ?_
+            rw [prior_get O' leaves' R' env' resets' hwf t, hg, valueIn_mux, hc, hpx]
+            simp [Nat.mod_eq_of_lt X.isLt]
+          · rename_i hd
+            refine Holds.imp (ih y b₀ ha.2.2 hwf₀ hext) fun y' b' h =>
+              ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1.trans (hwy.trans hwt.symm),
+                fun O' leaves' R' env' resets' hF => ?_⟩
+            rw [h.2.2.2.2 O' leaves' R' env' resets' hF]
+            have hc := decide_sound O' leaves' R' env' resets' hwf hF _ _ _ hd
+            obtain ⟨Y, hpy⟩ := prior_bv O' leaves' R' env' resets' b hwy
+            refine Prod.ext (by rw [prior_fst, prior_fst, hwy, hwt]) ?_
+            rw [prior_get O' leaves' R' env' resets' hwf t, hg, valueIn_mux, hc, hpy]
+            simp [Nat.mod_eq_of_lt Y.isLt]
+          · refine rebuild2_holds hs hwf ht ha.2.1 ha.2.2 (fun z b₀ hz h₀ he => ih z b₀ hz h₀ he)
+              (fun _ _ _ hn h1 h2 => args3 (Nat.lt_of_lt_of_le ha.1 hn) h1 h2)
+              (fun _ _ => by simp [Node.width, hwt]) ?_ hwf₀ hext
+            intro _ _ O' leaves' R' env' resets' b₂ x' y' he₂ hx' hy'
+            rw [prior_get O' leaves' R' env' resets' hwf t, hg, valueIn_mux, valueIn_mux, hx', hy',
+              Netlist.prior_extends hwf he₂ ha.1]
+        · exact Holds.pure.mpr (Under.refl hwf ht hwf₀ hext)
+      · rename_i x y hg
+        have ha := get_args hwf hg
+        simp only [Node.args, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+          forall_eq] at ha
+        split
+        · refine rebuild2_holds hs hwf ht ha.1 ha.2 (fun z b₀ hz h₀ he => ih z b₀ hz h₀ he)
+            (fun _ _ _ _ h1 h2 => args2 h1 h2) (fun _ _ => by simp [Node.width, width_get hg]) ?_
+            hwf₀ hext
+          intro _ _ O' leaves' R' env' resets' b₂ x' y' _ hx' hy'
+          rw [prior_get O' leaves' R' env' resets' hwf t, hg, valueIn_gate (op := .and) nofun,
+            valueIn_gate (op := .and) nofun]
+          simp [hx', hy']
+        · exact Holds.pure.mpr (Under.refl hwf ht hwf₀ hext)
+      · rename_i x y hg
+        have ha := get_args hwf hg
+        simp only [Node.args, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+          forall_eq] at ha
+        split
+        · refine rebuild2_holds hs hwf ht ha.1 ha.2 (fun z b₀ hz h₀ he => ih z b₀ hz h₀ he)
+            (fun _ _ _ _ h1 h2 => args2 h1 h2) (fun _ _ => by simp [Node.width, width_get hg]) ?_
+            hwf₀ hext
+          intro _ _ O' leaves' R' env' resets' b₂ x' y' _ hx' hy'
+          rw [prior_get O' leaves' R' env' resets' hwf t, hg, valueIn_gate (op := .or) nofun,
+            valueIn_gate (op := .or) nofun]
+          simp [hx', hy']
+        · exact Holds.pure.mpr (Under.refl hwf ht hwf₀ hext)
+      · rename_i x hg
+        have ha := get_args hwf hg
+        simp only [Node.args, List.mem_cons, List.not_mem_nil, or_false, forall_eq] at ha
+        split
+        · refine rebuild1_holds hs hwf ht ha (fun z b₀ hz h₀ he => ih z b₀ hz h₀ he)
+            (fun _ _ _ h1 => args1 h1) (fun _ => by simp [Node.width, width_get hg]) ?_
+            hwf₀ hext
+          intro _ _ O' leaves' R' env' resets' b₂ x' _ hx'
+          rw [prior_get O' leaves' R' env' resets' hwf t, hg, valueIn_gate (op := .not) nofun,
+            valueIn_gate (op := .not) nofun]
+          simp [hx']
+        · exact Holds.pure.mpr (Under.refl hwf ht hwf₀ hext)
+      · exact Holds.pure.mpr (Under.refl hwf ht hwf₀ hext)
+
+/-- The branches of a choice under what its condition says (`muxCtx`). -/
+theorem muxCtx_holds {s : Node → StateM Builder Nat} (hs : Adder s) {b : Builder} (hwf : b.Wf)
+    {w c t e : Nat} (hc : c < b.nodes.size) (ht : t < b.nodes.size) (he : e < b.nodes.size)
+    (hwc : b.width c = 1) {k : StateM Builder Nat}
+    (hk : Holds k b (b.Adds (.gate .mux w [c, t, e]))) :
+    Holds (muxCtx s b w c t e k) b (b.Adds (.gate .mux w [c, t, e])) := by
+  unfold muxCtx
+  rw [Holds.bind, Holds.get, Holds.bind]
+  refine Holds.imp (underFacts_holds hs hwf _ ctxDepth t b ht hwf (Builder.Extends.refl _))
+    fun t' b₁ h₁ => ?_
+  rw [Holds.bind]
+  refine Holds.imp (underFacts_holds hs hwf _ ctxDepth e b₁ he h₁.1 h₁.2.1) fun e' b₂ h₂ => ?_
+  have h02 := h₁.2.1.trans h₂.2.1
+  split
+  · refine Holds.add hs h₂.1 (args3 (Nat.lt_of_lt_of_le hc h02.1)
+      (Nat.lt_of_lt_of_le h₁.2.2.1 h₂.2.1.1) h₂.2.2.1)
+      fun i b' h => ⟨h.1, h02.trans h.2.1, h.2.2.1, h.2.2.2.1, fun O leaves R env resets => ?_⟩
+    rw [h.2.2.2.2 O leaves R env resets, valueIn_mux, valueIn_mux, Netlist.prior_extends hwf h02 hc]
+    obtain ⟨v, hv⟩ := prior_bit O leaves R env resets hwc
+    rw [hv]
+    cases v
+    · have hF := facts_sound O leaves R env resets hwf factDepth c false (by rw [hv])
+      rw [h₂.2.2.2.2 O leaves R env resets hF]
+      rfl
+    · have hF := facts_sound O leaves R env resets hwf factDepth c true (by rw [hv])
+      rw [h₁.prior_after h₂.2.1 O leaves R env resets hF]
+      rfl
+  · rw [Holds.bind, Holds.set]
+    exact hk
+
+/-- A conjunction (`v` true) or a disjunction (`v` false) of one bit is,
+where an operand is `v`, the other's value, and elsewhere that operand's,
+whatever the other. -/
+theorem andOr_value {op : Op} {v : Bool} (hop : (op = .and ∧ v = true) ∨ (op = .or ∧ v = false))
+    {S : Scope} {I : Interface} {O : Oracle} {leaves : (j : Fin S.length) → Leaf S[j].2}
+    {R : (j : Fin S.length) → (leaves j).State O} {env : TickEnv I} {resets : String → Bool}
+    {nodes nodes' : Array Node} {x y x' y' : Nat} {X Y X' Y' : BitVec 1}
+    (hx : Netlist.prior O leaves R env resets nodes x = (1, X.toNat))
+    (hy : Netlist.prior O leaves R env resets nodes y = (1, Y.toNat))
+    (hx' : Netlist.prior O leaves R env resets nodes' x' = (1, X'.toNat))
+    (hy' : Netlist.prior O leaves R env resets nodes' y' = (1, Y'.toNat))
+    (hX : X' = X) (hY : X.toNat = v.toNat → Y' = Y) :
+    (Node.gate op 1 [x', y']).valueIn O leaves R env resets nodes' =
+      (Node.gate op 1 [x, y]).valueIn O leaves R env resets nodes := by
+  subst hX
+  rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · rw [valueIn_and hx' hy', valueIn_and hx hy]
+    rcases bv1_cases X' with rfl | rfl
+    · rcases bv1_cases Y with rfl | rfl <;> rcases bv1_cases Y' with rfl | rfl <;> rfl
+    · rw [hY rfl]
+  · rw [valueIn_or hx' hy', valueIn_or hx hy]
+    rcases bv1_cases X' with rfl | rfl
+    · rw [hY rfl]
+    · rcases bv1_cases Y with rfl | rfl <;> rcases bv1_cases Y' with rfl | rfl <;> rfl
+
+/-- `x & y` and `x | y` with an operand rewritten under what the other says
+(`andOrCtx`). -/
+theorem andOrCtx_holds {s : Node → StateM Builder Nat} (hs : Adder s) {b : Builder} (hwf : b.Wf)
+    {op : Op} {v : Bool} (hop : (op = .and ∧ v = true) ∨ (op = .or ∧ v = false)) {x y : Nat}
+    (hx : x < b.nodes.size) (hy : y < b.nodes.size) (hwx : b.width x = 1) (hwy : b.width y = 1)
+    {k : StateM Builder Nat} (hk : Holds k b (b.Adds (.gate op 1 [x, y]))) :
+    Holds (andOrCtx s b op v x y k) b (b.Adds (.gate op 1 [x, y])) := by
+  unfold andOrCtx
+  rw [Holds.bind, Holds.get, Holds.bind]
+  refine Holds.imp (underFacts_holds hs hwf _ ctxDepth y b hy hwf (Builder.Extends.refl _))
+    fun y' b₁ h₁ => ?_
+  split
+  · refine Holds.add hs h₁.1 (args2 (Nat.lt_of_lt_of_le hx h₁.2.1.1) h₁.2.2.1)
+      fun i b' h => ⟨h.1, h₁.2.1.trans h.2.1, h.2.2.1, h.2.2.2.1, fun O leaves R env resets => ?_⟩
+    rw [h.2.2.2.2 O leaves R env resets]
+    obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hwx
+    obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hwy
+    obtain ⟨Y', hpy'⟩ := prior_bv O leaves R env resets b₁ (h₁.2.2.2.1.trans hwy)
+    refine andOr_value hop hpx hpy ((Netlist.prior_extends hwf h₁.2.1 hx).trans hpx) hpy' rfl
+      fun hX => ?_
+    have hF := facts_sound O leaves R env resets hwf factDepth x v (by rw [hpx]; exact hX)
+    have := (h₁.2.2.2.2 O leaves R env resets hF).symm.trans hpy'
+    rw [hpy] at this
+    exact (BitVec.eq_of_toNat_eq (Prod.mk.inj this).2).symm
+  · rw [Holds.bind]
+    refine Holds.imp (underFacts_holds hs hwf _ ctxDepth x b₁ hx h₁.1 h₁.2.1) fun x' b₂ h₂ => ?_
+    split
+    · refine Holds.add hs h₂.1 (args2 h₂.2.2.1 (Nat.lt_of_lt_of_le hy (h₁.2.1.trans h₂.2.1).1))
+        fun i b' h => ⟨h.1, (h₁.2.1.trans h₂.2.1).trans h.2.1, h.2.2.1, h.2.2.2.1,
+          fun O leaves R env resets => ?_⟩
+      rw [h.2.2.2.2 O leaves R env resets]
+      obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hwx
+      obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hwy
+      obtain ⟨X', hpx'⟩ := prior_bv O leaves R env resets b₂ (h₂.2.2.2.1.trans hwx)
+      have hy₂ := (Netlist.prior_extends hwf (h₁.2.1.trans h₂.2.1) hy).trans hpy
+      -- The gate is symmetric: read it as `y op x'`.
+      have hsym : ∀ (nodes : Array Node) (p q : Nat) (P Q : BitVec 1),
+          Netlist.prior O leaves R env resets nodes p = (1, P.toNat) →
+          Netlist.prior O leaves R env resets nodes q = (1, Q.toNat) →
+          (Node.gate op 1 [p, q]).valueIn O leaves R env resets nodes =
+            (Node.gate op 1 [q, p]).valueIn O leaves R env resets nodes := by
+        intro nodes p q P Q hp hq
+        rcases hop with ⟨rfl, _⟩ | ⟨rfl, _⟩
+        · rw [valueIn_and hp hq, valueIn_and hq hp, BitVec.and_comm]
+        · rw [valueIn_or hp hq, valueIn_or hq hp, BitVec.or_comm]
+      rw [hsym _ _ _ _ _ hpx' hy₂, hsym _ _ _ _ _ hpx hpy]
+      refine andOr_value hop hpy hpx hy₂ hpx' rfl fun hY => ?_
+      have hF := facts_sound O leaves R env resets hwf factDepth y v (by rw [hpy]; exact hY)
+      have := (h₂.2.2.2.2 O leaves R env resets hF).symm.trans hpx'
+      rw [hpx] at this
+      exact (BitVec.eq_of_toNat_eq (Prod.mk.inj this).2).symm
+    · rw [Holds.bind, Holds.set]
+      exact hk
+
+/-- The rules of a conjunction or a disjunction of one bit under what
+each operand says of the other (`ctxRules`). -/
+theorem ctxRules_holds {s : Node → StateM Builder Nat} (hs : Adder s) {b : Builder} (hwf : b.Wf)
+    {op : Op} {w : Nat} {args : List Nat} (hargs : ∀ a ∈ args, a < b.nodes.size)
+    {k : StateM Builder Nat} (hk : Holds k b (b.Adds (.gate op w args))) :
+    Holds (ctxRules s b op w args k) b (b.Adds (.gate op w args)) := by
+  unfold ctxRules
+  split
+  · rename_i x y
+    split
+    · rename_i hw
+      obtain ⟨rfl, hwx, hwy⟩ := hw
+      exact andOrCtx_holds hs hwf (.inl ⟨rfl, rfl⟩) (hargs x (by simp)) (hargs y (by simp)) hwx hwy hk
+    · exact hk
+  · rename_i x y
+    split
+    · rename_i hw
+      obtain ⟨rfl, hwx, hwy⟩ := hw
+      exact andOrCtx_holds hs hwf (.inr ⟨rfl, rfl⟩) (hargs x (by simp)) (hargs y (by simp)) hwx hwy hk
+    · exact hk
+  · exact hk
+
+/-! ## Bits -/
+
+/-- A bit selected past its operand's width is 0. -/
+theorem sel_past_adds {b b₁ : Builder} (hwf : b.Wf) {a i v j : Nat} (hc : b.const? i = some v)
+    (hpast : b.width a ≤ v % 2 ^ b.width i) (h : b.Adds (.const 1 0) j b₁) :
+    b.Adds (.gate .sel 1 [a, i]) j b₁ := by
+  refine h.of_eq rfl fun O leaves R env resets => ?_
+  obtain ⟨A, hpa⟩ := prior_bv O leaves R env resets b (w := b.width a) rfl
+  obtain ⟨V, hpi⟩ := prior_bv O leaves R env resets b (w := b.width i) rfl
+  obtain rfl := bv_of_const hwf hpi rfl hc
+  rw [valueIn_const, valueIn_gate (op := .sel) nofun]
+  simp only [List.map_cons, List.map_nil, hpa, hpi, fold, Binop.eval, BitVec.ofNat_toNat,
+    BitVec.setWidth_eq]
+  rw [BitVec.getLsbD_of_ge A _ (by simpa using hpast)]
+  rfl
+
+/-- `x == 1` of one bit is `x`. -/
+theorem eq_one_adds {b : Builder} (hwf : b.Wf) {x y v : Nat} (hx : x < b.nodes.size)
+    (hwx : b.width x = 1) (hwy : b.width y = 1) (hc : b.const? y = some v) (hv : v % 2 = 1) :
+    b.Adds (.gate .eq 1 [x, y]) x b := by
+  refine Builder.Adds.self hwf hx (by simp [Node.width, hwx]) fun O leaves R env resets => ?_
+  obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hwx
+  obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hwy
+  obtain rfl := bv_of_const hwf hpy hwy hc
+  rw [valueIn_eq O leaves R env resets hpx hpy, hpx]
+  have : BitVec.ofNat 1 v = 1#1 := BitVec.eq_of_toNat_eq (by simp [hv])
+  rw [this]
+  rcases bv1_cases X with rfl | rfl <;> rfl
+
+/-- `1 == y` of one bit is `y`. -/
+theorem one_eq_adds {b : Builder} (hwf : b.Wf) {x y v : Nat} (hy : y < b.nodes.size)
+    (hwx : b.width x = 1) (hwy : b.width y = 1) (hc : b.const? x = some v) (hv : v % 2 = 1) :
+    b.Adds (.gate .eq 1 [x, y]) y b := by
+  refine Builder.Adds.self hwf hy (by simp [Node.width, hwy]) fun O leaves R env resets => ?_
+  obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hwx
+  obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hwy
+  obtain rfl := bv_of_const hwf hpx hwx hc
+  rw [valueIn_eq O leaves R env resets hpx hpy, hpy]
+  have : BitVec.ofNat 1 v = 1#1 := BitVec.eq_of_toNat_eq (by simp [hv])
+  rw [this]
+  rcases bv1_cases Y with rfl | rfl <;> rfl
+
+/-- `x == 0` of one bit is `¬x`. -/
+theorem eq_zero_adds {b b₁ : Builder} (hwf : b.Wf) {x y v j : Nat}
+    (hwx : b.width x = 1) (hwy : b.width y = 1) (hc : b.const? y = some v) (hv : ¬v % 2 = 1)
+    (h : b.Adds (.gate .not 1 [x]) j b₁) : b.Adds (.gate .eq 1 [x, y]) j b₁ := by
+  refine h.of_eq rfl fun O leaves R env resets => ?_
+  obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hwx
+  obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hwy
+  obtain rfl := bv_of_const hwf hpy hwy hc
+  rw [valueIn_eq O leaves R env resets hpx hpy, valueIn_not hpx]
+  have : BitVec.ofNat 1 v = 0#1 := BitVec.eq_of_toNat_eq (by simp; omega)
+  rw [this]
+  rcases bv1_cases X with rfl | rfl <;> rfl
+
+/-- `0 == y` of one bit is `¬y`. -/
+theorem zero_eq_adds {b b₁ : Builder} (hwf : b.Wf) {x y v j : Nat}
+    (hwx : b.width x = 1) (hwy : b.width y = 1) (hc : b.const? x = some v) (hv : ¬v % 2 = 1)
+    (h : b.Adds (.gate .not 1 [y]) j b₁) : b.Adds (.gate .eq 1 [x, y]) j b₁ := by
+  refine h.of_eq rfl fun O leaves R env resets => ?_
+  obtain ⟨X, hpx⟩ := prior_bv O leaves R env resets b hwx
+  obtain ⟨Y, hpy⟩ := prior_bv O leaves R env resets b hwy
+  obtain rfl := bv_of_const hwf hpx hwx hc
+  rw [valueIn_eq O leaves R env resets hpx hpy, valueIn_not hpy]
+  have : BitVec.ofNat 1 v = 0#1 := BitVec.eq_of_toNat_eq (by simp; omega)
+  rw [this]
+  rcases bv1_cases Y with rfl | rfl <;> rfl
+
+/-- The rules of bits (`bitRules`). -/
+theorem bitRules_holds {s : Node → StateM Builder Nat} (hs : Adder s) {b : Builder} (hwf : b.Wf)
+    {op : Op} {w : Nat} {args : List Nat} (hargs : ∀ a ∈ args, a < b.nodes.size)
+    {k : StateM Builder Nat} (hk : Holds k b (b.Adds (.gate op w args))) :
+    Holds (bitRules s b op w args k) b (b.Adds (.gate op w args)) := by
+  unfold bitRules
+  split
+  · rename_i a i
+    split
+    · rename_i v hc
+      split
+      · rename_i hp
+        obtain ⟨rfl, hp⟩ := hp
+        exact Holds.add insert_adder hwf args_const fun j b₁ h => sel_past_adds hwf hc hp h
+      · exact hk
+    · exact hk
+  · rename_i x y
+    have hx : x < b.nodes.size := hargs x (by simp)
+    have hy : y < b.nodes.size := hargs y (by simp)
+    split
+    · rename_i hw
+      obtain ⟨rfl, hwx, hwy⟩ := hw
+      split
+      · rename_i v hc
+        split
+        · rename_i hv
+          exact Holds.pure.mpr (eq_one_adds hwf hx hwx hwy hc hv)
+        · rename_i hv
+          exact Holds.add hs hwf (args1 hx) fun j b₁ h => eq_zero_adds hwf hwx hwy hc hv h
+      · split
+        · rename_i v hc
+          split
+          · rename_i hv
+            exact Holds.pure.mpr (one_eq_adds hwf hy hwx hwy hc hv)
+          · rename_i hv
+            exact Holds.add hs hwf (args1 hy) fun j b₁ h => zero_eq_adds hwf hwx hwy hc hv h
+        · exact hk
+    · exact hk
+  · exact hk
+
 /-- The rules of a gate but a choice: constant folding, then the others. -/
 theorem gateRules_holds {s : Node → StateM Builder Nat} (hs : Adder s) {b : Builder} (hwf : b.Wf)
     {op : Op} {w : Nat} {args : List Nat} (hw0 : w ≠ 0) (hargs : ∀ a ∈ args, a < b.nodes.size) :
@@ -1267,7 +1991,8 @@ theorem gateRules_holds {s : Node → StateM Builder Nat} (hs : Adder s) {b : Bu
   simp only []
   have hrest := opRules_holds hs hwf hw0 hargs (halvesRules_holds hwf
     (unaryMuxRules_holds hs hwf
-      (Holds.add (X := .gate op w args) insert_adder hwf hargs fun _ _ h => h)))
+      (bitRules_holds hs hwf hargs (ctxRules_holds hs hwf hargs
+        (Holds.add (X := .gate op w args) insert_adder hwf hargs fun _ _ h => h)))))
   split
   · rename_i hlen
     split
@@ -1721,8 +2446,9 @@ theorem muxRules_holds {s : Node → StateM Builder Nat} (hs : Adder s) {b : Bui
     · rename_i v hv
       exact Holds.pure.mpr (mux_const_adds hwf ht he hwc hwt hwe hv)
     simp only []
-    have hk := muxInThen_holds hs hwf hc he hwc hwt (muxInElse_holds hs hwf hc ht hwc hwe
-      (Holds.add (X := .gate .mux w [c, t, e]) insert_adder hwf (args3 hc ht he) fun _ _ h => h))
+    have hk := muxCtx_holds hs hwf hc ht he hwc
+      (muxInThen_holds hs hwf hc he hwc hwt (muxInElse_holds hs hwf hc ht hwc hwe
+      (Holds.add (X := .gate .mux w [c, t, e]) insert_adder hwf (args3 hc ht he) fun _ _ h => h)))
     split
     · rename_i hw1
       subst hw1
@@ -1749,11 +2475,70 @@ theorem const_adds {b b₁ : Builder} {w v j : Nat} (h : b.Adds (.const w (v % 2
 
 /-! ## Soundness -/
 
+/-- The rules that add no node of their own, of a gate but a choice
+(`basicGate`). -/
+theorem basicGate_holds {b : Builder} (hwf : b.Wf) {op : Op} {w : Nat} {args : List Nat}
+    (hargs : ∀ a ∈ args, a < b.nodes.size) :
+    Holds (basicGate b (.gate op w args) op w args) b (b.Adds (.gate op w args)) := by
+  unfold basicGate
+  simp only []
+  have hins := Holds.add (X := .gate op w args) insert_adder hwf hargs fun _ _ h => h
+  split
+  · rename_i v hv
+    split at hv
+    · rename_i hlen
+      exact Holds.add insert_adder hwf args_const fun j b₁ h => const_fold_adds hwf hlen hv h
+    · cases hv
+  · split
+    · exact andRules_holds hwf (hargs _ (by simp)) (hargs _ (by simp)) hins
+    · rename_i x y _
+      split
+      · rename_i hw
+        obtain ⟨hwx, hwy⟩ := hw
+        exact orWith_holds hwf (hargs x (by simp)) (hargs y (by simp)) hwx hwy (fun _ _ h => h)
+          (orWith_holds hwf (hargs y (by simp)) (hargs x (by simp)) hwy hwx
+            (fun _ _ h => or_comm_adds hwx hwy h) hins)
+      · exact hins
+    · exact xorRules_holds hwf (hargs _ (by simp)) (hargs _ (by simp)) hins
+    · exact hins
+
+/-- The rules that add no node of their own (`basic`) give a node of the
+node's width and value. -/
+theorem basic_adder : Adder basic := fun b n i b' hwf hn h => by
+  suffices hh : Holds (basic n) b (b.Adds n) from hh i b' h
+  unfold basic
+  rw [Holds.bind, Holds.get]
+  split
+  · rename_i hw
+    exact Holds.add insert_adder hwf args_const fun j b₁ h => width_zero_adds hw h
+  · rename_i hw
+    split
+    · exact Holds.add insert_adder hwf args_const fun j b₁ h => const_adds h
+    · rename_i w c t e
+      simp only [Node.args, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+        forall_eq] at hn
+      split
+      · rename_i hws
+        obtain ⟨hwc, hwt, hwe⟩ := hws
+        split
+        · rename_i hte
+          simp only [beq_iff_eq] at hte
+          subst hte
+          exact Holds.pure.mpr (mux_same_adds hwf hn.2.1 hwt)
+        · split
+          · rename_i v hv
+            exact Holds.pure.mpr (mux_const_adds hwf hn.2.1 hn.2.2 hwc hwt hwe hv)
+          · exact Holds.add insert_adder hwf (args3 hn.1 hn.2.1 hn.2.2) fun _ _ h => h
+      · exact Holds.add insert_adder hwf (args3 hn.1 hn.2.1 hn.2.2) fun _ _ h => h
+    · exact basicGate_holds hwf hn
+    · exact Holds.add insert_adder hwf hn fun _ _ h => h
+
 /-- Every rule of `simplify` gives a node of the node's width and value:
 by induction on the fuel, the nodes a rule builds being added by
-`simplify` with less. -/
+`simplify` with less, and with none left by the rules that add none
+(`basic_adder`). -/
 theorem simplify_adder : ∀ fuel, Adder (simplify fuel)
-  | 0 => fun _ _ _ _ hwf hn h => insert_adds hwf hn h
+  | 0 => basic_adder
   | fuel + 1 => fun b n i b' hwf hn h => by
     have ih := simplify_adder fuel
     suffices hh : Holds (simplify (fuel + 1) n) b (b.Adds n) from hh i b' h

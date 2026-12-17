@@ -3,16 +3,22 @@
 
 module
 
-public import Tuna.Opt.Basic
+public import Tuna.Opt.Assume
+public import Tuna.Opt.Lift
 
 /-!
 # Optimizations: the passes
 
 The optimizations themselves, each a `BodyOpt` built from the pieces of
-`Tuna.Opt.Basic`, each proved sound in `Tuna.Proofs.Opt`:
+`Tuna.Opt.Basic`, each proved sound in `Tuna.Proofs`:
 
 - `Opt.foldConsts` folds operators on constants and conditionals on a
   constant condition, and drops `skip` before another action;
+- `Opt.assumeConds` (`Tuna.Opt.Assume`) replaces a condition that an
+  enclosing test or a guard already decides by its value;
+- `Opt.liftCalls` (`Tuna.Opt.Lift`) merges the calls of one method in the
+  two branches of a conditional into one call of the multiplexed
+  arguments;
 - `Opt.dropDeadRules` drops the rules that always abort (`Action.alwaysFails`),
   and their items from the schedules;
 - `Opt.reorder c order` puts the schedule of clock `c` in the order
@@ -21,33 +27,15 @@ The optimizations themselves, each a `BodyOpt` built from the pieces of
   conflict-free rules (`Rule.ConflictFree`), the freedom a scheduler has
   without changing what any tick does.
 
-`Opt.default` runs the first two, and `Design.optimize` applies it; a
-reordering needs an order, so it is a pass of its own.
+`Opt.default` runs the first four (folding, then conditions, then
+folding again, then the calls merged, then folding again, then the dead
+rules), and `Design.optimize` applies it; a reordering needs an order, so
+it is a pass of its own.
 -/
 
 @[expose] public section
 
 namespace Tuna
-
-namespace Action
-
-variable {S : Scope}
-
-/-- Whether the action aborts whatever happens: it is `abort`, or one of
-the parts every run evaluates does. A rule with such a body never fires
-and never changes a log. -/
-def alwaysFails : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Bool
-  | _, _, const _ | _, _, var _ => false
-  | _, _, abort => true
-  | _, _, let_ _ e body => e.alwaysFails || body.alwaysFails
-  | _, _, seq a b => a.alwaysFails || b.alwaysFails
-  | _, _, ite c t e => c.alwaysFails || (t.alwaysFails && e.alwaysFails)
-  | _, _, unop _ a => a.alwaysFails
-  | _, _, binop _ a b => a.alwaysFails || b.alwaysFails
-  | _, _, callValue _ _ arg => arg.alwaysFails
-  | _, _, callAction _ _ arg => arg.alwaysFails
-
-end Action
 
 namespace Opt
 
@@ -103,9 +91,14 @@ def reorder (c : String) (order : List Nat) : BodyOpt := fun p =>
           (p.schedule c).zipIdx).map Prod.fst
       else p.schedule c' }
 
-/-- Every pass: constants folded first, so that a conditional on a false
-constant becomes an `abort` that `dropDeadRules` then removes. -/
-def default : BodyOpt := foldConsts.comp dropDeadRules
+/-- Every pass: constants folded, the conditions an enclosing test or a
+guard decides replaced by their values (`assumeConds`), constants folded
+again, so that a conditional on a decided condition becomes its branch and
+one on a false constant an `abort` that `dropDeadRules` then removes; and
+before that, on the branches that are left, the calls of one method in
+exclusive branches merged (`liftCalls`), and constants folded once more. -/
+def default : BodyOpt :=
+  foldConsts.comp (assumeConds.comp (foldConsts.comp (liftCalls.comp (foldConsts.comp dropDeadRules))))
 
 end Opt
 

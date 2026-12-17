@@ -35,9 +35,12 @@ depot.lean.library(
         "Tuna/IR/Prims.lean",
         "Tuna/IR/Syntax.lean",
         "Tuna/IR/Types.lean",
+        "Tuna/Opt/Assume.lean",
         "Tuna/Opt/Basic.lean",
+        "Tuna/Opt/Lift.lean",
         "Tuna/Opt/Local.lean",
         "Tuna/Opt/Schedule.lean",
+        "Tuna/Proofs/Assume.lean",
         "Tuna/Proofs/Certificate.lean",
         "Tuna/Proofs/Certify.lean",
         "Tuna/Proofs/Circuit.lean",
@@ -51,11 +54,13 @@ depot.lean.library(
         "Tuna/Proofs/Guard.lean",
         "Tuna/Proofs/IR.lean",
         "Tuna/Proofs/KernelEquiv.lean",
+        "Tuna/Proofs/Lift.lean",
         "Tuna/Proofs/Netlist.lean",
         "Tuna/Proofs/NetlistBuild.lean",
         "Tuna/Proofs/NetlistDerived.lean",
         "Tuna/Proofs/NetlistExpr.lean",
         "Tuna/Proofs/NetlistNames.lean",
+        "Tuna/Proofs/NetlistReady.lean",
         "Tuna/Proofs/NetlistRules.lean",
         "Tuna/Proofs/NetlistWF.lean",
         "Tuna/Proofs/Oraat.lean",
@@ -1367,10 +1372,11 @@ TIMING = [
 # trace, and the FIFOs' rules), so the other programs are not run by it in
 # the suite, and egpu_bsv's and egpu_bsv_p's traces are built on request. Built on request, never
 # by the suite: `<design>-smoke-sem` runs `smoke` by the cycle semantics with
-# every digest; `pnr-<design>-ecp5` synthesizes the design for a Lattice
-# ECP5-85K and places and routes it, a report of the cells, the frequency and
-# the critical path, and `pnr-<design>-ecp5-no-opt` the same of the design as
-# written (`verilog --no-opt`), a few minutes each, on one thread; `<design>-cycles`
+# every digest; `pnr-<design>-ecp5` places and routes the design for a Lattice
+# ECP5-85K (synthesized once by `ecp5-<design>`), a report of the cells, the
+# frequency and the critical path, `pnr-<design>-ecp5-no-opt` the same of the
+# design as written (`verilog --no-opt`), and `-seed<N>` after either at
+# another seed of nextpnr, a few minutes each, on one thread; `<design>-cycles`
 # runs every program on the simulator and writes the cycles it takes, in the
 # form of a golden (check.sh `--report-cycles`, nothing checked); and
 # `egpu-compare` prints the table of the designs' cycles and place and route,
@@ -1388,6 +1394,7 @@ depot.filegroup(
         "examples/egpu/pfifo.expected",
         "examples/egpu/pfifo.stim",
         "examples/egpu/pipeline.sh",
+        "examples/egpu/seeds.sh",
     ],
 )
 
@@ -1539,14 +1546,57 @@ EGPU_PNR = [
 
 EGPU_PNR_SCHEDULED = ("-schedule", "scheduled", " --schedule")
 
-# Yosys on one thread (`YOSYS_MAX_THREADS`) and nextpnr on one (`--threads
-# 1`). The report (the default output) has the cell counts, the frequency
-# after routing and the critical path's endpoints, a cell and its port each,
-# and its split, from the last of nextpnr's reports of the path; nextpnr's
-# log, with the whole path, is `pnr-<design>-ecp5[log]`.
+# The rows placed and routed: each design of `EGPU_DESIGNS` in each variant
+# of `EGPU_PNR`, and each of `EGPU_SCHEDULED` scheduled, by name, file, suffix
+# of the targets, variant and options of `tuna verilog`.
+EGPU_PNR_ROWS = [
+    (name, path) + variant
+    for (name, path, _) in EGPU_DESIGNS
+    for variant in EGPU_PNR
+] + [(name, path) + EGPU_PNR_SCHEDULED for (name, path, _) in EGPU_SCHEDULED]
+
+# The seeds of nextpnr each row is placed and routed with: 1, the table's
+# (`pnr-<design>-ecp5[-variant]`), and the others on request
+# (`pnr-<design>-ecp5[-variant]-seed<N>`), for a sweep that tells a change of
+# the frequency from a seed's noise (`egpu-seeds`).
+PNR_SEEDS = [
+    1,
+    2,
+    3,
+    4,
+]
+
+# Synthesis, once a row: Yosys on one thread (`YOSYS_MAX_THREADS`), the
+# design's SystemVerilog for the ECP5-85K (`synth_ecp5`), its netlist
+# (`ecp5-<design>[-variant][json]`) and its cells (`[stat]`), which every
+# seed's placement reads.
 [
     depot.genrule(
-        name = "pnr-" + name + "-ecp5" + suffix,
+        name = "ecp5-" + name + suffix,
+        outs = {
+            "json": ["design.json"],
+            "stat": ["stat.txt"],
+        },
+        cmd = """
+            set -e
+            dir="$TMP/synth"
+            mkdir -p "$dir"
+            """ + SIM_TUNA + " verilog --externs" + flags + ' "' + egpu_file(path) + '"' + """ > "$dir/design.sv"
+            YOSYS_MAX_THREADS=1 yosys -q -p "read_verilog -sv $dir/design.sv; synth_ecp5 -top """ + name + """ -json $OUT/design.json; tee -q -o $OUT/stat.txt stat" \
+                > "$dir/yosys.log" 2>&1 || { cat "$dir/yosys.log" >&2; exit 1; }
+        """,
+    )
+    for (name, path, suffix, variant, flags) in EGPU_PNR_ROWS
+]
+
+# Place and route, nextpnr on one thread (`--threads 1`) with a seed. The
+# report (the default output) has the cell counts (Yosys's, the same at every
+# seed), the frequency after routing and the critical path's endpoints, a
+# cell and its port each, and its split, from the last of nextpnr's reports of
+# the path; nextpnr's log, with the whole path, is `pnr-<design>-ecp5[log]`.
+[
+    depot.genrule(
+        name = "pnr-" + name + "-ecp5" + suffix + ("" if seed == 1 else "-seed" + str(seed)),
         outs = {
             "log": ["pnr.log"],
             "report": ["report.txt"],
@@ -1555,15 +1605,14 @@ EGPU_PNR_SCHEDULED = ("-schedule", "scheduled", " --schedule")
             set -e
             dir="$TMP/pnr"
             mkdir -p "$dir"
-            """ + SIM_TUNA + " verilog --externs" + flags + ' "' + egpu_file(path) + '"' + """ > "$dir/design.sv"
-            YOSYS_MAX_THREADS=1 yosys -q -p "read_verilog -sv $dir/design.sv; synth_ecp5 -top """ + name + """ -json $dir/design.json; tee -q -o $dir/stat.txt stat" \
-                > "$dir/yosys.log" 2>&1 || { cat "$dir/yosys.log" >&2; exit 1; }
-            nextpnr-ecp5 --85k --package CABGA381 --json "$dir/design.json" --seed 1 --freq 100 --threads 1 \
-                --timing-allow-fail > "$dir/pnr.log" 2>&1 || { cat "$dir/pnr.log" >&2; exit 1; }
+            nextpnr-ecp5 --85k --package CABGA381 --json "$(location :ecp5-""" + name + suffix + """[json])" \
+                --seed """ + str(seed) + """ --freq 100 --threads 1 --timing-allow-fail > "$dir/pnr.log" 2>&1 ||
+                { cat "$dir/pnr.log" >&2; exit 1; }
             cp "$dir/pnr.log" "$OUT/pnr.log"
             {
-                echo '""" + name + " " + variant + """ on an ECP5-85K (yosys synth_ecp5, nextpnr-ecp5 --85k, seed 1):'
-                awk '/^ +[0-9]+ +(CCU2C|DP16KD|L6MUX21|LUT4|MULT18X18D|PFUMX|TRELLIS_DPR16X4|TRELLIS_FF)$/ { print "  " $2 ": " $1 }' "$dir/stat.txt"
+                echo '""" + name + " " + variant + """ on an ECP5-85K (yosys synth_ecp5, nextpnr-ecp5 --85k, seed """ + str(seed) + """):'
+                awk '/^ +[0-9]+ +(CCU2C|DP16KD|L6MUX21|LUT4|MULT18X18D|PFUMX|TRELLIS_DPR16X4|TRELLIS_FF)$/ { print "  " $2 ": " $1 }' \
+                    "$(location :ecp5-""" + name + suffix + """[stat])"
                 grep 'Max frequency' "$dir/pnr.log" | tail -n 1 | sed 's/^.*Max frequency/  max frequency/'
                 awk '
                 /Critical path report for clock / { inpath = 1; source = ""; sink = ""; next }
@@ -1581,12 +1630,39 @@ EGPU_PNR_SCHEDULED = ("-schedule", "scheduled", " --schedule")
         """,
         default_outs = ["report.txt"],
     )
-    for (name, path, suffix, variant, flags) in [
-        (name, path) + variant
-        for (name, path, _) in EGPU_DESIGNS
-        for variant in EGPU_PNR
-    ] + [(name, path) + EGPU_PNR_SCHEDULED for (name, path, _) in EGPU_SCHEDULED]
+    for (name, path, suffix, variant, flags) in EGPU_PNR_ROWS
+    for seed in PNR_SEEDS
 ]
+
+# The rows swept over `PNR_SEEDS` (`egpu-seeds`), a design and a variant
+# each: the hand design and the pipeline FIFOs' scheduled, the two at the
+# hand design's cycles.
+EGPU_SWEEP = [
+    ("egpu", "optimized"),
+    ("egpu_bsv_p", "scheduled"),
+]
+
+# `egpu-seeds` prints, for each row of `EGPU_SWEEP`, its LUT4 and its
+# frequency at each seed of `PNR_SEEDS`, with their least, median and
+# greatest (examples/egpu/seeds.sh). Built on request: it places and routes
+# each row at every seed, one target each, a few minutes apiece.
+depot.genrule(
+    name = "egpu-seeds",
+    out = "seeds.txt",
+    cmd = 'sh "$(location :egpu-files)/examples/egpu/seeds.sh"' + "".join([
+        " " + name + " " + variant + " " + str(len(PNR_SEEDS)) + "".join([
+            ' "$(location :pnr-' + name + "-ecp5" +
+            {
+                "optimized": "",
+                "no-opt": "-no-opt",
+                "scheduled": "-schedule",
+            }[variant] +
+            ("" if seed == 1 else "-seed" + str(seed)) + ')"'
+            for seed in PNR_SEEDS
+        ])
+        for (name, variant) in EGPU_SWEEP
+    ]) + ' > "$OUT"',
+)
 
 [
     depot.genrule(

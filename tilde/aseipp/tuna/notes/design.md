@@ -2223,6 +2223,82 @@ the names: every identifier the module declares is made by
 and from the reserved words (`Verilog.names_fresh`,
 `Tuna.Proofs.NetlistNames`).
 
+**What a choice's condition says** (step 5's third part). In the true
+branch of `Mux(c, t, e)` the condition is 1, and so is each conjunct of
+it; in the false branch it is 0, and so is each disjunct; a complement
+says the other value of its operand; and `s == k` true says that `s ==
+k'` is false for every other constant `k'` (`Builder.facts`, eight levels
+down the condition). The rules rewrite each branch where those facts hold
+(`underFacts`, three levels down the branch): a node of one bit that they
+decide is that constant (`Builder.decide`: a fact, a complement, a
+conjunction with a false conjunct or both true, a disjunction likewise, a
+comparison that another excludes), a choice whose select they decide is
+the branch it picks, and a choice, a conjunction, a disjunction or a
+complement of one bit is built again on its operands so rewritten, the
+rest shared (`muxCtx`). An operand of a conjunction of one bit is
+rewritten where the other is 1, and of a disjunction where the other is 0
+(`andOrCtx`), one operand at a time, each under the other as it was: `a &
+(~a | b)` is `a & b`, and a chain of rules each guarded by the others'
+failure, `n_k = n_{k-1} | (~n_{k-1} & (r == k))`, is `n_{k-1} | (r ==
+k)`. These are BSC's multiplexer simplification and its AND/OR
+simplification (`-opt-mux`, `-opt-AndOr`) without a SAT solver:
+syntactic, bounded and hash-consed, a rewrite building again the nodes on
+the paths to what it decides, which nothing prints if nothing reads them.
+They are sound by facts that hold (`FactsHold`, `Tuna.Proofs.NetlistRules`):
+what a condition says holds where it has its value (`facts_sound`), what
+the facts decide is so where they hold (`decide_sound`, `eqAtom_value`),
+and a rewritten node reads as the node wherever they hold
+(`underFacts_holds`); so `Mux(c, t', e')` is `Mux(c, t, e)`, `t'` being
+`t` where `c` is 1 and `e'` being `e` where it is 0 (`muxCtx_holds`), and
+`x & y'` is `x & y`, `y'` being `y` where `x` is 1 and both being 0
+elsewhere (`andOrCtx_holds`). Three rules more: a bit selected past its
+operand's width is 0 (`sel_past_adds`, the `1'b0` the printer wrote of
+it), a comparison of a bit with a constant is the bit or its complement
+(`eq_one_adds`, `eq_zero_adds`: `r[0] == 1'b0` is `~r[0]`), and a node
+added with no fuel left, after nested rewrites, goes through the rules
+that add no node of their own (`basic`: folding, a choice by a constant
+or of equal branches, the identities of `and`, `or` and `xor`;
+`basic_adder`), which before them added it as it was, so that a chain
+of 28 rules printed `~(1'b0 | 1'b0)`. `mkNode_sound` holds as it was, and
+with it every theorem of the netlist. What they do not do: decide a
+select that implies its enclosing condition rather than one it implies
+(`n9 ? (n10 ? x : 0) : …` of *The cclib cells*, `n10` implying `n9`),
+reason about arithmetic or about intervals, or rewrite a branch deeper
+than three levels; and a choice of several constants of one select stays
+a chain of choices, which Yosys and nextpnr map as they do (BSC prints
+it as a case).
+
+**The readiness that is 1.** A rule that calls a block RAM's action
+under a condition, `if c then ram.read_req(a)`, fires on `~c | rdy`, the
+action's readiness. The library's `bram` accepts every call
+(`Extern.alwaysReady`) and its module's readiness port is `1'b1`, which
+the printer wrote for it, but the netlist read the readiness from the
+oracle, as its theorems, for every oracle, must, and no rule could fold
+`~c | 1'b1`: 40 of the 134 fired signals of `egpu_bsv_p` scheduled (its
+servers' `serve` and `store`), and the hand design's `issue`, `exec` and
+`load`, whose readinesses were ANDed in every arm. The netlist the
+emitter prints is `buildAll`'s specialized (`Verilog.printed`,
+`Built.specialize`, `Tuna.Proofs.NetlistReady`): after `buildAll`'s
+nodes, each readiness of an instance that the library binds to such a
+module is the constant 1, and every node that reads one, directly or
+not, is added again by `mkNode` on its operands' copies
+(`specializeNodes`), whose rules now see the constant; the roots of the
+leaves, the methods and the rules read the copies, and the derived
+resets' roots `buildAll`'s own nodes, as they were. Where those
+readinesses are 1 (`ReadyHolds`), each copy reads as its node
+(`specializeNodes_spec`) and the printed module ticks, outputs and fires
+as `buildAll`'s plan (`Plan.specialize_step` and its kin); its derived
+wires are `buildAll`'s on every oracle (`Built.specialize_derivedWires`).
+The printed module's theorems (`printed_step` and its kin, *Theorems*,
+item 6) are stated of `Verilog.printed`, for an oracle whose instances of
+those externs accept every call (`Verilog.ReadyOracle`), which the text
+assumed already in writing `1'b1`; the netlist's (`netlist_step` and its
+kin), of `buildAll`, hold as they were. The goldens of `Test/Verilog.lean`
+and `Test/Chain.lean` were printed again for these rules: `r[0] == 1'b0`
+is `~r[0]`, a chain's `n_k` no longer reads `r_k_fired`, the FIFO's
+`valid_next` is `enq_en | n0`, and `dma`'s `mem_deq_en` reads the
+readiness where it read the rule's fire, which tested it.
+
 **The testbench** (`Tuna/Backend/Testbench.lean`, `tuna testbench <design>`, and
 `cpp--bin testbench` for the designs of `Test/Cpp.lean`) is a C++
 harness for Verilator's model of what `tuna verilog --flatten --externs`
@@ -3007,7 +3083,9 @@ with every word of the memory, since Yosys does not see the words that a
 or synthesis runs in that directory. Since every action of `bram` accepts
 every call (`Extern.alwaysReady`), the readiness a design asks of an
 instance is `1'b1` and not a port, so a design may call `read_req` with
-several addresses, which the one `read_req_rdy_arg` port could not take.
+several addresses, which the one `read_req_rdy_arg` port could not take;
+and the netlist the emitter prints has it as the constant 1, which its
+rules fold (*SystemVerilog*, *The readiness that is 1*).
 
 The emitter binds an instance to the module when `tuna cpp` would bind it
 to the provider (`Externs.findIn`): `clk` is the design's port of the
@@ -3518,7 +3596,14 @@ each: a report of the cells, the frequency after routing and the
 critical path, its source and sink (a cell and its port each) and its
 logic and routing, from nextpnr's last report of it (nextpnr's whole log
 is `pnr-<design>-ecp5[log]`). `pnr-<design>-ecp5-no-opt` is the same of
-the design as written, `verilog --externs --no-opt --flatten`.
+the design as written, `verilog --externs --no-opt --flatten`. The
+synthesis is a target of its own (`ecp5-<design>[-variant]`, its netlist
+and its cells), which `-seed<N>` after either name places and routes at
+another seed of nextpnr (`PNR_SEEDS`, 2 to 4), and `egpu-seeds` prints
+each row of `EGPU_SWEEP` at every seed with the least, median and
+greatest frequency (`examples/egpu/seeds.sh`), each placement a target
+built alone: one seed's frequency is one sample of a spread of 8 to 9%
+(*What the passes leave*).
 `egpu-compare`, built on request too, prints one table
 (`examples/egpu/compare.sh`): a row for each design and variant, with the
 cycles of the ten programs on the design's C++ simulator
@@ -3653,8 +3738,9 @@ inside a library:
   constant, though the rule never aborts (`enq` is called only when the
   FIFO is not full, which no analysis sees): the read addresses stayed
   flip-flops, and placed and routed it had 264 more of them (12,655) and
-  529 more LUT4. The netlist leaves a fired signal of `~x | 1'b1` for
-  Yosys to fold. `peek` (a read with no response) and `out` (the
+  529 more LUT4. The fired signal, `~x | 1'b1` until the readiness of a
+  block RAM was a constant of the printed netlist (*SystemVerilog*, *The
+  readiness that is 1*), is `1'b1`. `peek` (a read with no response) and `out` (the
   RAM's output) are the host's port.
 
 **The structure.** An SP is a module of five rules over seven FIFOs and
@@ -3967,9 +4053,88 @@ the rest of the gap:
   in every rule that reads it (repeated value calls); the 8-arm `st`
   match and `lea` call one method in exclusive branches; the netlist
   nests multiplexers whose selects imply one another; the 56 SP call
-  sites are written out (instance arrays); guards imply conditions that
-  are tested again (`respond`'s `pend && not(full)` and `request`'s
-  guard); and fired signals of `~x | 1` that are left for Yosys to fold.
+  sites are written out (instance arrays); and fired signals of `~x | 1`
+  that are left for Yosys to fold (the third part, below). Conditions that a guard or an
+  enclosing test already decides are folded since step 5's first part
+  (*Conditions already decided*): in `egpu_bsv_p` scheduled, 105 tests
+  of a FIFO's state that a guard of the same rule had made are gone
+  (`respond`'s `enq` under `pend && not(full)`, and each stage's `deq`
+  of the FIFO it took `first` from), the aborts of `tuna opt` from 279
+  to 174 (the same in `egpu_bsv`), and the fired signals that are the
+  constant `1'b1` from 29 to 49 of 134 (the 20 `respond` rules; 40 more
+  are `~x | 1`); the cycles are the same. On the ECP5-85K the scheduled
+  design loses 263 LUT4 (24295 to 24032), 82 L6MUX21 and 108 PFUMX,
+  with the same flip-flops, Fmax 51.89 to 49.50 MHz; `egpu_bsv`
+  optimized 27251 to 27377 LUT4, 48.67 to 51.02 MHz, and `egpu_bsv_p`
+  optimized 24015 to 24037, 52.30 to 46.31 MHz: Yosys had found most of
+  these implications itself, and what is left is within the noise of
+  synthesis and of one placement seed. What stays: the same condition
+  tested in two rules (`request`'s guard and `respond`'s, on `pend`),
+  which needs facts across rules. The calls of one method in exclusive
+  branches are merged since step 5's second part (*Calls merged across
+  exclusive branches*): the sequencer's writes of `pc`, `ph`, `ir` and its
+  `imem` requests in `issue`, one each per run of the `match` below the
+  `RTS` and `LOOP` arms, which bind a read first; the `st` match of
+  `egpu.tuna` calls a different SP in each arm and stays. On the
+  ECP5-85K, LUT4 and Fmax: `egpu` optimized 19321 to 19456, 59.84 to
+  54.57 MHz; `egpu_bsv` optimized 27377 to 26845, 51.02 to 48.22 MHz;
+  `egpu_bsv_p` optimized 24037 to 23863, 46.31 to 53.66 MHz, and
+  scheduled 24032 to 23919 (L6MUX21 3023 to 2955, PFUMX 6558 to 6458),
+  49.50 to 55.20 MHz; flip-flops and cycles the same, the no-opt rows
+  unchanged. Three of the four optimized rows now end their critical
+  path at `imem`'s read address, from the loop stack pointer `lsp`
+  (the `LOOP` arm's test of the count it reads from `lstack` now selects
+  the merged request's address); the scheduled design's stays at a
+  response FIFO's count. The LUT4 saved are a few hundred at most, and
+  `egpu` gains 135: the effect on area is within the noise of synthesis,
+  and the frequencies move both ways, by one placement seed each; a
+  sweep of seeds would tell a trend from that noise. Since step 5's third
+  part the netlist decides what a choice's condition says in its branches
+  and what each operand of a conjunction or a disjunction says of the
+  other, and the readiness of a block RAM is a constant of the printed
+  netlist (*SystemVerilog*): the fired signals of `egpu_bsv_p` scheduled
+  that are `1'b1` go from 49 to 89 of 134 and none is `~x | 1'b1` (40
+  before); the hand design's `exec`, `load` and `wb` fire on `1'b1`, and
+  `issue` on one disjunction of a conjunction of its tests, where it was
+  eight choices nested on one select, each ANDed with readinesses. The nodes the printed module reads
+  (those reachable from its roots; multiplexers in brackets), before and
+  after: `egpu` 4545 (626) to 4180 (545), as written (`--no-opt`) 4568
+  (631) to 4185 (545), the two now within five nodes; `egpu_bsv` 9138
+  (1395) to 8001 (1261); `egpu_bsv_p` scheduled 7342 (1098) to 6348 (966),
+  13% fewer, its text 3245 lines to 2903. On the ECP5-85K (`egpu-compare`,
+  seed 1), LUT4 and Fmax: `egpu` optimized 19456 to 19384, 54.57 to 59.27
+  MHz, as written 19720 to 19589, 54.30 to 56.77; `egpu_bsv` optimized
+  26845 to 27137, 48.22 to 49.82, as written 27230 to 27005, 50.33 to
+  51.50; `egpu_bsv_p` optimized 23863 to 23882, 53.66 to 52.88, scheduled
+  23919 to 23851 (L6MUX21 2955 to 3038, PFUMX 6458 to 6512), 55.20 to
+  51.38; the Bluespec-style designs lose 32 flip-flops each (12359 and
+  7788), the cycles the same. Yosys had found these simplifications too:
+  what is left of them is a few hundred LUT4 either way. The sweep of
+  nextpnr's seeds (`egpu-seeds`, `PNR_SEEDS`, seeds 1 to 4; LUT4 is
+  Yosys's, the same at every seed):
+
+  | design | variant | LUT4 | seed 1 | seed 2 | seed 3 | seed 4 | min | median | max |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | egpu | optimized | 19384 | 59.27 | 57.01 | 55.83 | 55.00 | 55.00 | 56.42 | 59.27 |
+  | egpu_bsv_p | scheduled | 23851 | 51.38 | 52.61 | 48.31 | 50.08 | 48.31 | 50.73 | 52.61 |
+
+  A seed moves the frequency by 8 to 9% of the same netlist, more than
+  every move of steps 5a to 5c (`egpu` 59.84, 54.57, 59.27 MHz at seed
+  1; `egpu_bsv_p` scheduled 51.89, 49.50, 55.20, 51.38): none of them is
+  a trend. The path from the loop stack pointer `lsp` to `imem`'s read
+  address, critical in `egpu` at three of the four seeds, is the
+  design's, not step 5b's: the address is the same tree of choices on
+  the opcode's tests and on the `LOOP` arm's test of the count read from
+  `lstack` with the calls merged or not (`verilog --no-opt` prints it so
+  but for the polarity of its outer choice), the circuits' log having
+  muxed the calls' arguments per branch before `Opt.liftCalls` merged
+  them; as written it was the path at seed 1 too. What steps 5a to 5c
+  bought on the eGPU after Yosys: the cycles and the flip-flops as they
+  were but 32, LUT4 within a few hundred of where they were, and the
+  frequency within a seed's spread; what they bought is the text, a
+  netlist the reader can follow (fired signals that are constants, no
+  conditions tested twice, one call where there were several) and that a
+  synthesis tool without Yosys's own simplification would get smaller.
 - *The scheduler itself* leaves the loop link to the designer, as
   Bluespec does: the lint names it, and nothing else that is dropped is
   a FIFO (`running`, and the host's `imem` between `host_imem` and
@@ -4476,6 +4641,16 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    - the passes: `foldConsts_sound` (tick-equivalent, same rules, same
      kernel), `dropDeadRules_sound` (tick-equivalent, same rules fired,
      same kernel; the dropped rules' failures go unreported),
+     `assumeConds_sound` (`Tuna/Proofs/Assume.lean`: over leaf children,
+     tick-equivalent with the same rules, and over any children the same
+     kernel; a condition already decided by an enclosing test or guard
+     runs again to its value, since a read looks at the state and the
+     earlier rules' log only and finds its mark already in the rule's),
+     `liftCalls_sound` (`Tuna/Proofs/Lift.lean`: the same, over leaf
+     children and over any children; one branch runs, so one call
+     happens either way with the argument of the branch taken, and a
+     condition without action calls evaluated again before each part of
+     the split branches gives its value and changes nothing but β),
      `reorder_sound` (`Tuna/Proofs/Reorder.lean`: over leaf children,
      tick-equivalent and the same kernel; the rules reported in the new
      order), with `Opt.sortBy_foldl`, that a stable insertion which only
@@ -4623,8 +4798,11 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    scaffolding of registers, memories and instances.
 
    **What is printed, derived resets included.** The emitter prints
-   `Verilog.buildAll`: `build`, then each derived reset's signal appended
-   (`buildDerivedM`). Each theorem of the netlist above is stated once,
+   `Verilog.buildAll` specialized (`Verilog.printed`): `build`, then each
+   derived reset's signal appended (`buildDerivedM`), then the nodes that
+   read the readiness of an instance whose actions accept every call
+   added again with it the constant 1 (*SystemVerilog*, *The readiness
+   that is 1*). Each theorem of the netlist above is stated once,
    for any netlist with `buildM`'s roots whose nodes extend `buildM`'s
    (`Built.Extending`; `Built.stepCore_of_extending`,
    `Built.outputsCore_of_extending`, `Built.firedCore_of_extending`, from
@@ -4632,9 +4810,18 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    is also well formed as a builder, as `build` and `buildAll` are
    (`build_extending`, `buildAll_extending`, `build_wf`, `buildAll_wf`),
    and whose derived roots are the derived resets' wires
-   (`Built.DerivedWires`, `buildAll_derivedWires`); the index states them
-   of what is printed, `buildAll` and its plan (`netlist_step` and the
-   rest above). The signal of a derived reset is its assertion
+   (`Built.DerivedWires`, `buildAll_derivedWires`); the index states the
+   netlist's of `buildAll` (`netlist_step` and its kin) and the printed
+   module's of what is printed, `Verilog.printed` and its plan
+   (`printed_step` and its kin), which tick, output and fire as
+   `buildAll`'s plan where those readinesses are 1 (`Plan.specialize_step`
+   and its kin, `Tuna.Proofs.NetlistReady`), so under an oracle whose
+   instances of those externs accept every call (`Verilog.ReadyOracle`,
+   what the text assumes in writing their readiness `1'b1`); its wires
+   and calls (`printed_wires`) and the uniqueness of its solution
+   (`printed_solution_unique`) are the plan's of any well-formed netlist,
+   and its derived wires, `buildAll`'s own nodes, need no such oracle
+   (`printed_derived`). The signal of a derived reset is its assertion
    (`Verilog.derivedSignal_correct`): on every state of leaves whose
    externs' value methods are total, whatever the environment, the resets
    and the previous log, which it reads none of, it is `1` exactly when
@@ -4735,9 +4922,15 @@ RTL against `run --rtl`, and `rtl-fsm-no-opt-trace` and
 --no-opt`. What stays on either way is the baseline, not an
 optimization: the smart constructors' constant folding and Kôika's §6.4
 multiplexer rules (*Circuits*), and the netlist's hash-consing and
-peephole rules (*SystemVerilog*). No
-example of the registry or of `examples/` changes under `Opt.default`:
-their constants are folded and their rules live already.
+peephole rules (*SystemVerilog*). Under `Opt.default` an example of
+the registry or of `examples/` changes only where a condition is tested
+again (*Conditions already decided*, below): the dequeue of a pipeline
+register in `fifoPipe`, `fifoPipe2`, `fifoParam` and `cpu`, which tests
+the valid bit the rule's guard tested, and the eGPU's Bluespec-style
+designs; and `cc_counter`, whose comparison of two constants is folded;
+and where one method is called in both branches of a conditional (*Calls
+merged across exclusive branches*, below): `cpu`'s jumps, calls and
+returns, and the three eGPU designs. None of them has a dead rule.
 
 **What is preserved.** The mode is `Mode.fjfj`, the one the backends
 implement: `Mode.strict` aborts a second value call of one method within
@@ -4839,14 +5032,25 @@ and `mapActions` lift to the design; for `Opt.dropDeadRules`, that a
 rule whose body `Action.alwaysFails` never changes a log in either
 semantics, so dropping it and its schedule items keeps every tick's log
 and results and the kernel's steps; for `Opt.reorder`, that conflict-free
-rules commute. Each pass's theorem is stated in `Tuna/Theorems.lean`
-with the others.
+rules commute; for `Opt.assumeConds`, that a condition already decided
+runs again to its value and changes nothing but β (*Conditions already
+decided*, below); for `Opt.liftCalls`, that one branch of a conditional
+runs, so a call in both happens once either way, and that a condition
+without action calls, evaluated again before each part of the branches
+split at their shared calls, does the same (*Calls merged across
+exclusive branches*, below). Each pass's theorem is stated in `Tuna/Theorems.lean`
+with the others. A pass sound over leaf children only, as these two last
+are, gives its rewrite as `Action.CycleEquivOn O cs`, the equivalence at
+the body's own children with their invokers, which is all the body
+congruences of `Tuna/Proofs/Equiv.lean` ask (`CycleEquiv.on` gives it of
+a `CycleEquiv`).
 
 **Bluespec's optimizations, in these terms.** Constant folding, CSE of
 value calls (a value call reads the beginning-of-cycle state and the
 marks it leaves are idempotent) and merging a method's calls in
-exclusive branches into one call with a muxed argument are tick
-equivalences of the body. Dropping rules that never fire is a tick
+exclusive branches into one call with a muxed argument (`Opt.liftCalls`,
+*Calls merged across exclusive branches*) are tick equivalences of the
+body. Dropping rules that never fire is a tick
 equivalence up to the names reported. Reordering a schedule so that
 rules that do not conflict fire together, Bluespec's scheduler, is a
 sequence of swaps of commuting items when it keeps a tick's result, which
@@ -4903,6 +5107,177 @@ what it compiles; the environment's items are certified as rules are, when
 independent of the rule (`Action.Independent`), so one of them before the
 rules, at a leaf they share, keeps the check there only if it or the rule
 writes the leaf.
+
+### Conditions already decided
+
+`Opt.assumeConds` (`Tuna/Opt/Assume.lean`) replaces a condition by its
+value where an enclosing test or a guard already decided it, and
+`Opt.default` folds constants, runs it and folds again, so that a
+conditional on a decided condition becomes its branch. After flattening,
+a method's `when g` is an `if g then body else abort` inside its caller,
+so a rule that calls `enq` only when the FIFO is not full tests
+`not(full)` twice, and the second test's abort, never taken, keeps the
+rule's fired signal from being a constant. BSC removes such tests with its
+boolean rewrites (ITransform) and SAT-based simplification (AOpt); this
+pass is the first, syntactic, part.
+
+**The facts.** The pass walks each rule's and method's body in evaluation
+order carrying *facts*, conditions with the value each is known to have
+(`Opt.Facts`). In `if c then t else e`, `c` holds in `t` and fails in
+`e`; after the conditional, what held after the branch a run must have
+taken when the other always aborts (`Action.alwaysFails`), so that after
+a guard its condition holds. A conjunction that holds gives its
+conjuncts, a disjunction that fails its disjuncts, `not x` the other
+value of `x`, and `let x = e in body` what its body gives that reads no
+variable (`Opt.learn`). Facts flow through `seq`, the operands of an
+operator and the arguments of calls in evaluation order, and into and
+out of a `let` those that read no variable (`Action.retarget?`), which is
+what carries a guard's condition out of the flattener's `let arg = skip
+in …` around an inlined method and into the rest of the rule. A node of
+the body is replaced by `1#1` or `0#1` when the facts decide it
+(`Opt.Facts.decide`): a fact about the same syntax (`Action.beq`), or,
+for an atom comparing an expression with a constant (`Action.bound?`), a
+fact bounding the same expression to an interval disjoint from the
+atom's, or from its negation's. So `cnt == 2` false makes `not(cnt == 2)`
+true, `x <u 3` makes `x == 5` false and `x <u 10` true, and `x == 2`
+stays undecided.
+
+**The stability rule**, what makes a fact true where it is used. A fact
+is learned only of a condition without action calls
+(`Action.hasActionCall`), and used only later in the same run of the same
+rule or method body: never in another rule, nor after a conditional
+whose other branch may have run. Such a condition, run again later in
+the run, whatever the rule called in between, returns what it returned,
+succeeds as it did, and leaves the rule's log and α as they are:
+
+- over leaf children (registers, memories, externs, reset levels, what
+  the top of a flattened design has), a read through either port looks
+  at the state the cycle started in and at the earlier rules' log only,
+  never at the rule's own (a rule never reads its own writes: Read0
+  aborts after an earlier rule's write, Read1 forwards an earlier rule's
+  port-0 write), an extern's value call at the state and at the earlier
+  rules' action calls, a reset level's at its level; so the read made
+  again returns the same, and fails only where it failed;
+- the only trace a read leaves in the rule's log is its mark (`rd0`,
+  `rd1`, an extern's value method called), and marks only accumulate
+  (`Body.cycleEval_marks`), so the mark is there already and the log
+  stays as it is (`Module.value_reread`, `Body.cycleEval_reread`);
+- in the kernel a value call reads the state the rule started in, over
+  any children (`Body.eval_reread`);
+- β changes, which `Mode.fjfj` records and never reads.
+
+So a fact (`Opt.Holds`, `Opt.KHolds`: run again from any log with the
+marks of the point it was learned at, from any α and β, it succeeds with
+its value and changes nothing but β) replaced by its value changes
+neither the value, nor the log, nor α (`Opt.assume_cycle`,
+`Opt.assume_eval`), and `assumeConds_sound` follows: over leaf children
+the parts tick as before and run the same rules
+(`Opt.assumeConds_tickEquiv`, `Opt.assumeConds_sameFired`), over any
+children they mean the same to the kernel
+(`Opt.assumeConds_kernelEquiv`). Two things are not stable, and the rule
+excludes them: an action call, whose second call of an instance aborts
+the rule, so a condition with one is no fact (`Test/Opt.lean` has a
+condition that writes `x` and then reads `y`, tested twice, left alone);
+and a second value call of one method in `Mode.strict`, which aborts, so
+the pass, like every optimization, is for `Mode.fjfj`. A port-1 read is
+stable within the rule too, but `x.rd1` and `x.rd0` are different
+syntax, and the pass does not relate them. The cycle half is proved over
+leaf children, as the conflict analysis is: a node's value call runs its
+method body against its own children, which would need the same facts of
+every node down the tree; `Opt.default` runs on flattened designs.
+
+**What it does not do.** No SAT or BDD over conditions, as AOpt has: only
+the syntax, after the splits above, and intervals of one expression
+bounded by constants, no implication through arithmetic (`x <u y` from
+`y >u x`, or `cnt <u 2` from `cnt != 2 && cnt != 3`); no fact across
+rules or schedule items (a rule's guard does not decide the next rule's);
+a fact that reads a variable does not enter a `let`, whose body has
+another context; and it neither merges calls in exclusive branches (the
+next pass); the netlist's multiplexers and Boolean logic are simplified
+under the conditions that choose them by the netlist's own rules, step
+5's third part (*SystemVerilog*, *What a choice's condition says*).
+
+### Calls merged across exclusive branches
+
+`Opt.liftCalls` (`Tuna/Opt/Lift.lean`) merges the calls of one method in
+the two branches of a conditional into one call on a multiplexer of the
+arguments: Bluespec's ILift, which turns `if p then r := 5 else r := 7`
+into `r := (p ? 5 : 7)`. `Opt.default` runs it after the conditions
+already decided, so that it sees only the branches that are left, and
+folds constants again after it. It applies `Opt.liftStep` at every node,
+children first (`Action.rewrite`), so that a chain of conditionals, as a
+`match` elaborates, collapses from the inside out into one call with a
+tree of multiplexers.
+
+**The forms.** Two, chosen by what the eGPU designs have:
+
+- `if c then j.m(x) else j.m(y)` is `j.m(if c then x else y)`, for an
+  action method or a value method (a register's write, a memory's read at
+  one of two addresses). The run is the same step for step, whatever `c`
+  is: `c`, then the argument of the branch taken, then the call, with the
+  same α and the same port marks (`Opt.ite_callAction_cycle`,
+  `Opt.ite_callValue_cycle` and their kernel forms, equalities in either
+  mode and over any children).
+- A unit conditional whose branches are sequences (`Action.items`, the
+  operands of the `seq`s) that call one action method in both, at the top
+  of each sequence: the calls are lined up in order, greedily (each item
+  of the first branch with the first call of the same method in what is
+  left of the second, `Opt.mergeItems`), and both branches are split at
+  each match:
+  `if c then (A; j.m(x); A') else (B; j.m(y); B')` is
+  `(if c then A else B); j.m(if c then x else y); (if c then A' else B')`,
+  the rest merged the same way, a part left out when both of its sides
+  are empty. This is what the sequencer of `egpu_bsv.tuna` has (each arm
+  of its `match` on the opcode writes `pc`, `fetching` or `ir`, and asks
+  `imem` for a word), and what `egpu.tuna`'s `load` has (four bank
+  requests on each side of a test of the slot's phase). The calls run in
+  the order they did, and `c` runs again before each part, which is
+  sound when `c` has no action calls: by the stability rule of
+  *Conditions already decided*, such a condition run again later in the
+  same run returns what it returned and changes nothing but β. The parts
+  keep the context of the conditional, so nothing is bound or renamed.
+
+**Why it is sound** (`liftCalls_sound`). Exactly one branch runs, so one
+call happens either way, with the argument of the branch taken, at the
+same point among the rule's other calls. For the second form: where `c`
+holds (`Opt.Holds`, `Opt.KHolds`), a conditional on it runs as the branch
+it picks and a call on a multiplexer by it as the call on the argument it
+picks, so the merged branches run as the branch `c` picks
+(`Opt.mergeItems_cycle`, `Opt.mergeItems_eval`); a condition without
+action calls holds from the log its run left (`Opt.Holds.of_run`); and
+every part of the merged branches starts by evaluating `c`
+(`Opt.StartsWith`), so evaluating it once more in front changes nothing
+(`Opt.StartsWith.ite_self_cycle`). Over leaf children the parts tick as
+before and run the same rules (`Opt.liftCalls_tickEquiv`,
+`Opt.liftCalls_sameFired`, through `Action.rewrite_cycleEquivOn`, the
+congruence of `Action.CycleEquivOn`), over any children they mean the same
+to the kernel (`Opt.liftCalls_kernelEquiv`); like every optimization, in
+`Mode.fjfj`, where a second value call of `c`'s methods is no failure.
+
+**What it leaves.** A branch without the call (`if c then j.m(x)` would
+call `j.m` where the design did not; the `wv` write of the sequencer,
+under `lastSlot` and under `lastP` only, stays), calls of different
+instances (the `st` match of `egpu.tuna`, one SP's `e2` per arm; the
+two-entry FIFO's `d0` and `d1`), different methods of one instance,
+calls inside a `let` of a branch (the `RTS` and `LOOP` arms bind a read
+first, so the chain of the sequencer's `match` merges below them and not
+across), and the second form under a condition with an action call. A
+merged memory write's argument is a multiplexer of two concatenations,
+printed `m.wr0(if c then a ++ d else a' ++ d')`. None of the registry's
+examples has such calls, and of `examples/`, `cpu.tuna` has: its jumps,
+calls and returns write `sp`, `pc` and `epoch` in each arm, now once each
+(`epoch.wr0(if opm == 0 then not(ce) else if opm == 1 then not(ce) else
+not(ce))`, a multiplexer of equal arms, is left to the netlist), and a
+part of a branch the other does not have prints as `if c then skip else
+…`. On the eGPU designs (call sites in the rule
+bodies of `tuna opt`): `egpu.tuna` 368 to 348, its writes 131 to 116
+(`load`'s four bank requests, each SP's `act` write in `exec`, the
+sequencer's); `egpu_bsv.tuna` 2746 to 2738, twelve action calls merged in
+`issue` (seven writes of `pc`, `ph` and `ir`, five `imem.read_req`) and
+four reads of `any` added by its conditions split again; `egpu_bsv_p`
+scheduled 1946 to 1938, the same. The cycles are the same; what it does to
+place and route is in *The eGPU, Bluespec style* (*What the passes
+leave*).
 
 ### The scheduler
 

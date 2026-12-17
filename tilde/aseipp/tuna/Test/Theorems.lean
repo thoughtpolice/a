@@ -438,6 +438,14 @@ info: 'Tuna.Theorems.printed_derived' depends on axioms: [propext, Classical.cho
 #guard_msgs in
 #print axioms Theorems.dropDeadRules_sound
 
+/-- info: 'Tuna.Theorems.assumeConds_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.assumeConds_sound
+
+/-- info: 'Tuna.Theorems.liftCalls_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.liftCalls_sound
+
 /-- info: 'Tuna.Theorems.itemsCommute_of_independent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Theorems.itemsCommute_of_independent

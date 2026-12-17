@@ -112,6 +112,25 @@ def childRun (mode : Mode) (O : Oracle) (c : String) (binds : Fin S.length → B
 
 end Module
 
+namespace Action
+
+variable {S : Scope} {Γ : Ctx} {τ : Ty}
+
+/-- `a'` runs as `a` does within a cycle over the children `cs`, with
+their own invokers (`Module.childInvokers`): `CycleEquiv` at one set of
+children, which is all a body's tick looks at (`Body.TickEquiv`). A
+rewrite that is sound only over some children, such as leaf children
+(`Opt.assumeConds`), is this and not `CycleEquiv`. -/
+def CycleEquivOn (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) (a a' : Action S Γ τ) :
+    Prop :=
+  ∀ (R : Body.ChildState O cs) (L : Body.ChildLog cs) (ρ : Env Γ) (ℓ : Body.ChildLog cs)
+    (α : List (Fin S.length)) (β : List (Fin S.length × Nat)),
+    Agree (fun r r' => r.1 = r'.1 ∧ r.2.1 = r'.2.1 ∧ r.2.2.1 = r'.2.2.1)
+      (Body.cycleEval .fjfj (Module.childInvokers .fjfj O cs) R L a ρ ℓ α β)
+      (Body.cycleEval .fjfj (Module.childInvokers .fjfj O cs) R L a' ρ ℓ α β)
+
+end Action
+
 /-! ## Bodies over the same children -/
 
 namespace Body

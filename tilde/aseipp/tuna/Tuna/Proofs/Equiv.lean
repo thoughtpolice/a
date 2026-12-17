@@ -20,7 +20,8 @@ the design and a run of cycle events.
   `ite`, `unop`, `binop`, the arguments of `callValue` and `callAction`),
   since a run in `Mode.fjfj` does not depend on β (`cycleEval_beta`); so
   `Action.rewrite f` is a cycle equivalence when `f` is one at every node
-  (`Action.rewrite_cycleEquiv`).
+  (`Action.rewrite_cycleEquiv`); the same holds at the body's own
+  children (`Action.CycleEquivOn`, `Action.rewrite_cycleEquivOn`).
 - Bodies over the same children: parts with rules of the same names and
   equivalent bodies, equivalent method bodies, and the same schedules up to
   the rule indices' cast (`SchedItem.castRules`) run every item of a
@@ -29,7 +30,9 @@ the design and a run of cycle events.
   (`Body.Parts.runSchedule_congr`), so they are tick-equivalent and run
   the same rules (`Body.Parts.tickEquiv_of_congr`, `sameFired_of_congr`);
   `Body.Parts.mapActions` by a cycle equivalence makes such parts
-  (`mapActions_tickEquiv`, `mapActions_sameFired`).
+  (`mapActions_tickEquiv`, `mapActions_sameFired`). All of this asks of
+  the bodies only that they run alike over the body's own children
+  (`Action.CycleEquivOn`), which a `CycleEquiv` does (`CycleEquiv.on`).
 - The design: a node top with tick-equivalent parts ticks to the same
   state, log and results (`Design.applyTop_tick_node`), reports the same
   rules with `SameFired` (`applyTop_fired_node`), starts in the same state
@@ -134,6 +137,11 @@ theorem callAction (i : Fin S.length) (m : Fin S[i].2.actions.length)
   · trivial
   · exact (Agree.refl _).map fun _ _ h => by subst h; exact ⟨rfl, rfl, rfl⟩
 
+/-- A cycle equivalence holds over any children. -/
+theorem on {a a' : Action S Γ τ} (h : CycleEquiv a a') (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) : CycleEquivOn O cs a a' :=
+  fun R L ρ ℓ α β => h O cs _ R L ρ ℓ α β
+
 end CycleEquiv
 
 /-- A rewrite that is a cycle equivalence at every node is one everywhere:
@@ -152,6 +160,99 @@ theorem rewrite_cycleEquiv (f : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → 
   | binop op a b iha ihb => exact (CycleEquiv.binop op iha ihb).trans (hf _)
   | callValue i m arg ih => exact (CycleEquiv.callValue i m ih).trans (hf _)
   | callAction i m arg ih => exact (CycleEquiv.callAction i m ih).trans (hf _)
+
+/-! ### At the body's own children
+
+The same congruences for `CycleEquivOn`, the equivalence at the children
+`cs` with their invokers, which a pass sound over leaf children only gives
+of its rewrite (`Tuna.Proofs.Lift`). -/
+
+namespace CycleEquivOn
+
+variable {O : Oracle} {cs : (j : Fin S.length) → Module S[j].2} {Γ : Ctx} {τ : Ty}
+
+theorem refl (a : Action S Γ τ) : CycleEquivOn O cs a a := fun _ _ _ _ _ _ =>
+  (Agree.refl _).mono fun _ _ h => by subst h; exact ⟨rfl, rfl, rfl⟩
+
+theorem trans {a a' a'' : Action S Γ τ} (h₁ : CycleEquivOn O cs a a')
+    (h₂ : CycleEquivOn O cs a' a'') : CycleEquivOn O cs a a'' := fun R L ρ ℓ α β =>
+  SameRun.agree_trans (h₁ R L ρ ℓ α β) (h₂ R L ρ ℓ α β)
+
+theorem let_ {σ : Ty} (x : String) {e e' : Action S Γ σ} {body body' : Action S ((x, σ) :: Γ) τ}
+    (he : CycleEquivOn O cs e e') (hb : CycleEquivOn O cs body body') :
+    CycleEquivOn O cs (.let_ x e body) (.let_ x e' body') := by
+  intro R L ρ ℓ α β
+  rw [Body.cycleEval_let, Body.cycleEval_let]
+  exact SameRun.agree_bind (he ..) fun v ℓ α β β' =>
+    SameRun.agree_trans (hb R L (.cons v ρ) ℓ α β) (cycleEval_beta ..)
+
+theorem seq {a a' : Action S Γ .unit} {b b' : Action S Γ τ} (ha : CycleEquivOn O cs a a')
+    (hb : CycleEquivOn O cs b b') : CycleEquivOn O cs (.seq a b) (.seq a' b') := by
+  intro R L ρ ℓ α β
+  rw [Body.cycleEval_seq, Body.cycleEval_seq]
+  exact SameRun.agree_bind (ha ..) fun _ ℓ α β β' =>
+    SameRun.agree_trans (hb R L ρ ℓ α β) (cycleEval_beta ..)
+
+theorem ite {c c' : Action S Γ .bool} {t t' e e' : Action S Γ τ} (hc : CycleEquivOn O cs c c')
+    (ht : CycleEquivOn O cs t t') (he : CycleEquivOn O cs e e') :
+    CycleEquivOn O cs (.ite c t e) (.ite c' t' e') := by
+  intro R L ρ ℓ α β
+  rw [Body.cycleEval_ite, Body.cycleEval_ite]
+  refine SameRun.agree_bind (hc ..) fun v ℓ α β β' => ?_
+  split
+  · exact SameRun.agree_trans (ht R L ρ ℓ α β) (cycleEval_beta ..)
+  · exact SameRun.agree_trans (he R L ρ ℓ α β) (cycleEval_beta ..)
+
+theorem unop {σ : Ty} (op : Unop σ τ) {a a' : Action S Γ σ} (ha : CycleEquivOn O cs a a') :
+    CycleEquivOn O cs (.unop op a) (.unop op a') := by
+  intro R L ρ ℓ α β
+  rw [Body.cycleEval_unop, Body.cycleEval_unop]
+  exact (ha ..).map fun _ _ ⟨h₁, h₂, h₃⟩ => by simp [h₁, h₂, h₃]
+
+theorem binop {σ₁ σ₂ : Ty} (op : Binop σ₁ σ₂ τ) {a a' : Action S Γ σ₁} {b b' : Action S Γ σ₂}
+    (ha : CycleEquivOn O cs a a') (hb : CycleEquivOn O cs b b') :
+    CycleEquivOn O cs (.binop op a b) (.binop op a' b') := by
+  intro R L ρ ℓ α β
+  rw [Body.cycleEval_binop, Body.cycleEval_binop]
+  refine SameRun.agree_bind (ha ..) fun v ℓ α β β' => ?_
+  exact (SameRun.agree_trans (hb R L ρ ℓ α β) (cycleEval_beta ..)).map
+    fun _ _ ⟨h₁, h₂, h₃⟩ => by simp [h₁, h₂, h₃]
+
+theorem callValue (i : Fin S.length) (m : Fin S[i].2.values.length)
+    {arg arg' : Action S Γ S[i].2.values[m].arg} (h : CycleEquivOn O cs arg arg') :
+    CycleEquivOn O cs (.callValue i m arg) (.callValue i m arg') := by
+  intro R L ρ ℓ α β
+  rw [Body.cycleEval_callValue, Body.cycleEval_callValue]
+  exact SameRun.agree_bind (h ..) fun _ _ _ _ _ =>
+    (Agree.refl _).map fun _ _ h => by subst h; exact ⟨rfl, rfl, rfl⟩
+
+theorem callAction (i : Fin S.length) (m : Fin S[i].2.actions.length)
+    {arg arg' : Action S Γ S[i].2.actions[m].arg} (h : CycleEquivOn O cs arg arg') :
+    CycleEquivOn O cs (.callAction i m arg) (.callAction i m arg') := by
+  intro R L ρ ℓ α β
+  rw [Body.cycleEval_callAction, Body.cycleEval_callAction]
+  refine SameRun.agree_bind (h ..) fun _ _ _ _ _ => ?_
+  split
+  · trivial
+  · exact (Agree.refl _).map fun _ _ h => by subst h; exact ⟨rfl, rfl, rfl⟩
+
+end CycleEquivOn
+
+/-- `rewrite_cycleEquiv` at the body's own children: a rewrite that is an
+equivalence there at every node is one everywhere. -/
+theorem rewrite_cycleEquivOn {O : Oracle} {cs : (j : Fin S.length) → Module S[j].2}
+    (f : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Action S Γ τ)
+    (hf : ∀ {Γ : Ctx} {τ : Ty} (a : Action S Γ τ), CycleEquivOn O cs a (f a)) {Γ : Ctx}
+    {τ : Ty} (a : Action S Γ τ) : CycleEquivOn O cs a (rewrite f a) := by
+  induction a with
+  | const | var | abort => exact hf _
+  | let_ x e body ihe ihb => exact (CycleEquivOn.let_ x ihe ihb).trans (hf _)
+  | seq a b iha ihb => exact (CycleEquivOn.seq iha ihb).trans (hf _)
+  | ite c t e ihc iht ihe => exact (CycleEquivOn.ite ihc iht ihe).trans (hf _)
+  | unop op a iha => exact (CycleEquivOn.unop op iha).trans (hf _)
+  | binop op a b iha ihb => exact (CycleEquivOn.binop op iha ihb).trans (hf _)
+  | callValue i m arg ih => exact (CycleEquivOn.callValue i m ih).trans (hf _)
+  | callAction i m arg ih => exact (CycleEquivOn.callAction i m ih).trans (hf _)
 
 end Action
 
@@ -209,17 +310,19 @@ theorem SameAcc.foldl {Lg X Y : Type} (l : List X) (cast : X → Y)
 variable {O : Oracle} {children : (j : Fin S.length) → Module S[j].2}
 
 /-- Value methods with equivalent bodies give the same results. -/
-theorem cycleValue_congr (inv : (j : Fin S.length) → Invoker O (children j)) {p p' : Parts S I}
-    (m : Fin I.values.length) (h : Action.CycleEquiv (p.values m) (p'.values m))
+theorem cycleValue_congr {p p' : Parts S I}
+    (m : Fin I.values.length) (h : Action.CycleEquivOn O children (p.values m) (p'.values m))
     (arg : I.values[m].arg.denote) (R : ChildState O children) (L ℓ : ChildLog children) :
-    Agree Eq ((ofParts I p).cycleValue .fjfj inv m arg R L ℓ)
-      ((ofParts I p').cycleValue .fjfj inv m arg R L ℓ) := by
-  have h := h O children inv R L (.cons arg .nil) ℓ [] []
+    Agree Eq ((ofParts I p).cycleValue .fjfj (Module.childInvokers .fjfj O children) m arg R L ℓ)
+      ((ofParts I p').cycleValue .fjfj (Module.childInvokers .fjfj O children) m arg R L ℓ) := by
+  have h := h R L (.cons arg .nil) ℓ [] []
   unfold cycleValue
   dsimp only [ofParts]
   revert h
-  generalize cycleEval .fjfj inv R L (p.values m) (.cons arg .nil) ℓ [] [] = x
-  generalize cycleEval .fjfj inv R L (p'.values m) (.cons arg .nil) ℓ [] [] = y
+  generalize cycleEval .fjfj (Module.childInvokers .fjfj O children) R L (p.values m)
+    (.cons arg .nil) ℓ [] [] = x
+  generalize cycleEval .fjfj (Module.childInvokers .fjfj O children) R L (p'.values m)
+    (.cons arg .nil) ℓ [] [] = y
   intro h
   rcases x with _ | ⟨v, l, a, b⟩ <;> rcases y with _ | ⟨v', l', a', b'⟩ <;>
     simp only [Agree] at h ⊢
@@ -227,17 +330,19 @@ theorem cycleValue_congr (inv : (j : Fin S.length) → Invoker O (children j)) {
   exact Agree.refl _
 
 /-- Action methods with equivalent bodies give the same results. -/
-theorem cycleAction_congr (inv : (j : Fin S.length) → Invoker O (children j)) {p p' : Parts S I}
-    (m : Fin I.actions.length) (h : Action.CycleEquiv (p.actions m) (p'.actions m))
+theorem cycleAction_congr {p p' : Parts S I}
+    (m : Fin I.actions.length) (h : Action.CycleEquivOn O children (p.actions m) (p'.actions m))
     (arg : I.actions[m].arg.denote) (R : ChildState O children) (L ℓ : ChildLog children) :
-    Agree Eq ((ofParts I p).cycleAction .fjfj inv m arg R L ℓ)
-      ((ofParts I p').cycleAction .fjfj inv m arg R L ℓ) := by
-  have h := h O children inv R L (.cons arg .nil) ℓ [] []
+    Agree Eq ((ofParts I p).cycleAction .fjfj (Module.childInvokers .fjfj O children) m arg R L ℓ)
+      ((ofParts I p').cycleAction .fjfj (Module.childInvokers .fjfj O children) m arg R L ℓ) := by
+  have h := h R L (.cons arg .nil) ℓ [] []
   unfold cycleAction
   dsimp only [ofParts]
   revert h
-  generalize cycleEval .fjfj inv R L (p.actions m) (.cons arg .nil) ℓ [] [] = x
-  generalize cycleEval .fjfj inv R L (p'.actions m) (.cons arg .nil) ℓ [] [] = y
+  generalize cycleEval .fjfj (Module.childInvokers .fjfj O children) R L (p.actions m)
+    (.cons arg .nil) ℓ [] [] = x
+  generalize cycleEval .fjfj (Module.childInvokers .fjfj O children) R L (p'.actions m)
+    (.cons arg .nil) ℓ [] [] = y
   intro h
   rcases x with _ | ⟨v, l, a, b⟩ <;> rcases y with _ | ⟨v', l', a', b'⟩ <;>
     simp only [Agree] at h ⊢
@@ -246,19 +351,22 @@ theorem cycleAction_congr (inv : (j : Fin S.length) → Invoker O (children j)) 
 /-- Parts over the same number of rules, with rules of the same names
 whose bodies are equivalent, equivalent method bodies, and the same
 schedules, run each item of a schedule the same, up to failures. -/
-theorem runItem_congr (inv : (j : Fin S.length) → Invoker O (children j))
+theorem runItem_congr
     (sub : (j : Fin S.length) → (children j).State O → (children j).Log → (children j).Log × Fired)
     {p p' : Parts S I} (hn : (ofParts I p).rules.length = (ofParts I p').rules.length)
     (hr : ∀ i : Fin (ofParts I p).rules.length,
       (ofParts I p').rules[i.cast hn].name = (ofParts I p).rules[i].name ∧
-        Action.CycleEquiv (ofParts I p).rules[i].body (ofParts I p').rules[i.cast hn].body)
-    (hv : ∀ m, Action.CycleEquiv (p.values m) (p'.values m))
-    (ha : ∀ m, Action.CycleEquiv (p.actions m) (p'.actions m))
+        Action.CycleEquivOn O children (ofParts I p).rules[i].body
+          (ofParts I p').rules[i.cast hn].body)
+    (hv : ∀ m, Action.CycleEquivOn O children (p.values m) (p'.values m))
+    (ha : ∀ m, Action.CycleEquivOn O children (p.actions m) (p'.actions m))
     (env : Option (TickEnv I)) (path : List String) (R : ChildState O children)
     (x : SchedItem S I p.rules.length) (acc acc' : ChildLog children × TickOut I × Fired)
     (h : SameAcc acc acc') :
-    SameAcc ((ofParts I p).runItem .fjfj inv sub env path R x acc)
-      ((ofParts I p').runItem .fjfj inv sub env path R (x.castRules hn) acc') := by
+    SameAcc ((ofParts I p).runItem .fjfj (Module.childInvokers .fjfj O children) sub env path R x
+        acc)
+      ((ofParts I p').runItem .fjfj (Module.childInvokers .fjfj O children) sub env path R
+        (x.castRules hn) acc') := by
   obtain ⟨L, out, fd⟩ := acc
   obtain ⟨L', out', fd'⟩ := acc'
   obtain ⟨hL, hout, hfd⟩ := h
@@ -268,12 +376,14 @@ theorem runItem_congr (inv : (j : Fin S.length) → Invoker O (children j))
   | rule i =>
     -- A rule: equivalent bodies both fail, or both succeed with the same log.
     obtain ⟨hname, hb⟩ := hr i
-    have hb := hb O children inv R L .nil ChildLog.empty [] []
+    have hb := hb R L .nil ChildLog.empty [] []
     simp only [SchedItem.castRules, runItem]
     rw [hname]
     revert hb
-    generalize cycleEval .fjfj inv R L _ .nil ChildLog.empty [] [] = x
-    generalize cycleEval .fjfj inv R L _ .nil ChildLog.empty [] [] = y
+    generalize cycleEval .fjfj (Module.childInvokers .fjfj O children) R L _ .nil ChildLog.empty
+      [] [] = x
+    generalize cycleEval .fjfj (Module.childInvokers .fjfj O children) R L _ .nil ChildLog.empty
+      [] [] = y
     intro hb
     rcases x with _ | ⟨v, l, a, b⟩ <;> rcases y with _ | ⟨v', l', a', b'⟩ <;>
       simp only [Agree] at hb
@@ -290,10 +400,12 @@ theorem runItem_congr (inv : (j : Fin S.length) → Invoker O (children j))
     rcases env with _ | e
     · exact ⟨rfl, hout, hfd⟩
     dsimp only
-    have hc := cycleValue_congr inv m (hv m) (e.values m) R L ChildLog.empty
+    have hc := cycleValue_congr m (hv m) (e.values m) R L ChildLog.empty
     revert hc
-    generalize (ofParts I p).cycleValue .fjfj inv m (e.values m) R L ChildLog.empty = x
-    generalize (ofParts I p').cycleValue .fjfj inv m (e.values m) R L ChildLog.empty = y
+    generalize (ofParts I p).cycleValue .fjfj (Module.childInvokers .fjfj O children) m
+      (e.values m) R L ChildLog.empty = x
+    generalize (ofParts I p').cycleValue .fjfj (Module.childInvokers .fjfj O children) m
+      (e.values m) R L ChildLog.empty = y
     intro hc
     rcases x with _ | ⟨l, r⟩ <;> rcases y with _ | ⟨l', r'⟩ <;> simp only [Agree] at hc
     · exact ⟨rfl, TickOut.forget_values hout m (x := .error _) (y := .error _) trivial, hfd⟩
@@ -308,10 +420,12 @@ theorem runItem_congr (inv : (j : Fin S.length) → Invoker O (children j))
     rcases e.actions m with _ | v
     · exact ⟨rfl, hout, hfd⟩
     dsimp only
-    have hc := cycleAction_congr inv m (ha m) v R L ChildLog.empty
+    have hc := cycleAction_congr m (ha m) v R L ChildLog.empty
     revert hc
-    generalize (ofParts I p).cycleAction .fjfj inv m v R L ChildLog.empty = x
-    generalize (ofParts I p').cycleAction .fjfj inv m v R L ChildLog.empty = y
+    generalize (ofParts I p).cycleAction .fjfj (Module.childInvokers .fjfj O children) m v R L
+      ChildLog.empty = x
+    generalize (ofParts I p').cycleAction .fjfj (Module.childInvokers .fjfj O children) m v R L
+      ChildLog.empty = y
     intro hc
     rcases x with _ | l <;> rcases y with _ | l' <;> simp only [Agree] at hc
     · exact ⟨rfl, TickOut.forget_actions hout m (x := .error _) (y := .error _) trivial, hfd⟩
@@ -326,9 +440,9 @@ variable (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) {p p' : Parts 
   (hn : (ofParts I p).rules.length = (ofParts I p').rules.length)
   (hr : ∀ i : Fin (ofParts I p).rules.length,
     (ofParts I p').rules[i.cast hn].name = (ofParts I p).rules[i].name ∧
-      Action.CycleEquiv (ofParts I p).rules[i].body (ofParts I p').rules[i.cast hn].body)
-  (hv : ∀ m, Action.CycleEquiv (p.values m) (p'.values m))
-  (ha : ∀ m, Action.CycleEquiv (p.actions m) (p'.actions m))
+      Action.CycleEquivOn O cs (ofParts I p).rules[i].body (ofParts I p').rules[i.cast hn].body)
+  (hv : ∀ m, Action.CycleEquivOn O cs (p.values m) (p'.values m))
+  (ha : ∀ m, Action.CycleEquivOn O cs (p.actions m) (p'.actions m))
   (hs : ∀ c, (ofParts I p').schedule c = ((ofParts I p).schedule c).map (SchedItem.castRules hn))
   (hb : p'.binds = p.binds)
 include hr hv ha hs hb
@@ -348,7 +462,7 @@ theorem runSchedule_congr (c : String) (env : Option (TickEnv I)) (path : List S
       (Module.childRun .fjfj O c p.binds cs path) env path R x acc)
     (g' := fun acc x => (ofParts I p').runItem .fjfj (Module.childInvokers .fjfj O cs)
       (Module.childRun .fjfj O c p.binds cs path) env path R x acc)
-    (fun x a a' h => runItem_congr (Module.childInvokers .fjfj O cs)
+    (fun x a a' h => runItem_congr
       (Module.childRun .fjfj O c p.binds cs path) hn hr hv ha env path R x a a' h)
     (L, TickOut.empty _, Fired.empty) _ (SameAcc.refl _)
   rw [← hs c] at h
@@ -357,8 +471,8 @@ theorem runSchedule_congr (c : String) (env : Option (TickEnv I)) (path : List S
 theorem tickEquiv_of_congr (hd : p'.derived = p.derived) : TickEquiv O cs p p' where
   binds := hb
   derived := hd
-  value m := cycleValue_congr _ m (hv m)
-  action m := cycleAction_congr _ m (ha m)
+  value m := cycleValue_congr m (hv m)
+  action m := cycleAction_congr m (ha m)
   schedule c env path R L :=
     let h := runSchedule_congr O cs hn hr hv ha hs hb c env path R L
     ⟨h.1, h.2.1⟩
@@ -380,17 +494,18 @@ private theorem mapActions_length (f : {Γ : Ctx} → {τ : Ty} → Action S Γ 
 
 variable (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
   {f : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Action S Γ τ}
-  (hf : ∀ {Γ : Ctx} {τ : Ty} (a : Action S Γ τ), Action.CycleEquiv a (f a)) (p : Parts S I)
+  (hf : ∀ {Γ : Ctx} {τ : Ty} (a : Action S Γ τ), Action.CycleEquivOn O cs a (f a))
+  (p : Parts S I)
 include hf
 
 private theorem mapActions_congr :
     (∀ i : Fin (ofParts I p).rules.length,
       (ofParts I (p.mapActions f)).rules[i.cast (mapActions_length f p)].name =
           (ofParts I p).rules[i].name ∧
-        Action.CycleEquiv (ofParts I p).rules[i].body
+        Action.CycleEquivOn O cs (ofParts I p).rules[i].body
           (ofParts I (p.mapActions f)).rules[i.cast (mapActions_length f p)].body) ∧
-      (∀ m, Action.CycleEquiv (p.values m) ((p.mapActions f).values m)) ∧
-      (∀ m, Action.CycleEquiv (p.actions m) ((p.mapActions f).actions m)) ∧
+      (∀ m, Action.CycleEquivOn O cs (p.values m) ((p.mapActions f).values m)) ∧
+      (∀ m, Action.CycleEquivOn O cs (p.actions m) ((p.mapActions f).actions m)) ∧
       (∀ c, (ofParts I (p.mapActions f)).schedule c =
         ((ofParts I p).schedule c).map (SchedItem.castRules (mapActions_length f p))) := by
   refine ⟨fun i => ?_, fun m => hf _, fun m => hf _, fun c =>
@@ -398,16 +513,16 @@ private theorem mapActions_congr :
   simp only [ofParts, mapActions, withRules, Fin.getElem_fin, List.getElem_map]
   exact ⟨rfl, hf _⟩
 
-/-- Rewriting every rule and method body by a cycle equivalence makes the
-parts tick the same. -/
+/-- Rewriting every rule and method body by a cycle equivalence over the
+children makes the parts tick the same. -/
 theorem mapActions_tickEquiv : TickEquiv O cs p (p.mapActions f) :=
-  let ⟨hr, hv, ha, hs⟩ := mapActions_congr hf p
+  let ⟨hr, hv, ha, hs⟩ := mapActions_congr O cs hf p
   tickEquiv_of_congr O cs _ hr hv ha hs rfl rfl
 
 /-- Rewriting every rule and method body keeps the rules run, by name and
 in order. -/
 theorem mapActions_sameFired : SameFired O cs p (p.mapActions f) :=
-  let ⟨hr, hv, ha, hs⟩ := mapActions_congr hf p
+  let ⟨hr, hv, ha, hs⟩ := mapActions_congr O cs hf p
   sameFired_of_congr O cs _ hr hv ha hs rfl rfl
 
 end Parts
@@ -617,12 +732,14 @@ theorem foldStep_cycleEquiv {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) :
 /-- Constant folding makes tick-equivalent parts. -/
 theorem foldConsts_tickEquiv {I : Interface} (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
     (p : Body.Parts S I) : Body.TickEquiv O cs p (foldConsts p) :=
-  Body.Parts.mapActions_tickEquiv O cs (Action.rewrite_cycleEquiv foldStep foldStep_cycleEquiv) p
+  Body.Parts.mapActions_tickEquiv O cs
+    (fun a => (Action.rewrite_cycleEquiv foldStep foldStep_cycleEquiv a).on O cs) p
 
 /-- Constant folding keeps the rules run, by name and in order. -/
 theorem foldConsts_sameFired {I : Interface} (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
     (p : Body.Parts S I) : Body.SameFired O cs p (foldConsts p) :=
-  Body.Parts.mapActions_sameFired O cs (Action.rewrite_cycleEquiv foldStep foldStep_cycleEquiv) p
+  Body.Parts.mapActions_sameFired O cs
+    (fun a => (Action.rewrite_cycleEquiv foldStep foldStep_cycleEquiv a).on O cs) p
 
 end Opt
 

@@ -719,6 +719,329 @@ def reverseClk : BodyOpt := Opt.reorder "clk" (List.range 64).reverse
 #guard (all.filter fun e => !e.design.flatten.optimize.scheduleLints.isEmpty).map (·.name) ==
   ["dma"]
 
+/-! ## Conditions already decided
+
+`Opt.assume` replaces a condition that an enclosing test or a guard
+already decides by its value, and `Opt.foldConsts` then folds the
+conditional, as `Opt.default` does (`assumed`). A fact is a condition
+without action calls, used later in the same run: a read looks at the
+state the cycle started in and the earlier rules' log, never at the rule's
+own writes, so it is true even after the rule wrote what it read. -/
+
+/-- An action as `Opt.default` leaves it: folded, its decided conditions
+replaced, folded again. -/
+def assumed {τ : Ty} (a : Action scope2 [] τ) : Action scope2 [] τ :=
+  Action.rewrite Opt.foldStep (Opt.assume [] (Action.rewrite Opt.foldStep a)).1
+
+/-- `x.rd0 == v`, in any context. -/
+def cx {Γ : Ctx} (v : BitVec 8) : Action scope2 Γ .bool := .binop .eq (.rd .p0 0) (.const v)
+
+/-- `y.rd0 == v`, in any context. -/
+def cy {Γ : Ctx} (v : BitVec 8) : Action scope2 Γ .bool := .binop .eq (.rd .p0 1) (.const v)
+
+/-- `y.wr0(v)`, in any context. -/
+def wy {Γ : Ctx} (v : BitVec 8) : Action scope2 Γ .unit := .wr .p0 1 (.const v)
+
+/-- `x.rd0 <u v` and `v <u x.rd0`, in any context. -/
+def ltx {Γ : Ctx} (v : BitVec 8) : Action scope2 Γ .bool := .binop .ult (.rd .p0 0) (.const v)
+
+/-- A condition that writes `x` before it reads `y`: run twice in a rule,
+the second write aborts. -/
+def writesThenReads : Action scope2 [] .bool := .seq (.wr .p0 0 (.const 1#8)) (cy 0)
+
+/-- The cases below, as they are written, for idempotence. -/
+def assumeCases : List (Action scope2 [] .unit) :=
+  [.ite (cx 0) (.ite (cx 0) (wy 1) .abort) .skip,
+   .ite (cx 0) .skip (.ite (cx 0) (wy 1) (wy 2)),
+   .seq (.ite (cx 0) .skip .abort) (.ite (cx 0) (wy 1) .abort),
+   .ite (.binop .and (cx 0) (cy 1)) (.ite (cy 1) (wy 1) .abort) .skip,
+   .ite (.binop .or (cx 0) (cy 1)) .skip (.ite (cy 1) (wy 1) (wy 2)),
+   .ite (ltx 3) (.ite (cx 5) (wy 1) (wy 2)) .skip,
+   .ite (ltx 3) (.ite (ltx 10) (wy 1) (wy 2)) .skip,
+   .ite writesThenReads (.ite writesThenReads (wy 1) (wy 2)) .skip]
+
+-- A test of the same condition: true inside the `then` branch, false
+-- inside the `else` branch.
+#guard assumed (.ite (cx 0) (.ite (cx 0) (wy 1) .abort) .skip) == .ite (cx 0) (wy 1) .skip
+#guard assumed (.ite (cx 0) .skip (.ite (cx 0) (wy 1) (wy 2))) == .ite (cx 0) .skip (wy 2)
+-- A guard (`when`, `if g then body else abort`): its condition holds in its
+-- body and after it.
+#guard assumed (.seq (.ite (cx 0) .skip .abort) (.ite (cx 0) (wy 1) .abort)) ==
+  .seq (.ite (cx 0) .skip .abort) (wy 1)
+-- The flattener's shape: a method's guard inside a `let`, its condition
+-- tested again after the rule wrote `x` itself, which the rule's own read
+-- does not see.
+#guard assumed (.let_ "v" (.let_ "arg" .skip (.ite (cx 0) (.rd .p0 1) .abort))
+      (.seq (.wr .p0 0 (.const 1#8)) (.ite (cx 0) (.wr .p0 1 (.var .here)) .abort)) :
+    Action scope2 [] .unit) ==
+  .let_ "v" (.let_ "arg" .skip (.ite (cx 0) (.rd .p0 1) .abort))
+    (.seq (.wr .p0 0 (.const 1#8)) (.wr .p0 1 (.var .here)))
+-- A conjunction that holds gives its conjuncts; a disjunction that fails,
+-- its disjuncts; `not` the other value; a `let` its body.
+#guard assumed (.ite (.binop .and (cx 0) (cy 1)) (.ite (cy 1) (wy 1) .abort) .skip) ==
+  .ite (.binop .and (cx 0) (cy 1)) (wy 1) .skip
+#guard assumed (.ite (.binop .or (cx 0) (cy 1)) .skip (.ite (cy 1) (wy 1) (wy 2))) ==
+  .ite (.binop .or (cx 0) (cy 1)) .skip (wy 2)
+#guard assumed (.ite (.unop .not (cx 0)) .skip (.ite (cx 0) (wy 1) .abort)) ==
+  .ite (.unop .not (cx 0)) .skip (wy 1)
+#guard assumed (.ite (.unop .not (.let_ "arg" .skip (cx 2)))
+    (.ite (.unop .not (cx 2)) (wy 1) .abort) .skip : Action scope2 [] .unit) ==
+  .ite (.unop .not (.let_ "arg" .skip (cx 2))) (wy 1) .skip
+
+/-- The scope of a two-bit counter. -/
+def scopeCnt : Scope := [("cnt", (Reg.mk' (.bits 2) 0).iface)]
+
+/-- `cnt.rd0 == v`. -/
+def cnt (v : BitVec 2) : Action scopeCnt [] .bool := .binop .eq (.rd .p0 0) (.const v)
+
+/-- `cnt.rd0 <u v`. -/
+def cntLt (v : BitVec 2) : Action scopeCnt [] .bool := .binop .ult (.rd .p0 0) (.const v)
+
+-- Intervals: `cnt == 2` false makes `cnt != 2` true, on 2 bits; `x <u 3`
+-- makes `x == 5` false and `x <u 10` true (its negation, `x ≥u 10`, has
+-- an interval disjoint from `[0, 2]`); `cnt <u 2` makes `cnt == 3` false.
+-- Inside the interval nothing is decided.
+#guard (Opt.assume []
+    (.ite (cnt 2) .skip (.ite (.unop .not (cnt 2)) (.wr .p0 0 (.const 1)) .abort) :
+      Action scopeCnt [] .unit)).1 ==
+  .ite (cnt 2) .skip (.ite (.unop .not (.const 0#1)) (.wr .p0 0 (.const 1)) .abort)
+#guard assumed (.ite (ltx 3) (.ite (cx 5) (wy 1) (wy 2)) .skip) == .ite (ltx 3) (wy 2) .skip
+#guard assumed (.ite (ltx 3) (.ite (ltx 10) (wy 1) (wy 2)) .skip) == .ite (ltx 3) (wy 1) .skip
+#guard (Opt.assume [] (.ite (cntLt 2) (.ite (cnt 3) .abort .skip) .skip :
+    Action scopeCnt [] .unit)).1 == .ite (cntLt 2) (.ite (.const 0#1) .abort .skip) .skip
+#guard assumed (.ite (ltx 3) (.ite (cx 2) (wy 1) (wy 2)) .skip) ==
+  .ite (ltx 3) (.ite (cx 2) (wy 1) (wy 2)) .skip
+
+-- What must not fold. A condition with an action call is no fact: run
+-- again, its second write of `x` aborts the rule.
+#guard assumed (.ite writesThenReads (.ite writesThenReads (wy 1) (wy 2)) .skip) ==
+  .ite writesThenReads (.ite writesThenReads (wy 1) (wy 2)) .skip
+-- `x.rd1` is not `x.rd0`: it sees the earlier rules' port-0 write.
+#guard assumed (.ite (cx 0) (.ite (.binop .eq (.rd .p1 0) (.const 0#8)) (wy 1) (wy 2)) .skip :
+    Action scope2 [] .unit) ==
+  .ite (cx 0) (.ite (.binop .eq (.rd .p1 0) (.const 0#8)) (wy 1) (wy 2)) .skip
+-- After `if c then t` the run may have taken either way.
+#guard assumed (.seq (.ifThen (cx 0) (wy 1)) (.ite (cx 0) (wy 2) (wy 3))) ==
+  .seq (.ifThen (cx 0) (wy 1)) (.ite (cx 0) (wy 2) (wy 3))
+-- Deciding twice is deciding once.
+#guard assumeCases.all fun a => assumed (assumed a) == assumed a
+
+/-- `when x.rd0 == 0 = x.wr0(1); if x.rd0 == 0 then y.wr0(y.rd0 + 1) else
+abort`, the rule testing again what it read before it wrote it, and a rule
+`when (x.wr0(2); y.rd0 == 0) = …` whose condition writes, tested twice. -/
+def againDesign : Design :=
+  ⟨"again", .onClocks ["clk"],
+    .node (Body.noMethods
+        [⟨"again", "clk", .ite (cx 0) (.seq (.wr .p0 0 (.const 1#8))
+          (.ite (cx 0) (.wr .p0 1 (.binop .add (.rd .p0 1) (.const 1#8))) .abort)) .abort⟩,
+         ⟨"twice", "clk", .ite writesThenReads (.ite writesThenReads (wy 5) .skip) .skip⟩]
+        (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]))
+      fun | ⟨0, _⟩ => .reg (Reg.mk' (.bits 8) 0) | ⟨1, _⟩ => .reg (Reg.mk' (.bits 8) 0)⟩
+
+-- The optimized design drops the inner test and ticks as the design does,
+-- `again` firing and `twice` failing, each tick.
+#guard againDesign.flatten.optimize.toString != againDesign.flatten.toString
+#guard agreeWith (.ofList []) againDesign.flatten againDesign.flatten.optimize 4
+#guard (firstTick againDesign.flatten.optimize).fired == ["again"]
+
+/-- The step 2 shape: a server whose rule enqueues into a FIFO only when the
+FIFO is not full, and `enq`'s own guard, inlined, tests that again. -/
+def serverText : String :=
+  "design server\n" ++
+  "module fifo(t) @(clk) : {\n" ++
+  "    value full : unit -> bool @clk;\n" ++
+  "    action enq : t @clk;\n" ++
+  "    action deq : unit @clk }\n" ++
+  "  reg d0 : t @clk = 0\n" ++
+  "  reg d1 : t @clk = 0\n" ++
+  "  reg head : bool @clk = 0\n" ++
+  "  reg cnt : bits 2 @clk = 0\n" ++
+  "  reg enqd : bool @clk = 0\n" ++
+  "  reg deqd : bool @clk = 0\n" ++
+  "  method full(arg) =\n" ++
+  "    cnt.rd0 == 2\n" ++
+  "  method enq(x) when cnt.rd0 != 2 =\n" ++
+  "    if head.rd0 == (cnt.rd0 == 1) then d0.wr0(x) else d1.wr0(x);\n" ++
+  "    enqd.wr0(1)\n" ++
+  "  method deq(arg) when cnt.rd0 != 0 =\n" ++
+  "    deqd.wr0(1)\n" ++
+  "  rule count @clk =\n" ++
+  "    let e = enqd.rd1 in\n" ++
+  "    let d = deqd.rd1 in\n" ++
+  "    if d then head.wr0(not(head.rd0));\n" ++
+  "    if e && not(d) then cnt.wr0(cnt.rd0 + 1)\n" ++
+  "    else if d && not(e) then cnt.wr0(cnt.rd0 - 1);\n" ++
+  "    enqd.wr1(0);\n" ++
+  "    deqd.wr1(0)\n" ++
+  "  schedule clk = [count]\n" ++
+  "module top @(clk) : { action take : unit @clk }\n" ++
+  "  inst resp = fifo(bits 8) @(clk)\n" ++
+  "  reg n : bits 8 @clk = 0\n" ++
+  "  rule serve @clk =\n" ++
+  "    if n.rd0 != 0 && not(resp.full) then resp.enq(n.rd0);\n" ++
+  "    n.wr0(n.rd0 + 1)\n" ++
+  "  method take(arg) =\n" ++
+  "    resp.deq()\n" ++
+  "  schedule clk = [serve; action take; inst resp]\n"
+
+/-- The server, elaborated. -/
+def serverDesign : Except String Design :=
+  match (do let sd ← Parse.design serverText; Elab.elabDesign sd []) with
+  | .ok D => .ok D
+  | .error e => .error e.toString
+
+/-- The line of the SystemVerilog of `D` that defines the fired signal of
+the rule `r`, compiled with every optimization of the compiler. -/
+def firedLine (D : Design) (r : String) : Option String :=
+  match D.toVerilog Externs.all false .optimized with
+  | .ok v => (v.splitOn "\n").find? (·.startsWith s!"  wire {r}_fired = ")
+  | .error _ => none
+
+/-- The text of `tuna opt` from `rule serve` to the next rule. -/
+def serveRule : String :=
+  let out := (Driver.exec ["opt", "server.tuna"] [("server.tuna", .ok serverText)]).out
+  ((out.splitOn "  rule serve @clk =").getD 1 "").splitOn "  rule " |>.headD ""
+
+/-- The text of rule `r` of `D` printed, to the next rule. -/
+def ruleText (D : Design) (r : String) : String :=
+  ((((D.toString 100).splitOn s!"  rule {r} @clk =").getD 1 "").splitOn "  rule ").headD ""
+
+-- After `tuna opt`, `serve` keeps its test of `full` and loses `enq`'s, its
+-- abort with it, and its fired signal is a constant; folded and with its dead
+-- rules dropped only, as `Opt.default` did before this pass, it keeps the
+-- test and its abort, which the netlist decides on its own since its rules
+-- rewrite a conjunction's operand under the other (*SystemVerilog* of the
+-- notes): its fired signal is the same constant. The optimized server ticks
+-- as the server does.
+#guard serveRule != "" && (serveRule.splitOn "abort").length == 1
+#guard match serverDesign with
+  | .ok D =>
+    firedLine D.flatten.optimize "serve" == some "  wire serve_fired = 1'b1;" &&
+      ((ruleText (D.flatten.applyTop (Opt.foldConsts.comp Opt.dropDeadRules)) "serve").splitOn
+        "abort").length > 1 &&
+      firedLine (D.flatten.applyTop (Opt.foldConsts.comp Opt.dropDeadRules)) "serve" ==
+        some "  wire serve_fired = 1'b1;" &&
+      agreeWith (.ofList []) D.flatten D.flatten.optimize 6
+  | .error _ => false
+
+/-! ## Calls merged across exclusive branches
+
+`Opt.liftStep`, which `Opt.liftCalls` applies at every node, children
+first (`lifted`): a conditional whose branches call one method is that call
+on the multiplexer of the arguments; a unit conditional whose branches are
+sequences calling one action method in both, under a condition without
+action calls, is split at those calls, each part a conditional on the same
+condition. A branch without the call, calls of different instances or of
+different methods, and a split under a condition that writes are left
+alone. -/
+
+/-- An action with the calls of its exclusive branches merged. -/
+def lifted {τ : Ty} (a : Action scope2 [] τ) : Action scope2 [] τ :=
+  Action.rewrite Opt.liftStep a
+
+/-- `x.wr0(v)`. -/
+def wx {Γ : Ctx} (v : BitVec 8) : Action scope2 Γ .unit := .wr .p0 0 (.const v)
+
+/-- `if x.rd0 == 0 then y.wr0(0) else if x.rd0 == 1 then y.wr0(1) … else
+y.wr0(7)`: an 8-arm `match`, a chain of conditionals. -/
+def chain8 : Action scope2 [] .unit :=
+  (List.range 7).foldr (fun k e => .ite (cx (BitVec.ofNat 8 k)) (wy (BitVec.ofNat 8 k)) e) (wy 7)
+
+/-- The actions the tests below merge, or leave alone. -/
+def liftCases : List (Action scope2 [] .unit) :=
+  [.ite (cx 0) (wy 5) (wy 7), chain8, .ite (cx 0) (wy 5) .skip, .ite (cx 0) (wx 5) (wy 5),
+   .ite (cx 0) (.wr .p0 1 (.const 5)) (.wr .p1 1 (.const 5)),
+   .ite (cx 0) (.seq (wx 1) (wy 2)) (.seq (wx 3) (wy 4)),
+   .ite (cx 0) (.seq (wx 1) (wy 2)) (wy 4),
+   .ite (cy 0) (.seq (wx 1) (wy 2)) (.ite (cy 1) (.seq (wx 3) (wy 4)) (.seq (wx 5) (wy 6))),
+   .ite writesThenReads (.seq (wx 1) (wy 2)) (.seq (wx 3) (wy 4)),
+   .ite writesThenReads (wy 1) (wy 2)]
+
+-- The two-branch write: `if x.rd0 == 0 then y.wr0(5) else y.wr0(7)` is
+-- `y.wr0(if x.rd0 == 0 then 5 else 7)`.
+#guard lifted (.ite (cx 0) (wy 5) (wy 7)) == .wr .p0 1 (.ite (cx 0) (.const 5) (.const 7))
+-- The 8-arm chain collapses, inside out, into one call with a tree of
+-- multiplexers.
+#guard chain8.actionCalls.length == 8
+#guard lifted chain8 == .wr .p0 1
+  ((List.range 7).foldr (fun k e => .ite (cx (BitVec.ofNat 8 k)) (.const (BitVec.ofNat 8 k)) e)
+    (.const 7))
+-- A value call in both branches: `if x.rd0 == 0 then y.rd0 else y.rd0` reads
+-- `y` once; `y.rd0` and `y.rd1` are different methods.
+#guard lifted (.ite (cx 0) (.rd .p0 1) (.rd .p0 1)) == .callValue ⟨1, by decide⟩ ⟨0, by decide⟩
+  (.ite (cx 0) (.const 0) (.const 0))
+#guard lifted (.ite (cx 0) (.rd .p0 1) (.rd .p1 1)) == .ite (cx 0) (.rd .p0 1) (.rd .p1 1)
+-- Not merged: a branch without the call, which would then call `y` where
+-- it did not; calls of different instances; different methods of one.
+#guard lifted (.ite (cx 0) (wy 5) .skip) == .ite (cx 0) (wy 5) .skip
+#guard lifted (.ite (cx 0) (wx 5) (wy 5)) == .ite (cx 0) (wx 5) (wy 5)
+#guard lifted (.ite (cx 0) (.wr .p0 1 (.const 5)) (.wr .p1 1 (.const 5))) ==
+  .ite (cx 0) (.wr .p0 1 (.const 5)) (.wr .p1 1 (.const 5))
+-- Sequences split at the calls they share: each write once, its value
+-- chosen by the condition; what one branch does alone stays under it.
+#guard lifted (.ite (cx 0) (.seq (wx 1) (wy 2)) (.seq (wx 3) (wy 4))) ==
+  .seq (.wr .p0 0 (.ite (cx 0) (.const 1) (.const 3))) (.wr .p0 1 (.ite (cx 0) (.const 2) (.const 4)))
+#guard lifted (.ite (cx 0) (.seq (wx 1) (wy 2)) (wy 4)) ==
+  .seq (.ite (cx 0) (wx 1) .skip) (.wr .p0 1 (.ite (cx 0) (.const 2) (.const 4)))
+-- A chain of sequences collapses too, each call once.
+#guard (lifted (.ite (cy 0) (.seq (wx 1) (wy 2))
+  (.ite (cy 1) (.seq (wx 3) (wy 4)) (.seq (wx 5) (wy 6))))).actionCalls.length == 2
+-- Under a condition that writes, the sequences are not split, since the
+-- condition would run again; a call in both whole branches still merges,
+-- since the condition runs once either way.
+#guard lifted (.ite writesThenReads (.seq (wx 1) (wy 2)) (.seq (wx 3) (wy 4))) ==
+  .ite writesThenReads (.seq (wx 1) (wy 2)) (.seq (wx 3) (wy 4))
+#guard lifted (.ite writesThenReads (wy 1) (wy 2)) ==
+  .wr .p0 1 (.ite writesThenReads (.const 1) (.const 2))
+-- Merging twice is merging once.
+#guard liftCases.all fun a => lifted (lifted a) == lifted a
+-- None of the registry's examples calls one method in both branches of a
+-- conditional: `Opt.default` leaves them as the passes before this one did.
+#guard all.all fun e => e.design.flatten.optimize.toString ==
+  (e.design.flatten.applyTop
+    (Opt.foldConsts.comp (Opt.assumeConds.comp (Opt.foldConsts.comp Opt.dropDeadRules)))).toString
+
+/-- A design with `r := p ? 5 : 7`, a memory read at one of two addresses,
+and a rule whose branches each write the counter `a` and the memory. -/
+def liftText : String :=
+  "design lift\n" ++
+  "module top @(clk) : {}\n" ++
+  "  reg p : bool @clk = 0\n" ++
+  "  reg q : bits 2 @clk = 0\n" ++
+  "  reg a : bits 4 @clk = 0\n" ++
+  "  reg r : bits 8 @clk = 0\n" ++
+  "  reg s : bits 8 @clk = 0\n" ++
+  "  mem m : [bits 4] bits 8 @clk = 0\n" ++
+  "  rule pick @clk =\n" ++
+  "    if p.rd0 then r.wr0(5) else r.wr0(7)\n" ++
+  "  rule read @clk =\n" ++
+  "    s.wr0(if p.rd0 then m.rd0(a.rd0) else m.rd0(a.rd0 + 1))\n" ++
+  "  rule step @clk =\n" ++
+  "    if q.rd0 == 0 then\n" ++
+  "      a.wr0(a.rd0 + 3);\n" ++
+  "      m.wr0(a.rd0, s.rd1)\n" ++
+  "    else\n" ++
+  "      a.wr0(a.rd0 - 1);\n" ++
+  "      m.wr0(a.rd0 + 1, 0x09#8)\n" ++
+  "  rule flip @clk =\n" ++
+  "    p.wr0(not(p.rd0));\n" ++
+  "    q.wr0(q.rd0 + 1)\n" ++
+  "  schedule clk = [pick; read; step; flip]\n"
+
+/-- `tuna opt` of the design. -/
+def liftOpt : String := (Driver.exec ["opt", "lift.tuna"] [("lift.tuna", .ok liftText)]).out
+
+/-- How many times `s` occurs in `t`. -/
+def occurrences (t s : String) : Nat := (t.splitOn s).length - 1
+
+-- After `tuna opt`, `r := p ? 5 : 7` is one write of a multiplexer, the
+-- memory is read once at a multiplexed address, and `step` writes `a` and
+-- the memory once each; the output reads back (and runs as the design does:
+-- `optTracesAgree`, below).
+#guard (liftOpt.splitOn "\n").contains "    r.wr0(if p.rd0 then 0x05#8 else 0x07#8)"
+#guard occurrences liftOpt "r.wr0(" == 1 && occurrences liftOpt "m.rd0(" == 1 &&
+  occurrences liftOpt "a.wr0(" == 1 && occurrences liftOpt "m.wr0(" == 1
+#guard (Driver.exec ["parse", "o.tuna"] [("o.tuna", .ok liftOpt)]).code == 0
 /-! ## The program: `run --plain` against `run --plain --no-opt --flatten`
 
 The plain trace (`Cpp.runEvents`) is `initial`, then per tick a line
@@ -780,3 +1103,6 @@ def optTracesAgree (name : String) (n : Nat) (files : Driver.Files := []) : Bool
   "  rule bump @clk = r.wr0(r.rd0 + 1)\n" ++
   "  rule never @clk = r.wr0(2); abort\n" ++
   "  schedule clk = [bump; never]\n")]
+
+-- The design whose calls are merged (`liftText`): the same traces.
+#guard optTracesAgree "lift.tuna" 8 [("lift.tuna", .ok liftText)]
