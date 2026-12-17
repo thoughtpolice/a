@@ -2472,6 +2472,285 @@ sugar would change it, and some of what is long is the language's:
 
 None of these needs a change to the IR.
 
+## The eGPU
+
+`examples/egpu/egpu.tuna` is the eGPU, the soft SIMT processor of
+Langhammer et al. (*A Statically and Dynamically Scalable Soft GPGPU*,
+FPGA 2024), as the instruction set reference of its toolchain specifies
+it (`docs/isa.md` there, which also decides what the papers leave open:
+opcode numbers, the thread space's rounding, the predicate stack's
+combination, the `branch` extension). The toolchain is not in this
+repository; its assembler and its reference emulator produced the
+fixtures the example is checked against. The design is the integer core
+with predicates and the `branch` extension, a design file only, written
+with the language as it is (no construct was added for it), and scaled to
+8 scalar processors.
+
+**The machine.** 16 lanes; up to 512 threads in wavefronts of 16, thread
+*t* on lane *t* mod 16 of wavefront *t* div 16; 32 registers of 32 bits a
+thread; a shared memory of 4096 words in four banks, lane *l* loading
+through bank *l* mod 4 and a store writing all four; a predicate stack of
+8 levels a thread, a thread active when every level is 1; a sequencer with
+a 16-deep call stack, an 8-deep loop stack and the ANY flag. An
+instruction is a 43-bit word, `ts(4) ++ op(6) ++ ty(2) ++ rd(5) ++ ra(5)
+++ rb(5) ++ imm(16)`, the TS field choosing its thread space: all lanes,
+the first four or lane 0, and all wavefronts, half, a quarter or the
+first. The instructions: ADD, SUB, NEG, ABS, MAX, MIN, the 16- and 24-bit
+multiplies (low and high), AND, OR, XOR, NOT, CNOT, BVS (bit reverse),
+POP (population count), SHL, SHR (logical or arithmetic by the type,
+amounts of 32 and more as the reference says), LOD and STO (effective
+address `(Ra + imm) mod 2^16`, the bank address its low 12 bits), LOD #imm
+(sign- or zero-extended, or the upper half, by the type), TDX and TDY
+(the thread's coordinates in a `dim_x` × `dim_y` space, `dim_x` a power of
+two), IF.cc, ELSE, ENDIF and WHILE.cc (the six conditions, signed or
+unsigned by the type; IF pushes for every thread of the thread space,
+active or not), JMP, JSR, RTS, INIT, LOOP, STOP, JANY and JNONE, NOP. Not
+implemented, their instructions taking their slots and doing nothing:
+FP32 arithmetic (the DSP block's floating point), the dot-product and SFU
+units, the complex multiply, the virtual-bank store, the 32-bit
+multiplier.
+
+**Eight SPs for sixteen lanes.** The design has 8 scalar processors, a
+named module `sp` instantiated as `sp0` … `sp7`, and issues a wavefront
+as two *slots*: SP *s* serves lane *s* in the first (half 0) and lane
+*s* + 8 in the second (half 1). So the architecture is the reference's,
+every program runs unchanged and the emulator stays the oracle, with half
+the ALUs. A slot is one wavefront, or half of one, of one instruction: an
+operation or a predicate instruction takes two slots a wavefront for the
+full width and one for `.w4` and `.w1`, a load four (four lanes a slot,
+one through each bank, which is the reference's four read ports), a store
+one a lane (its one write port), NOP one a wavefront, and a sequencer
+instruction one slot, plus one to fetch the target of a taken branch
+(`fetching`; the emulator's `--branch-penalty 1`). The slot's phase `ph`
+says which lanes: the half for operations, the half and the quarter for a
+load, the lane for a store.
+
+An SP holds its two lanes' registers as two `bram`s of 2048 words, `rfa`
+and `rfb`, one per operand and written alike (a block RAM has one read
+port), at `reg ++ wavefront ++ half`; the predicate state of its 64
+threads in a `Mem` of 12 bits (the stack and its depth), read and written
+in the same cycle so that an `IF.t0` and the `ENDIF.t0` after it, each
+one slot, see each other; two operand registers and, beside them, the
+slot's control as the SP decoded it; the ALU in three stages, a register
+of candidates between each two; and the result register. The top module
+holds the sequencer and the four banks.
+
+**The pipeline, and what shaped it.** Four rules, from the back of the
+pipeline to the front as the CPU's are: `load`, `exec`, `issue` and `wb`.
+`issue` runs the sequencer and, for a slot of a thread-space instruction,
+asks every SP to read its operands (`sp.issue`: the two `read_req`s), and
+hands the slot's control to `exec` through `s1`, `s2` and `s3`, the
+slots issued one, two and three cycles before. `exec` registers the
+register files' outputs in every SP (`opa` and `opb`, the operands of the
+slot issued in the cycle before) and, with them, that slot's control as
+the SP decodes it (`c1`: whether the SP takes part, the operation and its
+flags, the register, the thread, the immediate and the value of LOD #imm,
+TDX and TDY), so that nothing the ALU needs comes from the sequencer's
+registers, whose fanout to the eight SPs was a third of the critical
+path. It then executes the slot issued two cycles before: it reads each
+SP's predicate state (`sp.pred`, once; the SP addresses its stack by its
+own copy of the thread), and calls `sp.exec`, the ALU's first stage:
+from the operand registers it compares, updates the predicate state,
+computes the effective address, the result of every operation but the
+multiplies, and the multiplies as five unsigned
+products that fit one multiplier block each with nothing before or after
+them on the path (the 16 × 16 one and the four 12 × 12 of the 24-bit
+one, from the operands' halves), with the corrections that make them
+signed when the type is (for a signed *x* = *xu* − 2^*n*·*xs*, *x*·*y* =
+*xu*·*yu* − 2^*n*·(*xs*·*yu* + *ys*·*xu*) modulo 2^2*n*, the parenthesis
+being the correction), and writes them with the slot's register and
+thread, the address, the second operand and whether the thread is active
+into `e2`. The same call is the second stage for the slot issued three
+cycles before, summing the 24-bit product from its four blocks into `e3`,
+while `load` requests the bank reads of a load's four lanes from the
+addresses the SPs registered (`sp.lea`) and `exec` selects a store's lane
+from what its SP registered (`sp.st`, a `match` on the lane, the
+reference's "highest thread wins" falling out of the order) into `stq`;
+and the third for the one issued four cycles before: the corrections
+subtracted from the products' high halves, the result selected, a
+product's low or high half or the first stage's, or a load's data taken
+(the bank's output, passed in), and written into `s4`, while `exec`
+writes the lane in `stq` to the four banks. `wb`, the same cycle, writes
+`s4` into both register files (`sp.writeback`, reading `s4` through port
+1). The ANY flag is set by `exec` a cycle after each slot of
+IF, WHILE and ELSE executes its first stage, from the SPs' `act`
+registers, over the instruction's slots. The comparison stays in the
+first stage with the predicate update because the ISA has no predicate
+hazard: an `IF.t0` and the `ADD.t0` after it, each one slot, are executed
+in consecutive cycles, and the second must see the first's push, which it
+does since the stack is read and written in the same cycle. Two rules of
+the semantics decided this shape. An extern's methods take effect in their
+order, a value read before any action and `read_req` before `write`, so
+the rule reading a register file's output (`exec`) is scheduled before
+the one requesting the next read (`issue`), and that before the one
+writing (`wb`); and a rule makes one action call on an instance (α), so
+the read request and the write cannot share a rule, which is why `wb` is
+a rule of its own and why the result crosses from `exec` to `wb` through
+a register written and read in one cycle (`s4`). The banks are the same
+case the other way round: once a load's request and a store's write were
+a slot apart in the pipeline they could fall in one cycle, and in one
+rule the second call on a bank fails the rule (the trace said so, `failed
+exec (a second action call on bank0)`, and the pipeline then stood
+still), so the requests are a rule of their own, `load`, scheduled before
+`exec` since a request precedes a write, and the banks' outputs, which
+must be read before any request, cross from `load` to `exec` through a
+register written and read in one cycle too (`ldq`). The stage registers
+are read by rules scheduled before the rules that write them, as a Kôika
+pipeline's are.
+
+**Timing, and why the emulator's programs run.** A slot issued in cycle
+*k* reads the register file in *k*, has its operands registered in
+*k* + 1, executes in *k* + 2, *k* + 3 and *k* + 4 (the three stages) and
+writes back in *k* + 4, visible to a read request in *k* + 5; a load's
+bank read is requested in *k* + 3 and its word taken in *k* + 4; a
+store's lane is selected in *k* + 3 and its word written in *k* + 4,
+visible to a load's request in *k* + 5; a predicate update is visible to the next
+slot's execution; the ANY flag to the sequencer three cycles after the
+last slot. All writes land in the order of their slots. The reference has
+no interlocks: a program is correct when it is hazard-free under the
+toolchain's model, which is per wavefront: a result is ready 9 cycles
+after the operation issued that wavefront (17 for a load), a consumer
+reads a wavefront when it issues it, a load's lane reads 4 cycles after
+the store's lane wrote, and a JANY reads the flag 12 cycles after the
+predicate instruction's last wavefront. Such a program runs here as the
+emulator runs it. Every instruction takes here at least the slots it
+takes there, wavefront by wavefront (two a wavefront for a full-width
+operation, the same for the others), so the issue of a consumer's
+wavefront is at least as many slots after the issue of the producer's
+last slot for it as the model's gap, which is at least the latency; and
+the result is visible 5 slots after that slot, within the 9 or 17 (the
+register between a register file and the ALU and the ALU's third stage
+spent one each; there is room for four more). A store's word is written
+4 slots after its slot and a load's request made 3 after its, so a load
+slot two or more after a store's sees it, within the model's 4; the flag
+is read 3 slots after the predicate's last slot, within the 12. The fixtures are generated with hazards as
+errors, so a program that is not hazard-free is refused. The design
+counts its cycles (`cycles`), and the fixtures predict them from the
+executed instructions by the slot model above; the design's count is
+checked against the prediction on every program.
+
+**The host.** `host_imem` writes an instruction word, `host_mem` a data
+word to all four banks, `host_start` sets the number of wavefronts and
+log2 of `dim_x` and starts the core at 0; `halted`, `cycles` and `pc` are
+outputs, and `host_addr` with `host_data` read the shared memory back a
+word a cycle, when the core does not run. A program's stimulus
+(`examples/egpu/programs/<name>.stim`) is its loading and its start, one
+tick each; `examples/egpu/check.sh` appends the ticks of the run and a
+request for each of the 4096 words, runs an engine and compares the
+tick's outputs, the SHA-256 of the words read back and, where the engine
+shows them (the cycle semantics and the C++ simulator; the RTL harness
+sees no further than a block RAM's ports), the FNV-1a digests of the
+instruction memory, the banks and the sixteen register files with the
+emulator's final state, which `examples/egpu/fixtures.py` wrote with the
+toolchain's emulator, configured as the design is (the features `base`,
+`pred` and `branch`, 4096 words, 8 levels, a one-cycle branch penalty).
+
+**The programs.** `mini` (a thread-space operation, an immediate, a store)
+and `smoke` (every implemented instruction, the three widths, the
+predicates, both loops, a subroutine, 32 threads), written for this
+design, and eight of the toolchain's examples that the integer core
+covers, unchanged: `gcd`, `isqrt`, `prefix_sum`, `fir_q15`, `cordic`,
+`hamming_knn`, `floyd_warshall` and `collatz`. Each is checked on the C++
+simulator and on the Verilator model (`egpu-<name>-sim`,
+`egpu-<name>-rtl`); `mini` is also run by the cycle semantics against
+both, tick by tick (`egpu-mini-trace`), which takes a tenth of a second a
+tick on this design, the digests of the sixteen register files in every
+tick's trace, so the others are not. The final states agree on every
+program, and the cycles are the model's:
+
+| Program | Threads | Instructions executed | Emulator cycles | Design cycles |
+| --- | --- | --- | --- | --- |
+| mini | 32 | 19 | 53 | 60 |
+| smoke | 32 | 359 | 1133 | 1275 |
+| gcd | 512 | 350 | 6275 | 11588 |
+| isqrt | 512 | 185 | 5457 | 10226 |
+| prefix_sum | 512 | 30 | 6209 | 6530 |
+| fir_q15 | 512 | 141 | 7521 | 10402 |
+| cordic | 512 | 365 | 13761 | 23234 |
+| hamming_knn | 512 | 1690 | 25073 | 39570 |
+| floyd_warshall | 256 | 431 | 7145 | 7738 |
+| collatz | 512 | 3155 | 48355 | 94340 |
+
+The design takes about twice the emulator's cycles on programs of
+full-width operations (the two slots a wavefront) and about the same on
+those dominated by loads and stores (`prefix_sum`, `floyd_warshall`),
+whose slots are the reference's.
+
+**Place and route.** `pnr-egpu-ecp5` (built on request) emits the design
+with its library modules, synthesizes it with Yosys for a Lattice ECP5
+and places and routes it with nextpnr for the 85K part, a report of cells
+and frequency. With seed 1, over the shapes the design has had, each a
+commit: the ALU fed from the register files' outputs in one cycle; the
+operand registers added; the ALU in two stages; the control decoded and
+registered in each SP; the ALU in three stages with the products one
+block each; and the memory paths pipelined (the load's request and the
+store's lane a stage after the address, the store's write one more):
+
+| | ALU from the RAMs | operand registers | ALU in two stages | control in each SP | ALU in three stages | memory paths |
+| --- | --- | --- | --- | --- | --- | --- |
+| LUT4 | 19523 | 21655 | 20399 | 19753 | 20079 | 19321 |
+| CCU2C (carry chains) | 930 | 930 | 1039 | 1037 | 1183 | 1181 |
+| flip-flops | 1119 | 1677 | 2321 | 2373 | 4316 | 4725 |
+| DP16KD (block RAMs) | 99 of 208 | 99 of 208 | 99 of 208 | 99 of 208 | 99 of 208 | 99 of 208 |
+| MULT18X18D | 48 | 48 | 72 | 72 | 40 | 40 |
+| max frequency | 30.2 MHz | 34.8 MHz | 42.3 MHz | 48.2 MHz | 50.1 MHz | 59.8 MHz |
+| critical path, logic | 15.4 ns | 10.5 ns | 7.9 ns | 8.4 ns | 3.8 ns | 3.2 ns |
+| critical path, routing | 17.8 ns | 18.3 ns | 15.7 ns | 12.4 ns | 16.2 ns | 13.5 ns |
+
+The block RAMs are the register files (2 × 8 × 4), the banks (4 × 8) and
+the instruction memory (3); the multipliers, since the split, one block
+for each of an SP's five unsigned products. Yosys takes a product of
+zero-extended operands at the operands' width but not one of
+sign-extended operands: the signed products as first written took six
+blocks an SP with their combining adders on the path, and nine once
+registered. In the first shape the critical path ran from a register
+file's output (a block RAM's clock-to-output is 5.8 ns on this part)
+through the ALU and the result multiplexer into the result register. The
+operand registers took the RAM off it, at one slot of latency, which the
+model has room for (above); the path was then from the control stage
+through the predicate lookup and the ALU into the result register, the
+48-bit product, the two barrel shifters and the operation's multiplexer
+in one cycle. The second stage took the product's selection and the
+shifts by constants out of that cycle, at no latency; the path was then
+from the control stage register through the type's signedness, which
+selected the extension of the multiplier's operands in every SP, into a
+multiplier, its combining adders and the candidates register, 7 of its
+15.7 ns of routing the control's fanout to the eight SPs. The control
+copies in the SPs took that fanout off: 8.4 ns of logic and 12.4 of
+routing, the operand select, the multiplier and its adders. The third
+stage with the single-block products took the multiplier off, at one
+slot: 3.8 ns of logic and 16.2 of routing, from the sequencer's control
+stage through the store's selection of its lane's SP, the predicate state
+read from that SP's stack and the four bank writes, a path from the top
+module's registers out to every SP and back to the banks, nearly all of
+it wire. The memory stages took the stack and the selection off it: the
+path is now from an SP's registered load address through the quarter's
+select and the port's multiplexer with the host's request into a bank's
+address register, 3.2 ns of logic and 13.5 of wire from one corner of
+the part to the other; the sequencer's loop stack (`lsp`, its read, the
+17-bit decrement and the compare) is close behind. What is left is
+placement, not logic: the eight SPs and the four banks are spread over
+the part, and every path from one to the other is wire. The flip-flops
+are the registers added at each step (the operands, the control copies,
+the candidates of two stages, the memory stages); the LUT4
+count moved a few percent with Yosys's mapping each time. The IR passes
+change nothing in this design's hardware: the netlist compiled with
+`--no-opt` differs by three wires, the dynamic conflict checks of
+`host_imem` and `host_start` that the certificate drops, and the two
+place and route in 2% of each other.
+
+**What the port found.** The language carried the design without
+additions: bundles for the word, the slot's control and the SP's
+messages, `match` on the opcode, the named module for the SP, `const`s
+for the opcodes. What it cost: the eight SP instances are called by
+name at every call site (eight lines for each of `issue`, `exec` and
+`writeback`, and a `match` of eight arms to select a store's lane), the
+16-fold form of which a construct over instance arrays would fold; the
+three-rule shape above is forced rather than chosen; and a design of 79
+instances runs at a tenth of a second a tick in the cycle semantics,
+almost all of it the digests of the block RAMs' 40K words printed in every
+tick's trace.
+
 ## Theorems
 
 `Tuna/Theorems.lean` is the index: every theorem below restated with its
@@ -3313,7 +3592,10 @@ module that Yosys maps to an iCE40's block RAMs, compared cycle by cycle
 on all three sides (*Externs*); the Kôika prototype's pipelined CPU as a
 design file, booted from its image, halting with the prototype's final
 state, compared on all three sides and synthesized to block RAMs (*A
-larger example: the CPU*); the concrete syntax's sugar, operators by a
+larger example: the CPU*); the eGPU's integer core with predicates and
+data-dependent loops as a design file of eight SPs, ten programs loaded
+through its host port and checked against its toolchain's emulator on the
+C++ simulator and the RTL, placed and routed for an ECP5 (*The eGPU*); the concrete syntax's sugar, operators by a
 precedence the parser and the printer share, `!=`, `>u`, `>=u`, `>s`,
 `>=s`, `&&` and `||`, `when` guards, `match`, named constants,
 literals typed by their position, bundle types with named fields and

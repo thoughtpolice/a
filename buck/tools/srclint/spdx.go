@@ -126,6 +126,9 @@ var fileTypes = []fileType{
 	{".hex", []commentStyle{slashStyle}},
 	{".bin", []commentStyle{slashStyle}},
 	{".mif", []commentStyle{luaStyle}},
+	// eGPU assembly (tilde/aseipp/tuna/examples/egpu/programs), whose
+	// comments are ";".
+	{".s", []commentStyle{llvmStyle}},
 	{".barf", []commentStyle{hashStyle}},
 	{".test", litStyles},
 	{".check", litStyles},

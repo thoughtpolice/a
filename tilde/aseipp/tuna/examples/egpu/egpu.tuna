@@ -1,0 +1,703 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// The eGPU, the soft SIMT processor of Langhammer et al. (FPGA 2024, "A
+// Statically and Dynamically Scalable Soft GPGPU"), as the instruction set
+// reference of its toolchain specifies it (docs/isa.md there): the integer
+// core with predicates and the `branch` extension. See notes/design.md,
+// "The eGPU".
+//
+// The machine: 16 lanes, up to 512 threads in wavefronts of 16 (thread t is
+// lane t mod 16 of wavefront t div 16), 32 registers of 32 bits per thread,
+// a shared memory of 4096 words in four banks (lane l loads through bank
+// l mod 4, a store writes all four), a per-thread predicate stack of 8
+// levels, and a sequencer with a 16-deep call stack, an 8-deep loop stack
+// and the ANY flag. Instructions are 43-bit words,
+// `ts(4) ++ op(6) ++ ty(2) ++ rd(5) ++ ra(5) ++ rb(5) ++ imm(16)`; the TS
+// field picks the thread space, the lanes and the wavefronts an instruction
+// runs on.
+//
+// This design has 8 scalar processors (`sp0` … `sp7`) and issues a 16-lane
+// wavefront as two slots: SP s serves lane s in the first (half 0) and lane
+// s + 8 in the second (half 1). A slot is one wavefront (or half) of one
+// instruction: an operation takes two slots per wavefront for the full
+// width and one for `.w4` and `.w1`; a load four (four lanes a slot, one per
+// bank, as the ISA's four read ports); a store one per lane (one write
+// port); the sequencer's instructions one slot, plus one to fetch the
+// target of a taken branch; NOP one per wavefront. The pipeline: the slot
+// is issued (`issue`: the register-file reads); its operands, the register
+// files' outputs, are registered in the next cycle (`opa` and `opb` in the
+// SP: a register between the block RAMs and the ALU, so that a RAM's output
+// and the ALU are not on one path); it is executed in the one after
+// (`exec`, the ALU's first stage: the comparison and the predicate update,
+// the result of every operation but the multiplies, the products in blocks
+// of one multiplier each, the effective address), carried on in the one
+// after that (the second stage: the 24-bit product summed from its blocks,
+// a load's bank read requested, a store's lane selected) and finished and
+// written back in the one after (the third stage: the products made
+// signed, the result selected or the load's data taken from the bank, a
+// store's bank writes; and `wb`). The ANY flag is set the cycle after the
+// predicate instruction's last slot executes its first stage. Results are
+// therefore visible five slots after issue, loads too, and in order, and a
+// store's word to a load two slots after it; programs without hazards
+// under the toolchain's model (9 cycles for
+// operations, 17 for loads, 12 to the ANY flag) run on this machine as the
+// emulator runs them, since every instruction takes here at least the slots
+// it takes there and every result lands sooner than the model says
+// (notes/design.md, "The eGPU", has the argument).
+//
+// The host loads the instruction memory (`host_imem`) and the shared memory
+// (`host_mem`, to all four banks), then starts the core (`host_start`, with
+// the number of wavefronts and log2 of the thread space's x extent); it
+// reads `halted`, `cycles` and `pc`, and the shared memory back through
+// `host_addr`/`host_data`. The optional units (FP32, the dot-product and
+// SFU units, the complex multiply, the virtual-bank store, the 32-bit
+// multiplier) are not implemented: their instructions take their slots and
+// do nothing.
+
+design egpu
+clock clk
+// The opcodes (isa.md, section 5). IF.cc is 0x38 to 0x3d and WHILE.cc 0x1a
+// to 0x1f, the condition in the low three bits (minus 2 for WHILE): EQ, NE,
+// LT, LE, GT, GE.
+const NOP = 0x00#6
+const ADD = 0x01#6
+const SUB = 0x02#6
+const NEG = 0x03#6
+const ABS = 0x04#6
+const MAX = 0x05#6
+const MIN = 0x06#6
+const MUL16LO = 0x08#6
+const MUL16HI = 0x09#6
+const MUL24LO = 0x0a#6
+const MUL24HI = 0x0b#6
+const AND = 0x10#6
+const OR = 0x11#6
+const XOR = 0x12#6
+const NOT = 0x13#6
+const CNOT = 0x14#6
+const BVS = 0x15#6
+const POP = 0x16#6
+const SHL = 0x18#6
+const SHR = 0x19#6
+const LOD = 0x20#6
+const STO = 0x21#6
+const LODI = 0x23#6
+const TDX = 0x24#6
+const TDY = 0x25#6
+const JMP = 0x30#6
+const JSR = 0x31#6
+const RTS = 0x32#6
+const LOOP = 0x33#6
+const INIT = 0x34#6
+const STOP = 0x35#6
+const JANY = 0x36#6
+const JNONE = 0x37#6
+const ELSE = 0x3e#6
+const ENDIF = 0x3f#6
+// The types.
+const INT32 = 0x0#2
+const UINT32 = 0x1#2
+const FP32 = 0x2#2
+// An instruction word, the first field the most significant.
+type word = { ts : bits 4; op : bits 6; ty : bits 2; rd : bits 5; ra : bits 5; rb : bits 5; imm : bits 16 }
+// A slot, as the sequencer hands it to the SPs: whether the SPs do anything,
+// the instruction's fields, the wavefront `w` and `half` of the lanes, the
+// slot's phase `ph` (a load's quarter in its low bit, a store's lane), the
+// TS width code `wc`, whether it is the instruction's first slot (the ANY
+// flag starts over), and log2 of the x extent for TDX/TDY.
+type ctrl = {
+    valid : bool; op : bits 6; ty : bits 2; rd : bits 5; imm : bits 16; w : bits 5; half : bool;
+    ph : bits 4; wc : bits 2; first : bool; dxl : bits 4 }
+// A thread's predicate state: the stack, bit i the level i (unused levels
+// hold 1, so the thread is active when every bit is 1), and its depth.
+type pstate = { stk : bits 8; dep : bits 4 }
+// What an SP executes: its index, the slot issued in the cycle before (to
+// decode), its thread's predicate state (read by the parent, once) and the
+// word its bank read for the load issued four cycles before.
+type spctl = { s : bits 3; c : ctrl; p : pstate; ld : bits 32 }
+// A slot's control as an SP decodes it when it registers the operands, so
+// that nothing the ALU needs comes from the sequencer's registers: whether
+// the SP takes part (its lane is in the thread space, and the slot is the
+// lane's quarter of a load or its lane of a store), the operation, the
+// type's signedness, whether it writes Rd, whether it is a load, the
+// predicate instructions (IF, ELSE, ENDIF; `isPred` any of them or WHILE)
+// and their condition, which result (`sel`, as `cand`), the register, the
+// thread, the immediate (a load's or a store's offset) and the result of
+// LOD #imm, TDX and TDY (`imm32`).
+type spdec = { part : bool; op : bits 6; signed : bool; writes : bool; isLoad : bool;
+    isPred : bool; isIf : bool; isElse : bool; isEndif : bool; cc : bits 3; sel : bits 3;
+    rd : bits 5; idx : bits 6; imm : bits 16; imm32 : bits 32 }
+// What an SP issues: the register-file reads of a slot.
+type issuearg = { doRead : bool; ra : bits 5; rb : bits 5; idx : bits 6 }
+// A slot between the ALU's first and second stages: whether its result is
+// written, whether it is a load (the data comes from the bank), the
+// register, the thread (wavefront ++ half), which result (`sel`: 0 the
+// first stage's, 1 to 4 the products, low or high half of the 16- and the
+// 24-bit one) with the type's signedness for the high halves, the first
+// stage's result (every operation but the multiplies), and the multiplies
+// as the first stage computes them: unsigned products that fit one
+// multiplier block each, the 16 × 16 one (`pu16`) and the four 12 × 12
+// of the 24-bit one (`ll`, `lh`, `hl`, `hh`: a = ah·2^12 + al, so a·b =
+// hh·2^24 + (lh + hl)·2^12 + ll), and the corrections that make them
+// signed when the type is: a signed x is xu − 2^n·xs for its sign bit
+// xs, so x·y = xu·yu − 2^n·(xs·yu + ys·xu) modulo 2^2n, and `corr16` and
+// `corr24` are the parenthesis (0 for the unsigned type). For a load or a
+// store, the effective address (`ea`), and for a store its data (`stv`,
+// the second operand) and whether the thread takes part and is active
+// (`on`).
+type cand = { we : bool; isLoad : bool; rd : bits 5; idx : bits 6; sel : bits 3; signed : bool;
+    res : bits 32; pu16 : bits 32; ll : bits 24; lh : bits 24; hl : bits 24; hh : bits 24;
+    corr16 : bits 16; corr24 : bits 24; ea : bits 16; stv : bits 32; on : bool }
+// A slot between the second and the third stage: as above, the first
+// stage's result (`val`), the unsigned products summed (`pu16`, `pu24`)
+// and their corrections.
+type cand2 = { we : bool; isLoad : bool; rd : bits 5; idx : bits 6; sel : bits 3; signed : bool;
+    val : bits 32; pu16 : bits 32; pu24 : bits 48; corr16 : bits 16; corr24 : bits 24 }
+// A result due in the register file: whether it is written, the register,
+// the thread (wavefront ++ half) and the value.
+type spst = { we : bool; rd : bits 5; idx : bits 6; val : bits 32 }
+// A store's lane, as its SP registered it and the parent selects it:
+// whether the thread takes part and is active, address, data.
+type sto = { on : bool; ea : bits 16; v : bits 32 }
+// The host's start command: the number of wavefronts and log2 of dim_x.
+type startarg = { d : bits 6; dxl : bits 4 }
+// A scalar processor: two lanes of every wavefront, with their registers,
+// their predicate stacks and the ALU.
+module sp() : {
+    value pred : unit -> pstate @clk;
+    value lea : unit -> bits 16 @clk;
+    value st : unit -> sto @clk;
+    value actOut : unit -> bool @clk;
+    action exec : spctl @clk;
+    action issue : issuearg @clk;
+    action writeback : unit @clk }
+  // The register file, one copy per operand, written alike: 32 registers of
+  // 32 wavefronts of 2 lanes, a word at `reg ++ wavefront ++ half`.
+  extern rfa = bram : {
+      value read_resp : unit -> bits 32 @clk;
+      action read_req : bits 11 @clk;
+      action write : bits 43 @clk }
+  extern rfb = bram : {
+      value read_resp : unit -> bits 32 @clk;
+      action read_req : bits 11 @clk;
+      action write : bits 43 @clk }
+  // The predicate state of the 64 threads, every level 1 and depth 0.
+  mem pstack : [bits 6] pstate @clk = 0xff0#12
+  // The operands of the slot in execution, the register files' outputs
+  // registered in the cycle before: a register between a block RAM and the
+  // ALU, so that the RAM's output and the ALU are not on one path.
+  reg opa : bits 32 @clk = 0
+  reg opb : bits 32 @clk = 0
+  // The slot's control as this SP decoded it, registered with the operands.
+  reg c1 : spdec @clk = 0
+  // The slots in the ALU's second and third stages, with what the stages
+  // before computed (`e2`, `e3`), and the result due in this cycle (`s4`,
+  // written by `exec` from `e3` and read by `writeback` in the same cycle,
+  // so that the write-back follows the reads in the register file's method
+  // order).
+  reg e2 : cand @clk = 0
+  reg e3 : cand2 @clk = 0
+  reg s4 : spst @clk = 0
+  // Whether this SP's thread was active after the predicate update of the
+  // slot executed in the cycle before, for the ANY flag.
+  reg act : bool @clk = 0
+  method pred(arg) =
+    pstack.rd0(c1.rd0.idx)
+  // The load's address and the store's lane of the slot in the second
+  // stage, registered by the first.
+  method lea(arg) =
+    e2.rd0.ea
+  method st(arg) =
+    let e = e2.rd0 in
+    sto { on = e.on, ea = e.ea, v = e.stv }
+  method actOut(arg) =
+    act.rd0
+  // Execute the slot issued two cycles before, the ALU's first stage: its
+  // operands and its decoded control were registered in the cycle before
+  // (`opa`, `opb`, `c1`), the predicate state comes from the parent. Carry
+  // on the slot issued three cycles before, the second stage (the products
+  // summed; the parent requests its load or registers its store's lane),
+  // and finish the one issued four cycles before, the third (the products
+  // made signed, the result selected or the load's data taken): its result
+  // is due now. And register the operands of the slot issued in the cycle
+  // before, the register files' outputs, with its control decoded, for the
+  // next cycle.
+  method exec(x) =
+    let d = c1.rd0 in
+    let op = d.op in
+    let a = opa.rd0 in
+    let b = opb.rd0 in
+    let signed = d.signed in
+    let stk = x.p.stk in
+    let dep = x.p.dep in
+    let active = stk == 0xff in
+    opa.wr0(rfa.read_resp);
+    opb.wr0(rfb.read_resp);
+    // The third stage: the products made signed by their corrections (on
+    // their high halves only), and the result due now selected, or a
+    // load's data taken.
+    let f = e3.rd0 in
+    let p16 = (slice[16,16](f.pu16) - f.corr16) ++ slice[0,16](f.pu16) in
+    let p24 = (slice[24,24](f.pu24) - f.corr24) ++ slice[0,24](f.pu24) in
+    let val = (if f.isLoad then x.ld else match f.sel with
+      | 1 => p16
+      | 2 => if f.signed then p16 >>> 16#5 else p16 >> 16#5
+      | 3 => slice[0,32](p24)
+      | 4 => slice[0,32](if f.signed then p24 >>> 24#5 else p24 >> 24#5)
+      | _ => f.val end) in
+    s4.wr0(spst { we = f.we, rd = f.rd, idx = f.idx, val });
+    // The second stage: the 24-bit product summed from its four.
+    let e = e2.rd0 in
+    let mid = zext[48](e.lh) + zext[48](e.hl) in
+    let pu24 = (e.hh ++ 0x000000#24) + (mid << 12#6) + zext[48](e.ll) in
+    e3.wr0(cand2 { we = e.we, isLoad = e.isLoad, rd = e.rd, idx = e.idx, sel = e.sel,
+      signed = e.signed, val = e.res, pu16 = e.pu16, pu24, corr16 = e.corr16,
+      corr24 = e.corr24 });
+    // The first stage: the products' blocks, their corrections, and every
+    // other result.
+    let x16 = slice[0,16](a) in
+    let y16 = slice[0,16](b) in
+    let pu16 = zext[32](x16) * zext[32](y16) in
+    let corr16 = (if signed && slice[15,1](a) == 1 then y16 else 0) +
+      (if signed && slice[15,1](b) == 1 then x16 else 0) in
+    let al = zext[24](slice[0,12](a)) in
+    let ah = zext[24](slice[12,12](a)) in
+    let bl = zext[24](slice[0,12](b)) in
+    let bh = zext[24](slice[12,12](b)) in
+    let x24 = slice[0,24](a) in
+    let y24 = slice[0,24](b) in
+    let corr24 = (if signed && slice[23,1](a) == 1 then y24 else 0) +
+      (if signed && slice[23,1](b) == 1 then x24 else 0) in
+    let lt = (if signed then a <s b else a <u b) in
+    let eq = a == b in
+    let res = match op with
+      | ADD => a + b
+      | SUB => a - b
+      | NEG => 0 - a
+      | ABS => if signed && slice[31,1](a) == 1 then 0 - a else a
+      | MAX => if (if signed then b <s a else b <u a) then a else b
+      | MIN => if lt then a else b
+      | AND => a & b
+      | OR => a | b
+      | XOR => a ^ b
+      | NOT => not(a)
+      | CNOT => zext[32](a == 0)
+      | BVS =>
+        slice[0,1](a) ++ slice[1,1](a) ++ slice[2,1](a) ++ slice[3,1](a) ++ slice[4,1](a) ++
+        slice[5,1](a) ++ slice[6,1](a) ++ slice[7,1](a) ++ slice[8,1](a) ++ slice[9,1](a) ++
+        slice[10,1](a) ++ slice[11,1](a) ++ slice[12,1](a) ++ slice[13,1](a) ++ slice[14,1](a) ++
+        slice[15,1](a) ++ slice[16,1](a) ++ slice[17,1](a) ++ slice[18,1](a) ++ slice[19,1](a) ++
+        slice[20,1](a) ++ slice[21,1](a) ++ slice[22,1](a) ++ slice[23,1](a) ++ slice[24,1](a) ++
+        slice[25,1](a) ++ slice[26,1](a) ++ slice[27,1](a) ++ slice[28,1](a) ++ slice[29,1](a) ++
+        slice[30,1](a) ++ slice[31,1](a)
+      | POP =>
+        let x1 = (a & 0x55555555) + ((a >> 1#1) & 0x55555555) in
+        let x2 = (x1 & 0x33333333) + ((x1 >> 2#2) & 0x33333333) in
+        let x3 = (x2 & 0x0f0f0f0f) + ((x2 >> 4#3) & 0x0f0f0f0f) in
+        let x4 = x3 + (x3 >> 8#4) in
+        let x5 = x4 + (x4 >> 16#5) in
+        x5 & 0x3f
+      | SHL => a << b
+      | SHR => if signed then a >>> b else a >> b
+      | LODI => d.imm32
+      | TDX => d.imm32
+      | TDY => d.imm32
+      | _ => a end in
+    e2.wr0(cand { we = d.part && active && d.writes, isLoad = d.isLoad, rd = d.rd, idx = d.idx,
+      sel = d.sel, signed, res, pu16, ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh,
+      corr16, corr24, ea = slice[0,16](a) + d.imm, stv = b, on = d.part && active });
+    // The decode of the slot issued in the cycle before, for the next.
+    let c = x.c in
+    let s = x.s in
+    let nop = c.op in
+    let lane = c.half ++ s in
+    let t = c.w ++ lane in
+    // The lanes of the thread space: all, the first four, or lane 0.
+    let inW = match c.wc with
+      | 1 => not(c.half) && s <u 4
+      | 2 => not(c.half) && s == 0
+      | _ => 1 end in
+    // Whether this SP takes part in the slot: a load's quarter has four
+    // lanes, a store's slot one.
+    let part = c.valid && (if nop == LOD then inW && slice[0,1](c.ph) == slice[2,1](s)
+      else if nop == STO then lane == c.ph
+      else inW) in
+    let nIsIf = slice[3,3](nop) == 0b111 && slice[0,3](nop) <=u 5 in
+    let nIsWhile = slice[3,3](nop) == 0b011 && slice[0,3](nop) >=u 2 in
+    let nsel = match nop with
+      | MUL16LO => 1#3
+      | MUL16HI => 2#3
+      | MUL24LO => 3#3
+      | MUL24HI => 4#3
+      | _ => 0#3 end in
+    // The operations that write Rd; FP32 arithmetic is not implemented.
+    let isAlu = nop >=u ADD && nop <=u MIN || nop >=u MUL16LO && nop <=u MUL24HI ||
+      nop >=u AND && nop <=u POP || nop == SHL || nop == SHR in
+    let writes = isAlu && c.ty != FP32 || nop == LODI || nop == TDX || nop == TDY || nop == LOD in
+    let imm32 = match nop with
+      | LODI => match c.ty with
+        | INT32 => sext[32](c.imm)
+        | UINT32 => zext[32](c.imm)
+        | _ => c.imm ++ 0x0000#16 end
+      | TDX => zext[32](t) & ((0x1#32 << c.dxl) - 1)
+      | _ => zext[32](t) >> c.dxl end in
+    c1.wr0(spdec { part, op = nop, signed = c.ty == INT32, writes, isLoad = nop == LOD,
+      isPred = nIsIf || nIsWhile || nop == ELSE || nop == ENDIF, isIf = nIsIf,
+      isElse = nop == ELSE, isEndif = nop == ENDIF,
+      cc = (if nIsIf then slice[0,3](nop) else slice[0,3](nop) - 2), sel = nsel, rd = c.rd,
+      idx = c.w ++ c.half, imm = c.imm, imm32 });
+    // The predicates: IF pushes the condition, ELSE inverts the top, ENDIF
+    // pops it, WHILE ands the condition into it; for every thread of the
+    // thread space, active or not.
+    let cond = match d.cc with
+      | 0 => eq
+      | 1 => not(eq)
+      | 2 => lt
+      | 3 => lt || eq
+      | 4 => not(lt || eq)
+      | _ => not(lt) end in
+    let tp = dep - 1 in
+    let bitTop = 0x01#8 << tp in
+    let newp = (if d.isIf then
+        pstate { stk = (stk & not(0x01#8 << dep)) | (zext[8](cond) << dep), dep = dep + 1 }
+      else if d.isElse then pstate { stk = stk ^ bitTop, dep }
+      else if d.isEndif then pstate { stk = stk | bitTop, dep = tp }
+      else pstate { stk = stk & not(zext[8](not(cond)) << tp), dep }) in
+    if d.part && d.isPred then
+      pstack.wr0(d.idx, newp);
+      act.wr0(newp.stk == 0xff)
+    else act.wr0(0)
+  // Issue a slot: read its operands.
+  method issue(y) =
+    if y.doRead then
+      rfa.read_req(y.ra ++ y.idx);
+      rfb.read_req(y.rb ++ y.idx)
+  // Write the result due now, after the reads in the register file's method
+  // order (and in a rule of its own: a rule makes one action call on an
+  // instance).
+  method writeback(arg) =
+    let due = s4.rd1 in
+    if due.we then
+      rfa.write(due.rd ++ due.idx ++ due.val);
+      rfb.write(due.rd ++ due.idx ++ due.val)
+module top : {
+    value halted : unit -> bool @clk;
+    value cycles : unit -> bits 32 @clk;
+    value pc : unit -> bits 16 @clk;
+    value host_data : unit -> bits 32 @clk;
+    action host_imem : bits 53 @clk;
+    action host_mem : bits 44 @clk;
+    action host_addr : bits 12 @clk;
+    action host_start : startarg @clk }
+  inst sp0 = sp()
+  inst sp1 = sp()
+  inst sp2 = sp()
+  inst sp3 = sp()
+  inst sp4 = sp()
+  inst sp5 = sp()
+  inst sp6 = sp()
+  inst sp7 = sp()
+  // The instruction memory, 1024 words, and the shared memory's four banks
+  // of 4096 words.
+  extern imem = bram : {
+      value read_resp : unit -> bits 43 @clk;
+      action read_req : bits 10 @clk;
+      action write : bits 53 @clk }
+  extern bank0 = bram : {
+      value read_resp : unit -> bits 32 @clk;
+      action read_req : bits 12 @clk;
+      action write : bits 44 @clk }
+  extern bank1 = bram : {
+      value read_resp : unit -> bits 32 @clk;
+      action read_req : bits 12 @clk;
+      action write : bits 44 @clk }
+  extern bank2 = bram : {
+      value read_resp : unit -> bits 32 @clk;
+      action read_req : bits 12 @clk;
+      action write : bits 44 @clk }
+  extern bank3 = bram : {
+      value read_resp : unit -> bits 32 @clk;
+      action read_req : bits 12 @clk;
+      action write : bits 44 @clk }
+  // The sequencer: the configuration, the current instruction and its slot
+  // counters, the stacks and the flag.
+  reg running : bool @clk = 0
+  reg halted : bool @clk = 0
+  reg fetching : bool @clk = 0
+  reg pc : bits 16 @clk = 0
+  reg ir : word @clk = 0
+  reg depth : bits 6 @clk = 1
+  reg dimxLog : bits 4 @clk = 0
+  reg wv : bits 5 @clk = 0
+  reg ph : bits 4 @clk = 0
+  reg cycles : bits 32 @clk = 0
+  reg any : bool @clk = 0
+  reg csp : bits 4 @clk = 0
+  reg lsp : bits 3 @clk = 0
+  mem cstack : [bits 4] bits 16 @clk
+  mem lstack : [bits 3] bits 17 @clk
+  // The slot issued in the cycle before (its operands at the register
+  // files' outputs now), the one before that (in execution now) and the one
+  // before that (whose predicate update sets ANY now, and whose load is
+  // requested or whose store's lane is selected now).
+  reg s1 : ctrl @clk = 0
+  reg s2 : ctrl @clk = 0
+  reg s3 : ctrl @clk = 0
+  // The store's lane selected in the cycle before, written to the banks now.
+  reg stq : sto @clk = 0
+  // The banks' words, for the SPs: written by `load` and read by `exec` in
+  // the same cycle (port 1), since the banks' outputs must be read before
+  // the requests of `load`, and `exec` writes the banks after them.
+  reg ldq : bits 128 @clk = 0
+  // Request the bank reads of a load's four lanes, lane l through bank l mod
+  // 4, from the addresses the SPs registered (the slot in its second
+  // stage); a rule of its own since a rule makes one action call on an
+  // instance, and `exec` writes the banks. Before it, the banks' outputs
+  // for `exec`.
+  rule load @clk =
+    let c3 = s3.rd0 in
+    ldq.wr0(bank3.read_resp ++ bank2.read_resp ++ bank1.read_resp ++ bank0.read_resp);
+    if c3.valid && c3.op == LOD then
+      if slice[0,1](c3.ph) == 0 then
+        bank0.read_req(slice[0,12](sp0.lea));
+        bank1.read_req(slice[0,12](sp1.lea));
+        bank2.read_req(slice[0,12](sp2.lea));
+        bank3.read_req(slice[0,12](sp3.lea))
+      else
+        bank0.read_req(slice[0,12](sp4.lea));
+        bank1.read_req(slice[0,12](sp5.lea));
+        bank2.read_req(slice[0,12](sp6.lea));
+        bank3.read_req(slice[0,12](sp7.lea))
+  // Execute the slot issued two cycles before; the SPs also decode the one
+  // issued in the cycle before and finish the ones issued three and four
+  // before.
+  rule exec @clk =
+    let c = s2.rd0 in
+    let cn = s1.rd0 in
+    let c3 = s3.rd0 in
+    let dq = ldq.rd1 in
+    let d0 = slice[0,32](dq) in
+    let d1 = slice[32,32](dq) in
+    let d2 = slice[64,32](dq) in
+    let d3 = slice[96,32](dq) in
+    s2.wr0(s1.rd0);
+    s3.wr0(c);
+    // The ANY flag: IF, WHILE and ELSE set it to whether a thread of the
+    // thread space is active afterwards, over the instruction's slots.
+    let op3 = c3.op in
+    let flag3 = slice[3,3](op3) == 0b111 && slice[0,3](op3) <=u 5 ||
+      slice[3,3](op3) == 0b011 && slice[0,3](op3) >=u 2 || op3 == ELSE in
+    if c3.valid && flag3 then
+      any.wr0((if c3.first then 0 else any.rd0) ||
+        (sp0.actOut || sp1.actOut || sp2.actOut || sp3.actOut ||
+          sp4.actOut || sp5.actOut || sp6.actOut || sp7.actOut));
+    let p0 = sp0.pred in
+    let p1 = sp1.pred in
+    let p2 = sp2.pred in
+    let p3 = sp3.pred in
+    let p4 = sp4.pred in
+    let p5 = sp5.pred in
+    let p6 = sp6.pred in
+    let p7 = sp7.pred in
+    // A store writes one lane's word to every bank, if its thread is
+    // active: the lane selected in the cycle before, from what its SP
+    // registered; then the lane of the slot in its second stage is
+    // selected.
+    let sq = stq.rd0 in
+    if sq.on then
+      bank0.write(slice[0,12](sq.ea) ++ sq.v);
+      bank1.write(slice[0,12](sq.ea) ++ sq.v);
+      bank2.write(slice[0,12](sq.ea) ++ sq.v);
+      bank3.write(slice[0,12](sq.ea) ++ sq.v);
+    let st = match slice[0,3](c3.ph) with
+      | 0 => sp0.st
+      | 1 => sp1.st
+      | 2 => sp2.st
+      | 3 => sp3.st
+      | 4 => sp4.st
+      | 5 => sp5.st
+      | 6 => sp6.st
+      | _ => sp7.st end in
+    stq.wr0(sto { on = c3.valid && c3.op == STO && st.on, ea = st.ea, v = st.v });
+    sp0.exec(spctl { s = 0, c = cn, p = p0, ld = d0 });
+    sp1.exec(spctl { s = 1, c = cn, p = p1, ld = d1 });
+    sp2.exec(spctl { s = 2, c = cn, p = p2, ld = d2 });
+    sp3.exec(spctl { s = 3, c = cn, p = p3, ld = d3 });
+    sp4.exec(spctl { s = 4, c = cn, p = p4, ld = d0 });
+    sp5.exec(spctl { s = 5, c = cn, p = p5, ld = d1 });
+    sp6.exec(spctl { s = 6, c = cn, p = p6, ld = d2 });
+    sp7.exec(spctl { s = 7, c = cn, p = p7, ld = d3 })
+  // The sequencer: issue the next slot of the current instruction, or run
+  // a sequencer instruction, and keep the next word fetched. While an
+  // instruction at `pc` runs, `imem.read_resp` holds the word at `pc + 1`;
+  // a taken branch asks for its target and takes a cycle (`fetching`) to
+  // get it. The SPs issue every cycle (nothing when the core does not run).
+  rule issue @clk =
+    let wd = imem.read_resp in
+    let i = ir.rd0 in
+    let op = i.op in
+    let wc = slice[2,2](i.ts) in
+    let dc = slice[0,2](i.ts) in
+    let full = wc == 0 || wc == 3 in
+    let isSeq = slice[3,3](op) == 0b110 in
+    let isNop = op == NOP in
+    let isLoad = op == LOD in
+    let isStore = op == STO in
+    let d = depth.rd0 in
+    let dp = match dc with
+      | 0 => 0x01#6
+      | 1 => d
+      | 2 => (if d >> 1#1 == 0 then 0x01#6 else d >> 1#1)
+      | _ => (if d >> 2#2 == 0 then 0x01#6 else d >> 2#2) end in
+    let spw = (if isSeq || isNop then 0x01#5
+      else if isLoad then (if full then 0x04#5 else 1)
+      else if isStore then (if full then 0x10#5 else if wc == 1 then 4 else 1)
+      else if full then 0x02#5
+      else 1) in
+    let w = wv.rd0 in
+    let p = ph.rd0 in
+    let pcv = pc.rd0 in
+    let lastP = zext[5](p) + 1 == spw in
+    let lastW = zext[6](w) + 1 == dp in
+    let lastSlot = lastP && lastW in
+    let half = (if isLoad then slice[1,1](p) else if isStore then slice[3,1](p) else slice[0,1](p)) in
+    let go = running.rd0 && not(fetching.rd0) in
+    let valid = go && not(isSeq) && not(isNop) in
+    if running.rd0 then
+      cycles.wr0(cycles.rd0 + 1);
+      if fetching.rd0 then
+        ir.wr0(wd);
+        fetching.wr0(0);
+        imem.read_req(slice[0,10](pcv + 1))
+      else if isSeq then
+        match op with
+        | JMP =>
+          pc.wr0(i.imm);
+          fetching.wr0(1);
+          imem.read_req(slice[0,10](i.imm))
+        | JSR =>
+          cstack.wr0(csp.rd0, pcv + 1);
+          csp.wr0(csp.rd0 + 1);
+          pc.wr0(i.imm);
+          fetching.wr0(1);
+          imem.read_req(slice[0,10](i.imm))
+        | RTS =>
+          let r = cstack.rd0(csp.rd0 - 1) in
+          csp.wr0(csp.rd0 - 1);
+          pc.wr0(r);
+          fetching.wr0(1);
+          imem.read_req(slice[0,10](r))
+        | INIT =>
+          lstack.wr0(lsp.rd0, zext[17](i.imm));
+          lsp.wr0(lsp.rd0 + 1);
+          pc.wr0(pcv + 1);
+          ir.wr0(wd);
+          imem.read_req(slice[0,10](pcv + 2))
+        | LOOP =>
+          let cnt = lstack.rd0(lsp.rd0 - 1) - 1 in
+          if cnt >s 0 then
+            lstack.wr0(lsp.rd0 - 1, cnt);
+            pc.wr0(i.imm);
+            fetching.wr0(1);
+            imem.read_req(slice[0,10](i.imm))
+          else
+            lsp.wr0(lsp.rd0 - 1);
+            pc.wr0(pcv + 1);
+            ir.wr0(wd);
+            imem.read_req(slice[0,10](pcv + 2))
+        | STOP =>
+          halted.wr0(1);
+          running.wr0(0)
+        | JANY =>
+          if any.rd0 then
+            pc.wr0(i.imm);
+            fetching.wr0(1);
+            imem.read_req(slice[0,10](i.imm))
+          else
+            pc.wr0(pcv + 1);
+            ir.wr0(wd);
+            imem.read_req(slice[0,10](pcv + 2))
+        | JNONE =>
+          if not(any.rd0) then
+            pc.wr0(i.imm);
+            fetching.wr0(1);
+            imem.read_req(slice[0,10](i.imm))
+          else
+            pc.wr0(pcv + 1);
+            ir.wr0(wd);
+            imem.read_req(slice[0,10](pcv + 2))
+        | _ =>
+          pc.wr0(pcv + 1);
+          ir.wr0(wd);
+          imem.read_req(slice[0,10](pcv + 2))
+        end
+      else
+        // A slot of a thread-space instruction: count it, and at the last
+        // one move to the next word.
+        if lastSlot then
+          wv.wr0(0);
+          ph.wr0(0);
+          pc.wr0(pcv + 1);
+          ir.wr0(wd);
+          imem.read_req(slice[0,10](pcv + 2))
+        else if lastP then
+          wv.wr0(w + 1);
+          ph.wr0(0)
+        else ph.wr0(p + 1);
+    s1.wr0(ctrl { valid, op, ty = i.ty, rd = i.rd, imm = i.imm, w, half, ph = p, wc,
+      first = w == 0 && p == 0, dxl = dimxLog.rd0 });
+    let rb = (if isStore then i.rd else i.rb) in
+    let idx = w ++ half in
+    sp0.issue(issuearg { doRead = valid, ra = i.ra, rb, idx });
+    sp1.issue(issuearg { doRead = valid, ra = i.ra, rb, idx });
+    sp2.issue(issuearg { doRead = valid, ra = i.ra, rb, idx });
+    sp3.issue(issuearg { doRead = valid, ra = i.ra, rb, idx });
+    sp4.issue(issuearg { doRead = valid, ra = i.ra, rb, idx });
+    sp5.issue(issuearg { doRead = valid, ra = i.ra, rb, idx });
+    sp6.issue(issuearg { doRead = valid, ra = i.ra, rb, idx });
+    sp7.issue(issuearg { doRead = valid, ra = i.ra, rb, idx })
+  // Write back the results due in this cycle.
+  rule wb @clk =
+    sp0.writeback();
+    sp1.writeback();
+    sp2.writeback();
+    sp3.writeback();
+    sp4.writeback();
+    sp5.writeback();
+    sp6.writeback();
+    sp7.writeback()
+  method halted(arg) =
+    halted.rd0
+  method cycles(arg) =
+    cycles.rd0
+  method pc(arg) =
+    pc.rd0
+  method host_data(arg) =
+    bank0.read_resp
+  method host_imem(x) when not(running.rd0) =
+    imem.write(x)
+  method host_mem(x) when not(running.rd0) =
+    bank0.write(x);
+    bank1.write(x);
+    bank2.write(x);
+    bank3.write(x)
+  method host_addr(a) when not(running.rd0) =
+    bank0.read_req(a)
+  method host_start(x) when not(running.rd0) =
+    depth.wr0(x.d);
+    dimxLog.wr0(x.dxl);
+    running.wr0(1);
+    halted.wr0(0);
+    fetching.wr0(1);
+    pc.wr0(0);
+    imem.read_req(0);
+    cycles.wr0(0);
+    wv.wr0(0);
+    ph.wr0(0);
+    csp.wr0(0);
+    lsp.wr0(0);
+    any.wr0(0)
+  schedule clk = [value halted; value cycles; value pc; value host_data; load; exec; issue; wb;
+    action host_imem; action host_mem; action host_addr; action host_start;
+    inst sp0; inst sp1; inst sp2; inst sp3; inst sp4; inst sp5; inst sp6; inst sp7]

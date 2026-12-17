@@ -317,7 +317,10 @@ depot.command_test(
 # The design files of examples/, in the concrete syntax.
 depot.filegroup(
     name = "example-files",
-    srcs = glob(["examples/*.tuna"]) + ["fixtures/cpu.mif"],
+    srcs = glob([
+        "examples/*.tuna",
+        "examples/egpu/*.tuna",
+    ]) + ["fixtures/cpu.mif"],
 )
 
 # The program on the design files: each parses, prints and runs as the example
@@ -352,14 +355,15 @@ depot.command_test(
         "$tuna" check "$dir/dma.tuna"
         tmp="`mktemp -d`"
         trap 'rm -rf "$tmp"' EXIT
-        for design in bram cpu fsm decode; do
+        for design in bram cpu fsm decode egpu/egpu; do
             file="$dir/$design.tuna"
+            base="${design##*/}"
             "$tuna" parse "$file"
             "$tuna" check "$file"
             "$tuna" flatten "$file" >/dev/null
-            "$tuna" print "$file" > "$tmp/$design.tuna"
-            "$tuna" parse "$tmp/$design.tuna"
-            diff "$tmp/$design.tuna" <("$tuna" print "$tmp/$design.tuna")
+            "$tuna" print "$file" > "$tmp/$base.tuna"
+            "$tuna" parse "$tmp/$base.tuna"
+            diff "$tmp/$base.tuna" <("$tuna" print "$tmp/$base.tuna")
         done
     """,
 )
@@ -606,6 +610,7 @@ SIM_FILES = [
     ("cpu", "$(location :example-files)/examples/cpu.tuna", 150),
     ("fsm", "$(location :example-files)/examples/fsm.tuna", 40),
     ("decode", "$(location :example-files)/examples/decode.tuna", 40),
+    ("egpu", "$(location :example-files)/examples/egpu/egpu.tuna", 8),
 ]
 
 # Every simulator: the name of its targets, its program (above), the cycles
@@ -916,12 +921,17 @@ RTL_NO_OPT = [
 # - `wideState`, for time rather than for what it is: its memory of 512 entries
 #   of 256 bits synthesizes to 2 ^ 17 flip-flops for no device, about 30 s,
 #   most of the suite's run. It gets its target back when memories map to a
-#   device's RAM (design.md, *Cost*).
+#   device's RAM (design.md, *Cost*);
+# - `egpu`, for time too: its sixteen register files and four banks are 2 ^ 20
+#   bits of block RAM, flip-flops for no device, minutes of synthesis. The
+#   ECP5 target `pnr-egpu-ecp5` synthesizes it for a device (design.md, *The
+#   eGPU*).
 SYNTH_SKIP = [
     "dma",
     "clockDomains",
     "calls",
     "wideState",
+    "egpu",
 ]
 
 # The modules of the externs of the designs of Test/ that are not the library's.
@@ -1064,6 +1074,107 @@ TIMING = [
     )
     for name in TIMING
 ]
+
+# The eGPU example (examples/egpu/egpu.tuna; notes/design.md, "The eGPU"):
+# its programs, in examples/egpu/programs, each with the stimulus that loads
+# and starts it and the final state the eGPU toolchain's emulator reaches,
+# which examples/egpu/fixtures.py wrote (the emulator is not in this
+# repository; the script says how to run it). `egpu-<program>-sim` runs a
+# program on the C++ simulator and `egpu-<program>-rtl` on the Verilator
+# model, each checked by examples/egpu/check.sh: the design halts where the
+# emulator does, in the cycles its slot model predicts, with the emulator's
+# shared memory read back through the host port, and (the simulator, which
+# sees inside the block RAMs) the emulator's register files. `egpu-mini-trace`
+# runs the smallest program by the cycle semantics too, against the simulator
+# and, as the RTL shows it, against the Verilator model, tick by tick; the
+# cycle semantics takes a tenth of a second a tick on this design (the digests
+# of sixteen register files in every tick's trace), so the other programs are
+# not run by it. `pnr-egpu-ecp5` synthesizes the design for a Lattice ECP5-85K
+# and places and routes it, a report of the cells and the frequency; built on
+# request, about two minutes.
+depot.filegroup(
+    name = "egpu-files",
+    srcs = glob(["examples/egpu/programs/*"]) + ["examples/egpu/check.sh"],
+)
+
+EGPU_PROGRAMS = [
+    "mini",
+    "smoke",
+    "gcd",
+    "isqrt",
+    "prefix_sum",
+    "fir_q15",
+    "cordic",
+    "hamming_knn",
+    "floyd_warshall",
+    "collatz",
+]
+
+[
+    depot.command_test(
+        name = "egpu-" + name + "-sim",
+        script = """
+            dir="$(location :egpu-files)/examples/egpu"
+            sh "$dir/check.sh" --digests "$dir/programs/""" + name + """.expected" \
+                "$dir/programs/""" + name + """.stim" "$(exe :sim-egpu)"
+        """,
+    )
+    for name in EGPU_PROGRAMS
+]
+
+[
+    depot.command_test(
+        name = "egpu-" + name + "-rtl",
+        script = """
+            dir="$(location :egpu-files)/examples/egpu"
+            sh "$dir/check.sh" "$dir/programs/""" + name + """.expected" \
+                "$dir/programs/""" + name + """.stim" "$(location :rtl-egpu)"
+        """,
+    )
+    for name in EGPU_PROGRAMS
+]
+
+depot.command_test(
+    name = "egpu-mini-trace",
+    script = """
+        tmp="`mktemp -d`"
+        trap 'rm -rf "$tmp"' EXIT
+        dir="$(location :egpu-files)/examples/egpu"
+        design="$(location :example-files)/examples/egpu/egpu.tuna"
+        stim="$dir/programs/mini.stim"
+        # The loading ticks and the run: the program halts and its results
+        # are written back; the read-back of the memory is the checks' above.
+        n="`awk '$1 == "loading" || $1 == "run" { n += $2 } END { print n }' "$dir/programs/mini.expected"`"
+        """ + SIM_TUNA + """ run --plain "$design" $n --stimulus "$stim" > "$tmp/expected"
+        "$(exe :sim-egpu)" $n --stimulus "$stim" > "$tmp/actual"
+        cmp "$tmp/expected" "$tmp/actual" || { diff -u "$tmp/expected" "$tmp/actual" | head -n 40; exit 1; }
+        echo "the cycle semantics and the simulator agree for $n ticks: `wc -l < "$tmp/actual"` lines"
+        """ + SIM_TUNA + """ run --plain --rtl "$design" $n --stimulus "$stim" > "$tmp/expected"
+        "$(location :rtl-egpu)" $n --stimulus "$stim" > "$tmp/actual"
+        cmp "$tmp/expected" "$tmp/actual" || { diff -u "$tmp/expected" "$tmp/actual" | head -n 40; exit 1; }
+        echo "the cycle semantics and the RTL agree for $n ticks: `wc -l < "$tmp/actual"` lines"
+    """,
+)
+
+depot.genrule(
+    name = "pnr-egpu-ecp5",
+    out = "report.txt",
+    cmd = """
+        set -e
+        dir="$TMP/pnr"
+        mkdir -p "$dir"
+        """ + SIM_TUNA + """ verilog --externs "$(location :example-files)/examples/egpu/egpu.tuna" > "$dir/egpu.sv"
+        yosys -q -p "read_verilog -sv $dir/egpu.sv; synth_ecp5 -top egpu -json $dir/egpu.json; tee -q -o $dir/stat.txt stat" \
+            > "$dir/yosys.log" 2>&1 || { cat "$dir/yosys.log" >&2; exit 1; }
+        nextpnr-ecp5 --85k --package CABGA381 --json "$dir/egpu.json" --seed 1 --freq 100 \
+            --timing-allow-fail > "$dir/pnr.log" 2>&1 || { cat "$dir/pnr.log" >&2; exit 1; }
+        {
+            echo "egpu on an ECP5-85K (yosys synth_ecp5, nextpnr-ecp5 --85k, seed 1):"
+            awk '/^ +[0-9]+ +(CCU2C|DP16KD|L6MUX21|LUT4|MULT18X18D|PFUMX|TRELLIS_DPR16X4|TRELLIS_FF)$/ { print "  " $2 ": " $1 }' "$dir/stat.txt"
+            grep 'Max frequency' "$dir/pnr.log" | tail -n 1 | sed 's/^.*Max frequency/  max frequency/'
+        } > "$OUT"
+    """,
+)
 
 # A stimulus that does not parse: `tuna run` and the simulator both exit with
 # 2 and report the same line and message, after their own names.
