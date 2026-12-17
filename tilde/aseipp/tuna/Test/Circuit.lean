@@ -132,8 +132,9 @@ def pmem : Circuit S I (.bits 10) := .prevData ⟨1, by decide⟩ ⟨0, by decid
 
 /-! ## Smart constructors
 
-`andS`, `orS`, `notS` fold constants and repeated operands, and `andS`
-an operand and an implication from it; `muxS` takes a constant
+`andS`, `orS`, `notS` fold constants and repeated operands, and
+`andFoldS`, the compiler's optional fold, also an operand and an
+implication from it; `muxS` takes a constant
 condition's branch, folds equal branches, and flattens nested
 multiplexers; `muxB` also turns Boolean multiplexers with a constant
 branch into gates; `gateS` and `orBits`, the scheduler's one-hot merge
@@ -182,8 +183,14 @@ of data, fold what `muxS` does and `0 ∨ x`. -/
 #guard (muxS putEn pdata pdata).beq pdata
 -- `a ∧ (¬a ∨ b) → a ∧ b`, a guarded rule's `fire` and a check of a write
 -- whose flag is the guard; not when the implication is from another wire.
-#guard (andS putEn (impliesS putEn (pwr 0))).beq (and putEn (pwr 0))
-#guard (andS (pwr 0) (impliesS putEn (pwr 1))).beq (and (pwr 0) (or (not putEn) (pwr 1)))
+#guard (andFoldS putEn (impliesS putEn (pwr 0))).beq (and putEn (pwr 0))
+#guard (andFoldS (pwr 0) (impliesS putEn (pwr 1))).beq (and (pwr 0) (or (not putEn) (pwr 1)))
+-- `andFoldS` folds what `andS` does, and `andS` alone, Kôika's, keeps the
+-- implication; `andWith` is one or the other.
+#guard (andFoldS one putEn).beq putEn && (andFoldS putEn putEn).beq putEn
+#guard (andS putEn (impliesS putEn (pwr 0))).beq (and putEn (or (not putEn) (pwr 0)))
+#guard (andWith false putEn (impliesS putEn (pwr 0))).beq (andS putEn (impliesS putEn (pwr 0))) &&
+  (andWith true putEn (impliesS putEn (pwr 0))).beq (and putEn (pwr 0))
 -- The one-hot merge of a data wire: a gate folds as a multiplexer with
 -- `0` does, and `orBits` drops a `0`.
 #guard (gateS (zero : Circuit S I .bool) pdata).beq (.const 0 : Circuit S I (.bits 8))

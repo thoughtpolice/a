@@ -95,8 +95,9 @@ fire decr
   state: { x := 0x00#8, y := 0x01#8 }
 "# }
 
--- A rule that fails leaves the state as it was, and the run goes on.
-#guard exec ["fire", "fjfjViolation", "enq_deq"] ==
+-- A rule that fails leaves the state as it was, and the run goes on. The
+-- design as written (`--no-opt`), whose state is its instance's.
+#guard exec ["fire", "--no-opt", "fjfjViolation", "enq_deq"] ==
   { out := r#"fjfjViolation: 1 rule one at a time, mode fjfj
 initial: { q := { valid := 0x0#1, data := 0x00#8 } }
 fire enq_deq
@@ -137,7 +138,7 @@ final: { rf := [0x2a#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x2a#8,
   some "collatzEhr: 1 cycle of clk, mode strict"
 -- A second action call on one instance fails in every mode.
 #guard [Mode.fjfj, .strict].all fun m =>
-  ((exec ["fire", "fjfjViolation", "enq_deq", "--mode", m.name]).out.splitOn "\n").contains
+  ((exec ["fire", "--no-opt", "fjfjViolation", "enq_deq", "--mode", m.name]).out.splitOn "\n").contains
     "  failed: a second action call on q"
 
 /-! ## Flattening first -/
@@ -147,15 +148,20 @@ final: { rf := [0x2a#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x2a#8,
 #guard exec ["--flatten", "run", "fifoPipe", "2"] ==
   { out := render (runDesign .fjfj .empty fifoPipe.design.flatten 2) }
 #guard exec ["verilog", "fifoPipe", "--flatten"] == { out := fifoPipe.design.flatten.toVerilog.toOption.get! }
-#guard (exec ["verilog", "fifoPipe"]).err.startsWith
+#guard (exec ["verilog", "--no-opt", "fifoPipe"]).err.startsWith
   "tuna: fifoPipe cannot be compiled: its top module has a sub-module, and only flat modules compile (`--flatten` flattens it)"
+-- Without `--no-opt`, the design is flattened anyway.
+#guard exec ["verilog", "fifoPipe"] ==
+  { out := fifoPipe.design.flatten.optimize.toVerilog.toOption.get! }
 -- A flat design is its own flattening.
 #guard exec ["--flatten", "run", "collatzEhr", "2"] == exec ["run", "collatzEhr", "2"]
 
 /-! ## Optimizing first
 
 `opt` prints the design flattened and optimized (`Design.optimize`), and
-`--opt` makes `run` and `fire` take it so. -/
+`run`, `fire` and the commands that compile, simulate or check the design
+take it so by default; `--no-opt` makes them take it as written, and
+compile it as Kôika would. -/
 
 /-- A design file whose rule `bump` folds to one write and whose rule
 `never` always aborts, once its condition is folded. -/
@@ -171,9 +177,8 @@ def execDead (args : List String) : Output := exec args [("dead.tuna", .ok deadT
 -- Nothing in `collatz` folds: its optimization is its flattening, and runs
 -- the same, the plain trace and the formatted one alike.
 #guard exec ["opt", "collatz"] == exec ["flatten", "collatz"]
-#guard exec ["run", "--plain", "--opt", "collatz"] ==
-  exec ["run", "--plain", "--flatten", "collatz"]
-#guard exec ["run", "--opt", "collatz", "3"] == exec ["run", "--flatten", "collatz", "3"]
+#guard exec ["run", "--plain", "collatz"] == exec ["run", "--plain", "--no-opt", "--flatten", "collatz"]
+#guard exec ["run", "collatz", "3"] == exec ["run", "--no-opt", "collatz", "3"]
 -- Constants fold: `bump`'s condition is true and `2 + 3` is 5, and `never`'s
 -- condition is false, so it is `abort`, a rule that always fails, which is
 -- dropped with its item of the schedule.
@@ -185,44 +190,85 @@ module top : {}
     r.wr0(r.rd0 + 0x05#8)
   schedule clk = [bump]
 "# }
--- The trace of the optimized design is the flattened one's without the
+-- The trace of the optimized design is the one written's without the
 -- dropped rule's failures.
-#guard execDead ["run", "--plain", "--flatten", "dead.tuna", "2"] ==
+#guard execDead ["run", "--plain", "--no-opt", "dead.tuna", "2"] ==
   { out := "initial\n  r = 0x00#8\n" ++
       "tick 1 clk: fired bump; failed never (abort)\n  r = 0x05#8\n" ++
       "tick 2 clk: fired bump; failed never (abort)\n  r = 0x0a#8\n" }
-#guard execDead ["run", "--plain", "--opt", "dead.tuna", "2"] ==
+#guard execDead ["run", "--plain", "dead.tuna", "2"] ==
   { out := "initial\n  r = 0x00#8\n" ++
       "tick 1 clk: fired bump\n  r = 0x05#8\n" ++
       "tick 2 clk: fired bump\n  r = 0x0a#8\n" }
--- `fire --opt` fires the optimized design's rules, which have no `never`.
-#guard execDead ["fire", "--opt", "dead.tuna", "never"] ==
+-- `run` by default is `run --no-opt --flatten` of the optimized design, as
+-- `opt` prints it.
+#guard execDead ["run", "dead.tuna", "2"] ==
+  exec ["run", "--no-opt", "--flatten", "opt.tuna", "2"]
+    [("opt.tuna", .ok (execDead ["opt", "dead.tuna"]).out)]
+-- `fire` fires the optimized design's rules, which have no `never`, and
+-- with `--no-opt` the design's as written.
+#guard execDead ["fire", "dead.tuna", "never"] ==
   { err := "tuna: dead has no rule named never; its rules are bump\n", code := 2 }
-#guard (execDead ["fire", "--opt", "dead.tuna", "bump"]).out.endsWith
+#guard (execDead ["fire", "dead.tuna", "bump"]).out.endsWith
   "fire bump\n  state: { r := 0x05#8 }\n"
+#guard (execDead ["fire", "--no-opt", "dead.tuna", "never"]).code == 0
 -- A concatenation of constants is not folded, so `memConflict`'s writes
 -- keep printing their address and data as two arguments.
 #guard ((exec ["flatten", "memConflict"]).out.splitOn "\n").contains "    rf.wr0(0x0#2, 0x11#8)"
 #guard ((exec ["opt", "memConflict"]).out.splitOn "\n").contains "    rf.wr0(0x0#2, 0x11#8)"
--- `--opt` flattens, with `--flatten` or without.
-#guard exec ["run", "--opt", "fifoPipe", "2"] ==
+-- The default flattens, with `--flatten` or without; `--no-opt` does only
+-- with `--flatten`.
+#guard exec ["run", "fifoPipe", "2"] ==
   { out := render (runDesign .fjfj .empty fifoPipe.design.flatten.optimize 2) }
-#guard exec ["run", "--opt", "--flatten", "fifoPipe", "2"] == exec ["run", "--opt", "fifoPipe", "2"]
--- The optimizations are proved for `fjfj` only.
+#guard exec ["run", "--flatten", "fifoPipe", "2"] == exec ["run", "fifoPipe", "2"]
+#guard exec ["run", "--no-opt", "fifoPipe", "2"] ==
+  { out := render (runDesign .fjfj .empty fifoPipe.design 2) }
+#guard exec ["run", "--no-opt", "--flatten", "fifoPipe", "2"] ==
+  { out := render (runDesign .fjfj .empty fifoPipe.design.flatten 2) }
+-- The optimizations are proved for `fjfj` only: `--mode strict` runs and
+-- fires the design as written, as `--no-opt` does.
+#guard exec ["run", "fifoPipe", "--mode", "strict", "2"] ==
+  { out := render (runDesign .strict .empty fifoPipe.design 2) }
 #guard ["run", "fire"].all fun cmd =>
-  let o := exec [cmd, "collatz", "divide", "--opt", "--mode", "strict"]
-  o.err.startsWith
-      ("tuna: --opt is refused with --mode strict: the optimizations are proved for fjfj " ++
-        "only\nusage:") &&
-    o.code == 2 && o.out.isEmpty
-#guard (exec ["run", "collatz", "--opt", "--mode", "fjfj"]).code == 0
--- Every command but `run` and `fire` refuses `--opt`, `opt` too.
-#guard (exec ["print", "collatz", "--opt"]).err.startsWith
-  "tuna: --opt is an option of run and fire only\nusage:"
+  exec [cmd, "collatz", "divide", "--mode", "strict"] ==
+    exec [cmd, "collatz", "divide", "--no-opt", "--mode", "strict"]
+#guard (execDead ["fire", "--mode", "strict", "dead.tuna", "never"]).code == 0
+#guard (exec ["run", "collatz", "--no-opt", "--mode", "fjfj"]).code == 0
+-- Every command that does not run, compile, simulate or check the design
+-- refuses `--no-opt`, `opt` too.
+#guard (exec ["print", "collatz", "--no-opt"]).err.startsWith
+  "tuna: --no-opt is an option of check, run, fire, verilog, images, cpp and testbench only\nusage:"
 #guard commands.all fun cmd =>
-  let o := exec [cmd, "collatz", "--opt"]
-  (o.err.startsWith "tuna: --opt is an option of run and fire only\n" && o.code == 2) ==
-    !["run", "fire"].contains cmd
+  let o := exec [cmd, "collatz", "--no-opt"]
+  (o.err.startsWith
+      "tuna: --no-opt is an option of check, run, fire, verilog, images, cpp and testbench only\n" &&
+      o.code == 2) ==
+    !optimizedCommands.contains cmd
+-- The optimizations reach the backends: the dead rule's `fire` wire is
+-- present with `--no-opt` and gone by default, the harness and the checks
+-- take the same design, and a design the optimizer leaves alone compiles
+-- to the same netlist, but for what the compiler's own optimizations do.
+#guard ((execDead ["verilog", "--no-opt", "dead.tuna"]).out.splitOn "never_fired").length > 1
+#guard ((execDead ["verilog", "dead.tuna"]).out.splitOn "never_fired").length == 1
+#guard ((execDead ["verilog", "dead.tuna"]).out.splitOn "bump_fired").length > 1
+#guard (execDead ["testbench", "dead.tuna"]).code == 0
+#guard (execDead ["testbench", "--no-opt", "dead.tuna"]).code == 0
+#guard (execDead ["check", "dead.tuna"]).code == 0
+#guard (execDead ["check", "--no-opt", "dead.tuna"]).code == 0
+-- `verilog` and `testbench` compile with every optimization by default
+-- (`Flags.optimized`), and with `--no-opt` as Kôika's compiler did
+-- (`Flags.plain`). `collatz` is flat and nothing in it folds, so the
+-- design is the same either way and only the compiler's flags differ.
+#guard exec ["verilog", "collatz"] == { out := collatz.design.toVerilog.toOption.get! }
+#guard exec ["verilog", "collatz", "--no-opt"] ==
+  { out := (collatz.design.toVerilog (f := .plain)).toOption.get! }
+#guard exec ["testbench", "--no-opt", "collatz"] ==
+  { out := (collatz.design.toTestbench .plain).toOption.get! }
+#guard exec ["testbench", "collatz"] == { out := collatz.design.toTestbench.toOption.get! }
+-- A design the optimizer leaves alone, compiled under the same flags,
+-- prints the same whether optimized or not.
+#guard exec ["verilog", "collatz"] ==
+  { out := (collatz.design.flatten.optimize.toVerilog (f := .optimized)).toOption.get! }
 
 /-! ## Options and the commands they apply to
 
@@ -243,19 +289,9 @@ given to any other is an error, rather than ignored. -/
 #guard (exec ["list", "--flatten"]).err.startsWith
   ("tuna: --flatten is an option of print, flatten, opt, check, run, fire, verilog, images, " ++
     "parse, cpp and testbench only\n")
--- `--dynamic` keeps every check of the circuits that `verilog` and
--- `testbench` compile (`Certificate.dynamic`); without it they leave out
--- those between conflict-free rules (`Certificate.static`).
-#guard exec ["verilog", "collatz"] == { out := collatz.design.toVerilog.toOption.get! }
-#guard exec ["verilog", "collatz", "--dynamic"] ==
-  { out := (collatz.design.toVerilog (cert := .dynamic)).toOption.get! }
-#guard exec ["testbench", "--dynamic", "collatz"] ==
-  { out := (collatz.design.toTestbench .dynamic).toOption.get! }
-#guard exec ["testbench", "collatz"] == { out := collatz.design.toTestbench.toOption.get! }
-#guard commands.all fun cmd =>
-  let o := exec [cmd, "collatz", "--dynamic"]
-  (o.err.startsWith "tuna: --dynamic is an option of verilog and testbench only\n" &&
-      o.code == 2) == !["verilog", "testbench"].contains cmd
+-- `--dynamic` and `--opt` are gone: `--no-opt` is the one switch.
+#guard ["--dynamic", "--opt"].all fun o =>
+  (exec ["verilog", "collatz", o]).err.startsWith s!"tuna: unknown option {o}\n"
 -- Nor does the usage take one.
 #guard (exec ["--plain"]).err.startsWith "tuna: --plain is an option of run only\n"
 -- The option is refused before the command's arguments are looked at, and

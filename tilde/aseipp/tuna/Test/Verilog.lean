@@ -777,8 +777,9 @@ def sparse16 : Mem where
 /-! ## The program -/
 
 #guard Driver.exec ["verilog", "memFwd"] == { out := memFwd.design.toVerilog.toOption.get! }
-#guard (Driver.exec ["verilog", "fifoPipe"]).code == 2
-#guard (Driver.exec ["verilog", "fifoPipe"]).err.startsWith "tuna: fifoPipe cannot be compiled"
+#guard (Driver.exec ["verilog", "--no-opt", "fifoPipe"]).code == 2
+#guard (Driver.exec ["verilog", "--no-opt", "fifoPipe"]).err.startsWith
+  "tuna: fifoPipe cannot be compiled"
 #guard (Driver.exec ["verilog"]).err.startsWith "tuna: wrong arguments for verilog"
 
 /-! ## Flattened designs
@@ -896,7 +897,8 @@ def benchLines (args : List String) : List String :=
 #guard ((benchLines ["--flatten", "dma"]).filter (·.startsWith "    std::printf(\"  %s = %s")).length ==
   4
 -- What does not compile has no testbench, with `tuna verilog`'s message.
-#guard (Driver.exec ["testbench", "fifoPipe"]).err.startsWith "tuna: fifoPipe cannot be compiled"
+#guard (Driver.exec ["testbench", "--no-opt", "fifoPipe"]).err.startsWith
+  "tuna: fifoPipe cannot be compiled"
 #guard (Driver.exec ["testbench", "fifoPipe", "--flatten"]).code == 0
 
 -- `tuna run --rtl` is the plain trace without what the RTL cannot show:

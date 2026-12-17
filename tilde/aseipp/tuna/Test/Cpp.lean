@@ -129,15 +129,18 @@ memory of 0-bit entries has no bytes. -/
   Cpp.showDigest 1 == "0x0000000000000001"
 -- A design and its flattening print the same state, by the same paths,
 -- and differ only in why some rules fail: in the flattening, a failure in
--- an inlined method is not wrapped in `inMethod`.
-#guard ((Driver.exec ["run", "--plain", "fifoPipe", "4"]).out.splitOn "\n").filter
+-- an inlined method is not wrapped in `inMethod`. `run` takes the design
+-- flattened unless `--no-opt` says otherwise.
+#guard ((Driver.exec ["run", "--plain", "--no-opt", "fifoPipe", "4"]).out.splitOn "\n").filter
     (!·.startsWith "tick") ==
-  ((Driver.exec ["run", "--plain", "--flatten", "fifoPipe", "4"]).out.splitOn "\n").filter
+  ((Driver.exec ["run", "--plain", "--no-opt", "--flatten", "fifoPipe", "4"]).out.splitOn "\n").filter
     (!·.startsWith "tick")
-#guard ((Driver.exec ["run", "--plain", "fifoPipe", "1"]).out.splitOn "\n").contains
+#guard ((Driver.exec ["run", "--plain", "--no-opt", "fifoPipe", "1"]).out.splitOn "\n").contains
   "tick 1 clk: fired produce; failed consume (in q.first: abort)"
-#guard ((Driver.exec ["run", "--plain", "--flatten", "fifoPipe", "1"]).out.splitOn "\n").contains
-  "tick 1 clk: fired produce; failed consume (abort)"
+#guard ((Driver.exec ["run", "--plain", "--no-opt", "--flatten", "fifoPipe", "1"]).out.splitOn
+    "\n").contains "tick 1 clk: fired produce; failed consume (abort)"
+#guard Driver.exec ["run", "--plain", "fifoPipe", "4"] ==
+  Driver.exec ["run", "--plain", "--no-opt", "--flatten", "fifoPipe", "4"]
 -- `--plain` is an option of `run` only.
 #guard (Driver.exec ["print", "--plain", "collatz"]).err.startsWith
   "tuna: --plain is an option of run only\n"
@@ -164,14 +167,17 @@ def cppLines (D : Design) : List String :=
       ls.any (·.startsWith s!"  bool rule_{Cpp.sanitize r}()")) &&
     e.design.clocks.all fun c => ls.any (·.startsWith s!"  void cycle_{Cpp.sanitize c}(")
 
--- The designs with sub-modules compile only flattened.
+-- The designs with sub-modules compile only flattened, which `cpp` does
+-- unless `--no-opt` says otherwise.
 #guard (fifoPipe.design.toCpp).toOption.isNone && (fifoPipe.design.flatten.toCpp).toOption.isSome
-#guard (Driver.exec ["cpp", "fifoPipe"]).err ==
+#guard (Driver.exec ["cpp", "--no-opt", "fifoPipe"]).err ==
   "tuna: fifoPipe cannot be compiled to C++: its top module has a sub-module, and only flat " ++
     "modules compile (`--flatten` flattens it)\n"
-#guard (Driver.exec ["cpp", "fifoPipe"]).code == 2
-#guard Driver.exec ["cpp", "--flatten", "fifoPipe"] ==
+#guard (Driver.exec ["cpp", "--no-opt", "fifoPipe"]).code == 2
+#guard Driver.exec ["cpp", "--no-opt", "--flatten", "fifoPipe"] ==
   { out := (fifoPipe.design.flatten.toCpp).toOption.get! }
+#guard Driver.exec ["cpp", "fifoPipe"] ==
+  { out := (fifoPipe.design.flatten.optimize.toCpp).toOption.get! }
 
 -- The model of `collatz` (Kôika §2.1): `divide` and `multiply` read and
 -- write `r` through port 0, so `multiply`'s read fails once `divide` has

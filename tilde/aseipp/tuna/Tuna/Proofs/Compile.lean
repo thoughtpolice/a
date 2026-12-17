@@ -10,13 +10,13 @@ public import Tuna.Proofs.Certificate
 /-!
 # The compiler is correct
 
-Kôika's Theorem 2 for Tuna, under any sound certificate
-(`Design.compileWith_step`, `Design.compileWith_outputs`,
-`Design.compileWith_fired`), and so with every check kept
-(`Design.compileDynamic_step`, `Design.compileDynamic_outputs`,
-`Design.compileDynamic_fired`; the compiler as it is used, `Design.compile`,
-leaves out what the static conflict analysis certifies, and is correct by
-`Design.compile_step` in `Tuna.Proofs.Certify`):
+Kôika's Theorem 2 for Tuna, under any compiler flags whose certificate is
+sound (`Flags`; `Design.compileWith_step`, `Design.compileWith_outputs`,
+`Design.compileWith_fired`), and so for Kôika's compiler as it was
+(`Design.compilePlain_step`, `Design.compilePlain_outputs`,
+`Design.compilePlain_fired`; the compiler as it is used, `Design.compile`,
+also leaves out what the static conflict analysis certifies, and is
+correct by `Design.compile_step` in `Tuna.Proofs.Certify`):
 evaluating the circuits a design compiles to, from
 the state a tick starts in, gives the state the cycle semantics commits in
 `Mode.fjfj`, what the environment sees of the tick, and the rules that fire
@@ -34,12 +34,14 @@ with the shapes of the logs aligned by construction:
   `HwLog.mux` to the branch its condition picks, and a stage's log as the
   next stage reads it (`HwLog.named`), in the values of the stage's log,
   as the stage's log in the values before it (`HwLog.eval_named`). The
-  scheduler's one-hot merge `HwLog.mergeGated f L ℓ` evaluates to `L ++ ℓ`
-  if `f` is `1` and to `L` if not (`HwLog.eval_mergeGated`), given that
-  `ℓ` may follow `L` (`Wf`, below: `L` writes no port that `ℓ` writes)
-  and that `L`'s data wires are `0` wherever their flags are `0`
-  (`HwLog.DataZero`, which the empty log has and the merge and naming
-  keep), so that the OR of a port's data is its one write's.
+  scheduler's merge `HwLog.mergeWith onehot f L ℓ` evaluates to `L ++ ℓ`
+  if `f` is `1` and to `L` if not (`HwLog.eval_mergeWith`): Kôika's,
+  `Mux(f, L ++ ℓ, L)`, by `HwLog.eval_mux` and `HwLog.eval_merge`; the
+  one-hot `HwLog.mergeGated` given that `ℓ` may follow `L` (`Wf`, below:
+  `L` writes no port that `ℓ` writes) and that `L`'s data wires are `0`
+  wherever their flags are `0` (`HwLog.DataZero`, which the empty log has
+  and both merges and naming keep), so that the OR of a port's data is
+  its one write's (`HwLog.eval_mergeGated`).
 - **Deferred checks.** `Wf L ℓ` says what Kôika's Figure 5 checks of the
   rule's log `ℓ` against the earlier rules' `L`, and `HwLog.wf` evaluates to
   it (`HwLog.eval_wf`), `HwLog.wfWith` to it at every leaf it does not skip
@@ -86,8 +88,11 @@ with the shapes of the logs aligned by construction:
   each applied if its `inputReset` is `1`, are the ones the commit
   presents to it (`Leaf.extern_resets`).
 - **Designs** (`FlatModule.compile_correct`, then the design's state cast
-  along `Compiled.flat_eq`); `Design.compileDynamic` keeps every check,
-  under `Certificate.dynamic`, which is sound (`Certificate.dynamic_sound`).
+  along `Compiled.flat_eq`), for any `Flags` whose certificate is sound:
+  the merge and the fold change the circuits, not what they evaluate to
+  (`HwLog.eval_mergeWith`, `Circuit.eval_andWith`). `Design.compilePlain`
+  keeps every check, under `Certificate.dynamic`, which is sound
+  (`Certificate.dynamic_sound`).
 
 Everything is about `Mode.fjfj`, the compiler's specification. The
 definitions come first, with their implicit arguments as binders of their
@@ -372,6 +377,11 @@ theorem ofBool_eq_one (b : Bool) : BitVec.ofBool b = 1#1 ↔ b = true := by
       a.eval O leaves R env resets vals = 1#1 ∧ b.eval O leaves R env resets vals = 1#1 := by
   rw [eval_andS, eval_and, bv_and_eq_one]
 
+@[simp] theorem eval_andWith_eq_one (fold : Bool) (a b : Circuit S I .bool) :
+    (andWith fold a b).eval O leaves R env resets vals = 1#1 ↔
+      a.eval O leaves R env resets vals = 1#1 ∧ b.eval O leaves R env resets vals = 1#1 := by
+  rw [eval_andWith, eval_and, bv_and_eq_one]
+
 @[simp] theorem eval_orS_eq_one (a b : Circuit S I .bool) :
     (orS a b).eval O leaves R env resets vals = 1#1 ↔
       a.eval O leaves R env resets vals = 1#1 ∨ b.eval O leaves R env resets vals = 1#1 := by
@@ -496,6 +506,28 @@ theorem wrVal_mergeGated (f : Circuit S I .bool) (A B : LeafLog S I J) (m : Fin 
       else A.wrVal O leaves R env resets vals m := by
   simp only [wrVal, LeafLog.mergeGated, Table.get_ofFn, Circuit.eval_orS_eq_one,
     Circuit.eval_andS_eq_one, Circuit.eval_orBits, Circuit.eval_gateS]
+  by_cases hf : ⟪f⟫ = 1#1 <;> by_cases ha : ⟪A.wr m⟫ = 1#1 <;>
+    by_cases hb : ⟪B.wr m⟫ = 1#1 <;> simp_all
+
+@[simp] theorem rdVal_merge (A B : LeafLog S I J) (m : Fin J.values.length) :
+    (A.merge B).rdVal O leaves R env resets vals m =
+      (A.rdVal O leaves R env resets vals m || B.rdVal O leaves R env resets vals m) := by
+  simp [rdVal, LeafLog.merge]
+
+@[simp] theorem wrVal_merge (A B : LeafLog S I J) (m : Fin J.actions.length) :
+    (A.merge B).wrVal O leaves R env resets vals m =
+      (B.wrVal O leaves R env resets vals m).or (A.wrVal O leaves R env resets vals m) := by
+  simp only [wrVal, LeafLog.merge, Table.get_ofFn, Circuit.eval_orS_eq_one, Circuit.eval_muxS']
+  by_cases ha : ⟪A.wr m⟫ = 1#1 <;> by_cases hb : ⟪B.wr m⟫ = 1#1 <;> simp [ha, hb]
+
+/-- Kôika's merge, `Mux(f, A ++ B, A)`, keeps data wires `0` wherever
+their flags are `0`: where its flag is `0`, neither `A` nor (if `f`
+holds) `B` writes, and the data is `A`'s. -/
+theorem data_mux_merge (f : Circuit S I .bool) (A B : LeafLog S I J) (m : Fin J.actions.length)
+    (hz : ¬⟪A.wr m⟫ = 1#1 → ⟪A.data m⟫ = 0) :
+    ¬⟪((A.merge B).mux f A).wr m⟫ = 1#1 → ⟪((A.merge B).mux f A).data m⟫ = 0 := by
+  simp only [LeafLog.mux, LeafLog.merge, Table.get_ofFn, Circuit.eval_muxB_eq_one,
+    Circuit.eval_muxS', Circuit.eval_orS_eq_one]
   by_cases hf : ⟪f⟫ = 1#1 <;> by_cases ha : ⟪A.wr m⟫ = 1#1 <;>
     by_cases hb : ⟪B.wr m⟫ = 1#1 <;> simp_all
 
@@ -739,6 +771,32 @@ theorem evalLog_empty {J : Interface} (l : Leaf J) :
       (funext fun k => LeafLog.wrVal_empty k)
   | childless body h => funext j; exact j.elim0
 
+theorem evalLog_merge {J : Interface} (l : Leaf J) (A B : LeafLog S I J) :
+    ev[l] (A.merge B) = Module.Log.append (M := l.toModule) (ev[l] A) (ev[l] B) := by
+  cases l with
+  | reg r =>
+    show (A.merge B).regLog O leaves R env resets vals =
+      (A.regLog O leaves R env resets vals).append (B.regLog O leaves R env resets vals)
+    apply RegLog.ext'
+    · exact LeafLog.rdVal_merge A B (r.rd .p0)
+    · exact LeafLog.rdVal_merge A B (r.rd .p1)
+    · exact LeafLog.wrVal_merge A B (r.wr .p0)
+    · exact LeafLog.wrVal_merge A B (r.wr .p1)
+  | mem m =>
+    show (A.merge B).memLog O leaves R env resets vals =
+      (A.memLog O leaves R env resets vals).append (B.memLog O leaves R env resets vals)
+    apply MemLog.ext'
+    · exact LeafLog.rdVal_merge A B (m.rd .p0)
+    · exact LeafLog.rdVal_merge A B (m.rd .p1)
+    · simp only [LeafLog.memLog, MemLog.append, LeafLog.wrVal_merge]
+      exact option_map_or _ _ _
+    · simp only [LeafLog.memLog, MemLog.append, LeafLog.wrVal_merge]
+      exact option_map_or _ _ _
+  | extern e J args =>
+    exact ExternLog.ext (funext fun m => LeafLog.rdVal_merge A B m)
+      (funext fun k => LeafLog.wrVal_merge A B k)
+  | childless body h => funext j; exact j.elim0
+
 /-- The one-hot merge evaluates to `A ++ B` if `f` holds and to `A`
 otherwise, when `A`'s data is `0` where it does not write and `B` may
 follow `A` (so that it writes no port `A` writes). -/
@@ -950,6 +1008,39 @@ theorem eval_mux (c : Circuit S I .bool) (A B : HwLog S I) :
       else HwLog.eval O leaves R env resets vals B := by
   funext j
   by_cases hc : ⟪c⟫ = 1#1 <;> simp [HwLog.eval, HwLog.mux, Leaf.evalLog_mux, hc]
+
+theorem eval_merge (A B : HwLog S I) :
+    HwLog.eval O leaves R env resets vals (A.merge B) =
+      Body.ChildLog.append (HwLog.eval O leaves R env resets vals A)
+        (HwLog.eval O leaves R env resets vals B) := by
+  funext j
+  simp [HwLog.eval, HwLog.merge, Leaf.evalLog_merge, Body.ChildLog.append]
+
+/-- The scheduler's merge (`HwLog.mergeWith`), one-hot or Kôika's,
+evaluates to `A ++ B` if `f` holds, `A` otherwise, under the hypotheses of
+`eval_mergeGated`, which Kôika's needs neither of. -/
+theorem eval_mergeWith {onehot : Bool} {f : Circuit S I .bool} {A B : HwLog S I}
+    (hz : HwLog.DataZero O leaves R env resets vals A)
+    (hw : ⟪f⟫ = 1#1 → HwLog.Wf leaves (HwLog.eval O leaves R env resets vals A)
+      (HwLog.eval O leaves R env resets vals B)) :
+    HwLog.eval O leaves R env resets vals (HwLog.mergeWith onehot f A B) =
+      if ⟪f⟫ = 1#1 then
+        Body.ChildLog.append (HwLog.eval O leaves R env resets vals A)
+          (HwLog.eval O leaves R env resets vals B)
+      else HwLog.eval O leaves R env resets vals A := by
+  cases onehot
+  · simp only [HwLog.mergeWith, Bool.false_eq_true, ↓reduceIte, eval_mux, eval_merge]
+  · exact eval_mergeGated hz hw
+
+/-- Either merge keeps data wires `0` wherever their flags are `0`. -/
+theorem dataZero_mergeWith {onehot : Bool} {f : Circuit S I .bool} {A B : HwLog S I}
+    (hz : HwLog.DataZero O leaves R env resets vals A) :
+    HwLog.DataZero O leaves R env resets vals (HwLog.mergeWith onehot f A B) := by
+  cases onehot
+  · intro j m
+    simpa only [HwLog.mergeWith, Bool.false_eq_true, ↓reduceIte, HwLog.mux, HwLog.merge,
+      Table.get_ofFn] using LeafLog.data_mux_merge f (A j) (B j) m (hz j m)
+  · exact dataZero_mergeGated hz
 
 theorem eval_set (ℓ : HwLog S I) (j : Fin S.length) (v : LeafLog S I S[j].2) :
     HwLog.eval O leaves R env resets vals (ℓ.set j v) =
@@ -2087,7 +2178,7 @@ names, which must be right about the semantics' log `acc.1` before the
 rule as a sound certificate is (`Certificate.Sound`): if the rule's
 condition holds as the circuits see it, a leaf it names has nothing
 written if the rule calls it, and nothing at all if the rule writes it. -/
-theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S)
+theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S) (f : Flags)
     {env : TickEnv body.iface}
     (sub : (j : Fin S.length) → (leaves j).State O → (leaves j).Log → (leaves j).Log × Fired)
     (hsub : ∀ j Rj Lj, sub j Rj Lj = (Lj, Fired.empty)) {skip : Fin S.length → Bool}
@@ -2098,8 +2189,8 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
         (k ∈ body.rules[i].footprint → (acc.1 k).ReadOnly) ∧
           (k ∈ body.rules[i].writes → acc.1 k = Module.Log.empty _))
     (h : CompileSchedRel O leaves R env resets st (st.run O leaves R env resets) acc) :
-    CompileSchedRel O leaves R env resets (compileItem body leaves skip item st)
-      ((compileItem body leaves skip item st).run O leaves R env resets)
+    CompileSchedRel O leaves R env resets (compileItem body leaves f skip item st)
+      ((compileItem body leaves f skip item st).run O leaves R env resets)
       (body.runItem .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule) sub
         (some env) [] R item acc) := by
   generalize hsv : st.run O leaves R env resets = sv at h
@@ -2107,9 +2198,9 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
   obtain ⟨L, out, fired⟩ := acc
   obtain ⟨hL, hv, ha, hf, hz⟩ := h
   dsimp only at hL hv ha hf hz
-  have hz' := fun {f : Circuit S body.iface .bool} {ℓ : HwLog S body.iface} =>
+  have hz' := fun {g : Circuit S body.iface .bool} {ℓ : HwLog S body.iface} =>
     HwLog.dataZero_named (O := O) (leaves := leaves) (R := R) (env := env) (resets := resets)
-      (vals := vals) (fun _ => rfl) (HwLog.dataZero_mergeGated (f := f) (B := ℓ) hz)
+      (vals := vals) (fun _ => rfl) (HwLog.dataZero_mergeWith (onehot := f.onehot) (f := g) (B := ℓ) hz)
   cases item with
   | rule i =>
     -- a rule: it fires when `ok ∧ wf`, exactly when the semantics succeeds
@@ -2150,18 +2241,18 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
     rw [HwLog.eval_named (fun _ => rfl), List.reverse_cons, splitFired_append]
     split_result hcorr
     · obtain ⟨-, hℓ, -, hok, hw⟩ := hcorr
-      have hfire : ⟪Circuit.andS okc (HwLog.wfWith leaves skip st.log ℓc)⟫ = 1#1 := by
-        rw [Circuit.eval_andS_eq_one, hwf]
+      have hfire : ⟪Circuit.andWith f.foldFire okc (HwLog.wfWith leaves skip st.log ℓc)⟫ = 1#1 := by
+        rw [Circuit.eval_andWith_eq_one, hwf]
         exact ⟨hok.mpr rfl, fun k _ => hℓ ▸ hw.mpr (HwLog.wf_empty _) k⟩
       have hwf' : HwLog.Wf leaves hw[st.log] hw[ℓc] := by
         rw [hL, hℓ]; exact hw.mpr (HwLog.wf_empty _)
-      exact ⟨by rw [HwLog.eval_mergeGated hz fun _ => hwf']; simp [hfire, hL, hℓ], hv, ha,
+      exact ⟨by rw [HwLog.eval_mergeWith hz fun _ => hwf']; simp [hfire, hL, hℓ], hv, ha,
         by simp [hf, hfire, Fired.fire], hz'⟩
-    · have hfire : ¬⟪Circuit.andS okc (HwLog.wfWith leaves skip st.log ℓc)⟫ = 1#1 := by
-        rw [Circuit.eval_andS_eq_one]
+    · have hfire : ¬⟪Circuit.andWith f.foldFire okc (HwLog.wfWith leaves skip st.log ℓc)⟫ = 1#1 := by
+        rw [Circuit.eval_andWith_eq_one]
         rintro ⟨hok, hw⟩
         exact hcorr.elim (· hok) (· (hall hok hw))
-      exact ⟨by rw [HwLog.eval_mergeGated hz fun h => absurd h hfire]; simp [hfire, hL], hv, ha,
+      exact ⟨by rw [HwLog.eval_mergeWith hz fun h => absurd h hfire]; simp [hfire, hL], hv, ha,
         by simp [hf, hfire, Fired.fail], hz'⟩
   | inst j =>
     -- a leaf's schedule: nothing
@@ -2193,34 +2284,34 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
         rw [Circuit.eval_allS_eq_one, Body.firstCalled_eq_none_iff]
         simp [hα']
       by_cases hfc : Body.firstCalled α' = none
-      · have hok' : ⟪Circuit.andS (Circuit.andS okc (HwLog.wf leaves st.log ℓc))
+      · have hok' : ⟪Circuit.andS (Circuit.andWith f.foldFire okc (HwLog.wf leaves st.log ℓc))
             (Circuit.allS (List.finRange S.length) fun j => Circuit.notS (αc j))⟫ = 1#1 := by
-          rw [Circuit.eval_andS_eq_one, Circuit.eval_andS_eq_one, hwf, hα0]
+          rw [Circuit.eval_andS_eq_one, Circuit.eval_andWith_eq_one, hwf, hα0]
           exact ⟨⟨hok.mpr (by simp), hℓ ▸ hw.mpr (HwLog.wf_empty _)⟩, hfc⟩
         simp only [hfc]
         have hwf' : HwLog.Wf leaves hw[st.log] hw[ℓc] := by
           rw [hL, hℓ]; exact hw.mpr (HwLog.wf_empty _)
-        refine ⟨by rw [HwLog.eval_mergeGated hz fun _ => hwf']; simp [hok', hL, hℓ], fun m' => ?_,
+        refine ⟨by rw [HwLog.eval_mergeWith hz fun _ => hwf']; simp [hok', hL, hℓ], fun m' => ?_,
           ha, hf, hz'⟩
         by_cases hm : m' = m
         · subst hm; (simp [hok', hret]) <;> rfl
         · simp only [updateAt_ne _ _ hm, hv m']
       · -- the body made an action call
-        have hok' : ¬⟪Circuit.andS (Circuit.andS okc (HwLog.wf leaves st.log ℓc))
+        have hok' : ¬⟪Circuit.andS (Circuit.andWith f.foldFire okc (HwLog.wf leaves st.log ℓc))
             (Circuit.allS (List.finRange S.length) fun j => Circuit.notS (αc j))⟫ = 1#1 := by
           rw [Circuit.eval_andS_eq_one, hα0]
           exact fun h' => hfc h'.2
         obtain ⟨j, hj⟩ := Option.ne_none_iff_exists'.mp hfc
         simp only [hj]
-        refine ⟨by rw [HwLog.eval_mergeGated hz fun h => absurd h hok']; simp [hok', hL],
+        refine ⟨by rw [HwLog.eval_mergeWith hz fun h => absurd h hok']; simp [hok', hL],
           fun m' => ?_, ha, hf, hz'⟩
         by_cases hm : m' = m
         · subst hm; (simp [hok']) <;> rfl
         · simp only [updateAt_ne _ _ hm, hv m']
-    · have hok : ¬⟪Circuit.andS (Circuit.andS okc (HwLog.wf leaves st.log ℓc))
+    · have hok : ¬⟪Circuit.andS (Circuit.andWith f.foldFire okc (HwLog.wf leaves st.log ℓc))
           (Circuit.allS (List.finRange S.length) fun j => Circuit.notS (αc j))⟫ = 1#1 := by
-        rw [Circuit.eval_andS_eq_one, Circuit.eval_andS_eq_one, hwf]; grind
-      refine ⟨by rw [HwLog.eval_mergeGated hz fun h => absurd h hok]; simp [hok, hL],
+        rw [Circuit.eval_andS_eq_one, Circuit.eval_andWith_eq_one, hwf]; grind
+      refine ⟨by rw [HwLog.eval_mergeWith hz fun h => absurd h hok]; simp [hok, hL],
         fun m' => ?_, ha, hf, hz'⟩
       by_cases hm : m' = m
       · subst hm; (simp [hok]) <;> rfl
@@ -2239,9 +2330,9 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
     rcases hea : env.actions m with _ | v <;> dsimp only <;> rw [HwLog.eval_named (fun _ => rfl)]
     · -- not driven: nothing changes, and the output stays unobserved
       have hen : ¬⟪(Circuit.inputEn m : Circuit S body.iface .bool)⟫ = 1#1 := by simp [hea]
-      have hen' : ¬⟪Circuit.andS (.inputEn m) (Circuit.andS okc (HwLog.wf leaves st.log ℓc))⟫ = 1#1 :=
+      have hen' : ¬⟪Circuit.andS (.inputEn m) (Circuit.andWith f.foldFire okc (HwLog.wf leaves st.log ℓc))⟫ = 1#1 :=
         by simp [hea]
-      exact ⟨by rw [HwLog.eval_mergeGated hz fun h => absurd h hen']; simp [hen', hL], hv, ha, hf,
+      exact ⟨by rw [HwLog.eval_mergeWith hz fun h => absurd h hen']; simp [hen', hL], hv, ha, hf,
         hz'⟩
     · have hcorr := compileAction_correct (R := R) (env := env) (resets := resets) (vals := vals) hO
         st.log (body.actions m) (.cons (.inputActArg m) .nil) HwLog.empty
@@ -2252,19 +2343,19 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
       simp only [Body.cycleAction]
       split_result hcorr
       · obtain ⟨-, hℓ, -, hok, hw⟩ := hcorr
-        have hok' : ⟪Circuit.andS okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
-          rw [Circuit.eval_andS_eq_one, hwf]
+        have hok' : ⟪Circuit.andWith f.foldFire okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
+          rw [Circuit.eval_andWith_eq_one, hwf]
           exact ⟨hok.mpr (by simp), hℓ ▸ hw.mpr (HwLog.wf_empty _)⟩
         have hwf' : HwLog.Wf leaves hw[st.log] hw[ℓc] := by
           rw [hL, hℓ]; exact hw.mpr (HwLog.wf_empty _)
-        refine ⟨by rw [HwLog.eval_mergeGated hz fun _ => hwf']; simp [hen, hok', hL, hℓ], hv,
+        refine ⟨by rw [HwLog.eval_mergeWith hz fun _ => hwf']; simp [hen, hok', hL, hℓ], hv,
           fun m' => ?_, hf, hz'⟩
         by_cases hm : m' = m
         · subst hm; (simp [hok']) <;> rfl
         · simp only [updateAt_ne _ _ hm, ha m']
-      · have hok : ¬⟪Circuit.andS okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
-          rw [Circuit.eval_andS_eq_one, hwf]; grind
-        refine ⟨by rw [HwLog.eval_mergeGated hz fun h => absurd h (by simp [hok])]; simp [hok, hL],
+      · have hok : ¬⟪Circuit.andWith f.foldFire okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
+          rw [Circuit.eval_andWith_eq_one, hwf]; grind
+        refine ⟨by rw [HwLog.eval_mergeWith hz fun h => absurd h (by simp [hok])]; simp [hok, hL],
           hv, fun m' => ?_, hf, hz'⟩
         by_cases hm : m' = m
         · subst hm; (simp [hok]) <;> rfl
@@ -2437,7 +2528,7 @@ schedule, after any items `pre`, under a sound certificate: what it says
 of a rule after `pre` is right about the semantics' log after `pre`
 (`Body.logAfter`), which the hypothesis of `compileItem_correct` asks. -/
 theorem compileItems_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S)
-    {env : TickEnv body.iface} {cert : Certificate} (hcert : cert.Sound)
+    {env : TickEnv body.iface} {f : Flags} (hcert : f.cert.Sound)
     (sub : (j : Fin S.length) → (leaves j).State O → (leaves j).Log → (leaves j).Log × Fired)
     (hsub : ∀ j Rj Lj, sub j Rj Lj = (Lj, Fired.empty)) :
     ∀ (items pre : List (SchedItem S body.iface body.rules.length)) (st : SchedState S body.iface),
@@ -2447,15 +2538,15 @@ theorem compileItems_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body 
           (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
             Fired.empty)) →
       CompileSchedRel O leaves R env resets
-        (compileItems body leaves cert pre items st)
-        ((compileItems body leaves cert pre items st).run O leaves R env resets)
+        (compileItems body leaves f pre items st)
+        ((compileItems body leaves f pre items st).run O leaves R env resets)
         ((pre ++ items).foldl (fun acc item => body.runItem .fjfj
           (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule) sub (some env) [] R item acc)
           (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
             Fired.empty))
   | [], pre, _, h => by rw [List.append_nil]; exact h
   | item :: items, pre, st, h => by
-    have h' := compileItem_correct hO body sub hsub (skip := cert.skip body pre item) item st _
+    have h' := compileItem_correct hO body f sub hsub (skip := f.cert.skip body pre item) item st _
       (fun i hi k hk hg => by
         subst hi
         exact hcert O leaves R body env sub hsub pre body.rules[i] k hk hg) h
@@ -2480,26 +2571,26 @@ theorem ClockCircuits.run_stages {I : Interface} (env : TickEnv I) (st : SchedSt
 
 /-- `FlatModule.compile_correct` with the semantics' schedule run with any
 `sub` that does what a leaf's schedule does: nothing. -/
-theorem compileFlat_correct (hO : ∀ j, (leaves j).ValueTotal O) {cert : Certificate}
-    (hcert : cert.Sound) (body : Body S)
+theorem compileFlat_correct (hO : ∀ j, (leaves j).ValueTotal O) {f : Flags}
+    (hcert : f.cert.Sound) (body : Body S)
     (rdecls : List ResetDecl) (c : String) (env : TickEnv body.iface)
     (sub : (j : Fin S.length) → (leaves j).State O → (leaves j).Log → (leaves j).Log × Fired)
     (hsub : ∀ j Rj Lj, sub j Rj Lj = (Lj, Fired.empty)) :
     FlatModule.step O c (FlatModule.mk body leaves)
-        ((FlatModule.mk body leaves).compile cert rdecls c) env resets R =
+        ((FlatModule.mk body leaves).compile f rdecls c) env resets R =
         Module.commit O c rdecls resets (Module.node body fun j => (leaves j).toModule) R
           ((body.schedule c).foldl (fun acc item => body.runItem .fjfj
             (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule) sub (some env) [] R item acc)
             (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
               Fired.empty)).1 ∧
       FlatModule.outputs O (FlatModule.mk body leaves)
-          ((FlatModule.mk body leaves).compile cert rdecls c) env resets R =
+          ((FlatModule.mk body leaves).compile f rdecls c) env resets R =
         ((body.schedule c).foldl (fun acc item => body.runItem .fjfj
             (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule) sub (some env) [] R item acc)
             (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
               Fired.empty)).2.1.observe ∧
       splitFired (FlatModule.fired O (FlatModule.mk body leaves)
-          ((FlatModule.mk body leaves).compile cert rdecls c) env resets R) =
+          ((FlatModule.mk body leaves).compile f rdecls c) env resets R) =
         (((body.schedule c).foldl (fun acc item => body.runItem .fjfj
             (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule) sub (some env) [] R item acc)
             (Module.Log.empty (Module.node body fun j => (leaves j).toModule), TickOut.empty _,
@@ -2514,7 +2605,7 @@ theorem compileFlat_correct (hO : ∀ j, (leaves j).ValueTotal O) {cert : Certif
   rw [FlatModule.step_mk]
   simp only [FlatModule.outputs, FlatModule.fired, FlatModule.compile, compileClock,
     ClockCircuits.run, ClockCircuits.run_stages]
-  generalize compileItems body leaves cert [] (body.schedule c) SchedState.empty = st
+  generalize compileItems body leaves f [] (body.schedule c) SchedState.empty = st
     at hrel ⊢
   generalize st.run O leaves R env resets = sv at hrel ⊢
   generalize (body.schedule c).foldl (fun acc item => body.runItem .fjfj
@@ -2580,9 +2671,9 @@ theorem Compiled.valueTotal {D : Design} (C : Compiled D) {O : Oracle} (hO : O.T
     exact hO _ name J' args this
 
 /-- A compiled design's circuits are its flat module's (`FlatModule.compile`)
-under the certificate, with the design's reset declarations. -/
-theorem Compiled.clock_of_compileWith {D : Design} {cert : Certificate} {C : Compiled D}
-    (h : D.compileWith cert = some C) (c : String) : C.clock c = C.flat.compile cert D.resets c := by
+under the flags, with the design's reset declarations. -/
+theorem Compiled.clock_of_compileWith {D : Design} {f : Flags} {C : Compiled D}
+    (h : D.compileWith f = some C) (c : String) : C.clock c = C.flat.compile f D.resets c := by
   unfold Design.compileWith at h
   split at h
   · cases h; rfl
@@ -2602,23 +2693,23 @@ theorem Design.tick_eq_commit (mode : Mode) (O : Oracle) (D : Design) (c : Strin
   rcases D.top.runSchedule mode O c (some env) [] s (Module.Log.empty D.top) with ⟨L, out, fired⟩
   rfl
 
-/-- The compiler is correct for a flat module, total externs and a sound
-certificate: the circuits of clock `c` for the reset declarations
+/-- The compiler is correct for a flat module, total externs and flags
+with a sound certificate: the circuits of clock `c` for the reset declarations
 `rdecls`, evaluated on
 the state `R` the tick starts in, give the state `Module.commit` leaves
 after the schedule (`Module.runSchedule` in `Mode.fjfj`), what the
 environment sees of the tick, and the rules that fire and fail, in
 order. -/
 theorem FlatModule.compile_correct {O : Oracle} {I : Interface} (F : FlatModule I)
-    (hO : ∀ j, (F.leaves j).ValueTotal O) {cert : Certificate} (hcert : cert.Sound)
+    (hO : ∀ j, (F.leaves j).ValueTotal O) {f : Flags} (hcert : f.cert.Sound)
     (rdecls : List ResetDecl) (c : String)
     (env : TickEnv I) (resets : String → Bool) (R : F.State O) :
-    F.step O c (F.compile cert rdecls c) env resets R =
+    F.step O c (F.compile f rdecls c) env resets R =
         F.toModule.commit O c rdecls resets R
           (F.toModule.runSchedule .fjfj O c (some env) [] R (Module.Log.empty F.toModule)).1 ∧
-      F.outputs O (F.compile cert rdecls c) env resets R =
+      F.outputs O (F.compile f rdecls c) env resets R =
         (F.toModule.runSchedule .fjfj O c (some env) [] R (Module.Log.empty F.toModule)).2.1.observe ∧
-      splitFired (F.fired O (F.compile cert rdecls c) env resets R) =
+      splitFired (F.fired O (F.compile f rdecls c) env resets R) =
         ((F.toModule.runSchedule .fjfj O c (some env) [] R (Module.Log.empty F.toModule)).2.2.fired,
           (F.toModule.runSchedule .fjfj O c (some env) [] R
             (Module.Log.empty F.toModule)).2.2.failed.map (·.1)) := by
@@ -2647,15 +2738,16 @@ theorem runSchedule_transport {I : Interface} {M M' : Module I} (h : M' = M) (O 
         (Module.Log.empty M')).2 := by
   subst h; rfl
 
-/-- **The compiler is correct under any sound certificate** (Kôika's
-Theorem 2): for a design `D` that compiles to `C` under a sound
-certificate (`Design.compileWith`, `Certificate.Sound`) and an oracle
+/-- **The compiler is correct under any flags with a sound certificate**
+(Kôika's Theorem 2): for a design `D` that compiles to `C` under flags
+whose certificate is sound (`Design.compileWith`, `Flags`,
+`Certificate.Sound`), whichever merge and fold they ask for, and an oracle
 whose externs are total (`Oracle.TotalOn`), evaluating the circuits of
 clock `c` from the state `R` with the environment `env` and the resets
 `resets` gives the state that a tick of the cycle semantics in
 `Mode.fjfj` commits. -/
-theorem Design.compileWith_step {D : Design} {cert : Certificate} (hcert : cert.Sound)
-    {C : Compiled D} (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
+theorem Design.compileWith_step {D : Design} {f : Flags} (hcert : f.cert.Sound)
+    {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     C.step O c env resets R = (D.tick .fjfj O c env R resets).1 := by
   rw [Design.tick_eq_commit, commit_transport C.flat_eq O c D.resets env resets R]
@@ -2668,8 +2760,8 @@ theorem Design.compileWith_step {D : Design} {cert : Certificate} (hcert : cert.
 results and whether the inputs' calls succeed, without the reasons of
 failures) is what the circuits compute, under the hypotheses of
 `Design.compileWith_step`. -/
-theorem Design.compileWith_outputs {D : Design} {cert : Certificate} (hcert : cert.Sound)
-    {C : Compiled D} (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
+theorem Design.compileWith_outputs {D : Design} {f : Flags} (hcert : f.cert.Sound)
+    {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     C.outputs O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe := by
   rw [Design.tick_eq_commit]
@@ -2682,8 +2774,8 @@ theorem Design.compileWith_outputs {D : Design} {cert : Certificate} (hcert : ce
 /-- The rules whose `fire` wires are `1` are the rules that fire in the
 tick, and the others are those that fail, each in schedule order, under
 the hypotheses of `Design.compileWith_step`. -/
-theorem Design.compileWith_fired {D : Design} {cert : Certificate} (hcert : cert.Sound)
-    {C : Compiled D} (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
+theorem Design.compileWith_fired {D : Design} {f : Flags} (hcert : f.cert.Sound)
+    {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     ((C.fired O c env resets R).filter (·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.fired ∧
       ((C.fired O c env resets R).filter (!·.2)).map (·.1) =
@@ -2700,33 +2792,35 @@ theorem Design.compileWith_fired {D : Design} {cert : Certificate} (hcert : cert
   exact h
 
 /-- **Kôika's compiler is correct** (its Theorem 2): for a design `D` that
-compiles to `C` with every check kept (`Design.compileDynamic`, which every
+compiles to `C` with none of the optimizations (`Design.compilePlain`:
+every check kept, writes merged by priority, nothing folded; which every
 flattened design does) and an oracle whose externs are total
-(`Oracle.Total`), evaluating the circuits of clock `c` from the state `R`
+(`Oracle.TotalOn`), evaluating the circuits of clock `c` from the state `R`
 with the environment `env` and the resets `resets` gives the state that a
 tick of the cycle semantics in `Mode.fjfj` commits: `compileWith_step`
-for `Certificate.dynamic`, which is sound. -/
-theorem Design.compileDynamic_step {D : Design} {C : Compiled D} (hC : D.compileDynamic = some C)
+for `Flags.plain`, whose certificate is `Certificate.dynamic`, which is
+sound. -/
+theorem Design.compilePlain_step {D : Design} {C : Compiled D} (hC : D.compilePlain = some C)
     {O : Oracle} (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) :
     C.step O c env resets R = (D.tick .fjfj O c env R resets).1 :=
-  Design.compileWith_step Certificate.dynamic_sound hC hO c env resets R
+  Design.compileWith_step (f := .plain) Certificate.dynamic_sound hC hO c env resets R
 
 /-- What the environment sees of a tick is what the circuits compute,
-under the hypotheses of `Design.compileDynamic_step`. -/
-theorem Design.compileDynamic_outputs {D : Design} {C : Compiled D} (hC : D.compileDynamic = some C)
+under the hypotheses of `Design.compilePlain_step`. -/
+theorem Design.compilePlain_outputs {D : Design} {C : Compiled D} (hC : D.compilePlain = some C)
     {O : Oracle} (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) :
     C.outputs O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
-  Design.compileWith_outputs Certificate.dynamic_sound hC hO c env resets R
+  Design.compileWith_outputs (f := .plain) Certificate.dynamic_sound hC hO c env resets R
 
 /-- The rules whose `fire` wires are `1` are the rules that fire in the
 tick, and the others are those that fail, each in schedule order, under
-the hypotheses of `Design.compileDynamic_step`. -/
-theorem Design.compileDynamic_fired {D : Design} {C : Compiled D} (hC : D.compileDynamic = some C)
+the hypotheses of `Design.compilePlain_step`. -/
+theorem Design.compilePlain_fired {D : Design} {C : Compiled D} (hC : D.compilePlain = some C)
     {O : Oracle} (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) :
     ((C.fired O c env resets R).filter (·.2)).map (·.1) = (D.tick .fjfj O c env R resets).2.fired.fired ∧
       ((C.fired O c env resets R).filter (!·.2)).map (·.1) =
         (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
-  Design.compileWith_fired Certificate.dynamic_sound hC hO c env resets R
+  Design.compileWith_fired (f := .plain) Certificate.dynamic_sound hC hO c env resets R

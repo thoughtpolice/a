@@ -277,10 +277,10 @@ info: 'Tuna.Theorems.compileWith_fired' depends on axioms: [propext, Classical.c
 #print axioms Theorems.dynamic_sound
 
 /--
-info: 'Tuna.Theorems.compileDynamic_step' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'Tuna.Theorems.compilePlain_step' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in
-#print axioms Theorems.compileDynamic_step
+#print axioms Theorems.compilePlain_step
 
 /-! ## The netlist of the SystemVerilog emitter -/
 

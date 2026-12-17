@@ -154,7 +154,7 @@ COMMON = [":test-common"] + EXAMPLES
         ("syntax", "Syntax.lean", LIB),
         ("examples", "Examples.lean", EXAMPLES),
         ("kernel", "Kernel.lean", COMMON),
-        # With the driver, to compare `run --plain --opt` with `--flatten`.
+        # With the driver, to compare `run --plain` with `--no-opt --flatten`.
         (
             "opt",
             "Opt.lean",
@@ -527,8 +527,9 @@ SIM_EXAMPLES = [
 ]
 
 # `tuna opt` on every example the simulators are compared on, and the plain
-# trace of one optimized, which is the flattened one's since nothing of it is
-# dropped (Test/Opt.lean compares them on every example).
+# trace of one optimized, as `run` takes it by default, which is the
+# flattened one's since nothing of it is dropped (Test/Opt.lean compares them
+# on every example).
 depot.command_test(
     name = "cli-opt",
     script = """
@@ -536,7 +537,7 @@ depot.command_test(
         for example in """ + " ".join(SIM_EXAMPLES) + """; do
             "$tuna" opt "$example" > /dev/null
         done
-        diff <("$tuna" run --plain --opt collatz 8) <("$tuna" run --plain --flatten collatz 8)
+        diff <("$tuna" run --plain collatz 8) <("$tuna" run --plain --no-opt --flatten collatz 8)
     """,
 )
 
@@ -575,13 +576,16 @@ depot.cxx_library(
 # The program that prints a simulator's C++ model (`<program> cpp <design>`)
 # and runs the cycle semantics it is compared with (`<program> run --plain
 # <design> ...`): for the examples `tuna --flatten`, since the simulator takes
-# flat designs and the flattening makes the failures' reasons agree; for the
-# designs of Test/Cpp.lean `cpp--bin`, which is `tuna` with those designs too,
-# and compares them as they are, flat already (flattening would inline the
-# methods of the childless leaf of `methods`, which its simulator calls).
+# flat designs and the flattening makes the failures' reasons agree, which is
+# also the design optimized (as every command that runs or compiles a design
+# takes it unless `--no-opt` is given) and compiled with every optimization;
+# for the designs of Test/Cpp.lean `cpp--bin --no-opt`, which is `tuna` with
+# those designs too, and compares them as they are, flat already (flattening
+# would inline the methods of the childless leaf of `methods`, which its
+# simulator calls), compiled as Kôika would.
 SIM_TUNA = '"$(exe :tuna)" --flatten'
 
-SIM_CPP_BIN = '"$(exe :cpp--bin)"'
+SIM_CPP_BIN = '"$(exe :cpp--bin)" --no-opt'
 
 # The design files of examples/ that the simulators are compared on, by the
 # name of their targets, with the file and the cycles they are compared for:
@@ -814,6 +818,57 @@ IN_RUN = """
     for (name, program, cycles, _, design) in SIMS
 ]
 
+# The design as written, compiled as Kôika would (`--no-opt`: not optimized,
+# `Flags.plain`), simulated as RTL against the cycle semantics of the design
+# as written: the harness and the module of `verilog --no-opt` and `testbench
+# --no-opt` agree with `run --rtl --no-opt`, as the `rtl-*-trace` tests check
+# the design optimized and compiled with every optimization.
+RTL_NO_OPT = [
+    "fsm",
+    "decode",
+]
+
+[
+    depot.genrule(
+        name = "rtl-" + name + "-no-opt",
+        out = name,
+        cmd = """
+            set -e
+            dir="$TMP/rtl"
+            mkdir -p "$dir"
+            """ + program + " verilog --externs --no-opt " + design + """ > "$dir/design.sv"
+            """ + program + " testbench --no-opt " + design + """ > "$dir/testbench.cpp"
+            """ + RTL_VERILATOR + """ --Mdir "$dir/obj" -o testbench \
+                "$dir/design.sv" "$dir/testbench.cpp" > "$dir/verilator.log" 2>&1 ||
+                { cat "$dir/verilator.log" >&2; exit 1; }
+            cp "$dir/obj/testbench" "$OUT"
+        """,
+    )
+    for (name, program, _, externs, design) in SIMS
+    if name in RTL_NO_OPT
+]
+
+[
+    depot.command_test(
+        name = "rtl-" + name + "-no-opt-trace",
+        script = """
+            tmp="`mktemp -d`"
+            trap 'rm -rf "$tmp"' EXIT
+""" + IN_RUN + """
+            """ + program + " images --no-opt " + design + """ "$tmp/run"
+            """ + program + " run --plain --rtl --no-opt " + design + " " + str(cycles) + """ > "$tmp/expected"
+            in_run "$(location :rtl-""" + name + """-no-opt)" """ + str(cycles) + """ > "$tmp/actual"
+            if ! cmp -s "$tmp/expected" "$tmp/actual"; then
+                diff -u "$tmp/expected" "$tmp/actual"
+                exit 1
+            fi
+            head -n 3 "$tmp/actual"
+        """,
+    )
+    for (name, program, cycles, _, design) in SIMS
+    if name in RTL_NO_OPT
+]
+
 # Each stimulus run by the cycle semantics and by the simulated SystemVerilog,
 # as it is, cut to 3 cycles and padded to 12, as the `sim-*-stim` tests run it.
 [
@@ -905,8 +960,11 @@ depot.command_test(
         tmp="`mktemp -d`"
         trap 'rm -rf "$tmp"' EXIT
         mkdir -p "$tmp/run"
-        """ + SIM_CPP_BIN + """ images bramTest "$tmp/run"
-        """ + SIM_CPP_BIN + """ verilog --externs bramTest > "$tmp/run/design.sv"
+        # By default, flattened, optimized and compiled with every
+        # optimization, as the hardware would be built.
+        cpp_bin="$(exe :cpp--bin)"
+        "$cpp_bin" images bramTest "$tmp/run"
+        "$cpp_bin" verilog --externs bramTest > "$tmp/run/design.sv"
         cd "$tmp/run"
         yosys -q -p "read_verilog -sv design.sv; synth_ice40 -top bramTest; tee -q -o stat.txt stat" \
             > yosys.log 2>&1 || { cat yosys.log >&2; exit 1; }
@@ -952,10 +1010,10 @@ depot.command_test(
     """,
 )
 
-# What the compiler's certificate buys in hardware (notes/design.md, *Cost*):
-# each design of `TIMING`, by the name of its module and file in examples/,
-# compiled under the static certificate (`tuna verilog`) and keeping every
-# check (`tuna verilog --dynamic`), each synthesized by Yosys for an iCE40
+# What the optimizations buy in hardware (notes/design.md, *Cost*): each
+# design of `TIMING`, by the name of its module and file in examples/,
+# optimized and compiled with every optimization (`tuna verilog`) and as
+# written, compiled as Kôika would (`tuna verilog --no-opt`), each synthesized by Yosys for an iCE40
 # HX8K and placed and routed by nextpnr with one seed, and one line printed
 # with each variant's maximum frequency after routing and its logic cells
 # (`ICESTORM_LC`). The target of 200 MHz is above what either reaches, and
@@ -996,9 +1054,9 @@ TIMING = [
                 fi
                 echo "$mhz MHz, $lcs LCs"
             }
-            certified="`variant certified`" || exit 1
-            dynamic="`variant dynamic --dynamic`" || exit 1
-            echo "$top: certified $certified; every check $dynamic"
+            optimized="`variant optimized`" || exit 1
+            noopt="`variant no-opt --no-opt`" || exit 1
+            echo "$top: optimized $optimized; no-opt $noopt"
         """,
     )
     for name in TIMING

@@ -48,10 +48,12 @@ The compiler follows the paper's figures, with the semantics' choices:
   check.
 - **The scheduler** (§6.3) folds the schedule's items over `L`, from the
   empty log: a rule fires when `ok ∧ wf L ℓ`, and then `L := L ++ ℓ`,
-  else `L` is unchanged, both as one AND-OR per wire
-  (`HwLog.mergeGated`): at most one write of a port survives a cycle, so
-  a port's data is the OR of its writers' data, each gated by its
-  writer's `fire`. The environment's `value` and `action` items run the method's
+  else `L` is unchanged (`HwLog.mergeWith`). By default that is one
+  AND-OR per wire (`HwLog.mergeGated`): at most one write of a port
+  survives a cycle, so a port's data is the OR of its writers' data, each
+  gated by its writer's `fire`; Kôika's compiler has one multiplexer per
+  wire on `fire`, a priority chain over a port's writers. The
+  environment's `value` and `action` items run the method's
   body like a rule, with the tick's argument, and the outputs are their
   results; a value method fails if its body made an action call. Each
   item is a stage (`Stage`): its circuits read the log before it by name
@@ -69,13 +71,20 @@ The compiler follows the paper's figures, with the semantics' choices:
 The circuits are built with the smart constructors of `Tuna.Circuit`, so
 the read/write-set tracking of rules with static footprints folds away
 (Kôika §6.4).
+
+What goes beyond Kôika's compiler is chosen by `Flags`: the certificate,
+the one-hot merge, and the fold `a ∧ (¬a ∨ b) → a ∧ b` of an item's own
+write flag out of its checks (`Circuit.andFoldS`). `Design.compile` takes
+all three (`Flags.optimized`), and `Design.compilePlain` none
+(`Flags.plain`), which is Kôika's compiler as it was; the smart
+constructors' own folding is on under both.
 -/
 
 @[expose] public section
 
 namespace Tuna
 
-open Circuit (andS orS notS impliesS muxS muxB allS orBits gateS)
+open Circuit (andS andWith orS notS impliesS muxS muxB allS orBits gateS)
 
 /-! ## Hardware logs (Kôika §6.2) -/
 
@@ -118,6 +127,13 @@ def mux (c : Circuit S I .bool) (A B : LeafLog S I J) : LeafLog S I J where
   wr := .ofFn fun m => muxB c (A.wr m) (B.wr m)
   data := .ofFn fun m => muxS c (A.data m) (B.data m)
 
+/-- Kôika's `L ++ ℓ`: a read or a write happened if it happened in
+either, and the data of a write in `ℓ` hides that of one in `L`. -/
+def merge (L ℓ : LeafLog S I J) : LeafLog S I J where
+  rd := .ofFn fun m => orS (L.rd m) (ℓ.rd m)
+  wr := .ofFn fun m => orS (L.wr m) (ℓ.wr m)
+  data := .ofFn fun m => muxS (ℓ.wr m) (ℓ.data m) (L.data m)
+
 /-- Kôika's `L ++ ℓ` where `fire` holds, and `L` elsewhere, as the
 scheduler takes an item's log: a flag is `L`'s or `fire ∧ ℓ`'s, and a
 data wire is `L.data ∨ Mux(fire ∧ ℓ.wr, ℓ.data, 0)`, an AND-OR rather
@@ -156,10 +172,20 @@ def empty : HwLog S I := .ofFn fun _ => .empty
 /-- `A` where `c` holds and `B` elsewhere, wire by wire. -/
 def mux (c : Circuit S I .bool) (A B : HwLog S I) : HwLog S I := .ofFn fun j => (A j).mux c (B j)
 
+/-- `L ++ ℓ`, leaf by leaf. -/
+def merge (L ℓ : HwLog S I) : HwLog S I := .ofFn fun j => (L j).merge (ℓ j)
+
 /-- `L ++ ℓ` where `fire` holds, and `L` elsewhere, leaf by leaf
 (`LeafLog.mergeGated`). -/
 def mergeGated (fire : Circuit S I .bool) (L ℓ : HwLog S I) : HwLog S I :=
   .ofFn fun j => (L j).mergeGated fire (ℓ j)
+
+/-- `L ++ ℓ` where `fire` holds, and `L` elsewhere, as the scheduler takes
+an item's log: the one-hot AND-OR (`mergeGated`) if `onehot`, else
+Kôika's multiplexer per wire, `Mux(fire, L ++ ℓ, L)`, whose data is a
+priority chain over the items that write a port. -/
+def mergeWith (onehot : Bool) (fire : Circuit S I .bool) (L ℓ : HwLog S I) : HwLog S I :=
+  if onehot then L.mergeGated fire ℓ else mux fire (L.merge ℓ) L
 
 end HwLog
 
@@ -577,41 +603,6 @@ def push (st : SchedState S I) (log : HwLog S I) (out : StageOut S I) : SchedSta
 
 end SchedState
 
-/-- Compiles one item of the schedule of `body` over `leaves`
-(`Body.runItem`) to a stage. A rule's body is compiled from the empty log,
-nothing called, `ok = 1`; it fires when `ok ∧ wf L ℓ`, the checks left out
-at the leaves `skip` says need none (`HwLog.wfWith`, from a
-`Certificate`), and then `L := L ++ ℓ`, gated by `fire` wire by wire
-(`HwLog.mergeGated`: an OR of the data of the items that write a port, not
-a chain of multiplexers). A `value m` or `action m` item runs the method's body likewise,
-with `inputArg m` or `inputActArg m` for the argument and every check; a
-value method also fails if its body made an action call, and an action
-method's log is taken only if the environment calls it (`inputEn m`). An
-`inst` item runs a leaf's schedule, which is empty, and is no stage. -/
-def compileItem (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2)
-    (skip : Fin S.length → Bool) :
-    SchedItem S body.iface body.rules.length → SchedState S body.iface → SchedState S body.iface
-  | .rule i, st =>
-    match compileAction leaves st.log body.rules[i].body .nil HwLog.empty (.ofFn fun _ => .zero)
-        .one with
-    | (_, ℓ, _, ok) =>
-      let fire := andS ok (HwLog.wfWith leaves skip st.log ℓ)
-      st.push (st.log.mergeGated fire ℓ) (.rule body.rules[i].name fire)
-  | .inst _, st => st
-  | .value m, st =>
-    match compileAction leaves st.log (body.values m) (.cons (.inputArg m) .nil) HwLog.empty
-        (.ofFn fun _ => .zero) .one with
-    | (ret, ℓ, α, ok) =>
-      let ok := andS (andS ok (HwLog.wf leaves st.log ℓ))
-        (allS (List.finRange S.length) fun j => notS (α j))
-      st.push (st.log.mergeGated ok ℓ) (.value m ⟨ret, ok⟩)
-  | .action m, st =>
-    match compileAction leaves st.log (body.actions m) (.cons (.inputActArg m) .nil) HwLog.empty
-        (.ofFn fun _ => .zero) .one with
-    | (_, ℓ, _, ok) =>
-      let ok := andS ok (HwLog.wf leaves st.log ℓ)
-      st.push (st.log.mergeGated (andS (.inputEn m) ok) ℓ) (.action m ok)
-
 /-- A certificate for the compiler: for a body, the items before a rule
 in one of its schedules and the rule, the leaves at which the rule's log
 need not be checked against the earlier items' (`compileItem`). What it
@@ -645,18 +636,82 @@ def skip (cert : Certificate) (body : Body S)
 
 end Certificate
 
+/-- What the compiler does beyond Kôika's: the checks a certificate leaves
+out, the one-hot merge of a port's writes, and the fold of a rule's own
+write flag out of its checks. `optimized` does all three, and `plain`
+none: Kôika's compiler as it was. The circuits evaluate alike under any
+flags whose certificate is sound (`Design.compileWith_step`). -/
+structure Flags where
+  /-- Which checks are left out (`Certificate`). -/
+  cert : Certificate
+  /-- Whether a port's writes merge as an AND-OR (`HwLog.mergeGated`)
+  rather than as a priority multiplexer (`HwLog.mergeWith`). -/
+  onehot : Bool
+  /-- Whether an item's `ok ∧ wf` folds the item's own write flag out of
+  its checks (`Circuit.andFoldS`). -/
+  foldFire : Bool
+
+namespace Flags
+
+/-- Every optimization: the static conflict analysis, the one-hot merge
+and the fold. -/
+def optimized : Flags := ⟨.static, true, true⟩
+
+/-- None: every check kept, writes merged by priority, nothing folded
+beyond the smart constructors' own rules; Kôika's compiler as it was. -/
+def plain : Flags := ⟨.dynamic, false, false⟩
+
+end Flags
+
+/-- Compiles one item of the schedule of `body` over `leaves`
+(`Body.runItem`) to a stage. A rule's body is compiled from the empty log,
+nothing called, `ok = 1`; it fires when `ok ∧ wf L ℓ`, the checks left out
+at the leaves `skip` says need none (`HwLog.wfWith`, from the flags'
+`Certificate`), and then `L := L ++ ℓ` where it fires
+(`HwLog.mergeWith`: an OR of the data of the items that write a port if
+`f.onehot`, else a chain of multiplexers). The conjunction `ok ∧ wf L ℓ`
+folds the item's own write flag out of its checks if `f.foldFire`
+(`Circuit.andWith`). A `value m` or `action m` item runs the method's body likewise,
+with `inputArg m` or `inputActArg m` for the argument and every check; a
+value method also fails if its body made an action call, and an action
+method's log is taken only if the environment calls it (`inputEn m`). An
+`inst` item runs a leaf's schedule, which is empty, and is no stage. -/
+def compileItem (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2) (f : Flags)
+    (skip : Fin S.length → Bool) :
+    SchedItem S body.iface body.rules.length → SchedState S body.iface → SchedState S body.iface
+  | .rule i, st =>
+    match compileAction leaves st.log body.rules[i].body .nil HwLog.empty (.ofFn fun _ => .zero)
+        .one with
+    | (_, ℓ, _, ok) =>
+      let fire := andWith f.foldFire ok (HwLog.wfWith leaves skip st.log ℓ)
+      st.push (HwLog.mergeWith f.onehot fire st.log ℓ) (.rule body.rules[i].name fire)
+  | .inst _, st => st
+  | .value m, st =>
+    match compileAction leaves st.log (body.values m) (.cons (.inputArg m) .nil) HwLog.empty
+        (.ofFn fun _ => .zero) .one with
+    | (ret, ℓ, α, ok) =>
+      let ok := andS (andWith f.foldFire ok (HwLog.wf leaves st.log ℓ))
+        (allS (List.finRange S.length) fun j => notS (α j))
+      st.push (HwLog.mergeWith f.onehot ok st.log ℓ) (.value m ⟨ret, ok⟩)
+  | .action m, st =>
+    match compileAction leaves st.log (body.actions m) (.cons (.inputActArg m) .nil) HwLog.empty
+        (.ofFn fun _ => .zero) .one with
+    | (_, ℓ, _, ok) =>
+      let ok := andWith f.foldFire ok (HwLog.wf leaves st.log ℓ)
+      st.push (HwLog.mergeWith f.onehot (andS (.inputEn m) ok) st.log ℓ) (.action m ok)
+
 /-- Compiles the items `items` of a schedule of `body` over `leaves` in
-order, after the items `pre` (`compileItem`), each with what the
+order, after the items `pre` (`compileItem`), each with what the flags'
 certificate says of it after the items before it (`Certificate.skip`). -/
 def compileItems (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2)
-    (cert : Certificate) :
+    (f : Flags) :
     List (SchedItem S body.iface body.rules.length) →
       List (SchedItem S body.iface body.rules.length) → SchedState S body.iface →
         SchedState S body.iface
   | _, [], st => st
   | pre, it :: items, st =>
-    compileItems body leaves cert (pre ++ [it]) items
-      (compileItem body leaves (cert.skip body pre it) it st)
+    compileItems body leaves f (pre ++ [it]) items
+      (compileItem body leaves f (f.cert.skip body pre it) it st)
 
 /-- The circuits of one clock of a flat module: a stage per item of the
 schedule (but `inst` items), in schedule order, each over the log after
@@ -678,13 +733,13 @@ def ClockCircuits.fired {leaves : (j : Fin S.length) → Leaf S[j].2}
     | _ => none
 
 /-- The circuits of clock `c` of the body `body` over `leaves` under the
-certificate `cert`, in a design whose reset declarations are `rdecls`: its
+flags `f`, in a design whose reset declarations are `rdecls`: its
 schedule for `c`, item by item from the empty log (`compileItems`), then
 the leaves' next states from the final log (`Leaf.next`). -/
 def compileClock (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2)
-    (cert : Certificate) (rdecls : List ResetDecl) (c : String) :
+    (f : Flags) (rdecls : List ResetDecl) (c : String) :
     ClockCircuits S body.iface leaves :=
-  let st := compileItems body leaves cert [] (body.schedule c) .empty
+  let st := compileItems body leaves f [] (body.schedule c) .empty
   { stages := st.stages.reverse
     next := fun j => (leaves j).next c rdecls (st.log j) fun m a => .leafValue j m a }
 
@@ -751,11 +806,11 @@ def TickOut.observe {I : Interface} (out : TickOut I) : TickObs I where
 
 namespace FlatModule
 
-/-- The circuits of clock `c` of the flat module under the certificate
-`cert`, in a design whose reset declarations are `rdecls`. -/
-def compile : {I : Interface} → (F : FlatModule I) → Certificate → List ResetDecl → String →
+/-- The circuits of clock `c` of the flat module under the flags `f`, in a
+design whose reset declarations are `rdecls`. -/
+def compile : {I : Interface} → (F : FlatModule I) → Flags → List ResetDecl → String →
     ClockCircuits F.S I F.leaves
-  | _, mk body leaves, cert, rdecls, c => compileClock body leaves cert rdecls c
+  | _, mk body leaves, f, rdecls, c => compileClock body leaves f rdecls c
 
 -- Kept here: `FlatModule.step` needs it.
 /-- The state of a flat module is one state per leaf. -/
@@ -855,28 +910,31 @@ def fired (C : Compiled D) (O : Oracle) (c : String) (env : TickEnv D.iface)
 
 end Compiled
 
-/-- The design compiled to circuits under the certificate `cert`, if its
-top module is flat: a node over registers, memories, externs and childless
-nodes (`Module.toFlat?`). -/
-def Design.compileWith (cert : Certificate) (D : Design) : Option (Compiled D) :=
+/-- The design compiled to circuits under the flags `f`, if its top module
+is flat: a node over registers, memories, externs and childless nodes
+(`Module.toFlat?`). -/
+def Design.compileWith (f : Flags) (D : Design) : Option (Compiled D) :=
   match h : D.toFlat? with
   | some F =>
-    some { flat := F, flat_eq := Module.toFlat?_toModule h, clock := F.compile cert D.resets }
+    some { flat := F, flat_eq := Module.toFlat?_toModule h, clock := F.compile f D.resets }
   | none => none
 
-/-- The design compiled to circuits, if its top module is flat, with the
-static conflict analysis as the certificate (`Certificate.static`,
-`Body.skipCheck`): a rule's checks against an earlier rule's log are left
-out where the two are conflict-free (`Rule.ConflictFree`), so that its
-`fire` wire no longer depends on that rule's, as Bluespec's scheduler
-puts no logic between conflict-free rules. Correct by
+/-- The design compiled to circuits, if its top module is flat, with every
+optimization (`Flags.optimized`): the static conflict analysis as the
+certificate (`Certificate.static`, `Body.skipCheck`), so that a rule's
+checks against an earlier rule's log are left out where the two are
+conflict-free (`Rule.ConflictFree`) and its `fire` wire no longer depends
+on that rule's, as Bluespec's scheduler puts no logic between
+conflict-free rules; the one-hot merge of a port's writes; and the fold
+of a rule's own write flag out of its checks. Correct by
 `Design.compile_step` (`Tuna.Proofs.Certify`); the SystemVerilog backend
 emits these circuits (`Design.toVerilog`). -/
-def Design.compile (D : Design) : Option (Compiled D) := D.compileWith .static
+def Design.compile (D : Design) : Option (Compiled D) := D.compileWith .optimized
 
-/-- The design compiled to circuits with every check kept
-(`Certificate.dynamic`), if its top module is flat: Kôika's compiler as
-it is, which `tuna verilog --dynamic` prints. -/
-def Design.compileDynamic (D : Design) : Option (Compiled D) := D.compileWith .dynamic
+/-- The design compiled to circuits with none of the optimizations
+(`Flags.plain`), if its top module is flat: Kôika's compiler as it was,
+every check kept and a port's writes merged by priority, which
+`tuna verilog --no-opt` prints. -/
+def Design.compilePlain (D : Design) : Option (Compiled D) := D.compileWith .plain
 
 end Tuna

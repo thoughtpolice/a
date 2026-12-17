@@ -259,69 +259,77 @@ theorem SchedState.empty_idle {I : Interface} (c : String) (env : TickEnv I) :
   intro j k _ h
   simp [SchedState.empty, HwLog.empty, LeafLog.empty] at h
 
-/-- A stage whose log is the log before it merged with an item's log, if
-neither writes a method on another clock than `c`, writes none, as the
-next item reads it (`HwLog.eval_named_wr`). -/
+/-- A stage whose log is the log before it merged with an item's log
+(either merge, `HwLog.mergeWith`), if neither writes a method on another
+clock than `c`, writes none, as the next item reads it
+(`HwLog.eval_named_wr`). -/
 theorem SchedState.push_idle {I : Interface} {c : String} {env : TickEnv I} (st : SchedState S I)
-    (f : Circuit S I .bool) (ℓ : HwLog S I) (out : StageOut S I)
+    (onehot : Bool) (f : Circuit S I .bool) (ℓ : HwLog S I) (out : StageOut S I)
     (hst : HwLog.IdleOff c O leaves R env resets (st.run O leaves R env resets).vals st.log)
     (hℓ : HwLog.IdleOff c O leaves R env resets (st.run O leaves R env resets).vals ℓ) :
     HwLog.IdleOff c O leaves R env resets
-      ((st.push (st.log.mergeGated f ℓ) out).run O leaves R env resets).vals
-      (st.push (st.log.mergeGated f ℓ) out).log := by
+      ((st.push (HwLog.mergeWith onehot f st.log ℓ) out).run O leaves R env resets).vals
+      (st.push (HwLog.mergeWith onehot f st.log ℓ) out).log := by
   intro j k hne
   rw [SchedState.run_push, Verilog.Stage.run_vals]
   simp only [SchedState.push]
   rw [HwLog.eval_named_wr (fun _ => rfl)]
-  simp only [HwLog.mergeGated, LeafLog.mergeGated, Table.get_ofFn, Circuit.eval_orS_eq_one,
-    Circuit.eval_andS_eq_one, not_or, not_and]
-  exact ⟨hst j k hne, fun _ => hℓ j k hne⟩
+  cases onehot
+  · simp only [HwLog.mergeWith, Bool.false_eq_true, ↓reduceIte, HwLog.mux, LeafLog.mux,
+      HwLog.merge, LeafLog.merge, Table.get_ofFn, Circuit.eval_muxB_eq_one,
+      Circuit.eval_orS_eq_one]
+    have := hst j k hne
+    have := hℓ j k hne
+    split <;> simp_all
+  · simp only [HwLog.mergeWith, ↓reduceIte, HwLog.mergeGated, LeafLog.mergeGated, Table.get_ofFn,
+      Circuit.eval_orS_eq_one, Circuit.eval_andS_eq_one, not_or, not_and]
+    exact ⟨hst j k hne, fun _ => hℓ j k hne⟩
 
 /-- An item of the schedule of `c` whose action calls are on `c`
 (`Body.itemCalls`) keeps the methods on other clocks unwritten. -/
-theorem compileItem_idle {c : String} (body : Body S) {env : TickEnv body.iface}
+theorem compileItem_idle {c : String} (body : Body S) {env : TickEnv body.iface} (f : Flags)
     (skip : Fin S.length → Bool) (it : SchedItem S body.iface body.rules.length)
     (st : SchedState S body.iface)
     (hit : ∀ (j : Fin S.length) (k : Fin S[j].2.actions.length), (j, k.val) ∈ body.itemCalls it →
       S[j].2.actions[k].clock = c)
     (hst : HwLog.IdleOff c O leaves R env resets (st.run O leaves R env resets).vals st.log) :
     HwLog.IdleOff c O leaves R env resets
-      ((compileItem body leaves skip it st).run O leaves R env resets).vals
-      (compileItem body leaves skip it st).log := by
+      ((compileItem body leaves f skip it st).run O leaves R env resets).vals
+      (compileItem body leaves f skip it st).log := by
   cases it with
   | rule i =>
     rcases hca : compileAction leaves st.log body.rules[i].body .nil HwLog.empty
       (.ofFn fun _ => .zero) .one with ⟨r, ℓ, α, ok⟩
     simp only [compileItem, hca]
-    exact SchedState.push_idle st _ ℓ _ hst (compileAction_idle _ _ _ hit hca)
+    exact SchedState.push_idle st _ _ ℓ _ hst (compileAction_idle _ _ _ hit hca)
   | inst j => exact hst
   | value m =>
     rcases hca : compileAction leaves st.log (body.values m) (.cons (.inputArg m) .nil) HwLog.empty
       (.ofFn fun _ => .zero) .one with ⟨r, ℓ, α, ok⟩
     simp only [compileItem, hca]
-    exact SchedState.push_idle st _ ℓ _ hst (compileAction_idle _ _ _ hit hca)
+    exact SchedState.push_idle st _ _ ℓ _ hst (compileAction_idle _ _ _ hit hca)
   | action m =>
     rcases hca : compileAction leaves st.log (body.actions m) (.cons (.inputActArg m) .nil)
       HwLog.empty (.ofFn fun _ => .zero) .one with ⟨r, ℓ, α, ok⟩
     simp only [compileItem, hca]
-    exact SchedState.push_idle st _ ℓ _ hst (compileAction_idle _ _ _ hit hca)
+    exact SchedState.push_idle st _ _ ℓ _ hst (compileAction_idle _ _ _ hit hca)
 
 /-- The items of a schedule of `c` whose action calls are on `c` keep the
 methods on other clocks unwritten. -/
 theorem compileItems_idle {c : String} (body : Body S) {env : TickEnv body.iface}
-    (cert : Certificate) :
+    (f : Flags) :
     ∀ (items pre : List (SchedItem S body.iface body.rules.length)) (st : SchedState S body.iface),
       (∀ it ∈ items, ∀ (j : Fin S.length) (k : Fin S[j].2.actions.length),
         (j, k.val) ∈ body.itemCalls it → S[j].2.actions[k].clock = c) →
       HwLog.IdleOff c O leaves R env resets (st.run O leaves R env resets).vals st.log →
       HwLog.IdleOff c O leaves R env resets
-        ((compileItems body leaves cert pre items st).run O leaves R env resets).vals
-        (compileItems body leaves cert pre items st).log
+        ((compileItems body leaves f pre items st).run O leaves R env resets).vals
+        (compileItems body leaves f pre items st).log
   | [], _, _, _, h => h
   | it :: items, pre, st, hit, h =>
-    compileItems_idle body cert items (pre ++ [it]) _
+    compileItems_idle body f items (pre ++ [it]) _
       (fun it' h' => hit it' (List.mem_cons_of_mem _ h'))
-      (compileItem_idle body _ it st (hit it List.mem_cons_self) h)
+      (compileItem_idle body f _ it st (hit it List.mem_cons_self) h)
 
 end Stages
 
@@ -339,7 +347,7 @@ theorem Leaf.idleOff_next {S : Scope} {I : Interface} (c : String) (rdecls : Lis
 methods on `c` only (`Module.ActsOnClock`, and value methods none) drive
 no action port of an extern's method on another clock. -/
 theorem compileClock_idle {S : Scope} (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2)
-    (cert : Certificate) (rdecls : List ResetDecl) (c : String)
+    (f : Flags) (rdecls : List ResetDecl) (c : String)
     (hr : ∀ i, .rule i ∈ body.schedule c → Body.ActsOn c body.rules[i].body)
     (ha : ∀ m, .action m ∈ body.schedule c → Body.ActsOn c (body.actions m))
     (hv : ∀ m, (body.values m).actionCalls = []) (O : Oracle)
@@ -347,10 +355,10 @@ theorem compileClock_idle {S : Scope} (body : Body S) (leaves : (j : Fin S.lengt
     (resets : String → Bool) (j : Fin S.length) :
     Verilog.Leaf.IdleOff c
       (fun x => x.eval O leaves R env resets
-        ((compileClock body leaves cert rdecls c).run O R env resets).vals)
-      (leaves j) ((compileClock body leaves cert rdecls c).next j) := by
+        ((compileClock body leaves f rdecls c).run O R env resets).vals)
+      (leaves j) ((compileClock body leaves f rdecls c).next j) := by
   have hidle := compileItems_idle (O := O) (leaves := leaves) (R := R) (resets := resets)
-    (env := env) body cert (body.schedule c) [] SchedState.empty (fun it hit j k hk => by
+    (env := env) body f (body.schedule c) [] SchedState.empty (fun it hit j k hk => by
       cases it with
       | rule i => exact hr i hit j k hk
       | inst _ => cases hk
@@ -360,32 +368,32 @@ theorem compileClock_idle {S : Scope} (body : Body S) (leaves : (j : Fin S.lengt
   exact Leaf.idleOff_next c rdecls _ (leaves j) _ _ fun k hk => hidle j k hk
 
 /-- `compileClock_idle` for a flat module. -/
-theorem FlatModule.compile_idle {I : Interface} (F : FlatModule I) (cert : Certificate)
+theorem FlatModule.compile_idle {I : Interface} (F : FlatModule I) (f : Flags)
     (rdecls : List ResetDecl) (c : String) (hacts : F.toModule.ActsOnClock c)
     (hm : F.toModule.MethodsOn c) (O : Oracle) (R : (j : Fin F.S.length) → (F.leaves j).State O)
     (env : TickEnv I) (resets : String → Bool) (j : Fin F.S.length) :
     Verilog.Leaf.IdleOff c
-      (fun x => x.eval O F.leaves R env resets ((F.compile cert rdecls c).run O R env resets).vals)
-      (F.leaves j) ((F.compile cert rdecls c).next j) := by
+      (fun x => x.eval O F.leaves R env resets ((F.compile f rdecls c).run O R env resets).vals)
+      (F.leaves j) ((F.compile f rdecls c).next j) := by
   cases F with
   | @mk S body leaves =>
     obtain ⟨hr, ha⟩ := hacts
     obtain ⟨-, -, hv⟩ := hm
-    exact compileClock_idle body leaves cert rdecls c hr ha hv O R env resets j
+    exact compileClock_idle body leaves f rdecls c hr ha hv O R env resets j
 
 /-- **A well-formed design's externs are idle off the clock**: the
 circuits of a tick of a declared clock `c` of a well-formed design drive
 no action port of an extern's method on another clock
 (`Compiled.ExternsIdle`), on every oracle. -/
-theorem Compiled.externsIdle_of_wf {D : Design} {cert : Certificate} {C : Compiled D}
-    (hwf : D.WF) (hC : D.compileWith cert = some C) {c : String} (hc : c ∈ D.clocks) :
+theorem Compiled.externsIdle_of_wf {D : Design} {f : Flags} {C : Compiled D}
+    (hwf : D.WF) (hC : D.compileWith f = some C) {c : String} (hc : c ∈ D.clocks) :
     C.ExternsIdle c := by
   have hacts : C.flat.toModule.ActsOnClock c :=
     C.flat_eq ▸ Module.actsOnClock_of_treeWF _ (Design.treeWF hwf hc)
   have hm : C.flat.toModule.MethodsOn c := C.flat_eq ▸ Design.methodsOn hwf hc
   intro O R env resets j
   rw [Compiled.clock_of_compileWith hC]
-  exact FlatModule.compile_idle C.flat cert D.resets c hacts hm O R env resets j
+  exact FlatModule.compile_idle C.flat f D.resets c hacts hm O R env resets j
 
 /-! ## The stages of a method -/
 
@@ -401,9 +409,9 @@ section MethodStages
 variable {S : Scope} (body : Body S) (leaves : (j : Fin S.length) → Leaf S[j].2)
 
 /-- An item adds at most one stage, of its own method if any. -/
-theorem compileItem_stages (skip : Fin S.length → Bool)
+theorem compileItem_stages (f : Flags) (skip : Fin S.length → Bool)
     (it : SchedItem S body.iface body.rules.length) (st : SchedState S body.iface) :
-    ∀ s ∈ (compileItem body leaves skip it st).stages, s ∈ st.stages ∨ Stage.Of body it s := by
+    ∀ s ∈ (compileItem body leaves f skip it st).stages, s ∈ st.stages ∨ Stage.Of body it s := by
   intro s hs
   cases it with
   | rule i =>
@@ -430,42 +438,42 @@ theorem compileItem_stages (skip : Fin S.length → Bool)
     · exact .inl hs
 
 /-- A stage of the items of a schedule comes from one of them. -/
-theorem compileItems_stages (cert : Certificate) :
+theorem compileItems_stages (f : Flags) :
     ∀ (items pre : List (SchedItem S body.iface body.rules.length)) (st : SchedState S body.iface),
-      ∀ s ∈ (compileItems body leaves cert pre items st).stages,
+      ∀ s ∈ (compileItems body leaves f pre items st).stages,
         s ∈ st.stages ∨ ∃ it ∈ items, Stage.Of body it s
   | [], _, _, s, hs => .inl hs
   | it :: items, pre, st, s, hs => by
-    rcases compileItems_stages cert items (pre ++ [it]) _ s hs with hs | ⟨it', hit', ho⟩
-    · rcases compileItem_stages body leaves _ it st s hs with hs | ho
+    rcases compileItems_stages f items (pre ++ [it]) _ s hs with hs | ⟨it', hit', ho⟩
+    · rcases compileItem_stages body leaves f _ it st s hs with hs | ho
       · exact .inl hs
       · exact .inr ⟨it, List.mem_cons_self, ho⟩
     · exact .inr ⟨it', List.mem_cons_of_mem _ hit', ho⟩
 
 /-- A stage of clock `c` comes from an item of `c`'s schedule. -/
-theorem compileClock_stages (cert : Certificate) (rdecls : List ResetDecl) (c : String) :
-    ∀ s ∈ (compileClock body leaves cert rdecls c).stages, ∃ it ∈ body.schedule c, Stage.Of body it s := by
+theorem compileClock_stages (f : Flags) (rdecls : List ResetDecl) (c : String) :
+    ∀ s ∈ (compileClock body leaves f rdecls c).stages, ∃ it ∈ body.schedule c, Stage.Of body it s := by
   intro s hs
   simp only [compileClock, List.mem_reverse] at hs
-  rcases compileItems_stages body leaves cert (body.schedule c) [] .empty s hs with hs | h
+  rcases compileItems_stages body leaves f (body.schedule c) [] .empty s hs with hs | h
   · simp [SchedState.empty] at hs
   · exact h
 
 /-- Two clocks whose schedules put each method in its clock's schedule
 only (`Module.MethodsOn`) have no stage of one method. -/
-theorem compileClock_apart (cert : Certificate) (rdecls : List ResetDecl) {c c' : String}
+theorem compileClock_apart (f : Flags) (rdecls : List ResetDecl) {c c' : String}
     (hne : c' ≠ c)
     (hv : ∀ m, .value m ∈ body.schedule c → body.iface.values[m].clock = c)
     (ha : ∀ m, .action m ∈ body.schedule c → body.iface.actions[m].clock = c)
     (hv' : ∀ m, .value m ∈ body.schedule c' → body.iface.values[m].clock = c')
     (ha' : ∀ m, .action m ∈ body.schedule c' → body.iface.actions[m].clock = c') :
-    ∀ s ∈ (compileClock body leaves cert rdecls c').stages,
-      ∀ s' ∈ (compileClock body leaves cert rdecls c).stages,
+    ∀ s ∈ (compileClock body leaves f rdecls c').stages,
+      ∀ s' ∈ (compileClock body leaves f rdecls c).stages,
         (s.out.valueIdx.isSome → s.out.valueIdx ≠ s'.out.valueIdx) ∧
           (s.out.actionIdx.isSome → s.out.actionIdx ≠ s'.out.actionIdx) := by
   intro s hs s' hs'
-  obtain ⟨it, hit, ho⟩ := compileClock_stages body leaves cert rdecls c' s hs
-  obtain ⟨it', hit', ho'⟩ := compileClock_stages body leaves cert rdecls c s' hs'
+  obtain ⟨it, hit, ho⟩ := compileClock_stages body leaves f rdecls c' s hs
+  obtain ⟨it', hit', ho'⟩ := compileClock_stages body leaves f rdecls c s' hs'
   refine ⟨fun hsome heq => ?_, fun hsome heq => ?_⟩
   · obtain ⟨v, hv0⟩ := Option.isSome_iff_exists.mp hsome
     obtain ⟨m, rfl, rfl⟩ := ho.1 _ hv0
@@ -481,27 +489,27 @@ theorem compileClock_apart (cert : Certificate) (rdecls : List ResetDecl) {c c' 
 end MethodStages
 
 /-- `compileClock_apart` for a flat module. -/
-theorem FlatModule.compile_apart {I : Interface} (F : FlatModule I) (cert : Certificate)
+theorem FlatModule.compile_apart {I : Interface} (F : FlatModule I) (f : Flags)
     (rdecls : List ResetDecl) {c c' : String} (hne : c' ≠ c) (hm : F.toModule.MethodsOn c)
     (hm' : F.toModule.MethodsOn c') :
-    ∀ s ∈ (F.compile cert rdecls c').stages, ∀ s' ∈ (F.compile cert rdecls c).stages,
+    ∀ s ∈ (F.compile f rdecls c').stages, ∀ s' ∈ (F.compile f rdecls c).stages,
       (s.out.valueIdx.isSome → s.out.valueIdx ≠ s'.out.valueIdx) ∧
         (s.out.actionIdx.isSome → s.out.actionIdx ≠ s'.out.actionIdx) := by
   cases F with
   | @mk S body leaves =>
     obtain ⟨hv, ha, -⟩ := hm
     obtain ⟨hv', ha', -⟩ := hm'
-    exact compileClock_apart body leaves cert rdecls hne hv ha hv' ha'
+    exact compileClock_apart body leaves f rdecls hne hv ha hv' ha'
 
 /-- **A well-formed design's clocks share no method**: no other declared
 clock's schedule has a stage of a method that the schedule of a declared
 clock `c` of a well-formed design has (`Compiled.MethodsApart`). -/
-theorem Compiled.methodsApart_of_wf {D : Design} {cert : Certificate} {C : Compiled D}
-    (hwf : D.WF) (hC : D.compileWith cert = some C) {c : String} (hc : c ∈ D.clocks) :
+theorem Compiled.methodsApart_of_wf {D : Design} {f : Flags} {C : Compiled D}
+    (hwf : D.WF) (hC : D.compileWith f = some C) {c : String} (hc : c ∈ D.clocks) :
     C.MethodsApart c := by
   intro c' hc' hne
   rw [Compiled.clock_of_compileWith hC, Compiled.clock_of_compileWith hC]
-  exact FlatModule.compile_apart C.flat cert D.resets hne (C.flat_eq ▸ Design.methodsOn hwf hc)
+  exact FlatModule.compile_apart C.flat f D.resets hne (C.flat_eq ▸ Design.methodsOn hwf hc)
     (C.flat_eq ▸ Design.methodsOn hwf hc')
 
 /-! ## The netlist of a well-formed design -/

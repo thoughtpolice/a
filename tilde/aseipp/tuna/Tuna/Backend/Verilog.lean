@@ -12,7 +12,7 @@ public import Tuna.Externs
 # A SystemVerilog emitter
 
 The compiled circuits of a flat design (`Design.compileWith`, by default
-under the static certificate, as `Design.compile`) printed as one
+under `Flags.optimized`, as `Design.compile`) printed as one
 SystemVerilog module, in two phases: the netlist, which has a semantics
 and is proved, and its printing, a thin syntactic layer like Kôika's own
 (§6.5) that is not verified.
@@ -998,23 +998,24 @@ instances of their modules, followed by those modules if `withModules`;
 or why it does not compile: its top module is not flat, it has a memory
 larger than the backends support, it calls a method of an instance of a
 library extern with several arguments, or an extern instance of it would
-have two ports of one name. The circuits are compiled under the
-certificate `cert`: by default the static conflict analysis
-(`Certificate.static`, as `Design.compile`), which leaves out the
-checks between conflict-free rules; `Certificate.dynamic` keeps every
-check (`tuna verilog --dynamic`). -/
+have two ports of one name. The circuits are compiled under the flags
+`f`: by default every optimization (`Flags.optimized`, as
+`Design.compile`), which leaves out the checks between conflict-free
+rules, merges a port's writes one-hot and folds a rule's own write flag
+out of its checks; `Flags.plain` is Kôika's compiler as it was
+(`tuna verilog --no-opt`). -/
 def Tuna.Design.toVerilog (D : Tuna.Design) (lib : List Tuna.Externs.Extern := Tuna.Externs.all)
-    (withModules : Bool := false) (cert : Tuna.Certificate := .static) :
+    (withModules : Bool := false) (f : Tuna.Flags := .optimized) :
     Except String String :=
-  match D.compileWith cert with
+  match D.compileWith f with
   | none => .error Tuna.Design.notFlatMessage
   | some C => (Tuna.Verilog.emit D C lib withModules).map (·.text)
 
 /-- `Design.toVerilog` with the names the emitter chose (`Verilog.Emitted`),
-for a testbench, under the same certificate. -/
+for a testbench, under the same flags. -/
 def Tuna.Design.emitVerilog (D : Tuna.Design) (lib : List Tuna.Externs.Extern := Tuna.Externs.all)
-    (withModules : Bool := false) (cert : Tuna.Certificate := .static) :
+    (withModules : Bool := false) (f : Tuna.Flags := .optimized) :
     Except String Tuna.Verilog.Emitted :=
-  match D.compileWith cert with
+  match D.compileWith f with
   | none => .error Tuna.Design.notFlatMessage
   | some C => Tuna.Verilog.emit D C lib withModules

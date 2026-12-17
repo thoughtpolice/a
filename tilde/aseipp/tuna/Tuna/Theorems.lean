@@ -48,13 +48,14 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   congruence with relational children, `body_refinesSpec`,
   `body_spec_refines`, `evalRel_ofDenot`, `body_denotRel_ofDenot`,
   `replace_refinesSpec` (`Tuna.Proofs.Spec`);
-- **Compiler** (Kôika's Theorem 2): under any sound certificate of the
-  checks it leaves out, `compileWith_step`, `compileWith_outputs`,
+- **Compiler** (Kôika's Theorem 2): under any flags (`Flags`) whose
+  certificate of the checks it leaves out is sound, whichever merge and
+  fold they ask for, `compileWith_step`, `compileWith_outputs`,
   `compileWith_fired` (`Tuna.Proofs.Compile`); the two certificates,
   `static_sound` (`Tuna.Proofs.Certify`) and `dynamic_sound`
   (`Tuna.Proofs.Certificate`); and so the compiler as it is used,
-  `compile_step`, `compile_outputs`, `compile_fired`, and with every
-  check kept, `compileDynamic_step`;
+  `compile_step`, `compile_outputs`, `compile_fired`, and Kôika's as it
+  was, with none of the optimizations, `compilePlain_step`;
 - **The SystemVerilog emitter's netlist**: for a well-formed design, the
   netlist the emitter prints is the cycle semantics, `netlist_step`,
   `netlist_outputs`, `netlist_fired` (`Tuna.Proofs.NetlistWF`), because it
@@ -582,10 +583,12 @@ the top does, `flatten_compile`) and an oracle total on the design's externs
 `Oracle.Total`, and true of every oracle for a design without externs),
 evaluating the circuits of clock `c` (`Compiled.step`) from any state,
 with any environment and resets, gives the state that a tick of the cycle
-semantics in `Mode.fjfj` commits. The circuits leave out the checks of a
-rule against the earlier items it is conflict-free with
-(`Certificate.static`, *Certificates* in the notes): `compileWith_step`
-with `static_sound`. -/
+semantics in `Mode.fjfj` commits. The circuits are the optimized ones
+(`Flags.optimized`): they leave out the checks of a rule against the
+earlier items it is conflict-free with (`Certificate.static`,
+*Certificates* in the notes), merge a port's writes one-hot and fold a
+rule's own write flag out of its checks: `compileWith_step` with
+`static_sound`. -/
 theorem compile_step {D : Design} {C : Compiled D} (hC : D.compile = some C) {O : Oracle}
     (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) :
@@ -616,35 +619,38 @@ theorem compile_fired {D : Design} {C : Compiled D} (hC : D.compile = some C) {O
         (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
   Design.compile_fired hC hO c env resets R
 
-/-- **The compiler is correct under any sound certificate**
+/-- **The compiler is correct under any flags with a sound certificate**
 (`Design.compileWith_step`): `compile_step` for the circuits compiled
-with the checks a certificate names left out (`Design.compileWith`),
+under the flags `f` (`Design.compileWith`, `Flags`: the checks a
+certificate names left out, a port's writes merged one-hot or by
+priority, a rule's own write flag folded out of its checks or not),
 provided the certificate is sound (`Certificate.Sound`: after the items
 before a rule, if the rule's condition holds as the circuits read it, a
 leaf it names has nothing written if the rule calls it, and nothing at
-all if the rule writes it). The static conflict analysis is sound
-(`static_sound`) and gives `compile_step`; keeping every check is sound
-(`dynamic_sound`) and gives `compileDynamic_step`. -/
-theorem compileWith_step {D : Design} {cert : Certificate} (hcert : cert.Sound) {C : Compiled D}
-    (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
+all if the rule writes it); the merge and the fold need nothing. The
+static conflict analysis is sound (`static_sound`) and gives
+`compile_step` (`Flags.optimized`); keeping every check is sound
+(`dynamic_sound`) and gives `compilePlain_step` (`Flags.plain`). -/
+theorem compileWith_step {D : Design} {f : Flags} (hcert : f.cert.Sound) {C : Compiled D}
+    (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D) (c : String)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     C.step O c env resets R = (D.tick .fjfj O c env R resets).1 :=
   Design.compileWith_step hcert hC hO c env resets R
 
-/-- **The compiled outputs under any sound certificate**
+/-- **The compiled outputs under any flags with a sound certificate**
 (`Design.compileWith_outputs`): `compile_outputs` under
 `compileWith_step`'s hypotheses. -/
-theorem compileWith_outputs {D : Design} {cert : Certificate} (hcert : cert.Sound)
-    {C : Compiled D} (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D)
+theorem compileWith_outputs {D : Design} {f : Flags} (hcert : f.cert.Sound)
+    {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D)
     (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     C.outputs O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
   Design.compileWith_outputs hcert hC hO c env resets R
 
-/-- **The compiled `fire` wires under any sound certificate**
+/-- **The compiled `fire` wires under any flags with a sound certificate**
 (`Design.compileWith_fired`): `compile_fired` under `compileWith_step`'s
 hypotheses. -/
-theorem compileWith_fired {D : Design} {cert : Certificate} (hcert : cert.Sound)
-    {C : Compiled D} (hC : D.compileWith cert = some C) {O : Oracle} (hO : O.TotalOn D)
+theorem compileWith_fired {D : Design} {f : Flags} (hcert : f.cert.Sound)
+    {C : Compiled D} (hC : D.compileWith f = some C) {O : Oracle} (hO : O.TotalOn D)
     (c : String) (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     ((C.fired O c env resets R).filter (·.2)).map (·.1) =
         (D.tick .fjfj O c env R resets).2.fired.fired ∧
@@ -667,14 +673,15 @@ theorem static_sound : Certificate.static.Sound := Certificate.static_sound
 (`Certificate.dynamic_sound`): it names no leaf. -/
 theorem dynamic_sound : Certificate.dynamic.Sound := Certificate.dynamic_sound
 
-/-- **Kôika's compiler is correct** (`Design.compileDynamic_step`):
-`compile_step` for the circuits with every check kept
-(`Design.compileDynamic`, `tuna verilog --dynamic`). -/
-theorem compileDynamic_step {D : Design} {C : Compiled D} (hC : D.compileDynamic = some C)
+/-- **Kôika's compiler is correct** (`Design.compilePlain_step`):
+`compile_step` for the circuits with none of the optimizations
+(`Design.compilePlain`, `Flags.plain`: every check kept, a port's writes
+merged by priority, nothing folded; `tuna verilog --no-opt`). -/
+theorem compilePlain_step {D : Design} {C : Compiled D} (hC : D.compilePlain = some C)
     {O : Oracle} (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) :
     C.step O c env resets R = (D.tick .fjfj O c env R resets).1 :=
-  Design.compileDynamic_step hC hO c env resets R
+  Design.compilePlain_step hC hO c env resets R
 
 /-! ## The netlist of the SystemVerilog emitter -/
 
@@ -723,14 +730,14 @@ theorem netlist_fired {D : Design} {C : Compiled D} (hC : D.compile = some C) {O
 
 /-- **The netlist computes what the circuits do** (`Verilog.build_step`,
 with `Compiled.externsIdle_of_wf`): for a well-formed design compiled
-under any certificate and a declared clock `c`, on every oracle, the
+under any flags and a declared clock `c`, on every oracle, the
 netlist's tick of `c` steps the state as the circuits do
 (`Compiled.step`). The netlist drives an extern's action port from its
 method's clock only, where the circuits of a tick present every port; a
 well-formed design calls an action method only from its clock's
 schedule, so that the two agree. -/
-theorem netlist_build_step {D : Design} {cert : Certificate} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compileWith cert = some C) {c : String} (hc : c ∈ D.clocks) (O : Oracle)
+theorem netlist_build_step {D : Design} {f : Flags} {C : Compiled D} (hwf : D.WF)
+    (hC : D.compileWith f = some C) {c : String} (hc : c ∈ D.clocks) (O : Oracle)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     (Verilog.build D C).step C O c env resets R = C.step O c env resets R :=
   Verilog.build_step hC hc (C.externsIdle_of_wf hwf hC hc) O env resets R
@@ -741,8 +748,8 @@ hypotheses, what the environment sees of the netlist's tick is
 `Compiled.outputs`. The netlist has one port per method, converted from
 the first clock whose schedule calls it; a well-formed design puts a
 method in its clock's schedule only. -/
-theorem netlist_build_outputs {D : Design} {cert : Certificate} {C : Compiled D} (hwf : D.WF)
-    (hC : D.compileWith cert = some C) {c : String} (hc : c ∈ D.clocks) (O : Oracle)
+theorem netlist_build_outputs {D : Design} {f : Flags} {C : Compiled D} (hwf : D.WF)
+    (hC : D.compileWith f = some C) {c : String} (hc : c ∈ D.clocks) (O : Oracle)
     (env : TickEnv D.iface) (resets : String → Bool) (R : D.State O) :
     (Verilog.build D C).outputs C O c env resets R = C.outputs O c env resets R :=
   Verilog.build_outputs hc (C.methodsApart_of_wf hwf hC hc) O env resets R

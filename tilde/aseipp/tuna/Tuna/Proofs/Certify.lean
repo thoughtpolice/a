@@ -805,9 +805,10 @@ theorem Certificate.static_sound : Certificate.static.Sound := by
 
 /-! ## The compiler, as it is used
 
-`Design.compile` compiles under the static certificate, so Kôika's
-Theorem 2 holds of it: `Design.compileWith_step` and its companions
-(`Tuna.Proofs.Compile`) with `Certificate.static_sound`. -/
+`Design.compile` compiles under `Flags.optimized`, whose certificate is
+the static one, so Kôika's Theorem 2 holds of it: `Design.compileWith_step`
+and its companions (`Tuna.Proofs.Compile`) with `Certificate.static_sound`,
+whatever the one-hot merge and the fold do to the circuits. -/
 
 /-- **The compiler is correct** (Kôika's Theorem 2): for a design `D` that
 compiles to `C` (`Design.compile`, which every flattened design does) and
@@ -820,7 +821,7 @@ theorem Design.compile_step {D : Design} {C : Compiled D} (hC : D.compile = some
     (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) :
     C.step O c env resets R = (D.tick .fjfj O c env R resets).1 :=
-  Design.compileWith_step Certificate.static_sound hC hO c env resets R
+  Design.compileWith_step (f := .optimized) Certificate.static_sound hC hO c env resets R
 
 /-- What the environment sees of a tick is what the circuits compute,
 under the hypotheses of `Design.compile_step`. -/
@@ -828,7 +829,7 @@ theorem Design.compile_outputs {D : Design} {C : Compiled D} (hC : D.compile = s
     {O : Oracle} (hO : O.TotalOn D) (c : String) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) :
     C.outputs O c env resets R = (D.tick .fjfj O c env R resets).2.out.observe :=
-  Design.compileWith_outputs Certificate.static_sound hC hO c env resets R
+  Design.compileWith_outputs (f := .optimized) Certificate.static_sound hC hO c env resets R
 
 /-- The rules whose `fire` wires are `1` are the rules that fire in the
 tick, and the others are those that fail, each in schedule order, under
@@ -840,6 +841,6 @@ theorem Design.compile_fired {D : Design} {C : Compiled D} (hC : D.compile = som
         (D.tick .fjfj O c env R resets).2.fired.fired ∧
       ((C.fired O c env resets R).filter (!·.2)).map (·.1) =
         (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
-  Design.compileWith_fired Certificate.static_sound hC hO c env resets R
+  Design.compileWith_fired (f := .optimized) Certificate.static_sound hC hO c env resets R
 
 end Tuna

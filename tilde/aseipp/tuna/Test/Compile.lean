@@ -34,11 +34,13 @@ schedule; and `resetDomains`, externs on two clocks that the resets of
 their own clock reach and those of the other do not, with resets of both
 kinds asserted. Then every design flattened (`Design.flatten`), which
 always compiles: the examples with sub-modules, and a design two levels
-deep. Then all of it again under the static certificate
-(`Certificate.static`, which leaves out the checks between conflict-free
-rules, and which the SystemVerilog backend compiles with), and a state
-machine whose exclusive rules it decouples: their `fire` wires no longer
-read the log of the rules before them, and are smaller.
+deep. All of that is Kôika's compiler as it was (`Flags.plain`). Then
+all of it again with every optimization (`Flags.optimized`: the static
+certificate, `Certificate.static`, which leaves out the checks between
+conflict-free rules, the one-hot merge and the fold; what the
+SystemVerilog backend compiles with by default), and a state machine
+whose exclusive rules the certificate decouples: their `fire` wires no
+longer read the log of the rules before them, and are smaller.
 -/
 
 -- Exposed so that the code generator sees the designs defined here as other
@@ -124,13 +126,13 @@ def runAgrees (O : Oracle) (D : Design) (C : Compiled D) :
     tickAgrees O D C c env resets R tick :: runAgrees O D C es tick.1
   | .asyncReset rs :: es, R => runAgrees O D C es (D.asyncReset O rs R)
 
-/-- Whether the design compiles under the certificate `cert` (every check
-kept unless told otherwise, as `Design.compile`) and its circuits agree
+/-- Whether the design compiles under the flags `f` (Kôika's compiler,
+`Flags.plain`, unless told otherwise) and its circuits agree
 with the cycle semantics at every tick of the run `events` from `R` (the
 initial state unless told otherwise). -/
 def agrees (O : Oracle) (D : Design) (events : List (Design.CycleEvent D))
-    (R : D.State O := D.init O) (cert : Certificate := .dynamic) : Bool :=
-  match D.compileWith cert with
+    (R : D.State O := D.init O) (f : Flags := .plain) : Bool :=
+  match D.compileWith f with
   | some C => (runAgrees O D C events R).all id
   | none => false
 
@@ -464,7 +466,7 @@ end resetAcc
 -- design's resets agree when none is asserted, and not when `rst` is.
 #guard match resetAcc.design.compile with
   | some C =>
-    let noResets : Compiled resetAcc.design := { C with clock := C.flat.compile .dynamic [] }
+    let noResets : Compiled resetAcc.design := { C with clock := C.flat.compile .plain [] }
     let R := resetAcc.design.init resetAcc.O
     runAgrees resetAcc.O resetAcc.design noResets [.silent "clk"] R == [true] &&
       runAgrees resetAcc.O resetAcc.design noResets [.tick "clk" (.silent _) (asserted ["rst"])] R ==
@@ -494,7 +496,7 @@ end resetAcc
     let onClock (c : String) : List ResetDecl :=
       resetDomains.design.resets.map fun d => ⟨d.name, c, d.kind⟩
     let everywhere : Compiled resetDomains.design :=
-      { C with clock := fun c => C.flat.compile .dynamic (onClock c) c }
+      { C with clock := fun c => C.flat.compile .plain (onClock c) c }
     let R := resetDomains.design.init resetDomains.oracle
     let warm : List (Design.CycleEvent resetDomains.design) :=
       [.silent "clkA", .silent "clkB"]
@@ -879,64 +881,66 @@ open blocked in
       [("write_r", some 1#1), ("read_r", some 0#1)]
   | none => false
 
-/-! ## The static certificate
+/-! ## The optimized compiler
 
-The circuits compiled under `Certificate.static` (`Design.compile`),
-which leaves out a rule's checks against earlier rules conflict-free with
-it (`Body.skipCheck`), agree with the cycle semantics wherever those with
-every check do: every example, the designs above, from the same states. -/
+The circuits compiled under `Flags.optimized` (`Design.compile`), which
+leave out a rule's checks against earlier rules conflict-free with it
+(`Certificate.static`, `Body.skipCheck`), merge a port's writes one-hot
+and fold a rule's own write flag out of its checks, agree with the cycle
+semantics wherever Kôika's do: every example, the designs above, from the
+same states. -/
 
 #guard all.all fun e =>
   ["fifoPipe", "fifoPipe2", "fjfjViolation"].contains e.name ||
-    agrees e.oracle e.design (silent _ 12) (cert := .static)
-#guard all.all fun e => agrees e.oracle e.design.flatten (silent _ 12) (cert := .static)
+    agrees e.oracle e.design (silent _ 12) (f := .optimized)
+#guard all.all fun e => agrees e.oracle e.design.flatten (silent _ 12) (f := .optimized)
 #guard [6, 7, 8, 9, 12].all fun v =>
   agrees O₀ collatzEhr.design (silent _)
-    (withReg O₀ collatzEhr.design (collatzEhr.design.init O₀) 0 v) .static
+    (withReg O₀ collatzEhr.design (collatzEhr.design.init O₀) 0 v) .optimized
 #guard [3, 5, 6].all fun v =>
-  agrees O₀ fwd.design (silent _) (withReg O₀ fwd.design (fwd.design.init O₀) 0 v) .static &&
+  agrees O₀ fwd.design (silent _) (withReg O₀ fwd.design (fwd.design.init O₀) 0 v) .optimized &&
     agrees O₀ fwdRd0.design (silent _) (withReg O₀ fwdRd0.design (fwdRd0.design.init O₀) 0 v)
-      .static
+      .optimized
 #guard [(0, 0), (0, 1), (1, 0), (1, 1)].all fun (r, s) =>
   agrees O₀ conditionalAbort.design (silent _)
     (withReg O₀ conditionalAbort.design
-      (withReg O₀ conditionalAbort.design (conditionalAbort.design.init O₀) 0 r) 1 s) .static
+      (withReg O₀ conditionalAbort.design (conditionalAbort.design.init O₀) 0 r) 1 s) .optimized
 #guard agrees O₀ oraat.design (silent _) (withReg O₀ oraat.design (oraat.design.init O₀) 0 5)
-  .static
+  .optimized
 #guard agrees O₀ io.design
   ([some 5, none, some 7, none, none, some 0].map fun v => .tick "clk" (ioEnv v) fun _ => false)
-  (cert := .static)
+  (f := .optimized)
 #guard agrees O₀ twoClocks.design
   [.silent "clkA", .silent "clkA", .silent "clkB", .tick "clkB" (.silent _) (asserted ["rstB"]),
    .tick "clkA" (.silent _) (asserted ["rstA", "rstB"]), .asyncReset "rstA", .silent "clkB",
-   .silent "clkA"] (cert := .static)
-#guard agrees accum.O accum.design (silent _ 6) (cert := .static)
+   .silent "clkA"] (f := .optimized)
+#guard agrees accum.O accum.design (silent _ 6) (f := .optimized)
 #guard ports.schedules.all fun rules =>
-  agrees ports.O (ports.design rules) (silent _ 6) (cert := .static)
+  agrees ports.O (ports.design rules) (silent _ 6) (f := .optimized)
 #guard agrees resetAcc.O resetAcc.design
   [.silent "clk", .tick "clk" (.silent _) (asserted ["rst"]),
-   .tick "clk2" (.silent _) (asserted ["rst"]), .silent "clk"] (cert := .static)
+   .tick "clk2" (.silent _) (asserted ["rst"]), .silent "clk"] (f := .optimized)
 #guard agrees resetDomains.oracle resetDomains.design
   [.silent "clkA", .silent "clkB", .tick "clkA" (.silent _) (asserted ["rstA", "rstB"]),
-   .asyncReset "arstB", .silent "clkB", .silent "clkA"] (cert := .static)
+   .asyncReset "arstB", .silent "clkB", .silent "clkA"] (f := .optimized)
 open memPorts in
 #guard [[w0, w1Other], [w0, w1Same], [w0, r0], [r0, w0], [w1Other, r1], [w0, r1], [r1, w0],
     [w1Same, w1Other], [own], [wt, r1t], [r1t, wt], [wt, w1Other, r1t]].all fun rules =>
-  agrees O₀ (design rules) (silent _) (cert := .static)
+  agrees O₀ (design rules) (silent _) (f := .optimized)
 open modes in
 #guard [[bothPorts], [ownWrite], [readThenWrite], [ownWrite, readThenWrite]].all fun rules =>
-  agrees O₀ (design rules) (silent _) (cert := .static)
+  agrees O₀ (design rules) (silent _) (f := .optimized)
 open fifoTop in
 #guard agrees O₀ design
   [tick false none, tick true none, tick false (some 3), tick false (some 4), tick true (some 5),
-   tick true none, tick true none, tick true (some 6), tick false none] (cert := .static)
+   tick true none, tick true none, tick true (some 6), tick false none] (f := .optimized)
 #guard agrees O₀ fifoPipe.design.flatten (silent _)
   (withReg O₀ fifoPipe.design.flatten
-    (withReg O₀ fifoPipe.design.flatten (fifoPipe.design.flatten.init O₀) 0 1) 1 5) .static
-#guard agrees O₀ twoLevel.design.flatten (silent _) (cert := .static)
+    (withReg O₀ fifoPipe.design.flatten (fifoPipe.design.flatten.init O₀) 0 1) 1 5) .optimized
+#guard agrees O₀ twoLevel.design.flatten (silent _) (f := .optimized)
 #guard [0, 1, 7, 17, 19, 20, 300].all fun v =>
   agrees O₀ (chain.design 20) (silent _ 3)
-    (withReg O₀ (chain.design 20) ((chain.design 20).init O₀) 0 v) .static
+    (withReg O₀ (chain.design 20) ((chain.design 20).init O₀) 0 v) .optimized
 
 /-! ### A state machine
 
@@ -1004,12 +1008,13 @@ def design : Design where
 
 end fsm
 
--- Every state, and `out` with and without bit 2 after `s2`, under both
--- certificates, a dozen ticks: through state 3 and `stall`.
+-- Every state, and `out` with and without bit 2 after `s2`, under Kôika's
+-- compiler, the certificate alone and every optimization, a dozen ticks:
+-- through state 3 and `stall`.
 #guard [0, 1, 2, 3].all fun v => [0x01, 0xe6, 0x5e].all fun o =>
-  [Certificate.dynamic, .static].all fun cert =>
+  [Flags.plain, { Flags.plain with cert := .static }, .optimized].all fun f =>
     agrees O₀ fsm.design (silent _ 12)
-      (withReg O₀ fsm.design (withReg O₀ fsm.design (fsm.design.init O₀) 0 v) 1 o) cert
+      (withReg O₀ fsm.design (withReg O₀ fsm.design (fsm.design.init O₀) 0 v) 1 o) f
 -- Each rule fires in turn, `stall` in state 3.
 #guard [0, 1, 2, 3].map (fun v =>
     match fsm.design.compile with
@@ -1020,9 +1025,10 @@ end fsm
   [["tick", "s0"], ["tick", "s1"], ["tick", "s2"], ["tick", "stall"]]
 
 /-- The size of the circuits of the `fire` wires of the rules of clock
-`c` of `D`, as trees, compiled under `cert` (0 if `D` does not compile). -/
-def firedSize (cert : Certificate) (D : Design) (c : String := "clk") : Nat :=
-  match D.compileWith cert with
+`c` of `D`, as trees, compiled under the flags `f` (0 if `D` does not
+compile). -/
+def firedSize (f : Flags) (D : Design) (c : String := "clk") : Nat :=
+  match D.compileWith f with
   | some C => ((C.clock c).fired.map fun (_, fire) => fire.size).sum
   | none => 0
 
@@ -1038,26 +1044,37 @@ def Tuna.Circuit.mentionsPrev {S : Scope} {I : Interface} : {τ : Ty} → Circui
   | _, .inputArg _ | _, .inputEn _ | _, .inputActArg _ | _, .inputReset _ => false
   | _, .prevRd _ _ | _, .prevWr _ _ | _, .prevData _ _ => true
 
-/-- Each rule of clock `c` of `D` under `cert` with whether its `fire` wire
-reads the log of the items before it. -/
-def firedReadsLog (cert : Certificate) (D : Design) (c : String := "clk") :
+/-- Each rule of clock `c` of `D` under the flags `f` with whether its
+`fire` wire reads the log of the items before it. -/
+def firedReadsLog (f : Flags) (D : Design) (c : String := "clk") :
     List (String × Bool) :=
-  match D.compileWith cert with
+  match D.compileWith f with
   | some C => (C.clock c).fired.map fun (name, fire) => (name, fire.mentionsPrev)
   | none => []
 
 -- With every check, `s1` and `s2` read the log `s0` left, and `stall` that
 -- of all three; under the certificate, the three are their guards alone,
 -- and `stall` keeps its checks. `tick`, first, reads no log either way.
-#guard firedReadsLog .dynamic fsm.design ==
+#guard firedReadsLog .plain fsm.design ==
   [("tick", false), ("s0", false), ("s1", true), ("s2", true), ("stall", true)]
-#guard firedReadsLog .static fsm.design ==
+#guard firedReadsLog .optimized fsm.design ==
   [("tick", false), ("s0", false), ("s1", false), ("s2", false), ("stall", true)]
+-- The certificate alone does it: the merge and the fold leave which logs
+-- a `fire` wire reads as they are.
+#guard firedReadsLog { Flags.plain with cert := .static } fsm.design ==
+  firedReadsLog .optimized fsm.design
+#guard firedReadsLog { Flags.optimized with cert := .dynamic } fsm.design ==
+  firedReadsLog .plain fsm.design
 -- So the certified `fire` wires are smaller, and never larger for any
--- example, flattened, on any of its clocks.
-#guard firedSize .static fsm.design < firedSize .dynamic fsm.design
+-- example, flattened, on any of its clocks, by the certificate alone or
+-- with the fold.
+#guard firedSize .optimized fsm.design <
+  firedSize { Flags.optimized with cert := .dynamic } fsm.design
 #guard all.all fun e =>
   let D := e.design.flatten
-  D.clocks.all fun c => firedSize .static D c ≤ firedSize .dynamic D c
+  D.clocks.all fun c =>
+    firedSize .optimized D c ≤ firedSize { Flags.optimized with cert := .dynamic } D c &&
+      firedSize { Flags.plain with cert := .static } D c ≤ firedSize .plain D c &&
+      firedSize .optimized D c ≤ firedSize .plain D c
 
 end

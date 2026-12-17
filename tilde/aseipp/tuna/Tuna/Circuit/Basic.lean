@@ -580,11 +580,20 @@ def orNotRest? (a b : Circuit S I .bool) : Option (Circuit S I .bool) :=
     | none => none
   | none => none
 
-/-- `a ∧ b`, with `0 ∧ c → 0`, `c ∧ 0 → 0`, `1 ∧ c → c`, `c ∧ 1 → c`,
-`c ∧ c → c` and `a ∧ (¬a ∨ c) → a ∧ c`: a rule's `fire` is its `ok` and
-its checks, and a check is an implication from a flag of the rule's log,
-which for a guarded rule is often the guard's wire, `ok` itself. -/
+/-- `a ∧ b`, with `0 ∧ c → 0`, `c ∧ 0 → 0`, `1 ∧ c → c`, `c ∧ 1 → c`
+and `c ∧ c → c`. -/
 def andS (a b : Circuit S I .bool) : Circuit S I .bool :=
+  match a.isConst?, b.isConst? with
+  | some v, _ => if v = 1#1 then b else zero
+  | none, some w => if w = 1#1 then a else zero
+  | none, none => if a = b then a else and a b
+
+/-- `andS a b`, and `a ∧ (¬a ∨ c) → a ∧ c` where `andS` would build the
+gate: a rule's `fire` is its `ok` and its checks, and a check is an
+implication from a flag of the rule's log, which for a guarded rule is
+often the guard's wire, `ok` itself. The compiler folds there only, and
+only when asked (`Flags.foldFire`): Kôika's compiler has no such rule. -/
+def andFoldS (a b : Circuit S I .bool) : Circuit S I .bool :=
   match a.isConst?, b.isConst? with
   | some v, _ => if v = 1#1 then b else zero
   | none, some w => if w = 1#1 then a else zero
@@ -594,6 +603,12 @@ def andS (a b : Circuit S I .bool) : Circuit S I .bool :=
       match orNotRest? a b with
       | some c => and a c
       | none => and a b
+
+/-- `andFoldS a b` if `fold`, else `andS a b`: the conjunction of an
+item's `ok` and its checks, folded as the compiler's flags say
+(`Flags.foldFire`). -/
+def andWith (fold : Bool) (a b : Circuit S I .bool) : Circuit S I .bool :=
+  if fold then andFoldS a b else andS a b
 
 /-- `a ∨ b`, with `1 ∨ c → 1`, `c ∨ 1 → 1`, `0 ∨ c → c`, `c ∨ 0 → c`
 and `c ∨ c → c`. -/

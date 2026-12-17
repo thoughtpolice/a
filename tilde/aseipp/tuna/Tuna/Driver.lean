@@ -30,16 +30,19 @@ tuna flatten <example>                       the design flattened (`Design.flatt
 tuna opt <example>                           ... and optimized (`Design.optimize`)
 tuna check <example>                         problems, unbound externs, unsupported memories, lints
 tuna run <example> [cycles=5] [--mode M]     the cycle semantics, cycle by cycle
-         [--plain] [--stimulus F] [--opt]    ... driven by the stimulus F
+         [--plain] [--stimulus F]            ... driven by the stimulus F
 tuna fire <example> <rule>... [--mode M]     the kernel, one rule at a time
-         [--opt]
 tuna verilog <example> [--externs]           the design compiled to SystemVerilog
-             [--dynamic]                     ... keeping every check
 tuna images <example> <dir>                  the $readmemh files its SystemVerilog reads
 tuna parse <file>                            whether a design file parses and elaborates
 tuna cpp <example>                           the design as a C++ simulator
-tuna testbench <example> [--dynamic]         a Verilator harness for its SystemVerilog
+tuna testbench <example>                     a Verilator harness for its SystemVerilog
 ```
+
+`check`, `run`, `fire`, `verilog`, `images`, `cpp` and `testbench` take
+the design flattened and optimized, and `verilog` and `testbench` compile
+it with every optimization of the compiler; `--no-opt` turns all of that
+off.
 
 Every `<example>` may also be a design file, `path.tuna`, in the concrete
 syntax (`Design.parse`); its externs are bound by name to the library's
@@ -70,20 +73,26 @@ Options may appear anywhere, and each applies to some commands only
 and `fire`; `--flatten`, which makes a command take the example flattened
 (`Design.flatten`), so that `tuna verilog --flatten fifoPipe` compiles a
 design with sub-modules, to every command that takes an example;
-`--opt`, which makes `run` and `fire` take the example flattened and
-optimized (`Design.optimize`), as `opt` prints it, so that `fire` knows no
-rule the optimizations dropped, to `run` and `fire`, and not with `--mode
-strict`: the optimizations are proved for `fjfj` only (`prepare`);
+`--no-opt`, the one switch of the optimizations, to `check`, `run`,
+`fire`, `verilog`, `images`, `cpp` and `testbench` (`optimizedCommands`):
+those take the example flattened and optimized (`Design.optimize`), as
+`opt` prints it, whatever `--flatten` says, so that `fire` knows no rule
+the optimizations dropped and `verilog` compiles what `run` runs, and
+`verilog` and `testbench` compile it with every optimization of the
+compiler (`Flags.optimized`: the static certificate, the one-hot merge of
+a port's writes and the fold of a rule's own write flag out of its
+checks); with `--no-opt` they take the example as written, flattened if
+`--flatten`, and compile it as Kôika would (`Flags.plain`, every check
+kept, writes merged by priority, no folding). `--mode strict` takes the
+example as written too, as with `--no-opt`, since the optimizations are
+proved for `fjfj` only (`prepare`). The netlist's hash-consing and
+peephole rules and the circuits' smart constructors are on either way;
 `--plain`, which makes `run` print the plain trace (`Cpp.runEvents`) that
 the C++ simulator of `cpp` prints, to `run`; `--externs`, which makes
 `verilog` print after the design the modules of the library's externs
 that it instantiates (`Extern.verilog`, the modules of
 `sv/tuna_externs.sv`), so that the output elaborates by itself, to
-`verilog`; `--dynamic`, which makes `verilog` and `testbench` compile the
-design keeping every check of a rule against the earlier rules' log
-(`Certificate.dynamic`, `Design.compileDynamic`) rather than leaving out
-those between conflict-free rules (`Certificate.static`, the default, as
-`Design.compile`), to `verilog` and `testbench`; `--rtl`, which makes `run` print the plain trace as a
+`verilog`; `--rtl`, which makes `run` print the plain trace as a
 simulation of the SystemVerilog shows it (`Cpp.runEvents` with `rtl`:
 failures without why, no state of externs), which the program of
 `testbench` prints, to `run`; and `--stimulus F` to `run`. An option given to any other
@@ -145,23 +154,24 @@ def usage : String :=
   "                                            (exit 1 if problems, unbound externs or\n" ++
   "                                            unsupported memories)\n" ++
   "  tuna run <example> [cycles] [--mode M]    cycles of the cycle semantics (default 5)\n" ++
-  "           [--plain] [--stimulus F] [--opt] ... driven by the stimulus file F\n" ++
+  "           [--plain] [--stimulus F]         ... driven by the stimulus file F\n" ++
   "  tuna fire <example> <rule>... [--mode M]  rules one at a time in the kernel\n" ++
-  "           [--opt]\n" ++
   "  tuna verilog <example> [--externs]        the design compiled to SystemVerilog\n" ++
-  "               [--dynamic]\n" ++
   "  tuna images <example> <dir>               the $readmemh files of its SystemVerilog\n" ++
   "  tuna parse <file>                         whether a design file parses and elaborates\n" ++
   "  tuna cpp <example>                        the design as a C++ simulator\n" ++
-  "  tuna testbench <example> [--dynamic]      a Verilator harness for its SystemVerilog\n" ++
+  "  tuna testbench <example>                  a Verilator harness for its SystemVerilog\n" ++
   "an <example> may also be a design file, path.tuna\n" ++
-  "modes: fjfj (the default), strict, for run and fire\n" ++
+  "modes: fjfj (the default), strict, for run and fire; strict takes the design\n" ++
+  "       as written, as --no-opt does\n" ++
   "--flatten: a command that takes an example takes it flattened\n" ++
-  "--opt: run and fire take it flattened and optimized, in mode fjfj only\n" ++
+  "--no-opt: check, run, fire, verilog, images, cpp and testbench take the design\n" ++
+  "          as written (flattened with --flatten), compiled as Kôika would: every\n" ++
+  "          check kept, writes merged by priority, no folding; the default takes\n" ++
+  "          it flattened and optimized\n" ++
   "--plain: run prints the plain trace, as the C++ simulator does\n" ++
   "--rtl: run prints the plain trace as the RTL shows it, as the testbench does\n" ++
   "--externs: verilog also prints the modules of the library's externs it uses\n" ++
-  "--dynamic: verilog and testbench keep every check: compile without the certificate\n" ++
   "--stimulus F: run runs the events of F, padded or cut to cycles if given\n" ++
   "an option given to a command it does not apply to is an error\n"
 
@@ -179,22 +189,21 @@ def cannotRead (path : String) (why : Option String := none) : Output :=
   fail (s!"cannot read {path}" ++ (why.map (": " ++ ·)).getD "")
 
 /-- The options of a command line: the mode, if given, whether to
-flatten the example first, and to optimize it too, whether `run` prints the plain trace, and as
-the RTL shows it, whether `verilog` appends the library's modules,
-whether `verilog` and `testbench` keep every check (`Certificate.dynamic`),
-and the stimulus file `run` runs, if given. -/
+flatten the example first, whether to leave every optimization out
+(`--no-opt`), whether `run` prints the plain trace, and as the RTL shows
+it, whether `verilog` appends the library's modules, and the stimulus file
+`run` runs, if given. -/
 structure Options where
   mode : Option Mode := none
   flatten : Bool := false
-  opt : Bool := false
+  noOpt : Bool := false
   plain : Bool := false
   rtl : Bool := false
   externs : Bool := false
-  dynamic : Bool := false
   stimulus : Option String := none
 
-/-- Takes `--mode M`, `--flatten`, `--opt`, `--plain`, `--rtl`, `--externs`,
-`--dynamic` and `--stimulus F` out of the arguments, wherever they are, and returns the options and
+/-- Takes `--mode M`, `--flatten`, `--no-opt`, `--plain`, `--rtl`, `--externs`
+and `--stimulus F` out of the arguments, wherever they are, and returns the options and
 the other arguments in order. `--help` is the command `help`; any other argument
 starting with `--` is an error. -/
 def splitOptions : List String → Except String (Options × List String)
@@ -215,11 +224,10 @@ def splitOptions : List String → Except String (Options × List String)
     let (opts, args) ← splitOptions rest
     if a == "--help" || a == "-h" then return (opts, "help" :: args)
     else if a == "--flatten" then return ({ opts with flatten := true }, args)
-    else if a == "--opt" then return ({ opts with opt := true }, args)
+    else if a == "--no-opt" then return ({ opts with noOpt := true }, args)
     else if a == "--plain" then return ({ opts with plain := true }, args)
     else if a == "--rtl" then return ({ opts with rtl := true }, args)
     else if a == "--externs" then return ({ opts with externs := true }, args)
-    else if a == "--dynamic" then return ({ opts with dynamic := true }, args)
     else if a.startsWith "--" then throw s!"unknown option {a}"
     else return (opts, a :: args)
 
@@ -234,17 +242,23 @@ def designCommands : List String :=
   ["print", "flatten", "opt", "check", "run", "fire", "verilog", "images", "parse", "cpp",
    "testbench"]
 
+/-- The commands that take the example flattened and optimized unless
+`--no-opt` is given: those that run, compile, simulate or check the
+design, so that each sees what the others do; `opt` prints it, and
+`print` and `flatten` the design as it is. -/
+def optimizedCommands : List String :=
+  ["check", "run", "fire", "verilog", "images", "cpp", "testbench"]
+
 /-- Every option: as the command line writes it, whether `Options` has it,
 and the commands it applies to. `exec` refuses an option given to any
 other command (`misapplied`), which would otherwise ignore it. -/
 def optionTable : List (String × (Options → Bool) × List String) :=
   [("--mode", (·.mode.isSome), ["run", "fire"]),
    ("--flatten", (·.flatten), designCommands),
-   ("--opt", (·.opt), ["run", "fire"]),
+   ("--no-opt", (·.noOpt), optimizedCommands),
    ("--plain", (·.plain), ["run"]),
    ("--rtl", (·.rtl), ["run"]),
    ("--externs", (·.externs), ["verilog"]),
-   ("--dynamic", (·.dynamic), ["verilog", "testbench"]),
    ("--stimulus", (·.stimulus.isSome), ["run"])]
 
 /-- Names joined as a sentence lists them: `a`, `a and b`, `a, b and c`. -/
@@ -442,10 +456,10 @@ SystemVerilog module (`Design.toVerilog`), its instances of the library's
 externs instances of the library's modules, which follow it if `externs`;
 or why it cannot be compiled (its top module is not flat; it calls a
 method of an instance of a library extern with several arguments). The
-circuits are compiled under `cert`, by default the static conflict analysis
-(`Certificate.static`); `--dynamic` gives `Certificate.dynamic`. -/
-def verilog (e : Entry) (externs : Bool := false) (cert : Certificate := .static) : Output :=
-  match e.design.toVerilog Externs.all externs cert with
+circuits are compiled under the flags `f`, by default every optimization
+(`Flags.optimized`). -/
+def verilog (e : Entry) (externs : Bool := false) (f : Flags := .optimized) : Output :=
+  match e.design.toVerilog Externs.all externs f with
   | .ok v => { out := v }
   | .error why => fail s!"{e.name} cannot be compiled: {why}"
 
@@ -457,9 +471,10 @@ simulation or synthesis run in `dir` finds them: each the image in the
 `.hex` grammar (`MemFile.toHex`), every word of the memory, which the
 reader reads back. It prints a
 line per file; a design without such an instance has none. Or why the
-design cannot be compiled, as `tuna verilog` says it. -/
-def images (e : Entry) (dir : String) : Output :=
-  match e.design.emitVerilog Externs.all with
+design cannot be compiled, as `tuna verilog` says it, under the flags
+`f`, as `verilog`. -/
+def images (e : Entry) (dir : String) (f : Flags := .optimized) : Output :=
+  match e.design.emitVerilog Externs.all false f with
   | .ok E =>
     let files := E.images.map fun (file, a, d, img) =>
       (s!"{dir}/{file}",
@@ -481,26 +496,34 @@ def cpp (e : Entry) : Output :=
 /-- `tuna testbench`: the C++ harness for Verilator's model of the design's
 SystemVerilog (`Design.toTestbench`), which prints the trace of `tuna run
 --plain --rtl`, or why the design cannot be compiled, as `tuna verilog`
-says it, for the SystemVerilog compiled under `cert`, as `verilog`. -/
-def testbench (e : Entry) (cert : Certificate := .static) : Output :=
-  match e.design.toTestbench cert with
+says it, for the SystemVerilog compiled under the flags `f`, as `verilog`. -/
+def testbench (e : Entry) (f : Flags := .optimized) : Output :=
+  match e.design.toTestbench f with
   | .ok code => { out := code }
   | .error why => fail s!"{e.name} cannot be compiled: {why}"
 
-/-- The design as the options make a command take it: flattened if
-`--flatten` or `--opt` is given, then optimized if `--opt` is
-(`Design.optimize`, which sees the top module's body only). -/
-def prepare (opts : Options) (D : Design) : Design :=
-  let D := if opts.flatten || opts.opt then D.flatten else D
-  if opts.opt then D.optimize else D
+/-- Whether the command `cmd` takes the design optimized, as the options
+say: a command of `optimizedCommands`, without `--no-opt` and not in mode
+`strict`, since the optimizations are proved for `fjfj` only. -/
+def Options.optimizes (opts : Options) (cmd : String) : Bool :=
+  optimizedCommands.contains cmd && !opts.noOpt && opts.mode != some .strict
+
+/-- The design as the options make the command `cmd` take it: flattened
+and optimized (`Design.optimize`, which sees the top module's body only)
+for a command of `optimizedCommands`, whatever `--flatten` says, unless
+`--no-opt` is given or the mode is `strict` (`Options.optimizes`); else as
+written, flattened if `--flatten` is given. -/
+def prepare (opts : Options) (cmd : String) (D : Design) : Design :=
+  if opts.optimizes cmd then D.flatten.optimize
+  else if opts.flatten then D.flatten else D
 
 /-- Runs `k` on the entry of `entries` called `name`, the first if there
 are several, its design prepared as `opts` say (`prepare`), or reports that
 there is none. -/
-def withEntry (entries : List Entry) (opts : Options) (name : String) (k : Entry → Output) :
+def withEntry (entries : List Entry) (opts : Options) (cmd name : String) (k : Entry → Output) :
     Output :=
   match entries.find? (·.name == name) with
-  | some e => k { e with design := prepare opts e.design }
+  | some e => k { e with design := prepare opts cmd e.design }
   | none => fail s!"no example named {name}; `tuna list` lists them"
 
 /-! ## Design files -/
@@ -526,7 +549,7 @@ def imagePath (design path : String) : String :=
 the file of that path if `main` read one, and otherwise the entry of
 `entries` of that name (`withEntry`). A file's design is named as it says,
 and its externs are the library's (`Entry.of`). -/
-def withDesign (entries : List Entry) (files : Files) (opts : Options) (arg : String)
+def withDesign (entries : List Entry) (files : Files) (opts : Options) (cmd arg : String)
     (k : Entry → Output) : Output :=
   match files.lookup arg with
   | some (.ok text) =>
@@ -537,10 +560,10 @@ def withDesign (entries : List Entry) (files : Files) (opts : Options) (arg : St
         (files.lookup (imagePath arg p)).map (p, ·)
       Elab.elabDesign sd images
     match parsed with
-    | .ok d => k (.of (prepare opts d))
+    | .ok d => k (.of (prepare opts cmd d))
     | .error e => fail s!"{arg}:{e.toString}"
   | some (.error msg) => cannotRead arg (some msg)
-  | none => if isDesignFile arg then cannotRead arg else withEntry entries opts arg k
+  | none => if isDesignFile arg then cannotRead arg else withEntry entries opts cmd arg k
 
 /-- Runs `k` on the contents of the stimulus file `path`, which `main`
 read, or reports that it could not be read. -/
@@ -564,21 +587,20 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
   | .error msg => misuse msg
   | .ok (opts, positional) =>
     let mode := opts.mode.getD .fjfj
-    let cert : Certificate := if opts.dynamic then .dynamic else .static
-    let withEntry := withDesign entries files opts
+    -- Without a command the program prints its usage, which takes no
+    -- option; an unknown command is reported as such below.
+    let cmd := positional.head?.getD "help"
+    -- The compiler's optimizations go with the design's.
+    let flags : Flags := if opts.optimizes cmd then .optimized else .plain
+    let withEntry := withDesign entries files opts cmd
     -- `run` with a number of cycles, if given, and the stimulus, if any.
     let runWith (n : Option Nat) (e : Entry) : Output :=
       match opts.stimulus with
       | none => run mode e (n.getD 5) opts.plain opts.rtl
       | some path => withStimulus files path fun text =>
         runStimulus mode e path text n opts.plain opts.rtl
-    -- Without a command the program prints its usage, which takes no
-    -- option; an unknown command is reported as such below.
-    let cmd := positional.head?.getD "help"
     let wrongOption := if cmd == "help" || commands.contains cmd then misapplied opts cmd else none
     if let some msg := wrongOption then misuse msg
-    else if opts.opt && mode == .strict then
-      misuse "--opt is refused with --mode strict: the optimizations are proved for fjfj only"
     else
     match positional with
     | [] | ["help"] => { out := usage }
@@ -594,11 +616,11 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
       | some k => withEntry name (runWith (some k))
       | none => misuse s!"the number of cycles is a natural number, not {n}"
     | "fire" :: name :: rules => withEntry name (fire mode · rules)
-    | ["verilog", name] => withEntry name (verilog · opts.externs cert)
-    | ["images", name, dir] => withEntry name (images · dir)
+    | ["verilog", name] => withEntry name (verilog · opts.externs flags)
+    | ["images", name, dir] => withEntry name (images · dir flags)
     | ["parse", name] => withEntry name (parse name)
     | ["cpp", name] => withEntry name cpp
-    | ["testbench", name] => withEntry name (testbench · cert)
+    | ["testbench", name] => withEntry name (testbench · flags)
     | cmd :: _ =>
       if commands.contains cmd then misuse s!"wrong arguments for {cmd}"
       else misuse s!"unknown command {cmd}"

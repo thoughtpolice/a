@@ -2178,9 +2178,9 @@ theorem ctx_of_clock {D : Design} (C : Compiled D) {c : String} (hc : c ∈ D.cl
     ClockConv.vals_eq O C.flat.leaves R env resets _ cv hlogs _ (by omega), hsize, List.take_length]
   rfl
 
-theorem FlatModule.compile_next {I : Interface} (F : FlatModule I) (cert : Certificate)
+theorem FlatModule.compile_next {I : Interface} (F : FlatModule I) (f : Flags)
     (rdecls : List ResetDecl) (c : String) (j : Fin F.S.length) :
-    ∃ L, (F.compile cert rdecls c).next j =
+    ∃ L, (F.compile f rdecls c).next j =
       (F.leaves j).next c rdecls L (fun m a => .leafValue j m a) := by
   cases F
   exact ⟨_, rfl⟩
@@ -2192,12 +2192,12 @@ theorem build_eq (D : Design) (C : Compiled D) :
         clocks := ((buildM D C).run ({}, {})).1.2.2.2 } := rfl
 
 /-- The netlist's next state is the circuits': a tick of a declared clock
-`c` of the netlist `build D C` of a design compiled under a certificate
+`c` of the netlist `build D C` of a design compiled under any flags
 steps the design's state as `Compiled.step` does, for any sound way of
 adding nodes that keeps widths, provided that the externs' action calls
 of `c`'s tick are on `c` (`Compiled.ExternsIdle`). -/
-theorem build_step {D : Design} {cert : Certificate}
-    {C : Compiled D} (hC : D.compileWith cert = some C) {c : String} (hc : c ∈ D.clocks)
+theorem build_step {D : Design} {f : Flags}
+    {C : Compiled D} (hC : D.compileWith f = some C) {c : String} (hc : c ∈ D.clocks)
     (hidle : C.ExternsIdle c) (O : Oracle) (env : TickEnv D.iface) (resets : String → Bool)
     (R : D.State O) : (build D C).step C O c env resets R = C.step O c env resets R := by
   generalize hr : (buildM D C).run ({}, {}) = r
@@ -2209,7 +2209,7 @@ theorem build_step {D : Design} {cert : Certificate}
   funext j
   unfold FlatModule.stepFrom
   generalize cast (C.flat.state_eq_leaves O) (cast (C.state_eq O) R) = R'
-  obtain ⟨L, hL⟩ := FlatModule.compile_next C.flat cert D.resets c j
+  obtain ⟨L, hL⟩ := FlatModule.compile_next C.flat f D.resets c j
   rw [← Compiled.clock_of_compileWith hC] at hL
   obtain ⟨root, hroot, hspec⟩ := hl j
   have hget : (build D C).leaves.getD j.val .childless = root := by

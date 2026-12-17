@@ -159,6 +159,25 @@ theorem eval_andS (a b : Circuit S I .bool) :
     rcases Ty.bool_cases w with rfl | rfl <;>
       rcases Ty.bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
       simp [*]
+  · -- `a ∧ a` is `a`
+    split <;> simp_all
+
+theorem eval_andFoldS (a b : Circuit S I .bool) :
+    (andFoldS a b).eval O leaves R env resets vals = (and a b).eval O leaves R env resets vals := by
+  unfold andFoldS
+  split
+  · -- `a` is a constant
+    rename_i v h
+    rw [eq_of_isConst? h]
+    rcases Ty.bool_cases v with rfl | rfl <;>
+      rcases Ty.bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
+      simp [*]
+  · -- `b` is a constant
+    rename_i w _ h
+    rw [eq_of_isConst? h]
+    rcases Ty.bool_cases w with rfl | rfl <;>
+      rcases Ty.bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+      simp [*]
   · -- `a ∧ a` is `a`, and `a ∧ (¬a ∨ c)` is `a ∧ c`
     split
     · simp_all
@@ -169,6 +188,13 @@ theorem eval_andS (a b : Circuit S I .bool) :
           rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
           simp [ha, hc]
       · rfl
+
+theorem eval_andWith (fold : Bool) (a b : Circuit S I .bool) :
+    (andWith fold a b).eval O leaves R env resets vals =
+      (and a b).eval O leaves R env resets vals := by
+  cases fold
+  · exact eval_andS a b
+  · exact eval_andFoldS a b
 
 theorem eval_orS (a b : Circuit S I .bool) :
     (orS a b).eval O leaves R env resets vals = (or a b).eval O leaves R env resets vals := by

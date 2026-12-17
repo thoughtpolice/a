@@ -32,8 +32,8 @@ registers, the same printed state and log, the same rules fired (in some
 order, after a reordering), the same results for the environment up to
 failures (what `Design.applyTop_tick` says), and still well formed. The
 failed rules are not compared, since `Opt.dropDeadRules` drops the rules
-that always fail. Then the same of the program: `tuna run --plain --opt`
-against `tuna run --plain --flatten`.
+that always fail. Then the same of the program: `tuna run --plain`, which
+optimizes, against `tuna run --plain --no-opt --flatten`.
 -/
 
 open Tuna Tuna.Examples Tuna.Test
@@ -525,7 +525,7 @@ def reverseClk : BodyOpt := Opt.reorder "clk" (List.range 64).reverse
 #guard all.all fun e =>
   e.design.flatten.optimize.optimize.toString == e.design.flatten.optimize.toString
 
-/-! ## The program: `run --plain --opt` against `run --plain --flatten`
+/-! ## The program: `run --plain` against `run --plain --no-opt --flatten`
 
 The plain trace (`Cpp.runEvents`) is `initial`, then per tick a line
 `tick k clk: fired a b; failed c (why); get = v` and the state after it.
@@ -561,16 +561,16 @@ def failedRules (trace : String) : List (List String) :=
     ((l.splitOn "; ").find? (·.startsWith "failed ")).elim [] fun part =>
       ((part.splitOn " ").drop 1)
 
-/-- Whether `tuna run --plain --opt name n` traces as `tuna run --plain
---flatten name n` does, as the section says, with the design files
-`files`. -/
+/-- Whether `tuna run --plain name n`, which takes the design flattened and
+optimized, traces as `tuna run --plain --no-opt --flatten name n` does, as
+the section says, with the design files `files`. -/
 def optTracesAgree (name : String) (n : Nat) (files : Driver.Files := []) : Bool :=
-  let run (opt : String) (rtl : List String) :=
-    Driver.exec (["run", "--plain", opt, name, toString n] ++ rtl) files
-  let flat := run "--flatten" []
-  let opt := run "--opt" []
-  let flatRtl := failedRules (run "--flatten" ["--rtl"]).out
-  let optRtl := failedRules (run "--opt" ["--rtl"]).out
+  let run (opts : List String) (rtl : List String) :=
+    Driver.exec (["run", "--plain"] ++ opts ++ [name, toString n] ++ rtl) files
+  let flat := run ["--no-opt", "--flatten"] []
+  let opt := run [] []
+  let flatRtl := failedRules (run ["--no-opt", "--flatten"] ["--rtl"]).out
+  let optRtl := failedRules (run [] ["--rtl"]).out
   flat.code == 0 && opt.code == 0 && upToFailures flat.out == upToFailures opt.out &&
     flatRtl.length == optRtl.length &&
     (optRtl.zip flatRtl).all fun (o, f) => o.isSublist f
