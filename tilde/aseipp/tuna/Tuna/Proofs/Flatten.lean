@@ -5,6 +5,7 @@ module
 
 public import Tuna.Proofs.FlattenCycle
 public import Tuna.Proofs.FlattenKernel
+public import Tuna.Circuit.Compile
 
 /-!
 # Flattening is correct
@@ -22,7 +23,10 @@ and its flattening (`Design.flatten`), in `Mode.fjfj`:
   `Design.flatState`, up to why something failed (`Agree`).
 
 The proofs are in `Tuna.Proofs.FlattenCycle` and
-`Tuna.Proofs.FlattenKernel`.
+`Tuna.Proofs.FlattenKernel`. And what the circuit compiler takes:
+`Design.flatten_compile`, a design whose top module is a node compiles
+after flattening, and `Design.applyTop_compile`, an optimization of the
+top's body keeps a design compilable, and not compilable.
 -/
 
 @[expose] public section
@@ -60,8 +64,8 @@ theorem Design.flatten_tick (D : Design) (O : Oracle) (c : String) (env : TickEn
 
 /-- Firing a rule of the flattening from a flattened state agrees with
 firing it in the design (`Design.flatten_denot`'s third part), assuming
-only that the design's own externs have no rules: for every oracle when
-the design has no externs. -/
+that the design's own externs have no rules: for every oracle when the
+design has no externs. -/
 theorem Design.flatten_fire (D : Design) (O : Oracle)
     (hO : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (name : String)
     (s : D.State O) :
@@ -82,9 +86,11 @@ theorem Design.flatten_fire (D : Design) (O : Oracle)
 initial state; it has the same rules, by name and in order; firing a rule,
 reading an output and driving an input from a flattened state agree with
 the design's, up to why something failed, and end in the flattened state;
-so do resets. The oracle's externs are assumed to have no rules of their
-own (`Oracle.empty` and `Denot.ofFunction` have none). -/
-theorem Design.flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I args, (O.denot e I args).rules = []) :
+so do resets. The design's externs are assumed to have no rules of their
+own under the oracle (`Oracle.empty` and `Denot.ofFunction` have none),
+which the flattening would otherwise list last. -/
+theorem Design.flatten_denot (D : Design) (O : Oracle)
+    (hO : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) :
     (D.flatten.denot .fjfj O).init = D.flatState O (D.denot .fjfj O).init ∧
       (D.flatten.denot .fjfj O).rules.map Prod.fst = (D.denot .fjfj O).rules.map Prod.fst ∧
       (∀ name s, Agree (fun s₁ s₂ => s₁ = D.flatState O s₂)
@@ -94,10 +100,35 @@ theorem Design.flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I args, (O.de
       (∀ m arg s, Agree (fun s₁ s₂ => s₁ = D.flatState O s₂)
         (D.flatten.callAction .fjfj O m arg (D.flatState O s)) (D.callAction .fjfj O m arg s)) ∧
       ∀ rs s, D.flatten.reset O rs (D.flatState O s) = D.flatState O (D.reset O rs s) := by
-  refine ⟨D.top.flatten_denot_init O, (D.top.flatten_denot_rules hO).map_fst fun _ _ h => h.1,
-    fun name s => D.flatten_fire O (fun _ e J args _ => hO e J args) name s,
+  refine ⟨D.top.flatten_denot_init O,
+    (D.top.flatten_denot_rules_of hO).map_fst fun _ _ h => h.1,
+    fun name s => D.flatten_fire O hO name s,
     fun m arg s => D.top.flatten_denot_value O m s arg,
     fun m arg s => D.top.flatten_denot_action O m s arg,
     fun rs s => D.top.flatten_reset O (D.resetClocks rs) rs s⟩
+
+/-- A design compiles exactly when its top module is flat (`toFlat?`). -/
+theorem Design.compile_isSome (D : Design) : D.compile.isSome = D.toFlat?.isSome := by
+  unfold Design.compile
+  split <;> simp_all
+
+/-- **Every flattening compiles.** A design whose top module is a node
+compiles after flattening (`Module.flatten_toFlat?`); one whose top is a
+register, a memory or an extern does not, flattened or not. -/
+theorem Design.flatten_compile (D : Design) :
+    D.flatten.compile.isSome =
+      match D.iface, D.top with | _, .node _ _ => true | _, _ => false := by
+  rw [compile_isSome]
+  obtain ⟨_, _, _, _, top⟩ := D
+  exact top.flatten_toFlat?
+
+/-- **Optimizing keeps a design compilable.** An optimization of the top
+module's body (`Design.applyTop`) leaves the children, all that
+`toFlat?` looks at, so the design compiles after it exactly when it did
+before (`Module.applyTop_toFlat?`). -/
+theorem Design.applyTop_compile (o : BodyOpt) (D : Design) :
+    (D.applyTop o).compile.isSome = D.compile.isSome := by
+  rw [compile_isSome, compile_isSome]
+  exact D.top.applyTop_toFlat? o
 
 end Tuna

@@ -1246,11 +1246,6 @@ theorem subSchedule_leaf (T : Scope) (I₀ : Interface) (n : Nat) (c : String) {
     (M : Module I) (hM : M.isLeaf = true) (ro : Nat) : M.subSchedule T I₀ n c ro = [] := by
   cases M <;> first | rfl | cases hM
 
-theorem runSchedule_leaf (mode : Mode) (O : Oracle) (c : String) {I : Interface} (M : Module I)
-    (hM : M.isLeaf = true) (env : Option (TickEnv I)) (p : List String) (s : M.State O)
-    (l : M.Log) : M.runSchedule mode O c env p s l = (l, TickOut.empty I, Fired.empty) := by
-  cases M <;> first | rfl | cases hM
-
 /-- A child's schedule, run where an `inst` item says. -/
 theorem inst_sub {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (RT : Body.ChildState O ch) (B : Body T)
@@ -1283,7 +1278,8 @@ theorem inst_sub {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
       have := Module.size_node body children
       unfold InBlock at h' ⊢; omega
     | _ => cases hM
-  · rw [subSchedule_leaf T B.iface B.rules.length c M hM ro, runSchedule_leaf .fjfj O c M hM]
+  · rw [subSchedule_leaf T B.iface B.rules.length c M hM ro,
+      Module.runSchedule_rules_nil .fjfj O c M (by cases M <;> first | rfl | cases hM)]
     exact ⟨hl, fun _ _ => rfl, rfl, by simp⟩
 
 /-- The schedule simulation holds for every module. -/

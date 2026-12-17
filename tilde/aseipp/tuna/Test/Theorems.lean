@@ -126,6 +126,16 @@ info: 'Tuna.Theorems.flatten_isFlat' depends on axioms: [propext, Classical.choi
 #guard_msgs in
 #print axioms Theorems.flatten_isFlat
 
+/--
+info: 'Tuna.Theorems.flatten_toFlat?' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms Theorems.flatten_toFlat?
+
+/-- info: 'Tuna.Theorems.flatten_compile' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.flatten_compile
+
 /-! ## Refinement -/
 
 /-- info: 'Tuna.Theorems.refines_refl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -239,3 +249,53 @@ info: 'Tuna.Theorems.replace_refinesSpec' depends on axioms: [propext, Classical
 /-- info: 'Tuna.Theorems.compile_fired' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Theorems.compile_fired
+
+/-! ## Optimizations -/
+
+/-- info: 'Tuna.Theorems.rewrite_equiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.rewrite_equiv
+
+/-- info: 'Tuna.Theorems.opt_tick_node' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.opt_tick_node
+
+/-- info: 'Tuna.Theorems.opt_tick' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.opt_tick
+
+/-- info: 'Tuna.Theorems.opt_fired' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.opt_fired
+
+/-- info: 'Tuna.Theorems.opt_compile' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.opt_compile
+
+/-- info: 'Tuna.Theorems.opt_denot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.opt_denot
+
+/-- info: 'Tuna.Theorems.oraat_opt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.oraat_opt
+
+/-- info: 'Tuna.Theorems.foldConsts_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.foldConsts_sound
+
+/-- info: 'Tuna.Theorems.itemsCommute_of_disjoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.itemsCommute_of_disjoint
+
+/-- info: 'Tuna.Theorems.itemsCommute_of_exclusive' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.itemsCommute_of_exclusive
+
+/-- info: 'Tuna.Theorems.dropDeadRules_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.dropDeadRules_sound
+
+/-- info: 'Tuna.Theorems.swapDisjoint_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.swapDisjoint_sound

@@ -93,7 +93,8 @@ def isEmpty (l : RegLog τ) : Bool := !l.rd0 && !l.rd1 && l.wr0.isNone && l.wr1.
 of the cycle: it aborts if an earlier rule wrote the register through
 either port, since the value read would not be the one a rule running
 alone after it would see. Otherwise it marks the read in the rule's log
-`ℓ` and returns `R`. -/
+`ℓ` and returns `R`. No rule checks `rd0` afterwards: the mark is for the
+circuits' `wf` only, as an extern's `rd` is. -/
 def read0 (name : String) (R : τ.denote) (L ℓ : RegLog τ) : Except Failure (RegLog τ × τ.denote) :=
   if L.wr0.isSome || L.wr1.isSome then .error (.read0AfterWrite name)
   else .ok ({ ℓ with rd0 := true }, R)

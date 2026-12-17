@@ -875,18 +875,18 @@ def rule (name : String) (body : Action scope [] .unit) : Rule scope :=
 
 /-- The rules, in schedule order, `step` last. -/
 def rules : List (Rule scope) :=
-  [rule "incX" (.when (bit 0) (.wr .p0 1 (.binop .add (.rd .p0 1) (.const 1)))),
+  [rule "incX" (.ifThen (bit 0) (.wr .p0 1 (.binop .add (.rd .p0 1) (.const 1)))),
    rule "fwdX" (.ite (bit 1) (.wr .p0 2 (.rd .p1 1)) (.wr .p1 1 (.rd .p0 2))),
-   rule "addY" (.when (bit 2)
+   rule "addY" (.ifThen (bit 2)
      (.let_ "v" (.rd .p1 1) (.wr .p1 2 (.binop .add (.var .here) (.rd .p1 2))))),
-   rule "setX" (.when (bit 3) (.wr .p0 1 (.const 0x42))),
-   rule "either" (.when (bit 4) (.ite (bit 5) (.wr .p0 1 (.const 1)) (.wr .p1 1 (.const 2)))),
+   rule "setX" (.ifThen (bit 3) (.wr .p0 1 (.const 0x42))),
+   rule "either" (.ifThen (bit 4) (.ite (bit 5) (.wr .p0 1 (.const 1)) (.wr .p1 1 (.const 2)))),
    rule "twice"
-     (.seq (.when (bit 6) (.wr .p0 3 (.const 3))) (.when (bit 7) (.wr .p1 3 (.const 4)))),
+     (.seq (.ifThen (bit 6) (.wr .p0 3 (.const 3))) (.ifThen (bit 7) (.wr .p1 3 (.const 4)))),
    rule "store" (.memWr .p0 4 (bits 8 2) (.rd .p0 2)),
    rule "load" (.wr .p0 3 (.memRd .p1 4 (bits 10 2))),
-   rule "store1" (.when (bit 12) (.memWr .p1 4 (bits 13 2) (.rd .p1 2))),
-   rule "store0" (.when (bit 15) (.memWr .p0 4 (.const 3) (.const 0x99))),
+   rule "store1" (.ifThen (bit 12) (.memWr .p1 4 (bits 13 2) (.rd .p1 2))),
+   rule "store0" (.ifThen (bit 15) (.memWr .p0 4 (.const 3) (.const 0x99))),
    rule "load0" (.ite (bit 14) .abort (.wr .p1 3 (.memRd .p0 4 (bits 0 2)))),
    rule "step" (.wr .p0 0 (.binop .add (.binop .mul (.rd .p0 0) (.const 25173)) (.const 13849)))]
 
@@ -1043,11 +1043,11 @@ def rule (name : String) (body : Action scope [] .unit) : Rule scope :=
 `peekB`, which reads the sum across the clock domains. -/
 def rules : List (Rule scope) :=
   [rule "peek1" (.wr .p0 1 (.call 3 0 .skip)),
-   rule "clearer" (.when (bit 1) (.act 3 0 .skip)),
+   rule "clearer" (.ifThen (bit 1) (.act 3 0 .skip)),
    rule "adder"
-     (.when (bit 0) (.act 3 1 (.binop .mul (.unop (.zext 8) (.rd .p0 0)) (.const 0x23)))),
-   rule "clear2" (.when (bit 2) (.act 3 0 .skip)),
-   rule "adder2" (.when (bit 3) (.act 3 1 (.const 1))),
+     (.ifThen (bit 0) (.act 3 1 (.binop .mul (.unop (.zext 8) (.rd .p0 0)) (.const 0x23)))),
+   rule "clear2" (.ifThen (bit 2) (.act 3 0 .skip)),
+   rule "adder2" (.ifThen (bit 3) (.act 3 1 (.const 1))),
    rule "peek2" (.wr .p0 2 (.call 3 0 .skip)),
    rule "step" (.wr .p0 0 (.binop .add (.rd .p0 0) (.const 1))),
    { name := "peekB", clock := "clkB", body := .wr .p0 4 (.call 3 0 .skip) }]
@@ -1124,7 +1124,7 @@ def rules : List (Rule scope) :=
      (.let_ "x" (.binop .add (.rd .p0 0) (.const 1)) (.seq .abort (.wr .p0 1 (.var .here)))),
    rule "abort-operand" (.wr .p0 1 (.binop .add (.rd .p0 0)
      (.ite (bit 0) (.seq .abort (.const 1)) (.const 2)))),
-   rule "both-abort" (.when (bit 1) (.ite (bit 2) .abort .abort)),
+   rule "both-abort" (.ifThen (bit 1) (.ite (bit 2) .abort .abort)),
    rule "shadow" (.let_ "v" (.rd .p0 0) (.let_ "v" (.binop .add (.var .here) (.const 3))
      (.wr .p0 2 (.var .here)))),
    rule "unused" (.let_ "u" (.binop .mul (.rd .p0 0) (.rd .p0 0)) (.wr .p1 2 (.const 9))),
@@ -1239,8 +1239,8 @@ def rules : List (Rule scope) :=
   [rule "scatter" (.memWr .p0 2 kv (.binop .add (.rd .p0 1) (.unop (.zext 16) kv))),
    rule "gather"
      (.wr .p0 1 (.binop .add (.rd .p0 1) (.memRd .p1 2 (.binop .xor kv (.const 0xabc))))),
-   rule "far" (.when (bit 0) (.memWr .p1 2 (.unop .not kv) (.unop (.zext 16) kv))),
-   rule "clash" (.when (bit 1) (.memWr .p0 2 (.const 0x100) (.const 0x5555))),
+   rule "far" (.ifThen (bit 0) (.memWr .p1 2 (.unop .not kv) (.unop (.zext 16) kv))),
+   rule "clash" (.ifThen (bit 1) (.memWr .p0 2 (.const 0x100) (.const 0x5555))),
    rule "step" (.wr .p0 0 (.binop .add (.binop .mul kv (.const 5)) (.const 0x2b7)))]
 
 /-- The rules over `k`, `acc` and `m`. -/
@@ -1373,12 +1373,12 @@ def rules : List (Rule scope) :=
   [rule "scatter" (.memWr .p0 2 addr (.binop .xor (sl 0 256 bigv) (zx 256 heldv))),
    rule "look" (.wr .p0 5 (.ite (.binop .sel bigv (sl 0 10 nv))
      (.call 4 0 (zx 300 (.binop .concat heldv (sl 0 100 bigv)))) (sl 7 256 bigv))),
-   rule "push" (.when (bit 2) (.act 4 0 (sl 0 192 bigv))),
+   rule "push" (.ifThen (bit 2) (.act 4 0 (sl 0 192 bigv))),
    rule "gather" (.wr .p0 1 (.binop .add (.binop .mul bigv (.const 3))
      (zx 512 (.memRd .p1 2 (.ite (bit 5) addr (sl 3 9 nv)))))),
-   rule "far" (.when (bit 0) (.memWr .p1 2 (.unop .not (sl 0 9 nv))
+   rule "far" (.ifThen (bit 0) (.memWr .p1 2 (.unop .not (sl 0 9 nv))
      (.binop .xor (.unop (.repeat 16) nv) (zx 256 heldv)))),
-   rule "clash" (.when (bit 1) (.memWr .p0 2 (.const 0x1ff)
+   rule "clash" (.ifThen (bit 1) (.memWr .p0 2 (.const 0x1ff)
      (.const (BitVec.ofNat 256 (2 ^ 255 + 1))))),
    rule "step" (.wr .p0 0 (.binop .add (.binop .mul nv (.const 25173)) (.const 13849)))]
 

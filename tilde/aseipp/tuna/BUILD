@@ -33,22 +33,28 @@ depot.lean.library(
         "Tuna/IR/Prims.lean",
         "Tuna/IR/Syntax.lean",
         "Tuna/IR/Types.lean",
+        "Tuna/Opt/Basic.lean",
+        "Tuna/Opt/Local.lean",
         "Tuna/Proofs/Circuit.lean",
         "Tuna/Proofs/Compile.lean",
+        "Tuna/Proofs/Equiv.lean",
         "Tuna/Proofs/Externs.lean",
         "Tuna/Proofs/Flat.lean",
         "Tuna/Proofs/Flatten.lean",
         "Tuna/Proofs/FlattenCycle.lean",
         "Tuna/Proofs/FlattenKernel.lean",
         "Tuna/Proofs/IR.lean",
+        "Tuna/Proofs/KernelEquiv.lean",
         "Tuna/Proofs/Oraat.lean",
         "Tuna/Proofs/OraatTree.lean",
         "Tuna/Proofs/Refinement.lean",
+        "Tuna/Proofs/Schedule.lean",
         "Tuna/Proofs/Semantics.lean",
         "Tuna/Proofs/Spec.lean",
         "Tuna/Proofs/Tactics.lean",
         "Tuna/Proofs/WellFormed.lean",
         "Tuna/Semantics/Cycle.lean",
+        "Tuna/Semantics/Equiv.lean",
         "Tuna/Semantics/Force.lean",
         "Tuna/Semantics/Kernel.lean",
         "Tuna/Semantics/Refinement.lean",
@@ -138,6 +144,12 @@ COMMON = [":test-common"] + EXAMPLES
         ("syntax", "Syntax.lean", LIB),
         ("examples", "Examples.lean", EXAMPLES),
         ("kernel", "Kernel.lean", COMMON),
+        # With the driver, to compare `run --plain --opt` with `--flatten`.
+        (
+            "opt",
+            "Opt.lean",
+            COMMON + [":tuna-driver"],
+        ),
         ("cycle", "Cycle.lean", COMMON),
         ("wellformed", "WellFormed.lean", EXAMPLES),
         ("oraat", "Oraat.lean", COMMON),
@@ -501,6 +513,20 @@ SIM_EXAMPLES = [
     "memFwd",
     "memConflict",
 ]
+
+# `tuna opt` on every example the simulators are compared on, and the plain
+# trace of one optimized, which is the flattened one's since nothing of it is
+# dropped (Test/Opt.lean compares them on every example).
+depot.command_test(
+    name = "cli-opt",
+    script = """
+        tuna="$(exe :tuna)"
+        for example in """ + " ".join(SIM_EXAMPLES) + """; do
+            "$tuna" opt "$example" > /dev/null
+        done
+        diff <("$tuna" run --plain --opt collatz 8) <("$tuna" run --plain --flatten collatz 8)
+    """,
+)
 
 SIM_DESIGNS = [
     "ops",

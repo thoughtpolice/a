@@ -12,10 +12,13 @@ public import Tuna.Semantics.Cycle
 public import Tuna.Semantics.Force
 public import Tuna.Semantics.Refinement
 public import Tuna.Semantics.Spec
+public import Tuna.Semantics.Equiv
 public import Tuna.Check.WellFormed
 public import Tuna.Check.Lint
 public import Tuna.Flat.Basic
 public import Tuna.Flat.Flatten
+public import Tuna.Opt.Basic
+public import Tuna.Opt.Local
 public import Tuna.Circuit.Basic
 public import Tuna.Circuit.Compile
 public import Tuna.Backend.Verilog
@@ -42,6 +45,9 @@ public import Tuna.Proofs.FlattenKernel
 public import Tuna.Proofs.Flatten
 public import Tuna.Proofs.OraatTree
 public import Tuna.Proofs.Compile
+public import Tuna.Proofs.Equiv
+public import Tuna.Proofs.KernelEquiv
+public import Tuna.Proofs.Schedule
 public import Tuna.Theorems
 
 /-!

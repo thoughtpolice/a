@@ -390,6 +390,38 @@ theorem evalRel_seq_ok {τ : Ty} {a : Action S Γ .unit} {b : Action S Γ τ} {v
       evalRel mode specs s b ρ α₁ β₁ (.ok (v, α', β')) := by
   grind only [evalRel]
 
+/-- `let_ x e body` succeeds when `e` does and `body` does with the value
+bound. -/
+theorem evalRel_let_ok {σ τ : Ty} {x : String} {e : Action S Γ σ}
+    {body : Action S ((x, σ) :: Γ) τ} {v : τ.denote}
+    (h : evalRel mode specs s (.let_ x e body) ρ α β (.ok (v, α', β'))) :
+    ∃ u α₁ β₁, evalRel mode specs s e ρ α β (.ok (u, α₁, β₁)) ∧
+      evalRel mode specs s body (.cons u ρ) α₁ β₁ (.ok (v, α', β')) := by
+  grind only [evalRel]
+
+/-- `ite c t e` succeeds when `c` does and the branch it selects does. -/
+theorem evalRel_ite_ok {τ : Ty} {c : Action S Γ .bool} {t e : Action S Γ τ} {v : τ.denote}
+    (h : evalRel mode specs s (.ite c t e) ρ α β (.ok (v, α', β'))) :
+    ∃ b α₁ β₁, evalRel mode specs s c ρ α β (.ok (b, α₁, β₁)) ∧
+      if b = 1#1 then evalRel mode specs s t ρ α₁ β₁ (.ok (v, α', β'))
+      else evalRel mode specs s e ρ α₁ β₁ (.ok (v, α', β')) := by
+  grind only [evalRel]
+
+/-- An operator succeeds when its operand does, with the operator applied
+to the operand's value. -/
+theorem evalRel_unop_ok {σ τ : Ty} {op : Unop σ τ} {a : Action S Γ σ} {v : τ.denote}
+    (h : evalRel mode specs s (.unop op a) ρ α β (.ok (v, α', β'))) :
+    ∃ u, evalRel mode specs s a ρ α β (.ok (u, α', β')) ∧ v = op.eval u := by
+  grind only [evalRel]
+
+/-- A binary operator succeeds when both operands do, the first first. -/
+theorem evalRel_binop_ok {σ₁ σ₂ τ : Ty} {op : Binop σ₁ σ₂ τ} {a : Action S Γ σ₁}
+    {b : Action S Γ σ₂} {v : τ.denote}
+    (h : evalRel mode specs s (.binop op a b) ρ α β (.ok (v, α', β'))) :
+    ∃ u₁ α₁ β₁ u₂, evalRel mode specs s a ρ α β (.ok (u₁, α₁, β₁)) ∧
+      evalRel mode specs s b ρ α₁ β₁ (.ok (u₂, α', β')) ∧ v = op.eval u₁ u₂ := by
+  grind only [evalRel]
+
 /-- A value call succeeds when its argument does, with a result the
 child relates to the argument in the state the invocation started in,
 and, in `Mode.strict`, the method not called before; it leaves α as the

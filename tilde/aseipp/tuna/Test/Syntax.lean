@@ -72,7 +72,7 @@ example : (Action.act 2 0 (.const 0xF#4) : Action S₃ [] .unit) =
     .callAction ⟨2, by decide⟩ ⟨0, by decide⟩ (.const 0xF#4) := rfl
 
 example {Γ : Ctx} (c : Action S₃ Γ .bool) (a : Action S₃ Γ .unit) :
-    Action.when c a = .ite c a .skip := rfl
+    Action.ifThen c a = .ite c a .skip := rfl
 
 example {Γ : Ctx} : (Action.skip : Action S₃ Γ .unit) = .const 0#0 := rfl
 

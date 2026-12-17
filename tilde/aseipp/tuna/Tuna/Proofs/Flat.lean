@@ -5,6 +5,7 @@ module
 
 public import Tuna.Flat.Basic
 public import Tuna.Flat.Flatten
+public import Tuna.Opt.Basic
 public import Tuna.Proofs.Semantics
 
 /-!
@@ -321,6 +322,66 @@ theorem eq_flatLog {S : Scope} (body : Body S)
   exact ValAt.unique (fun _ _ _ => funext fun j => j.elim0) (placed_children children j) (h j)
     (logAt_flatLog body children L j) p (by simp only [childStart]; omega)
     (by simp only [childStart]; omega)
+
+end Module
+
+/-! ### Flattenings and optimizations as flat modules -/
+
+/-- `allSome?` succeeds when every member of the family does. -/
+theorem allSome?_isSome {n : Nat} {β : Fin n → Type} {f : (j : Fin n) → Option (β j)}
+    (h : ∀ j, (f j).isSome) : (allSome? f).isSome = true := by
+  simp [allSome?, h]
+
+/-- A flat module over a body exists exactly when the leaves do. -/
+theorem isSome_map_mk {S : Scope} (body : Body S)
+    (x : Option ((j : Fin S.length) → Leaf S[j].2)) :
+    (x.map (FlatModule.mk body)).isSome = x.isSome := by
+  cases x <;> rfl
+
+namespace Module
+
+/-- Every leaf of a tree is a leaf of a flat module (`toLeaf?`): a
+register, a memory, an extern, or a token, a node without children or
+rules. -/
+theorem leaves_toLeaf? {I : Interface} (M : Module I) : ∀ x ∈ M.leaves, x.2.toLeaf?.isSome := by
+  induction M with
+  | node body children ih =>
+    simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
+      List.mem_singleton]
+    rintro x (⟨j, hx⟩ | rfl)
+    · exact ih j x hx
+    · rfl
+  | _ => simp only [leaves, List.mem_singleton, forall_eq]; rfl
+
+/-- A node's flattening is a flat module (`toFlat?`): its children, the
+tree's leaves, are all leaves of a flat module. A register, a memory or an
+extern flattens to itself, which is not a node, so it has none. -/
+theorem flatten_toFlat? {I : Interface} (M : Module I) :
+    M.flatten.toFlat?.isSome = match M with | node _ _ => true | _ => false := by
+  cases M with
+  | reg r => rfl
+  | mem m => rfl
+  | extern e I args => rfl
+  | node body children =>
+    refine (isSome_map_mk _ _).trans (allSome?_isSome fun k => ?_)
+    have h := congrArg (fun x : SomeModule => x.2.toLeaf?.isSome)
+      (leafChildren_get (flatLeaves children) k)
+    simp only at h
+    rw [h]
+    have hmem :
+        (flatLeaves children)[k.val]'(by simpa [leafScope] using k.isLt) ∈ flatLeaves children :=
+      List.getElem_mem _
+    have hsnd := List.mem_map_of_mem (f := Prod.snd) hmem
+    rw [flatLeaves_snd] at hsnd
+    simp only [List.mem_flatMap, List.mem_finRange, true_and] at hsnd
+    obtain ⟨j, hj⟩ := hsnd
+    exact leaves_toLeaf? (children j) _ hj
+
+/-- Optimizing the top's body keeps the module flat, and not flat: `toFlat?`
+of a node looks at its children only, which `applyTop` keeps. -/
+theorem applyTop_toFlat? (o : BodyOpt) {I : Interface} (M : Module I) :
+    (M.applyTop o).toFlat?.isSome = M.toFlat?.isSome := by
+  cases M <;> first | rfl | exact (isSome_map_mk _ _).trans (isSome_map_mk _ _).symm
 
 end Module
 

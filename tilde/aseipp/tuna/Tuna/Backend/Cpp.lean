@@ -1922,7 +1922,7 @@ def enumerators (ids : List String) : String :=
 
 /-- The resets of `D` by name, in declaration order, once each: what a
 stimulus asserts by position (`stim_event::asserted`). -/
-def resetNames (D : Design) : List String := (D.resets.eraseDups.map (·.name)).eraseDups
+def resetNames (D : Design) : List String := (D.resets.map (·.name)).eraseDups
 
 /-- `describe()`, the design's clocks, inputs, outputs and resets by name
 (`design_desc`), against which the prelude reads a stimulus: the clocks

@@ -21,8 +21,8 @@ module tree, a module's own in the order things appear in it):
   `registerNeverRead`), and the same for a memory (`memoryNeverWritten`,
   `memoryNeverRead`). A register or a memory can only be called from its
   parent's rules and method bodies, so those are the only places looked
-  at. One read by nothing is not observable either: the environment sees
-  a design only through its top module's methods;
+  at. A register that nothing reads is not observable: the environment
+  sees a design only through its top module's methods;
 - `value` and `action` schedule items below the top module, which the
   cycle semantics ignores (`methodItemsIgnored`);
 - an extern without methods, which nothing can call (`externWithoutMethods`).

@@ -131,7 +131,7 @@ namespace fwdRd0
 def check_r : Rule fwd.scope where
   name := "check_r"
   clock := "clk"
-  body := .let_ "v" (.rd .p0 0) (.when (isEven (.var .here)) (.wr .p0 1 (.var .here)))
+  body := .let_ "v" (.rd .p0 0) (.ifThen (isEven (.var .here)) (.wr .p0 1 (.var .here)))
 
 /-- `fwd` with that `check_r`. -/
 def design : Design where

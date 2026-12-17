@@ -41,7 +41,7 @@ def rule (v i : Nat) : Rule scope where
   name := s!"r{i}"
   clock := "clk"
   body :=
-    .when (.binop .eq (.rd .p0 0) (.const (BitVec.ofNat 16 v)))
+    .ifThen (.binop .eq (.rd .p0 0) (.const (BitVec.ofNat 16 v)))
       (.wr .p0 0 (.binop .add (.rd .p0 0) (.const 1)))
 
 /-- Rules `0` to `k - 1`, scheduled in that order, rule `i` testing `r`

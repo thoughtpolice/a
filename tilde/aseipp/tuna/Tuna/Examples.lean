@@ -187,8 +187,8 @@ def conditional_abort : Rule scope where
   name := "conditional_abort"
   clock := "clk"
   body :=
-    .seq (.when (.binop .eq (.rd .p0 0) (.const 0)) (.wr .p0 2 (.const 0b1#1)))
-      (.when (.binop .eq (.rd .p0 1) (.const 0)) (.wr .p0 2 (.const 0b1#1)))
+    .seq (.ifThen (.binop .eq (.rd .p0 0) (.const 0)) (.wr .p0 2 (.const 0b1#1)))
+      (.ifThen (.binop .eq (.rd .p0 1) (.const 0)) (.wr .p0 2 (.const 0b1#1)))
 
 /-- The one rule, alone in the schedule. -/
 def body : Body scope := .noMethods [conditional_abort] (Body.singleClock "clk" [.ruleAt 0])
@@ -224,7 +224,7 @@ def divide : Rule scope where
   clock := "clk"
   body :=
     .let_ "v" (.rd .p0 0)
-      (.when (isEven (.var .here)) (.wr .p0 0 (.binop .lshr (.var .here) (.const 1#8))))
+      (.ifThen (isEven (.var .here)) (.wr .p0 0 (.binop .lshr (.var .here) (.const 1#8))))
 
 /-- `rule multiply = let v = r.rd in if isodd(v) then r.wr(3 * v + 1)` -/
 def multiply : Rule scope where
@@ -232,7 +232,7 @@ def multiply : Rule scope where
   clock := "clk"
   body :=
     .let_ "v" (.rd .p0 0)
-      (.when (isOdd (.var .here))
+      (.ifThen (isOdd (.var .here))
         (.wr .p0 0 (.binop .add (.binop .mul (.const 3) (.var .here)) (.const 1))))
 
 /-- `schedule collatz = [divide; multiply]` (the paper's §2.3 gives the
@@ -269,7 +269,7 @@ def divide : Rule scope where
   clock := "clk"
   body :=
     .let_ "v" (.rd .p0 0)
-      (.when (isEven (.var .here)) (.wr .p0 0 (.binop .lshr (.var .here) (.const 1#8))))
+      (.ifThen (isEven (.var .here)) (.wr .p0 0 (.binop .lshr (.var .here) (.const 1#8))))
 
 /-- `rule multiply = let v = r.rd1 in if isodd(v) then r.wr1(3 * v + 1)`.
 Port 1 sees what `divide` wrote, so both rules can fire in one cycle. -/
@@ -278,7 +278,7 @@ def multiply : Rule scope where
   clock := "clk"
   body :=
     .let_ "v" (.rd .p1 0)
-      (.when (isOdd (.var .here))
+      (.ifThen (isOdd (.var .here))
         (.wr .p1 0 (.binop .add (.binop .mul (.const 3) (.var .here)) (.const 1))))
 
 /-- `schedule collatz = [divide; multiply]` -/
@@ -317,14 +317,14 @@ def inc_r : Rule scope where
   clock := "clk"
   body :=
     .let_ "v" (.rd .p0 0)
-      (.when (.binop .ult (.var .here) (.const 0b101#3)) (.wr .p0 0 (inc (.var .here))))
+      (.ifThen (.binop .ult (.var .here) (.const 0b101#3)) (.wr .p0 0 (inc (.var .here))))
 
 /-- `rule check_r = let v = r.rd1 in if even(v) then s.wr0(v)`. Port 1
 sees the value `inc_r` wrote earlier in the cycle: it is forwarded. -/
 def check_r : Rule scope where
   name := "check_r"
   clock := "clk"
-  body := .let_ "v" (.rd .p1 0) (.when (isEven (.var .here)) (.wr .p0 1 (.var .here)))
+  body := .let_ "v" (.rd .p1 0) (.ifThen (isEven (.var .here)) (.wr .p0 1 (.var .here)))
 
 /-- `schedule fwd = [inc_r; check_r]` -/
 def body : Body scope :=
@@ -1117,7 +1117,7 @@ def drain : Rule scope where
   name := "drain"
   clock := clock
   body :=
-    .when (.unop (.slice 0 1) (.call 6 0 .skip))
+    .ifThen (.unop (.slice 0 1) (.call 6 0 .skip))
       (.seq (.wr .p0 2 (.binop .add (.rd .p0 2) (.call 4 1 .skip)))
         (.seq (.wr .p0 3 (inc (.rd .p0 3))) (.act 4 0 .skip)))
 
@@ -1147,7 +1147,7 @@ every sixteen cycles the checksum seeds the generator, after `drain` and
 def reseed : Rule scope where
   name := "reseed"
   clock := clock
-  body := .when (.binop .eq (.unop (.slice 0 4) (.call 5 0 .skip)) (.const 15)) (.act 6 0 (.rd .p0 2))
+  body := .ifThen (.binop .eq (.unop (.slice 0 4) (.call 5 0 .skip)) (.const 15)) (.act 6 0 (.rd .p0 2))
 
 /-- The design's output, the checksum. -/
 def iface : Interface where
@@ -1231,7 +1231,7 @@ mem.deq()`: takes a ready response. -/
 def take : Rule scope where
   name := "take"
   clock := "slow"
-  body := .when (.call 3 0 .skip) (.seq (.wr .p0 1 (.binop .add (.rd .p0 1) (.call 3 1 .skip)))
+  body := .ifThen (.call 3 0 .skip) (.seq (.wr .p0 1 (.binop .add (.rd .p0 1) (.call 3 1 .skip)))
     (.act 3 0 .skip))
 
 /-- `rule issue @slow = mem.read(zext[16](addr.rd0)); addr.wr0(addr.rd0 +
@@ -1260,7 +1260,7 @@ rng.seed(seen.rd0)`. -/
 def reseed : Rule scope where
   name := "reseed"
   clock := "fast"
-  body := .when (.binop .eq (.unop (.slice 0 3) (.call 5 0 .skip)) (.const 7)) (.act 6 0 (.rd .p0 2))
+  body := .ifThen (.binop .eq (.unop (.slice 0 3) (.call 5 0 .skip)) (.const 7)) (.act 6 0 (.rd .p0 2))
 
 /-- The design's output, the sum, on `slow`. -/
 def iface : Interface where

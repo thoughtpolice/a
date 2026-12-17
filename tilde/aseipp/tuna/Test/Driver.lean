@@ -152,6 +152,78 @@ final: { rf := [0x2a#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x2a#8,
 -- A flat design is its own flattening.
 #guard exec ["--flatten", "run", "collatzEhr", "2"] == exec ["run", "collatzEhr", "2"]
 
+/-! ## Optimizing first
+
+`opt` prints the design flattened and optimized (`Design.optimize`), and
+`--opt` makes `run` and `fire` take it so. -/
+
+/-- A design file whose rule `bump` folds to one write and whose rule
+`never` always aborts, once its condition is folded. -/
+def deadText : String :=
+  "design dead\nclock clk\nmodule top : {}\n  reg r : bits 8 @clk = 0\n" ++
+  "  rule bump @clk =\n    if 1#2 + 0 == 1 then r.wr0(r.rd0 + (2 + 3)) else r.wr0(0)\n" ++
+  "  rule never @clk =\n    if 0#1 == 1 then r.wr0(1) else abort\n" ++
+  "  schedule clk = [never; bump]\n"
+
+/-- The program with `dead.tuna` read as `deadText`. -/
+def execDead (args : List String) : Output := exec args [("dead.tuna", .ok deadText)]
+
+-- Nothing in `collatz` folds: its optimization is its flattening, and runs
+-- the same, the plain trace and the formatted one alike.
+#guard exec ["opt", "collatz"] == exec ["flatten", "collatz"]
+#guard exec ["run", "--plain", "--opt", "collatz"] ==
+  exec ["run", "--plain", "--flatten", "collatz"]
+#guard exec ["run", "--opt", "collatz", "3"] == exec ["run", "--flatten", "collatz", "3"]
+-- Constants fold: `bump`'s condition is true and `2 + 3` is 5, and `never`'s
+-- condition is false, so it is `abort`, a rule that always fails, which is
+-- dropped with its item of the schedule.
+#guard execDead ["opt", "dead.tuna"] == { out := r#"design dead
+clock clk
+module top : {}
+  reg r : bits 8 @clk = 0x00#8
+  rule bump @clk =
+    r.wr0(r.rd0 + 0x05#8)
+  schedule clk = [bump]
+"# }
+-- The trace of the optimized design is the flattened one's without the
+-- dropped rule's failures.
+#guard execDead ["run", "--plain", "--flatten", "dead.tuna", "2"] ==
+  { out := "initial\n  r = 0x00#8\n" ++
+      "tick 1 clk: fired bump; failed never (abort)\n  r = 0x05#8\n" ++
+      "tick 2 clk: fired bump; failed never (abort)\n  r = 0x0a#8\n" }
+#guard execDead ["run", "--plain", "--opt", "dead.tuna", "2"] ==
+  { out := "initial\n  r = 0x00#8\n" ++
+      "tick 1 clk: fired bump\n  r = 0x05#8\n" ++
+      "tick 2 clk: fired bump\n  r = 0x0a#8\n" }
+-- `fire --opt` fires the optimized design's rules, which have no `never`.
+#guard execDead ["fire", "--opt", "dead.tuna", "never"] ==
+  { err := "tuna: dead has no rule named never; its rules are bump\n", code := 2 }
+#guard (execDead ["fire", "--opt", "dead.tuna", "bump"]).out.endsWith
+  "fire bump\n  state: { r := 0x05#8 }\n"
+-- A concatenation of constants is not folded, so `memConflict`'s writes
+-- keep printing their address and data as two arguments.
+#guard ((exec ["flatten", "memConflict"]).out.splitOn "\n").contains "    rf.wr0(0x0#2, 0x11#8)"
+#guard ((exec ["opt", "memConflict"]).out.splitOn "\n").contains "    rf.wr0(0x0#2, 0x11#8)"
+-- `--opt` flattens, with `--flatten` or without.
+#guard exec ["run", "--opt", "fifoPipe", "2"] ==
+  { out := render (runDesign .fjfj .empty fifoPipe.design.flatten.optimize 2) }
+#guard exec ["run", "--opt", "--flatten", "fifoPipe", "2"] == exec ["run", "--opt", "fifoPipe", "2"]
+-- The optimizations are proved for `fjfj` only.
+#guard ["run", "fire"].all fun cmd =>
+  let o := exec [cmd, "collatz", "divide", "--opt", "--mode", "strict"]
+  o.err.startsWith
+      ("tuna: --opt is refused with --mode strict: the optimizations are proved for fjfj " ++
+        "only\nusage:") &&
+    o.code == 2 && o.out.isEmpty
+#guard (exec ["run", "collatz", "--opt", "--mode", "fjfj"]).code == 0
+-- Every command but `run` and `fire` refuses `--opt`, `opt` too.
+#guard (exec ["print", "collatz", "--opt"]).err.startsWith
+  "tuna: --opt is an option of run and fire only\nusage:"
+#guard commands.all fun cmd =>
+  let o := exec [cmd, "collatz", "--opt"]
+  (o.err.startsWith "tuna: --opt is an option of run and fire only\n" && o.code == 2) ==
+    !["run", "fire"].contains cmd
+
 /-! ## Options and the commands they apply to
 
 An option applies to the commands its entry of `optionTable` lists, and
@@ -169,8 +241,8 @@ given to any other is an error, rather than ignored. -/
 #guard (exec ["verilog", "collatz", "--rtl"]).err.startsWith
   "tuna: --rtl is an option of run only\nusage:"
 #guard (exec ["list", "--flatten"]).err.startsWith
-  ("tuna: --flatten is an option of print, flatten, check, run, fire, verilog, images, parse, " ++
-    "cpp and testbench only\n")
+  ("tuna: --flatten is an option of print, flatten, opt, check, run, fire, verilog, images, " ++
+    "parse, cpp and testbench only\n")
 -- Nor does the usage take one.
 #guard (exec ["--plain"]).err.startsWith "tuna: --plain is an option of run only\n"
 -- The option is refused before the command's arguments are looked at, and
@@ -258,7 +330,7 @@ exits with 2. -/
 
 Every command that writes a memory's contents down refuses one of more than
 `2 ^ 20` entries, with one message (`Mem.unsupported?`): `cpp`, `verilog`,
-`print`, `flatten` and `run --plain`, and `check` reports it as an error.
+`print`, `flatten`, `opt` and `run --plain`, and `check` reports it as an error.
 The cycle semantics takes it, so `run` without `--plain` and `fire` do. -/
 
 /-- A memory of `2 ^ 24` bytes, all 0, and a rule writing it. The bounds
@@ -280,6 +352,7 @@ def hugeWhy : String := "memory big has 2 ^ 24 entries (up to 2 ^ 20 are support
 #guard verilog (.of huge) == { err := s!"tuna: huge cannot be compiled: {hugeWhy}\n", code := 2 }
 #guard print (.of huge) == { err := s!"tuna: huge cannot be printed: {hugeWhy}\n", code := 2 }
 #guard flatten (.of huge) == { err := s!"tuna: huge cannot be printed: {hugeWhy}\n", code := 2 }
+#guard opt (.of huge) == { err := s!"tuna: huge cannot be printed: {hugeWhy}\n", code := 2 }
 #guard run .fjfj (.of huge) 1 true ==
   { err := s!"tuna: huge cannot be traced: {hugeWhy}\n", code := 2 }
 #guard runStimulus .fjfj (.of huge) "s.stim" "tick clk\n" none true ==

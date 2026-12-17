@@ -86,7 +86,7 @@ def readTwice : Action Sβ [] .unit := .wr .p0 0 (.binop .add (.rd .p0 0) (.rd .
 /-- `if f(0) == 0 then r.wr0(f(1))`: a call of `f` in the condition and
 another in a branch, two on the path that takes the branch. -/
 def condAndBranch : Action Sβ [] .unit :=
-  .when (.binop .eq (.call 1 0 (.const 0)) (.const 0)) (.wr .p0 0 (.call 1 0 (.const 1)))
+  .ifThen (.binop .eq (.call 1 0 (.const 0)) (.const 0)) (.wr .p0 0 (.call 1 0 (.const 1)))
 
 /-- The table as (instance, method, count) numbers. -/
 def counts {S : Scope} {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : List (Nat × Nat × Nat) :=
@@ -407,7 +407,7 @@ def idle : Design where
       (.noMethods
         [⟨"bump", "clk", .wr .p0 0 (inc (.rd .p0 0))⟩,
          ⟨"copy", "clk", .wr .p0 1 (.rd .p0 0)⟩,
-         ⟨"idle", "clk", .when (.binop .eq (.rd .p0 0) (.const 0)) .skip⟩]
+         ⟨"idle", "clk", .ifThen (.binop .eq (.rd .p0 0) (.const 0)) .skip⟩]
         (Body.singleClock "clk" [.ruleAt 0, .ruleAt 1, .ruleAt 2]))
       (.cons "r" (.reg r8) (.cons "u" (.reg r8) .nil))
 

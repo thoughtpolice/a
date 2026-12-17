@@ -9,6 +9,9 @@ public import Tuna.Proofs.Flatten
 public import Tuna.Proofs.Refinement
 public import Tuna.Proofs.Spec
 public import Tuna.Proofs.Compile
+public import Tuna.Proofs.Equiv
+public import Tuna.Proofs.KernelEquiv
+public import Tuna.Proofs.Schedule
 
 /-!
 # The theorems
@@ -28,8 +31,9 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   `tickSteps_fired`, `tickSteps_value`, `tickSteps_action` for flat
   designs, `tickSteps_fired_tree`, `tickSteps_value_tree`,
   `tickSteps_action_tree` for every design;
-- **Flatten**: `flatten_tick`, `flatten_denot`, `flatten_isFlat`
-  (`Tuna.Proofs.Flatten`, `Tuna.Flat.Flatten`);
+- **Flatten**: `flatten_tick`, `flatten_denot`, `flatten_isFlat`,
+  `flatten_toFlat?`, `flatten_compile` (`Tuna.Proofs.Flatten`,
+  `Tuna.Proofs.Flat`);
 - **Refinement** (Fjfj §6): `refines_refl`, `refines_trans`,
   `body_refines`, `replace_refines`, `refines_behaviors`
   (`Tuna.Proofs.Refinement`);
@@ -40,7 +44,13 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
   `body_spec_refines`, `evalRel_ofDenot`, `body_denotRel_ofDenot`,
   `replace_refinesSpec` (`Tuna.Proofs.Spec`);
 - **Compiler** (Kôika's Theorem 2): `compile_step`, `compile_outputs`,
-  `compile_fired` (`Tuna.Proofs.Compile`).
+  `compile_fired` (`Tuna.Proofs.Compile`);
+- **Optimizations** (*Optimizations* in the notes): `rewrite_equiv`,
+  `opt_tick_node`, `opt_tick`, `opt_fired`, `opt_compile`, `opt_denot`,
+  `oraat_opt`, `itemsCommute_of_disjoint`, `itemsCommute_of_exclusive`,
+  and the passes, `foldConsts_sound`, `dropDeadRules_sound`,
+  `swapDisjoint_sound` (`Tuna.Proofs.Equiv`, `Tuna.Proofs.KernelEquiv`,
+  `Tuna.Proofs.Schedule`).
 
 Nothing is left to prove: a theorem still to prove would be stated here
 as a proposition (`def … : Prop`), with what it is waiting for, and the
@@ -354,9 +364,11 @@ flattened design starts in the flattened initial state, has the same rules
 by name and in order, and firing a rule, reading an output, driving an
 input and resetting from a flattened state agree with the design's up to
 why something failed (`Agree`), ending in the flattened state. In
-`Mode.fjfj`; the oracle's externs have no rules of their own (which the
-flattening would otherwise list last). -/
-theorem flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I args, (O.denot e I args).rules = []) :
+`Mode.fjfj`; the design's externs have no rules of their own under the
+oracle (which the flattening would otherwise list last), which holds of
+every oracle for a design without externs. -/
+theorem flatten_denot (D : Design) (O : Oracle)
+    (hO : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) :
     (D.flatten.denot .fjfj O).init = D.flatState O (D.denot .fjfj O).init ∧
       (D.flatten.denot .fjfj O).rules.map Prod.fst = (D.denot .fjfj O).rules.map Prod.fst ∧
       (∀ name s, Agree (fun s₁ s₂ => s₁ = D.flatState O s₂)
@@ -370,10 +382,26 @@ theorem flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I args, (O.denot e I
 
 /-- **The flattening is flat** (`Module.flatten_isFlat`): every module's
 flattening is a leaf or a node whose children have no children (registers,
-memories, externs, and the tokens of former sub-modules), so every
-flattened design compiles to circuits. No hypotheses. -/
+memories, externs, and the tokens of former sub-modules). No hypotheses. -/
 theorem flatten_isFlat {I : Interface} (M : Module I) : M.flatten.IsFlat :=
   Module.flatten_isFlat M
+
+/-- **The flattening is a flat module** (`Module.flatten_toFlat?`): a
+node's flattening converts to a `FlatModule`, the circuit compiler's
+input, since its children, registers, memories, externs and tokens, are
+all leaves (`Module.toLeaf?`); a register, a memory or an extern flattens
+to itself, which is not a node and does not. -/
+theorem flatten_toFlat? {I : Interface} (M : Module I) :
+    M.flatten.toFlat?.isSome = match M with | .node _ _ => true | _ => false :=
+  Module.flatten_toFlat? M
+
+/-- **Every flattened design compiles** (`Design.flatten_compile`): a
+design whose top module is a node compiles to circuits after flattening.
+No other hypotheses. -/
+theorem flatten_compile (D : Design) :
+    D.flatten.compile.isSome =
+      match D.iface, D.top with | _, .node _ _ => true | _, _ => false :=
+  Design.flatten_compile D
 
 /-! ## Refinement (Fjfj §6) -/
 
@@ -527,8 +555,8 @@ theorem replace_refinesSpec (mode : Mode) (O : Oracle) {S : Scope} (body : Body 
 /-! ## The compiler (Kôika's Theorem 2) -/
 
 /-- **The compiler is correct** (`Design.compile_step`): for a design that
-compiles (`Design.compile`, which every flattened design does,
-`flatten_isFlat`) and an oracle total on the design's externs
+compiles (`Design.compile`, which every flattened design with a node at
+the top does, `flatten_compile`) and an oracle total on the design's externs
 (`Oracle.TotalOn`: their value methods never fail; implied by
 `Oracle.Total`, and true of every oracle for a design without externs),
 evaluating the circuits of clock `c` (`Compiled.step`) from any state,
@@ -563,5 +591,158 @@ theorem compile_fired {D : Design} {C : Compiled D} (hC : D.compile = some C) {O
       ((C.fired O c env resets R).filter (!·.2)).map (·.1) =
         (D.tick .fjfj O c env R resets).2.fired.failed.map (·.1) :=
   Design.compile_fired hC hO c env resets R
+
+/-! ## Optimizations -/
+
+/-- **A local rewrite that is sound at every node is sound everywhere**
+(`Action.rewrite_cycleEquiv`, `Action.rewrite_evalEquiv`): if `f` returns
+an action equivalent to its argument, in a cycle and in the kernel
+(`Action.Equiv`), so does `Action.rewrite f`, which applies it at every
+node, children first. -/
+theorem rewrite_equiv {S : Scope} (f : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Action S Γ τ)
+    (hf : ∀ {Γ : Ctx} {τ : Ty} (a : Action S Γ τ), Action.Equiv a (f a)) {Γ : Ctx} {τ : Ty}
+    (a : Action S Γ τ) : Action.Equiv a (Action.rewrite f a) :=
+  ⟨Action.rewrite_evalEquiv f (fun a => (hf a).1) a,
+    Action.rewrite_cycleEquiv f (fun a => (hf a).2) a⟩
+
+/-- **A tick-equivalent top body ticks the same** (`Design.applyTop_tick_node`):
+for a design whose top module is a node over `cs`, replacing the node's
+parts by tick-equivalent ones (`Body.TickEquiv`, what every pass of
+`Tuna.Opt` is proved to produce) keeps every tick's state, log and
+results for the environment, failures told apart only up to their
+reasons. The states and logs of the two designs are the same type by
+definition. No other hypotheses. -/
+theorem opt_tick_node {S : Scope} {I : Interface} (O : Oracle) (name : String)
+    (clocks : List String) (resets : List ResetDecl) (cs : (j : Fin S.length) → Module S[j].2)
+    {p p' : Body.Parts S I} (h : Body.TickEquiv O cs p p') (c : String) (env : TickEnv I)
+    (s : (Design.ofTopParts name clocks resets cs p).State O) (rs : String → Bool) :
+    let D := Design.ofTopParts name clocks resets cs p
+    let D' := Design.ofTopParts name clocks resets cs p'
+    (D.tick .fjfj O c env s rs).1 = (D'.tick .fjfj O c env s rs).1 ∧
+      (D.tick .fjfj O c env s rs).2.log = (D'.tick .fjfj O c env s rs).2.log ∧
+      (D.tick .fjfj O c env s rs).2.out.forget = (D'.tick .fjfj O c env s rs).2.out.forget :=
+  Design.applyTop_tick_node name clocks resets cs h c env s rs
+
+/-- **An optimization ticks the same** (`Design.applyTop_tick`): an
+optimization that makes tick-equivalent parts of every body keeps every
+tick of every design: the same state and log (`HEq`, since the states'
+types are the same only after a case on the top module: a leaf at the
+top is left alone) and the same results up to failures. -/
+theorem opt_tick (O : Oracle) (o : BodyOpt)
+    (ho : ∀ {S : Scope} {I : Interface} (p : Body.Parts S I)
+      (cs : (j : Fin S.length) → Module S[j].2), Body.TickEquiv O cs p (o p))
+    (D : Design) (c : String) (env : TickEnv D.iface) (rs : String → Bool) (s : D.State O)
+    (s' : (D.applyTop o).State O) (hs : HEq s s') :
+    HEq (D.tick .fjfj O c env s rs).1 ((D.applyTop o).tick .fjfj O c env s' rs).1 ∧
+      HEq (D.tick .fjfj O c env s rs).2.log ((D.applyTop o).tick .fjfj O c env s' rs).2.log ∧
+      (D.tick .fjfj O c env s rs).2.out.forget =
+        ((D.applyTop o).tick .fjfj O c env s' rs).2.out.forget :=
+  Design.applyTop_tick o ho D c env rs s s' hs
+
+/-- **An optimization that keeps every rule reports the same rules**
+(`Design.applyTop_fired`): with `Body.SameFired`, a tick of the
+optimized design reports the same rules fired and failed, up to why they
+failed. -/
+theorem opt_fired (O : Oracle) (o : BodyOpt)
+    (ho : ∀ {S : Scope} {I : Interface} (p : Body.Parts S I)
+      (cs : (j : Fin S.length) → Module S[j].2), Body.SameFired O cs p (o p))
+    (D : Design) (c : String) (env : TickEnv D.iface) (rs : String → Bool) (s : D.State O)
+    (s' : (D.applyTop o).State O) (hs : HEq s s') :
+    (D.tick .fjfj O c env s rs).2.fired.forget =
+      ((D.applyTop o).tick .fjfj O c env s' rs).2.fired.forget :=
+  Design.applyTop_fired o ho D c env rs s s' hs
+
+/-- **An optimized design compiles when the design did**
+(`Design.applyTop_compile`): an optimization keeps the children of the
+top node, which is all the circuit compiler asks of it. -/
+theorem opt_compile (o : BodyOpt) (D : Design) :
+    (D.applyTop o).compile.isSome = D.compile.isSome :=
+  Design.applyTop_compile o D
+
+/-- **An optimization of the schedule alone keeps the kernel**
+(`Design.denot_applyTop`): the kernel never reads a schedule, so the
+optimized design's denotation is the design's, in both modes. -/
+theorem opt_denot (o : BodyOpt) (ho : o.ScheduleOnly) (mode : Mode) (O : Oracle) (D : Design) :
+    (D.applyTop o).denot mode O = D.denot mode O :=
+  Design.denot_applyTop o ho mode O D
+
+/-- **ORAAT through an optimization of the schedule** (`Design.oraat_tree_applyTop`):
+every tick of a node-shaped design whose top body's schedule an
+optimization changed is replayed by the original's kernel, under
+`oraat_tree`'s hypotheses for the optimized design (no externs, well
+formed, the rule names distinct, a declared clock, only its resets
+asserted), from the state the tick starts in to the state it commits: a
+reordered schedule changes which rules fire together, never what the
+rules do. -/
+theorem oraat_opt (o : BodyOpt) (ho : o.ScheduleOnly) (O : Oracle) {S : Scope} {I : Interface}
+    (name : String) (clocks : List String) (resets : List ResetDecl) (p : Body.Parts S I)
+    (cs : (j : Fin S.length) → Module S[j].2)
+    (hno : (Design.ofTopParts name clocks resets cs p).externs = [])
+    (hwf : ((Design.ofTopParts name clocks resets cs p).applyTop o).WF)
+    (hnames : (Design.ofTopParts name clocks resets cs p).ruleNames.Nodup) {c : String}
+    (hc : c ∈ clocks) {rs : String → Bool} (hres : ∀ d ∈ resets, rs d.name = true → d.clock = c)
+    (env : TickEnv I) (R : (j : Fin S.length) → (cs j).State O) :
+    Design.Replays .fjfj O (Design.ofTopParts name clocks resets cs p)
+      (((Design.ofTopParts name clocks resets cs p).applyTop o).tickSteps .fjfj O c env R rs)
+      R (((Design.ofTopParts name clocks resets cs p).applyTop o).tick .fjfj O c env R rs).1 :=
+  Design.oraat_tree_applyTop o ho O name clocks resets p cs hno hwf hnames hc hres env R
+
+/-- **Constant folding is sound** (`Opt.foldConsts_tickEquiv`,
+`Opt.foldConsts_kernelEquiv`, `Opt.foldConsts_sameFired`): over any
+children, the folded parts tick as the parts do and mean the same to the
+kernel, and report the same rules. -/
+theorem foldConsts_sound {S : Scope} {I : Interface} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (p : Body.Parts S I) :
+    Body.Equiv O cs p (Opt.foldConsts p) ∧ Body.SameFired O cs p (Opt.foldConsts p) :=
+  ⟨⟨Opt.foldConsts_tickEquiv O cs p, Opt.foldConsts_kernelEquiv _ p⟩,
+    Opt.foldConsts_sameFired O cs p⟩
+
+/-- **Rules that call no instance in common commute in a schedule**
+(`Body.itemsCommute_of_disjoint`): a rule's run within a cycle depends on
+the log at the instances it calls only and leaves the other logs as they
+were, so two such rules leave the same log and results in either order
+(`Body.ItemsCommute`), whatever the children. -/
+theorem itemsCommute_of_disjoint {S : Scope} (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
+    (b : Body S) (c : String) (i j : Fin b.rules.length)
+    (hij : b.rules[i].Disjoint b.rules[j] = true) :
+    Body.ItemsCommute O cs b c (.rule i) (.rule j) :=
+  Body.itemsCommute_of_disjoint O cs b c i j hij
+
+/-- **Exclusive rules commute in a schedule** (`Body.itemsCommute_of_exclusive`):
+two rules of which at most one can fire from any log, and after one of
+which the other fails (`Body.Exclusive`), leave the same log and results
+in either order. -/
+theorem itemsCommute_of_exclusive {S : Scope} (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
+    (b : Body S) (c : String) (i j : Fin b.rules.length) (h : Body.Exclusive O cs b i j) :
+    Body.ItemsCommute O cs b c (.rule i) (.rule j) :=
+  Body.itemsCommute_of_exclusive O cs b c i j h
+
+/-- **Dropping the rules that always fail is sound**
+(`Opt.dropDeadRules_tickEquiv`, `Opt.dropDeadRules_kernelEquiv`,
+`Opt.dropDeadRules_fired`): over any children, the parts without them
+tick as the parts do and mean the same to the kernel, and every tick
+fires the same rules; only the dropped rules' failures go unreported. -/
+theorem dropDeadRules_sound {S : Scope} {I : Interface} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (p : Body.Parts S I) :
+    Body.Equiv O cs p (Opt.dropDeadRules p) ∧
+      ∀ (c : String) (env : Option (TickEnv I)) (path : List String) (R : Body.ChildState O cs)
+        (L : Body.ChildLog cs),
+        ((Module.node (Body.ofParts I p) cs).runSchedule .fjfj O c env path R L).2.2.fired =
+          ((Module.node (Body.ofParts I (Opt.dropDeadRules p)) cs).runSchedule .fjfj O c env path
+            R L).2.2.fired :=
+  ⟨⟨Opt.dropDeadRules_tickEquiv O cs p, Opt.dropDeadRules_kernelEquiv _ p⟩,
+    Opt.dropDeadRules_fired O cs p⟩
+
+/-- **Swapping two adjacent disjoint rules is sound**
+(`Opt.swapDisjoint_tickEquiv`, `Opt.swapDisjoint_kernelEquiv`): over any
+children, the parts with items `k` and `k + 1` of clock `c`'s schedule
+swapped, when both are rules with disjoint footprints, tick as the parts
+do and mean the same to the kernel (the schedule alone changed); the two
+rules are reported in the other order. This is the step every reordering
+of a schedule is made of. -/
+theorem swapDisjoint_sound {S : Scope} {I : Interface} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (c : String) (k : Nat) (p : Body.Parts S I) :
+    Body.Equiv O cs p (Opt.swapDisjoint c k p) :=
+  ⟨Opt.swapDisjoint_tickEquiv O cs c k p, Opt.swapDisjoint_kernelEquiv _ c k p⟩
 
 end Tuna.Theorems

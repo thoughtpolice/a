@@ -607,6 +607,32 @@ every clock and whatever resets are asserted. -/
     (mem m).commit O c rdecls resets R (Log.empty (mem m)) = R :=
   commitMem_empty m c R
 
+/-- A tree without rules does nothing below the top, where the
+environment calls nothing: every rule item is out of range, every `inst`
+item runs a child's schedule, which does nothing in turn, and every
+`value` and `action` item waits for an environment. So a leaf has no
+schedule to speak of: a register, a memory, an extern, or a node with
+neither children nor rules, such as a flattening's token. -/
+theorem runSchedule_rules_nil (mode : Mode) (O : Oracle) (c : String) {I : Interface}
+    (M : Module I) (hM : M.rules = []) (path : List String) (R : M.State O) (L : M.Log) :
+    M.runSchedule mode O c none path R L = (L, TickOut.empty I, Fired.empty) := by
+  induction M generalizing path with
+  | @node S body children ih =>
+    simp only [rules, List.append_eq_nil_iff, List.map_eq_nil_iff, List.flatMap_eq_nil_iff,
+      List.mem_finRange, true_implies] at hM
+    obtain ⟨hr, hch⟩ := hM
+    simp only [runSchedule, ih _ (hch _)]
+    induction body.schedule c with
+    | nil => rfl
+    | cons item items ih' =>
+      refine (congrArg (List.foldl _ · items) ?_).trans ih'
+      cases item with
+      | rule i => exact absurd i.isLt (by simp [hr])
+      | inst j => exact Prod.ext (updateAt_self (L : Body.ChildLog children) j) rfl
+      | value m => rfl
+      | action m => rfl
+  | _ => rfl
+
 end Module
 
 end Tuna

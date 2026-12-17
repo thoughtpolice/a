@@ -1111,8 +1111,10 @@ Design.toFlat? : (D : Design) → Option (FlatModule D.iface)
 `FlatModule` is indexed like `Module.node`, so `toModule` needs no cast
 and its state is one leaf state per position by definition. Its `State`,
 `Log` and `tick` are those of `toModule`. Every example but `fifoPipe`,
-`fifoPipe2` and `fjfjViolation` is flat, and **every design compiles
-after flattening**: `Module.flatten`'s children are registers, memories,
+`fifoPipe2` and `fjfjViolation` is flat, and **every design whose top
+module is a node compiles after flattening** (`Design.flatten_compile`;
+a register, a memory or an extern at the top is its own flattening and
+has no schedule to compile): `Module.flatten`'s children are registers, memories,
 externs and tokens, and a token is a childless node (`Leaf.childless`, a
 node over the empty scope without rules, so its schedule does nothing
 below the top). A childless node has no state and its log records
@@ -2385,10 +2387,19 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
      flattened initial state, has the same rules by name and in order, and
      firing a rule, calling a method and resetting commute with
      `Design.flatState`, success and failure agreeing (`Agree`); the
-     oracle's externs are assumed to have no rules of their own, which
-     would otherwise come last in the flattening (`Design.flatten_fire`
-     assumes it only of the design's own externs, so of none for a design
-     without externs).
+     design's own externs are assumed to have no rules of their own under
+     the oracle, which would otherwise come last in the flattening, so
+     nothing is assumed of a design without externs.
+   - `Module.flatten_toFlat?` and `Design.flatten_compile`: a node's
+     flattening converts to a flat module (`Module.toFlat?`), its
+     children, the tree's registers, memories and externs and the tokens
+     of its former sub-modules, being leaves (`Module.toLeaf?`), so a
+     design whose top module is a node compiles after flattening; a top
+     register, memory or extern is not a node and never compiles. With
+     `Module.applyTop_toFlat?` and `Design.applyTop_compile`
+     (`Tuna/Proofs/Flat.lean`), an optimization of the top's body keeps
+     the children, all that `toFlat?` looks at, so a flattened and
+     optimized design compiles.
 
    Failures' reasons may differ (a second action call on a former child
    is one on its token; a failure in an inlined method is not wrapped in
@@ -2522,6 +2533,176 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    cycle, refines its body over the arbitrary queue as `fifoPipe` does
    (`fifoPipe2_refinesSpec`).
 
+5. **Optimizations** (*Optimizations*), proved in `Tuna/Proofs/Equiv.lean`
+   (within a cycle), `Tuna/Proofs/KernelEquiv.lean` (the kernel) and
+   `Tuna/Proofs/Schedule.lean` (schedules), in `Mode.fjfj`:
+   - `rewrite_equiv`: a local rewrite that is equivalent at every node
+     (`Action.Equiv`, in a cycle and in the kernel) is equivalent applied
+     everywhere by `Action.rewrite`, since both equivalences are
+     congruences for every context of `Action`;
+   - `opt_tick_node`: for a design whose top module is a node, replacing
+     its parts by tick-equivalent ones (`Body.TickEquiv`) keeps every
+     tick's state, log and results up to failures, at the same state type
+     (`Design.ofTopParts`); `opt_tick` is the same for `Design.applyTop`
+     of any design, the states related by `HEq`; `opt_fired` adds the rules
+     reported, under `Body.SameFired`; `Design.runCycles_node` carries it
+     over a run of cycle events; `opt_compile`: an optimized design
+     compiles when the design did;
+   - `opt_denot`: an optimization of the schedule alone
+     (`BodyOpt.ScheduleOnly`) keeps the kernel denotation, in both modes,
+     and `oraat_opt` is ORAAT through it: every tick of the optimized
+     design is replayed by the original's kernel;
+   - `itemsCommute_of_disjoint`, `itemsCommute_of_exclusive`: two rules
+     with disjoint footprints (`Rule.Disjoint`), or exclusive ones
+     (`Body.Exclusive`), commute in a schedule (`Body.ItemsCommute`), by
+     `Body.cycleEval_frame` and `Body.cycleEval_local` (a rule's run
+     within a cycle reads and writes the logs of the instances it calls
+     only) and `Body.foldl_swap_adjacent` (adjacent commuting items may be
+     swapped under the schedule's fold);
+   - the passes: `foldConsts_sound` (tick-equivalent, same rules, same
+     kernel), `dropDeadRules_sound` (tick-equivalent, same rules fired,
+     same kernel; the dropped rules' failures go unreported),
+     `swapDisjoint_sound` (tick-equivalent, same kernel; the two rules
+     reported in the other order).
+
+## Optimizations
+
+An optimization rewrites a design and comes with a proof that the design
+still does the same. Bluespec's compiler does a great deal of this (its
+scheduler fits as many rules as it can into a cycle, splits rules on
+`if`, merges calls in exclusive branches, folds constants, drops dead
+rules); Tuna's optimizations are written in `Tuna/Opt/` and proved in
+`Tuna/Proofs/Opt.lean` against the relations of
+`Tuna/Semantics/Equiv.lean`, whose theorems are in
+`Tuna/Proofs/Equiv.lean`. This section is the framework: what an
+optimization is, what it must preserve, and what is proved once so that
+each optimization proves only what is its own.
+
+**Where.** An optimization runs after flattening, on the top module's
+body: in a flattened design every rule and every method body is in one
+place, the children are registers, memories, externs and the tokens of
+former sub-modules, and the three backends take exactly this. The
+state and the log of a node depend on its children only, not on its
+body (`Module.State`, `Module.Log`), so an optimized body has the same
+states and logs as the original by definition and the theorems need no
+map between them, unlike flattening's `flatState`. An optimization is a
+function on the body's parts, `BodyOpt`, its rules, method bodies and
+schedules without the interface (`Body.Parts`), built back into a body
+with the interface it had (`Body.ofParts`), so that the node takes the
+optimized body without a cast; `Design.applyTop` applies it to the top
+node and leaves a design whose top is a leaf alone. `Design.optimize` is
+`Opt.default`, every pass in order. `tuna opt` prints the flattened,
+optimized design, and `--opt` makes `run` and `fire` take it, refused
+with `--mode strict` (`Driver.prepare`, *Conventions*): `run --plain
+--opt` is the flattened design's plain trace but for the failures of the
+rules dropped, which `Test/Opt.lean` checks on every example.
+
+**What is preserved.** The mode is `Mode.fjfj`, the one the backends
+implement: `Mode.strict` aborts a second value call of one method within
+a rule, which a well-formed design may make with a unit argument, so an
+optimization that moves or drops a value call may change what strict
+mode does, as flattening already does. Two things are preserved, one per
+semantics, and the ORAAT theorem relates them:
+
+- a tick (*Semantics 2*): from every state, with every environment and
+  resets, the optimized design's tick of every clock ends in the same
+  state, with the same log and the same results for the environment,
+  failures told apart only up to their reasons, as `Design.flatten_tick`
+  says of flattening. Which rules fired is reported separately
+  (`Body.SameFired`): an optimization that drops or renames a rule
+  changes the names a tick reports without changing what the design
+  does, and one that swaps two rules changes their order;
+- the kernel (*Semantics 1*): the optimized body's denotation and the
+  original's refine each other (`Body.KernelEquiv`, `Denot.Refines` both
+  ways), so by trace inclusion (theorem 4) the environment can see of one
+  whatever it can see of the other. A schedule is not part of the kernel
+  denotation, so an optimization of the schedule alone preserves it by
+  definition, and ORAAT (theorem 1), for every schedule, explains each
+  tick of the optimized design by the kernel, that is, by the original's
+  rules.
+
+**The relations**, from the inside out, each a congruence for the
+contexts above it (`Tuna/Proofs/Equiv.lean`):
+
+1. actions: `Action.CycleEquiv a a'` says that against any children, any
+   invokers of theirs, state, logs, environment and calls so far, the
+   two run the same within a cycle: both fail, or both succeed with the
+   same value, the same log and the same α, under `Agree` (β is left
+   out: `Mode.fjfj` records it and never reads it); `Action.EvalEquiv`
+   says the same of the kernel's `eval`; `Action.Equiv` is both. They
+   are congruences for every context of `Action` (`let_`, `seq`, `ite`,
+   operators, call arguments), so a local rewrite that is sound at a
+   node is sound when `Action.rewrite` applies it at every node, children
+   first;
+2. bodies over the same children: `Body.TickEquiv O cs p p'` says the
+   methods of the two parts run the same within a cycle and their
+   schedules, run as the top module's or as an `inst` item at any path,
+   leave the same log and results; `Body.KernelEquiv subs p p'`;
+   `Body.Equiv` is both. Rules whose bodies are equivalent and methods
+   whose bodies are make the parts tick-equivalent
+   (`Body.Parts.mapActions`), and a body's kernel denotation is a
+   congruence of its rules' and methods' `eval`;
+3. items of a schedule: `Body.ItemsCommute O cs b c x y` says that
+   running `x` then `y` or `y` then `x` leaves the same log and results.
+   Two rules that call no instance in common commute (`Rule.Disjoint`:
+   a rule's run depends on the state and the log at the instances it
+   calls only, leaves the others' logs as they were, and logs with
+   disjoint supports append in either order), and so do two exclusive
+   rules (`Body.Exclusive`: at most one of them can fire from any log,
+   and after one fires the other fails). A schedule with two adjacent
+   commuting items swapped is tick-equivalent to the original, and
+   swapping is the step every reordering is made of;
+4. the design: a tick-equivalent top body gives a design that ticks the
+   same (`Design.applyTop_tick`), hence runs the same over any list of
+   cycle events, and its kernel is the original's.
+
+**Soundness of a pass** is then the local fact: for `Opt.foldConsts`,
+that each rewrite of `Opt.foldStep` is an `Action.Equiv` (an operator on
+constants is its value, a conditional on a constant condition is the
+branch taken, `skip` before an action is that action), which `rewrite`
+and `mapActions` lift to the design; for `Opt.dropDeadRules`, that a
+rule whose body `Action.alwaysFails` never changes a log in either
+semantics, so dropping it and its schedule items keeps every tick's log
+and results and the kernel's steps; for `Opt.swapDisjoint`, that two
+rules with disjoint footprints commute. Each pass's theorem is stated in
+`Tuna/Theorems.lean` with the others.
+
+**Bluespec's optimizations, in these terms.** Constant folding, CSE of
+value calls (a value call reads the beginning-of-cycle state and the
+marks it leaves are idempotent) and merging a method's calls in
+exclusive branches into one call with a muxed argument are tick
+equivalences of the body. Dropping rules that never fire is a tick
+equivalence up to the names reported. Reordering a schedule so that
+rules that do not conflict fire together, Bluespec's scheduler, is a
+sequence of swaps of commuting items when it keeps a tick's result, and
+otherwise, since the kernel ignores schedules, a change ORAAT explains:
+every tick of the reordered design is a run of the original's rules; what
+such a reordering gains is measured, not proved. Splitting a rule on
+`if` into two exclusive rules is a kernel refinement in both directions
+(each half's step is the whole rule's, and the rule's step is one
+half's), not a tick equivalence in general: the second half's condition
+can see the first half's port-0 writes through `rd1`, and an abort in
+one branch no longer aborts the other. Aggressive implicit conditions
+(a method's readiness guarding only the branch that calls it) is what
+Tuna's semantics do already, since a call that fails aborts the rule
+wherever it is. Exclusivity-aware muxes and the scheduler's conflict
+matrix are the circuit compiler's business (*Circuits*): its logs are
+muxed per branch already, and a port that no earlier rule touches folds
+out of a rule's `wf`.
+
+**Limits, for now.** Only the top node is optimized, so sub-modules are
+optimized by flattening first; an optimization of a child in place would
+need the cycle-level analogue of the refinement congruence (`Body.denot_refines`),
+relating the states of two trees. Well-formedness of the optimized design
+is checked by `tuna check` rather than proved preserved, and ORAAT for the
+optimized design assumes it. The static conflict analysis is coarse:
+footprints are instances, not ports, so two rules reading one register
+through port 0 are not yet known to commute; the finer analysis follows
+Kôika's rules of *Semantics 2* (a `rd0` and a `wr0` of one register are
+sequentially composable in one order only, two `rd0` always). Guards have
+no syntax of their own, so exclusivity is a semantic condition with no
+static check yet.
+
 ## Why no wires
 
 Bluespec's `Wire`/`RWire`/`PulseWire` carry a value within one clock
@@ -2572,13 +2753,18 @@ if the pattern matters. We keep the core honest about ORAAT first.
   `abort` whose type no position gives is written `(abort : bits 8)`.
 - `Examples.all` lists every example design with its oracle, the
   library's after the example's own externs. The `tuna` program (`list`,
-  `externs`, `print`, `flatten`, `check`, `run`, `fire`, `verilog`,
+  `externs`, `print`, `flatten`, `opt`, the design flattened and optimized
+  (*Optimizations*), `check`, `run`, `fire`, `verilog`,
   `images <example> <dir>`, which writes the `$readmemh` files of the
   images that the SystemVerilog's library instances read, `cpp`,
   `testbench`, `parse`, on an example or a design file, and the
   options `--mode`, for `run` and `fire`, `--flatten`, for every command
-  that takes an example, `--plain`, `--rtl` and `--stimulus <file>`, for
-  `run`, and `--externs`, for `verilog`) is
+  that takes an example, `--opt`, for `run` and `fire`, which take the
+  design as `opt` prints it, and not in mode `strict`, since the
+  optimizations are proved for `fjfj` only (`Driver.prepare` makes the
+  design a command takes, flattened, optimized or neither), `--plain`,
+  `--rtl` and `--stimulus <file>`, for `run`, and `--externs`, for
+  `verilog`) is
   `Driver.exec`, a pure function from arguments to output, files to write
   (`Output.files`, which `main` writes) and exit code,
   tested with `#guard`s; `Driver.main`, which `Main` runs, reads the design

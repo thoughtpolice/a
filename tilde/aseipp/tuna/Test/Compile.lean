@@ -239,7 +239,7 @@ namespace fwdRd0
 def check_r : Rule fwd.scope where
   name := "check_r"
   clock := "clk"
-  body := .let_ "v" (.rd .p0 0) (.when (isEven (.var .here)) (.wr .p0 1 (.var .here)))
+  body := .let_ "v" (.rd .p0 0) (.ifThen (isEven (.var .here)) (.wr .p0 1 (.var .here)))
 
 /-- `fwd` with that `check_r`. -/
 def design : Design where
@@ -774,7 +774,7 @@ def rule (i : Nat) : Rule scope where
   name := s!"r{i}"
   clock := "clk"
   body :=
-    .when (.binop .eq (.rd .p0 0) (.const (BitVec.ofNat 16 i)))
+    .ifThen (.binop .eq (.rd .p0 0) (.const (BitVec.ofNat 16 i)))
       (.wr .p0 0 (.binop .add (.rd .p0 0) (.const 1)))
 
 /-- Rules `0` to `k - 1` over `r`, in that order. -/

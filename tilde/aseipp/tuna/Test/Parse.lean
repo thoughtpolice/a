@@ -111,9 +111,9 @@ def layout : Rule scope where
   name := "layout"
   clock := "clk"
   body :=
-    .seq (.ite c₁ (.when c₂ (.wr .p0 0 (.const 1))) (.wr .p0 0 (.const 2)))
-    (.seq (.when c₁ (.wr .p0 0 (.const 3)))
-    (.seq (.when c₁ (.seq (.wr .p0 0 (.const 4)) (.wr .p0 1 .skip)))
+    .seq (.ite c₁ (.ifThen c₂ (.wr .p0 0 (.const 1))) (.wr .p0 0 (.const 2)))
+    (.seq (.ifThen c₁ (.wr .p0 0 (.const 3)))
+    (.seq (.ifThen c₁ (.seq (.wr .p0 0 (.const 4)) (.wr .p0 1 .skip)))
     (.seq (.ite c₁ (.wr .p0 0 (.const 5))
         (.ite c₂ (.seq (.wr .p0 0 (.const 6)) (.wr .p0 1 .skip)) (.wr .p0 0 (.const 7))))
       (.wr .p0 0 (.binop .add (.seq (.wr .p0 1 .skip) (.rd .p0 0)) (.const 1))))))

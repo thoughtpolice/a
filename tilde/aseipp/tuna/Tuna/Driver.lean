@@ -5,6 +5,7 @@ module
 
 public import Tuna.Semantics.Kernel
 public import Tuna.Flat.Flatten
+public import Tuna.Opt.Local
 public import Tuna.Check.Lint
 public import Tuna.Concrete.Pretty
 public import Tuna.Backend.Verilog
@@ -26,10 +27,12 @@ tuna list                                    one example per line
 tuna externs                                 the library's externs (`Tuna.Externs`)
 tuna print <example>                         the design in the concrete syntax
 tuna flatten <example>                       the design flattened (`Design.flatten`)
+tuna opt <example>                           ... and optimized (`Design.optimize`)
 tuna check <example>                         problems, unbound externs, unsupported memories, lints
 tuna run <example> [cycles=5] [--mode M]     the cycle semantics, cycle by cycle
-         [--plain] [--stimulus F]            ... driven by the stimulus F
+         [--plain] [--stimulus F] [--opt]    ... driven by the stimulus F
 tuna fire <example> <rule>... [--mode M]     the kernel, one rule at a time
+         [--opt]
 tuna verilog <example> [--externs]           the design compiled to SystemVerilog
 tuna images <example> <dir>                  the $readmemh files its SystemVerilog reads
 tuna parse <file>                            whether a design file parses and elaborates
@@ -66,6 +69,10 @@ Options may appear anywhere, and each applies to some commands only
 and `fire`; `--flatten`, which makes a command take the example flattened
 (`Design.flatten`), so that `tuna verilog --flatten fifoPipe` compiles a
 design with sub-modules, to every command that takes an example;
+`--opt`, which makes `run` and `fire` take the example flattened and
+optimized (`Design.optimize`), as `opt` prints it, so that `fire` knows no
+rule the optimizations dropped, to `run` and `fire`, and not with `--mode
+strict`: the optimizations are proved for `fjfj` only (`prepare`);
 `--plain`, which makes `run` print the plain trace (`Cpp.runEvents`) that
 the C++ simulator of `cpp` prints, to `run`; `--externs`, which makes
 `verilog` print after the design the modules of the library's externs
@@ -92,7 +99,7 @@ is not flat, unless flattened, or that has a memory of more than `2 ^ 20`
 entries; for `verilog`, also one that calls a method of an instance of a
 library extern with several arguments, which the library's module has one
 port for). `print`,
-`flatten` and `run --plain` refuse a memory of more than `2 ^ 20` entries
+`flatten`, `opt` and `run --plain` refuse a memory of more than `2 ^ 20` entries
 too, with the same message (`Mem.unsupported?`), since they enumerate its
 contents, and `check` reports it.
 -/
@@ -128,12 +135,14 @@ def usage : String :=
   "  tuna externs                              the library's externs and interfaces\n" ++
   "  tuna print <example>                      the design in Tuna's syntax\n" ++
   "  tuna flatten <example>                    the design flattened, in Tuna's syntax\n" ++
+  "  tuna opt <example>                        the design flattened and optimized\n" ++
   "  tuna check <example>                      its problems, unbound externs and lints\n" ++
   "                                            (exit 1 if problems, unbound externs or\n" ++
   "                                            unsupported memories)\n" ++
   "  tuna run <example> [cycles] [--mode M]    cycles of the cycle semantics (default 5)\n" ++
-  "           [--plain] [--stimulus F]         ... driven by the stimulus file F\n" ++
+  "           [--plain] [--stimulus F] [--opt] ... driven by the stimulus file F\n" ++
   "  tuna fire <example> <rule>... [--mode M]  rules one at a time in the kernel\n" ++
+  "           [--opt]\n" ++
   "  tuna verilog <example> [--externs]        the design compiled to SystemVerilog\n" ++
   "  tuna images <example> <dir>               the $readmemh files of its SystemVerilog\n" ++
   "  tuna parse <file>                         whether a design file parses and elaborates\n" ++
@@ -142,6 +151,7 @@ def usage : String :=
   "an <example> may also be a design file, path.tuna\n" ++
   "modes: fjfj (the default), strict, for run and fire\n" ++
   "--flatten: a command that takes an example takes it flattened\n" ++
+  "--opt: run and fire take it flattened and optimized, in mode fjfj only\n" ++
   "--plain: run prints the plain trace, as the C++ simulator does\n" ++
   "--rtl: run prints the plain trace as the RTL shows it, as the testbench does\n" ++
   "--externs: verilog also prints the modules of the library's externs it uses\n" ++
@@ -162,18 +172,19 @@ def cannotRead (path : String) (why : Option String := none) : Output :=
   fail (s!"cannot read {path}" ++ (why.map (": " ++ ·)).getD "")
 
 /-- The options of a command line: the mode, if given, whether to
-flatten the example first, whether `run` prints the plain trace, and as
+flatten the example first, and to optimize it too, whether `run` prints the plain trace, and as
 the RTL shows it, whether `verilog` appends the library's modules, and
 the stimulus file `run` runs, if given. -/
 structure Options where
   mode : Option Mode := none
   flatten : Bool := false
+  opt : Bool := false
   plain : Bool := false
   rtl : Bool := false
   externs : Bool := false
   stimulus : Option String := none
 
-/-- Takes `--mode M`, `--flatten`, `--plain`, `--rtl`, `--externs` and
+/-- Takes `--mode M`, `--flatten`, `--opt`, `--plain`, `--rtl`, `--externs` and
 `--stimulus F` out of the arguments, wherever they are, and returns the options and
 the other arguments in order. `--help` is the command `help`; any other argument
 starting with `--` is an error. -/
@@ -195,6 +206,7 @@ def splitOptions : List String → Except String (Options × List String)
     let (opts, args) ← splitOptions rest
     if a == "--help" || a == "-h" then return (opts, "help" :: args)
     else if a == "--flatten" then return ({ opts with flatten := true }, args)
+    else if a == "--opt" then return ({ opts with opt := true }, args)
     else if a == "--plain" then return ({ opts with plain := true }, args)
     else if a == "--rtl" then return ({ opts with rtl := true }, args)
     else if a == "--externs" then return ({ opts with externs := true }, args)
@@ -203,13 +215,14 @@ def splitOptions : List String → Except String (Options × List String)
 
 /-- The commands, as `usage` lists them. -/
 def commands : List String :=
-  ["list", "externs", "print", "flatten", "check", "run", "fire", "verilog", "images", "parse",
-   "cpp", "testbench"]
+  ["list", "externs", "print", "flatten", "opt", "check", "run", "fire", "verilog", "images",
+   "parse", "cpp", "testbench"]
 
 /-- The commands that take an example or a design file: all but `list` and
 `externs`. -/
 def designCommands : List String :=
-  ["print", "flatten", "check", "run", "fire", "verilog", "images", "parse", "cpp", "testbench"]
+  ["print", "flatten", "opt", "check", "run", "fire", "verilog", "images", "parse", "cpp",
+   "testbench"]
 
 /-- Every option: as the command line writes it, whether `Options` has it,
 and the commands it applies to. `exec` refuses an option given to any
@@ -217,6 +230,7 @@ other command (`misapplied`), which would otherwise ignore it. -/
 def optionTable : List (String × (Options → Bool) × List String) :=
   [("--mode", (·.mode.isSome), ["run", "fire"]),
    ("--flatten", (·.flatten), designCommands),
+   ("--opt", (·.opt), ["run", "fire"]),
    ("--plain", (·.plain), ["run"]),
    ("--rtl", (·.rtl), ["run"]),
    ("--externs", (·.externs), ["verilog"]),
@@ -271,6 +285,12 @@ syntax: one module whose children are registers, memories, externs and the
 tokens of the former sub-modules. -/
 def flatten (e : Entry) : Output :=
   supported e "printed" fun _ => { out := e.design.flatten.toString width ++ "\n" }
+
+/-- `tuna opt`: the design flattened and optimized (`Design.optimize`, every
+pass of `Opt.default` on the flattened top module's body), in the concrete
+syntax, refusing what `flatten` refuses. -/
+def opt (e : Entry) : Output :=
+  supported e "printed" fun _ => { out := e.design.flatten.optimize.toString width ++ "\n" }
 
 /-- `tuna check`: a summary line, then every problem, every extern that
 the example's oracle does not cover (`Externs.unbound`, against
@@ -454,12 +474,20 @@ def testbench (e : Entry) : Output :=
   | .ok code => { out := code }
   | .error why => fail s!"{e.name} cannot be compiled: {why}"
 
+/-- The design as the options make a command take it: flattened if
+`--flatten` or `--opt` is given, then optimized if `--opt` is
+(`Design.optimize`, which sees the top module's body only). -/
+def prepare (opts : Options) (D : Design) : Design :=
+  let D := if opts.flatten || opts.opt then D.flatten else D
+  if opts.opt then D.optimize else D
+
 /-- Runs `k` on the entry of `entries` called `name`, the first if there
-are several, flattened if `flat`, or reports that there is none. -/
-def withEntry (entries : List Entry) (flat : Bool) (name : String) (k : Entry → Output) :
+are several, its design prepared as `opts` say (`prepare`), or reports that
+there is none. -/
+def withEntry (entries : List Entry) (opts : Options) (name : String) (k : Entry → Output) :
     Output :=
   match entries.find? (·.name == name) with
-  | some e => k (if flat then { e with design := e.design.flatten } else e)
+  | some e => k { e with design := prepare opts e.design }
   | none => fail s!"no example named {name}; `tuna list` lists them"
 
 /-! ## Design files -/
@@ -481,11 +509,11 @@ def imagePath (design path : String) : String :=
     | some dir => (dir / path).toString
     | none => path
 
-/-- Runs `k` on the design `arg` names, flattened if `flat`: the file of
-that path if `main` read one, and otherwise the entry of `entries` of that
-name (`withEntry`). A file's design is named as it says, and its externs
-are the library's (`Entry.of`). -/
-def withDesign (entries : List Entry) (files : Files) (flat : Bool) (arg : String)
+/-- Runs `k` on the design `arg` names, prepared as `opts` say (`prepare`):
+the file of that path if `main` read one, and otherwise the entry of
+`entries` of that name (`withEntry`). A file's design is named as it says,
+and its externs are the library's (`Entry.of`). -/
+def withDesign (entries : List Entry) (files : Files) (opts : Options) (arg : String)
     (k : Entry → Output) : Output :=
   match files.lookup arg with
   | some (.ok text) =>
@@ -496,10 +524,10 @@ def withDesign (entries : List Entry) (files : Files) (flat : Bool) (arg : Strin
         (files.lookup (imagePath arg p)).map (p, ·)
       Elab.elabDesign sd images
     match parsed with
-    | .ok d => k (.of (if flat then d.flatten else d))
+    | .ok d => k (.of (prepare opts d))
     | .error e => fail s!"{arg}:{e.toString}"
   | some (.error msg) => cannotRead arg (some msg)
-  | none => if isDesignFile arg then cannotRead arg else withEntry entries flat arg k
+  | none => if isDesignFile arg then cannotRead arg else withEntry entries opts arg k
 
 /-- Runs `k` on the contents of the stimulus file `path`, which `main`
 read, or reports that it could not be read. -/
@@ -523,7 +551,7 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
   | .error msg => misuse msg
   | .ok (opts, positional) =>
     let mode := opts.mode.getD .fjfj
-    let withEntry := withDesign entries files opts.flatten
+    let withEntry := withDesign entries files opts
     -- `run` with a number of cycles, if given, and the stimulus, if any.
     let runWith (n : Option Nat) (e : Entry) : Output :=
       match opts.stimulus with
@@ -535,6 +563,8 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
     let cmd := positional.head?.getD "help"
     let wrongOption := if cmd == "help" || commands.contains cmd then misapplied opts cmd else none
     if let some msg := wrongOption then misuse msg
+    else if opts.opt && mode == .strict then
+      misuse "--opt is refused with --mode strict: the optimizations are proved for fjfj only"
     else
     match positional with
     | [] | ["help"] => { out := usage }
@@ -542,6 +572,7 @@ def exec (args : List String) (files : Files := []) (entries : List Entry := all
     | ["externs"] => externs
     | ["print", name] => withEntry name print
     | ["flatten", name] => withEntry name flatten
+    | ["opt", name] => withEntry name opt
     | ["check", name] => withEntry name check
     | ["run", name] => withEntry name (runWith none)
     | ["run", name, n] =>

@@ -156,8 +156,10 @@ variable {S : Scope} {Γ : Ctx}
 also the argument of a method that takes none. -/
 def skip : Action S Γ .unit := const 0#0
 
-/-- Kôika's `if c then a`: `a` when `c` holds, nothing otherwise. -/
-def when (c : Action S Γ .bool) (a : Action S Γ .unit) : Action S Γ .unit :=
+/-- Kôika's `if c then a`: `a` if `c` holds, nothing otherwise. The rule
+goes on either way; the concrete syntax's `when c` on a rule is the other
+thing, a guard, `ite c body abort`. -/
+def ifThen (c : Action S Γ .bool) (a : Action S Γ .unit) : Action S Γ .unit :=
   ite c a skip
 
 /-- Kôika's `r.rd_p`: calls value method `p.toFin` of instance `i`, which
@@ -402,6 +404,25 @@ def noMethods (rules : List (Rule S))
   values := fun m => m.elim0
   actions := fun m => m.elim0
   schedule := schedule
+
+/-- A body without its interface: what an optimization of a body changes
+(`Tuna.Opt`). `ofParts I p` is the body with interface `I` and parts `p`,
+and `parts b` the parts of `b`, so that `ofParts b.iface b.parts = b` by
+definition, and a body built from parts has the interface it was built
+with by definition, which is what lets a node take an optimized body in
+place of its own without a cast. -/
+structure Parts (S : Scope) (I : Interface) where
+  rules : List (Rule S)
+  values : (m : Fin I.values.length) → Action S [("arg", I.values[m].arg)] I.values[m].ret
+  actions : (m : Fin I.actions.length) → Action S [("arg", I.actions[m].arg)] .unit
+  schedule : String → List (SchedItem S I rules.length)
+
+/-- The body with interface `I` and parts `p`. -/
+def ofParts (I : Interface) (p : Parts S I) : Body S :=
+  ⟨I, p.rules, p.values, p.actions, p.schedule⟩
+
+/-- The parts of a body: everything but its interface. -/
+def parts (b : Body S) : Parts S b.iface := ⟨b.rules, b.values, b.actions, b.schedule⟩
 
 /-- Every value call and every action call that the body's rules and
 method bodies make, as (instance, method position): those of the rules,

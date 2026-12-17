@@ -882,29 +882,18 @@ theorem action_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
       split at h <;> cases h <;>
       simp_all [Mem.denot, Mem.write, applyLog, MemLog.apply, Log.append, MemLog.append]
 
-/-- A leaf has no schedule to speak of: running it below the top, where
-the environment calls nothing, changes nothing. -/
-theorem runSchedule_leaf (mode : Mode) (c : String) {I : Interface} (M : Module I)
-    (hM : M.isFlatLeaf) (path : List String) (R : M.State O) (L : M.Log) :
-    M.runSchedule mode O c none path R L = (L, TickOut.empty I, Fired.empty) := by
+/-- A leaf has no rules, so it has no schedule to speak of
+(`Module.runSchedule_rules_nil`). -/
+theorem rules_nil_of_isFlatLeaf {I : Interface} (M : Module I) (hM : M.isFlatLeaf) :
+    M.rules = [] := by
   cases M with
   | reg _ | mem _ | extern _ _ _ => rfl
   | @node S body children =>
-    -- A node with neither children nor rules: below the top, where the
-    -- environment calls nothing, every item of its schedule does nothing.
     have hr : body.rules = [] := by
       simp only [isFlatLeaf, isPlainLeaf, Bool.and_eq_true, List.isEmpty_iff] at hM
       exact hM.2
     obtain rfl := scope_nil (body := body) (children := children) hM
-    simp only [runSchedule]
-    induction body.schedule c with
-    | nil => rfl
-    | cons item items ih =>
-      cases item with
-      | rule i => exact absurd i.isLt (by simp [hr])
-      | inst j => exact j.elim0
-      | value m => exact ih
-      | action m => exact ih
+    simp [rules, hr]
 
 end Module
 
@@ -1195,7 +1184,8 @@ theorem runSchedule_fst (mode : Mode) (c : String) (body : Body S)
         (body.schedule c) L).2 := by
   simp only [Module.runSchedule]
   exact foldl_runItem_fst mode body _ _
-    (fun j Rj Lj => by rw [Module.runSchedule_leaf mode c (children j) (hleaf j)]) env path R _ _
+    (fun j Rj Lj => by rw [Module.runSchedule_rules_nil mode O c (children j)
+      (Module.rules_nil_of_isFlatLeaf _ (hleaf j))]) env path R _ _
 /-- A log on clock `c` stays on `c` after a body's log `ℓ` when the body
 writes only instances it calls an action method of in its syntax
 (`runRule_sim`), and calls action methods on `c` only. -/
@@ -1396,7 +1386,8 @@ theorem tickSteps_flat (mode : Mode) (O : Oracle) (c : String) {S : Scope} (body
       (body.stepSchedule mode (fun j => (children j).invoker mode O S[j].1) (some env) R
         (body.schedule c) (Log.empty (node body children))).1 :=
   Body.runSteps_runItem mode body _ _
-    (fun j Rj Lj => by simp only [runSchedule_leaf mode c (children j) (hleaf j)]) env R _ _
+    (fun j Rj Lj => by simp only [runSchedule_rules_nil mode O c (children j)
+      (rules_nil_of_isFlatLeaf _ (hleaf j))]) env R _ _
 
 end Module
 
@@ -1915,7 +1906,8 @@ theorem runSchedule_outOK (mode : Mode) (O : Oracle) {I : Interface} (M : Module
     rw [tickSteps_flat mode O c body children hleaf env R]
     simp only [runSchedule]
     exact Body.foldl_runItem_out mode body _ _
-      (fun j Rj Lj => by simp only [runSchedule_leaf mode c (children j) (hleaf j)]) env R
+      (fun j Rj Lj => by simp only [runSchedule_rules_nil mode O c (children j)
+      (rules_nil_of_isFlatLeaf _ (hleaf j))]) env R
       (body.schedule c) _ [] ⟨rfl, fun m v h => by simp [TickOut.empty] at h,
         fun m h => by simp [TickOut.empty] at h⟩
 

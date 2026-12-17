@@ -34,9 +34,13 @@ semantics run both modes, and the modes differ only in the β check.
 - `fjfj`: Fjfj's semantics with one change: repeated calls of one value
   method of one instance in one invocation are recorded but allowed, since
   such a call has no effect and enforcing it dynamically would make
-  `flatten` unsound. Well-formedness rejects them statically instead.
+  `flatten` unsound. Well-formedness rejects them statically instead,
+  except for a method without an argument, such as a register's read,
+  which may be called twice (`Problems.valueCallCounts`).
 - `strict`: Fjfj's paper semantics, in which a repeated value call aborts
-  as a repeated action call does. -/
+  as a repeated action call does, so a well-formed design that reads a
+  register twice in one rule behaves differently in the two modes. The
+  backends, the flattening theorems and the optimizations are `fjfj`'s. -/
 inductive Mode where
   | fjfj
   | strict
