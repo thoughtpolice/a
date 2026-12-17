@@ -98,10 +98,6 @@ variable {O : Oracle} {leaves : (j : Fin S.length) → Leaf (S[j]'j.isLt).2}
   {R : (j : Fin S.length) → (leaves j).State O} {env : TickEnv I} {resets : String → Bool}
   {vals : LogVals S}
 
-/-- A Boolean is one of the two. -/
-theorem bool_cases (x : BitVec 1) : x = 0#1 ∨ x = 1#1 := by
-  revert x; decide
-
 @[simp] theorem eval_const {τ : Ty} (v : τ.denote) :
     (const v : Circuit S I τ).eval O leaves R env resets vals = v := rfl
 
@@ -141,14 +137,14 @@ theorem eval_andS (a b : Circuit S I .bool) :
   · -- `a` is a constant
     rename_i v h
     rw [eq_of_isConst? h]
-    rcases bool_cases v with rfl | rfl <;>
-      rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
+    rcases Ty.bool_cases v with rfl | rfl <;>
+      rcases Ty.bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
       simp [*]
   · -- `b` is a constant
     rename_i w _ h
     rw [eq_of_isConst? h]
-    rcases bool_cases w with rfl | rfl <;>
-      rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+    rcases Ty.bool_cases w with rfl | rfl <;>
+      rcases Ty.bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
       simp [*]
   · -- `a ∧ a` is `a`
     split <;> simp_all
@@ -160,14 +156,14 @@ theorem eval_orS (a b : Circuit S I .bool) :
   · -- `a` is a constant
     rename_i v h
     rw [eq_of_isConst? h]
-    rcases bool_cases v with rfl | rfl <;>
-      rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
+    rcases Ty.bool_cases v with rfl | rfl <;>
+      rcases Ty.bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
       simp [*]
   · -- `b` is a constant
     rename_i w _ h
     rw [eq_of_isConst? h]
-    rcases bool_cases w with rfl | rfl <;>
-      rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+    rcases Ty.bool_cases w with rfl | rfl <;>
+      rcases Ty.bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
       simp [*]
   · -- `a ∨ a` is `a`
     split <;> simp_all
@@ -189,15 +185,15 @@ theorem eval_muxThenStep {τ : Ty} {c c' : Circuit S I .bool} {x₁ x₂ e r : C
   · -- `mux c (mux c' x₁ e) e` is `mux (c ∧ c') x₁ e`
     cases h; subst_vars
     simp only [eval_mux, eval_andS, eval_and]
-    rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-      rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
+    rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases Ty.bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
       simp [*]
   split at h
   · -- `mux c (mux c' e x₂) e` is `mux (c ∧ ¬c') x₂ e`
     cases h; subst_vars
     simp only [eval_mux, eval_andS, eval_and, eval_notS, eval_not]
-    rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-      rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
+    rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases Ty.bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
       simp [*]
   · cases h
 
@@ -213,15 +209,15 @@ theorem eval_muxElseStep {τ : Ty} {c c' : Circuit S I .bool} {t y₁ y₂ r : C
   · -- `mux c t (mux c' t y₂)` is `mux (c ∨ c') t y₂`
     cases h; subst_vars
     simp only [eval_mux, eval_orS, eval_or]
-    rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-      rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
+    rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases Ty.bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
       simp [*]
   split at h
   · -- `mux c t (mux c' y₁ t)` is `mux (c ∨ ¬c') t y₁`
     cases h; subst_vars
     simp only [eval_mux, eval_orS, eval_or, eval_notS, eval_not]
-    rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-      rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
+    rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases Ty.bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
       simp [*]
   · cases h
 
@@ -234,7 +230,7 @@ theorem eval_muxStep {τ : Ty} {c : Circuit S I .bool} {t e r : Circuit S I τ}
     rename_i v hc
     rw [eq_of_isConst? hc]
     cases h
-    rcases bool_cases v with rfl | rfl <;> simp
+    rcases Ty.bool_cases v with rfl | rfl <;> simp
   split at h
   · -- equal branches
     cases h; subst_vars; simp
@@ -264,17 +260,17 @@ theorem eval_muxBoolStep {c t e r : Circuit S I .bool} (h : muxBoolStep c t e = 
     rename_i v ht
     rw [eq_of_isConst? ht]
     cases h
-    rcases bool_cases v with rfl | rfl <;>
-      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-      rcases bool_cases (e.eval O leaves R env resets vals) with he | he <;>
+    rcases Ty.bool_cases v with rfl | rfl <;>
+      rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases Ty.bool_cases (e.eval O leaves R env resets vals) with he | he <;>
       simp [*, eval_andS, eval_orS, eval_notS]
   · -- a constant second branch: likewise
     rename_i w _ he
     rw [eq_of_isConst? he]
     cases h
-    rcases bool_cases w with rfl | rfl <;>
-      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-      rcases bool_cases (t.eval O leaves R env resets vals) with ht | ht <;>
+    rcases Ty.bool_cases w with rfl | rfl <;>
+      rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases Ty.bool_cases (t.eval O leaves R env resets vals) with ht | ht <;>
       simp [*, eval_andS, eval_orS, eval_notS]
   split at h
   · -- `mux c (a ∨ b) a` is `a ∨ (c ∧ b)`
@@ -282,9 +278,9 @@ theorem eval_muxBoolStep {c t e r : Circuit S I .bool} (h : muxBoolStep c t e = 
     split at h
     · cases h; subst_vars
       rw [eq_of_asOr? ho]
-      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-        rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
-        rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
+      rcases Ty.bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+        rcases Ty.bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+        rcases Ty.bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
         simp [*, eval_andS, eval_orS, eval, Binop.eval]
     · cases h
   · cases h

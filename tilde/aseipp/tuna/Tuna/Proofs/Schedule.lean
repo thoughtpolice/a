@@ -23,8 +23,8 @@ The schedule side of the optimizations ("Optimizations" in
   (`Body.itemsCommute_of_disjoint`), as do two exclusive rules
   (`Body.itemsCommute_of_exclusive`), and swapping two adjacent commuting
   items keeps the log and the results a schedule leaves
-  (`Body.foldl_swap_adjacent`): `Opt.swapDisjoint` is a tick equivalence
-  (`Opt.swapDisjoint_tickEquiv`);
+  (`Body.foldl_swap_adjacent`), which is the step every reordering of a
+  schedule is made of (`Opt.reorder`, `Tuna.Proofs.Reorder`);
 - a rule whose body always fails (`Action.alwaysFails`) fails in every
   run (`Action.cycleEval_alwaysFails`), so dropping such rules with their
   items (`Body.Parts.filterRules`) keeps the log, the results and the rules
@@ -33,122 +33,16 @@ The schedule side of the optimizations ("Optimizations" in
   out of what a tick reports (`Opt.dropDeadRules_fired`).
 
 A swap changes the order in which a tick reports the two rules, which
-`Body.ItemsCommute` and `Body.TickEquiv` do not compare.
+`Body.ItemsCommute` and `Body.TickEquiv` do not compare. The lemmas on
+bodies built from parts (`cycleValue_ofParts`, `runItem_withSchedule`,
+`TickEquiv.of_schedule`) are what a pass of the schedule alone needs.
 -/
 
 @[expose] public section
 
 namespace Tuna
 
-/-! ## The instances an action calls -/
-
-namespace Action
-
-variable {S : Scope} {Γ : Ctx} {τ : Ty} {j : Fin S.length}
-
-@[grind =] theorem instances_const (v : τ.denote) : (const v : Action S Γ τ).instances = [] := rfl
-@[grind =] theorem instances_var (x : Var Γ τ) : (var x : Action S Γ τ).instances = [] := rfl
-@[grind =] theorem instances_abort : (abort : Action S Γ τ).instances = [] := rfl
-
-@[grind =] theorem mem_instances_let {σ : Ty} (x : String) (e : Action S Γ σ)
-    (body : Action S ((x, σ) :: Γ) τ) :
-    j ∈ (let_ x e body).instances ↔ j ∈ e.instances ∨ j ∈ body.instances := by
-  simp only [instances, valueCalls, actionCalls, List.map_append, List.mem_append]; grind
-
-@[grind =] theorem mem_instances_seq (a : Action S Γ .unit) (b : Action S Γ τ) :
-    j ∈ (seq a b).instances ↔ j ∈ a.instances ∨ j ∈ b.instances := by
-  simp only [instances, valueCalls, actionCalls, List.map_append, List.mem_append]; grind
-
-@[grind =] theorem mem_instances_ite (c : Action S Γ .bool) (t e : Action S Γ τ) :
-    j ∈ (ite c t e).instances ↔ j ∈ c.instances ∨ j ∈ t.instances ∨ j ∈ e.instances := by
-  simp only [instances, valueCalls, actionCalls, List.map_append, List.mem_append]; grind
-
-@[grind =] theorem mem_instances_unop {σ : Ty} (op : Unop σ τ) (a : Action S Γ σ) :
-    j ∈ (unop op a).instances ↔ j ∈ a.instances := by
-  simp only [instances, valueCalls, actionCalls]
-
-@[grind =] theorem mem_instances_binop {σ₁ σ₂ : Ty} (op : Binop σ₁ σ₂ τ) (a : Action S Γ σ₁)
-    (b : Action S Γ σ₂) :
-    j ∈ (binop op a b).instances ↔ j ∈ a.instances ∨ j ∈ b.instances := by
-  simp only [instances, valueCalls, actionCalls, List.map_append, List.mem_append]; grind
-
-@[grind =] theorem mem_instances_callValue (i : Fin S.length) (m : Fin S[i].2.values.length)
-    (arg : Action S Γ S[i].2.values[m].arg) :
-    j ∈ (callValue i m arg).instances ↔ j ∈ arg.instances ∨ j = i := by
-  simp only [instances, valueCalls, actionCalls, List.map_append, List.mem_append]; grind
-
-@[grind =] theorem mem_instances_callAction (i : Fin S.length) (m : Fin S[i].2.actions.length)
-    (arg : Action S Γ S[i].2.actions[m].arg) :
-    j ∈ (callAction i m arg).instances ↔ j ∈ arg.instances ∨ j = i := by
-  simp only [instances, valueCalls, actionCalls, List.map_append, List.mem_append]; grind
-
-end Action
-
-/-! ## Frames -/
-
-namespace Body
-
-variable {S : Scope} {O : Oracle} {children : (j : Fin S.length) → Module S[j].2}
-
-/-- An action leaves the rule's log as it was at every instance it does
-not call. -/
-theorem cycleEval_frame (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j))
-    (R : ChildState O children) (L : ChildLog children) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) :
-    ∀ (ρ : Env Γ) (ℓ : ChildLog children) (α : List (Fin S.length)) (β : Called S)
-      (v : τ.denote) (ℓ' : ChildLog children) (α' : List (Fin S.length)) (β' : Called S),
-      cycleEval mode inv R L a ρ ℓ α β = .ok (v, ℓ', α', β') →
-      ∀ j, j ∉ a.instances → ℓ' j = ℓ j := by
-  intro ρ ℓ α β v ℓ' α' β' h
-  fun_induction cycleEval mode inv R L a ρ ℓ α β generalizing ℓ' α' β'
-  all_goals try grind [cycleEval]
-  -- The calls that succeed: the log changes at the callee only.
-  all_goals cases h; grind
-
-/-- An action's run depends on the log of the earlier rules at the
-instances it calls only. -/
-theorem cycleEval_local (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j))
-    (R : ChildState O children) (L L' : ChildLog children) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ)
-    (ρ : Env Γ) (ℓ : ChildLog children) (α : List (Fin S.length)) (β : Called S)
-    (hL : ∀ j ∈ a.instances, L j = L' j) :
-    cycleEval mode inv R L a ρ ℓ α β = cycleEval mode inv R L' a ρ ℓ α β := by
-  -- One case per equation of `cycleEval`: a call reads the log at its callee only.
-  fun_induction cycleEval mode inv R L a ρ ℓ α β
-  all_goals try grind [cycleEval]
-
-/-! ## Logs with disjoint supports -/
-
-/-- Two logs that are never both nonempty at one child append to a log in
-either order. -/
-theorem ChildLog.append_comm_of_disjoint (L ℓ₁ ℓ₂ : ChildLog children)
-    (h : ∀ j, ℓ₁ j = Module.Log.empty (children j) ∨ ℓ₂ j = Module.Log.empty (children j)) :
-    (L.append ℓ₁).append ℓ₂ = (L.append ℓ₂).append ℓ₁ := by
-  funext j
-  unfold ChildLog.append
-  rcases h j with h | h <;> simp only [h, Module.Log.append_empty]
-
-/-- A rule's log, built from the empty log, is empty at every instance its
-body does not call. -/
-theorem cycleEval_empty_outside (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j))
-    (R : ChildState O children) (L : ChildLog children) {τ : Ty} (a : Action S [] τ)
-    {α β v ℓ' α' β'} (h : cycleEval mode inv R L a .nil ChildLog.empty α β = .ok (v, ℓ', α', β'))
-    (j : Fin S.length) (hj : j ∉ a.instances) : ℓ' j = Module.Log.empty (children j) :=
-  cycleEval_frame mode inv R L a _ _ _ _ _ _ _ _ h j hj
-
-/-- After a rule that fired with the log `ℓ₁`, an action that calls none
-of the instances the rule calls runs as it would have before. -/
-theorem cycleEval_append_disjoint (mode : Mode)
-    (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L₀ L : ChildLog children) {τ σ : Ty} {Γ : Ctx} (a₁ : Action S [] τ) (a₂ : Action S Γ σ)
-    (hd : ∀ j, j ∉ a₁.instances ∨ j ∉ a₂.instances) {α₁ β₁ v₁ ℓ₁ α₁' β₁'}
-    (h₁ : cycleEval mode inv R L₀ a₁ .nil ChildLog.empty α₁ β₁ = .ok (v₁, ℓ₁, α₁', β₁'))
-    (ρ : Env Γ) (ℓ : ChildLog children) (α : List (Fin S.length)) (β : Called S) :
-    cycleEval mode inv R (L.append ℓ₁) a₂ ρ ℓ α β = cycleEval mode inv R L a₂ ρ ℓ α β := by
-  apply cycleEval_local
-  intro j hj
-  have := cycleEval_empty_outside mode inv R L₀ a₁ h₁ j (by grind)
-  simp only [ChildLog.append, this, Module.Log.append_empty]
-
-end Body
+/-! ## Commuting rules -/
 
 /-- Two rules with disjoint footprints call no instance in common. -/
 theorem Rule.disjoint_spec {S : Scope} {r₁ r₂ : Rule S} (h : r₁.Disjoint r₂ = true)
@@ -157,8 +51,6 @@ theorem Rule.disjoint_spec {S : Scope} {r₁ r₂ : Rule S} (h : r₁.Disjoint r
   unfold Rule.Disjoint Rule.footprint at h
   simp only [List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at h
   grind
-
-/-! ## Commuting rules -/
 
 namespace Body
 
@@ -233,20 +125,6 @@ theorem itemsCommute_of_exclusive (O : Oracle) (cs : (j : Fin S.length) → Modu
 
 variable {O : Oracle} {children : (j : Fin S.length) → Module S[j].2}
 
-/-- What an item does to the log and the environment's results does not
-depend on the rules run before it. -/
-theorem runItem_log_out (mode : Mode) (b : Body S)
-    (inv : (j : Fin S.length) → Invoker O (children j))
-    (sub : (j : Fin S.length) → (children j).State O → (children j).Log → (children j).Log × Fired)
-    (env : Option (TickEnv b.iface)) (path : List String) (R : ChildState O children)
-    (item : SchedItem S b.iface b.rules.length) (L : ChildLog children) (out : TickOut b.iface)
-    (f f' : Fired) :
-    (b.runItem mode inv sub env path R item (L, out, f)).1 =
-        (b.runItem mode inv sub env path R item (L, out, f')).1 ∧
-      (b.runItem mode inv sub env path R item (L, out, f)).2.1 =
-        (b.runItem mode inv sub env path R item (L, out, f')).2.1 := by
-  cases item <;> simp only [runItem] <;> repeat' (first | split | simp only [and_self])
-
 /-- A schedule run from two accumulators with the same log and results
 ends with the same log and results. -/
 theorem foldl_runItem_congr (mode : Mode) (b : Body S)
@@ -287,20 +165,21 @@ theorem foldl_swap_adjacent (O : Oracle) (cs : (j : Fin S.length) → Module S[j
 
 end Body
 
-/-! ## Swapping rules -/
+/-! ## Bodies built from parts -/
 
 namespace Body
 
 variable {S : Scope} {I : Interface}
 
 /-- A node's schedule is its items run in order from the log it is given. -/
-private theorem runSchedule_ofParts (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
+theorem runSchedule_ofParts (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2)
     (p : Parts S I) (c : String) (env : Option (TickEnv I)) (path : List String)
     (R : ChildState O cs) (L : ChildLog cs) :
     (Module.node (ofParts I p) cs).runSchedule .fjfj O c env path R L =
       (p.schedule c).foldl (fun acc item => (ofParts I p).runItem .fjfj
         (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c cs path) env path R item acc)
-        (L, TickOut.empty _, Fired.empty) := rfl
+        (L, TickOut.empty _, Fired.empty) :=
+  Module.runSchedule_node .fjfj O c (ofParts I p) cs env path R L
 
 /-- A value method of a body runs within a cycle as its body says: parts
 with the same value methods run them the same. -/
@@ -383,66 +262,6 @@ theorem TickEquiv.refl (O : Oracle) (cs : (j : Fin S.length) → Module S[j].2) 
 
 end Body
 
-/-- Folds with pointwise equal functions are equal. -/
-theorem List.foldl_eq_of_eq {α β : Type _} {f g : β → α → β} (h : ∀ b a, g b a = f b a)
-    (l : List α) (b : β) : l.foldl f b = l.foldl g b := by
-  rw [show g = f from funext fun b => funext fun a => h b a]
-
-/-- A list with `x` at `k` and `y` at `k + 1` is its first `k` elements,
-`x`, `y` and the rest. -/
-theorem List.eq_take_append_pair {α : Type _} {l : List α} {k : Nat} {x y : α}
-    (hx : l[k]? = some x) (hy : l[k + 1]? = some y) :
-    l = l.take k ++ [x, y] ++ l.drop (k + 2) := by
-  induction l generalizing k with
-  | nil => simp at hx
-  | cons a l ih =>
-    cases k with
-    | zero => cases l <;> simp_all
-    | succ k => simp_all [← ih hx hy]
-
-/-- Swapping two adjacent rules with disjoint footprints keeps every
-tick: the swapped schedule is the original with two commuting items
-swapped, and the methods are unchanged. -/
-theorem Opt.swapDisjoint_tickEquiv {S : Scope} {I : Interface} (O : Oracle)
-    (cs : (j : Fin S.length) → Module S[j].2) (c : String) (k : Nat) (p : Body.Parts S I) :
-    Body.TickEquiv O cs p (Opt.swapDisjoint c k p) := by
-  unfold Opt.swapDisjoint
-  dsimp only
-  split
-  · rename_i i j hi hj
-    split
-    · rename_i hd
-      refine Body.TickEquiv.of_schedule O cs _ _ rfl rfl fun c' env path R L => ?_
-      rw [Body.runSchedule_ofParts, Body.runSchedule_ofParts]
-      by_cases hc : c' = c
-      · -- the swapped schedule: two commuting items swapped
-        subst hc
-        dsimp only
-        simp only [↓reduceIte]
-        have e := List.eq_take_append_pair hi hj
-        have hcomm := Body.itemsCommute_of_disjoint O cs (Body.ofParts I p) c' i j hd
-        generalize (p.schedule c').take k = pre at e ⊢
-        generalize (p.schedule c').drop (k + 2) = post at e ⊢
-        rw [e]
-        have hrun := fun acc item => Body.runItem_withSchedule .fjfj p
-          (fun c'' => if c'' = c' then pre ++ [.rule j, .rule i] ++ post else p.schedule c'')
-          (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c' cs path) env path R item acc
-        exact (Body.foldl_swap_adjacent O cs (Body.ofParts I p) c' hcomm env path R pre post _).imp
-          (fun h => h.trans (congrArg Prod.fst (List.foldl_eq_of_eq hrun _ _)))
-          (fun h => h.trans (congrArg (·.2.1) (List.foldl_eq_of_eq hrun _ _)))
-      · -- every other clock's schedule is unchanged
-        dsimp only
-        simp only [hc, ↓reduceIte]
-        have hrun := fun acc item => Body.runItem_withSchedule .fjfj p
-          (fun c'' => if c'' = c then
-            (p.schedule c).take k ++ [.rule j, .rule i] ++ (p.schedule c).drop (k + 2)
-            else p.schedule c'')
-          (Module.childInvokers .fjfj O cs) (Module.childRun .fjfj O c' cs path) env path R item acc
-        exact ⟨congrArg Prod.fst (List.foldl_eq_of_eq hrun _ _),
-          congrArg (·.2.1) (List.foldl_eq_of_eq hrun _ _)⟩
-    · exact Body.TickEquiv.refl O cs p
-  · exact Body.TickEquiv.refl O cs p
-
 /-! ## Dropping rules that always fail -/
 
 /-- An action that always fails fails in every run within a cycle. -/
@@ -455,43 +274,6 @@ theorem Action.cycleEval_alwaysFails {S : Scope} {O : Oracle}
   -- One case per equation of `cycleEval`: a part that succeeds does not always fail.
   fun_induction Body.cycleEval mode inv R L a ρ ℓ α β
   all_goals grind [Action.alwaysFails]
-
-/-- In `l.filterMap g`, the image of the element at `k` is at the position
-of the number of elements before `k` that `g` keeps. -/
-theorem List.getElem_filterMap_countP {α β : Type _} (g : α → Option β) (q : α → Bool)
-    (hq : ∀ a, (g a).isSome = q a) :
-    ∀ (l : List α) (k : Nat) (hk : k < l.length) {b : β}, g l[k] = some b →
-      ∃ h : (l.take k).countP q < (l.filterMap g).length,
-        (l.filterMap g)[(l.take k).countP q] = b
-  | [], _, hk, _, _ => absurd hk (Nat.not_lt_zero _)
-  | a :: l, 0, _, b, hb => by
-    simp only [List.getElem_cons_zero] at hb
-    simp [List.filterMap_cons, hb]
-  | a :: l, k + 1, hk, b, hb => by
-    simp only [List.getElem_cons_succ] at hb
-    obtain ⟨h, hget⟩ := getElem_filterMap_countP g q hq l k (by simpa using hk) hb
-    have hqa := hq a
-    cases hga : g a with
-    | none =>
-      rw [hga] at hqa
-      simp only [List.take_succ_cons, List.countP_cons, List.filterMap_cons, hga, ← hqa,
-        Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
-      exact ⟨h, hget⟩
-    | some b' =>
-      rw [hga] at hqa
-      simp only [List.take_succ_cons, List.countP_cons, List.filterMap_cons, hga, ← hqa,
-        Option.isSome_some, ↓reduceIte, List.length_cons, List.getElem_cons_succ]
-      exact ⟨by omega, hget⟩
-
-/-- A fold related step by step to a fold over a `flatMap` is related to it. -/
-theorem List.foldl_flatMap_rel {α α' β β' : Type _} (f : β → α → β) (g : β' → α' → β')
-    (h : α → List α') (rel : β → β' → Prop)
-    (hstep : ∀ x b b', rel b b' → rel (f b x) ((h x).foldl g b')) :
-    ∀ (l : List α) (b : β) (b' : β'), rel b b' → rel (l.foldl f b) ((l.flatMap h).foldl g b')
-  | [], _, _, hb => hb
-  | x :: l, b, b', hb => by
-    rw [List.flatMap_cons, List.foldl_append, List.foldl_cons]
-    exact foldl_flatMap_rel f g h rel hstep l _ _ (hstep x b b' hb)
 
 namespace Body
 
@@ -656,12 +438,6 @@ theorem Opt.dropDeadRules_fired {S : Scope} {I : Interface} (O : Oracle)
   p.filterRules_fired O cs _ (fun _ h => by simpa using h) c env path R L
 
 /-! ## Axioms -/
-
-/--
-info: 'Tuna.Opt.swapDisjoint_tickEquiv' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs in
-#print axioms Opt.swapDisjoint_tickEquiv
 
 /--
 info: 'Tuna.Opt.dropDeadRules_tickEquiv' depends on axioms: [propext, Classical.choice, Quot.sound]

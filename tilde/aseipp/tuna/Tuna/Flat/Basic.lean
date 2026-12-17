@@ -151,6 +151,16 @@ theorem toLeaf?_toModule : {I : Interface} → {M : Module I} → {l : Leaf I} �
     · cases h
   | _, @node (_ :: _) _ _, _, h => by cases h
 
+/-- Children that are all leaves: registers, memories, externs and
+childless nodes without rules, what the top of a flattened design has
+(`Module.flatChildren_leafChildren`). What a call of such a child does
+within a cycle is known exactly: a read marks itself and leaves the
+writes as they were, and what it returns depends on the state and on the
+earlier rules' writes only. The static conflict analysis of the
+optimizations assumes it (`Tuna.Proofs.Reads`, `Tuna.Proofs.Guard`). -/
+def LeafChildren {S : Scope} (cs : (j : Fin S.length) → Module S[j].2) : Prop :=
+  ∀ j, (cs j).toLeaf?.isSome = true
+
 end Module
 
 /-- `f`, if `f j` is `some` for every `j`: a dependent function out of a

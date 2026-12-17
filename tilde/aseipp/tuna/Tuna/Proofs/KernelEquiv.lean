@@ -31,8 +31,9 @@ The kernel half of the optimizations ("Optimizations" in
   denotation (`Body.denot_ofParts_schedule`).
 - Passes. `Opt.foldConsts_kernelEquiv` (each `Opt.foldStep` is an
   equivalence), `Opt.dropDeadRules_kernelEquiv` (a dropped rule never
-  succeeds, `Action.eval_alwaysFails`) and `Opt.swapDisjoint_kernelEquiv`
-  (the pass is `BodyOpt.ScheduleOnly`).
+  succeeds, `Action.eval_alwaysFails`); a pass of the schedule only
+  (`BodyOpt.ScheduleOnly`), such as `Opt.reorder`, keeps the kernel's
+  meaning by `Body.kernelEquiv_schedule` (`Tuna.Proofs.Reorder`).
 - Designs. An optimization of the schedule only leaves a module's and a
   design's kernel denotation as it was (`Module.denot_applyTop`,
   `Design.denot_applyTop`), and ORAAT for the optimized design is a
@@ -45,72 +46,7 @@ The kernel half of the optimizations ("Optimizations" in
 
 namespace Tuna
 
-/-! ## Results that agree -/
-
-/-- Agreement composes, with the composed relation. -/
-private theorem Agree.trans' {ε A B C : Type} {r₁ : A → B → Prop} {r₂ : B → C → Prop}
-    {r₃ : A → C → Prop} {x : Except ε A} {y : Except ε B} {z : Except ε C}
-    (h₁ : Agree r₁ x y) (h₂ : Agree r₂ y z) (hr : ∀ a b c, r₁ a b → r₂ b c → r₃ a c) :
-    Agree r₃ x z := by
-  cases x <;> cases y <;> cases z <;> simp_all only [Agree] <;> exact hr _ _ _ h₁ h₂
-
 /-! ## Equivalent actions -/
-
-namespace Body
-
-variable {S : Scope}
-
-/-- In `Mode.fjfj` β is recorded and never read: an evaluation from any
-β has the value and α of one from any other. -/
-theorem eval_fjfj_called (subs : (j : Fin S.length) → Denot S[j].2) (s : State subs)
-    {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) :
-    ∀ (ρ : Env Γ) (α : Written subs) (β β' : Called S),
-      Agree (fun r r' => r.1 = r'.1 ∧ r.2.1 = r'.2.1)
-        (eval .fjfj subs s a ρ α β) (eval .fjfj subs s a ρ α β') := by
-  induction a with
-  | const | var | abort => intro ρ α β β'; simp [eval, Agree]
-  | let_ x e body ihe ihb =>
-    intro ρ α β β'
-    rw [eval_let, eval_let]
-    exact Agree.bind (ihe ρ α β β') fun r r' ⟨h₁, h₂⟩ => by rw [h₁, h₂]; exact ihb _ _ _ _
-  | seq a b iha ihb =>
-    intro ρ α β β'
-    rw [eval_seq, eval_seq]
-    exact Agree.bind (iha ρ α β β') fun r r' ⟨_, h₂⟩ => by rw [h₂]; exact ihb _ _ _ _
-  | ite c t e ihc iht ihe =>
-    intro ρ α β β'
-    rw [eval_ite, eval_ite]
-    refine Agree.bind (ihc ρ α β β') fun r r' ⟨h₁, h₂⟩ => ?_
-    rw [h₁, h₂]
-    split
-    · exact iht _ _ _ _
-    · exact ihe _ _ _ _
-  | unop op a iha =>
-    intro ρ α β β'
-    rw [eval_unop, eval_unop]
-    exact Agree.map (iha ρ α β β') fun r r' ⟨h₁, h₂⟩ => ⟨by rw [h₁], h₂⟩
-  | binop op a b iha ihb =>
-    intro ρ α β β'
-    rw [eval_binop, eval_binop]
-    refine Agree.bind (iha ρ α β β') fun r r' ⟨h₁, h₂⟩ => ?_
-    rw [h₂]
-    exact Agree.map (ihb _ _ _ _) fun q q' ⟨h₃, h₄⟩ => ⟨by rw [h₁, h₃], h₄⟩
-  | callValue j m arg ih =>
-    intro ρ α β β'
-    rw [eval_callValue, eval_callValue]
-    refine Agree.bind (ih ρ α β β') fun r r' ⟨h₁, h₂⟩ => ?_
-    rw [h₁, h₂]
-    exact Agree.map (Agree.refl _) fun x y h => ⟨h, rfl⟩
-  | callAction j m arg ih =>
-    intro ρ α β β'
-    rw [eval_callAction, eval_callAction]
-    refine Agree.bind (ih ρ α β β') fun r r' ⟨h₁, h₂⟩ => ?_
-    rw [h₁, h₂]
-    split
-    · trivial
-    · exact Agree.map (Agree.refl _) fun x y h => ⟨rfl, by rw [h]⟩
-
-end Body
 
 namespace Action.EvalEquiv
 
@@ -122,7 +58,7 @@ theorem called {a a' : Action S Γ τ} (h : EvalEquiv a a')
     (α : Body.Written subs) (β β' : Body.Called S) :
     Agree (fun r r' => r.1 = r'.1 ∧ r.2.1 = r'.2.1)
       (Body.eval .fjfj subs s a ρ α β) (Body.eval .fjfj subs s a' ρ α β') :=
-  Agree.trans' (h subs s ρ α β) (Body.eval_fjfj_called subs s a' ρ α β β')
+  Agree.trans (h subs s ρ α β) (Body.eval_fjfj_called subs s a' ρ α β β')
     fun _ _ _ ⟨h₁, h₂⟩ ⟨h₃, h₄⟩ => ⟨h₁.trans h₃, h₂.trans h₄⟩
 
 theorem refl (a : Action S Γ τ) : EvalEquiv a a := fun subs s ρ α β =>
@@ -133,7 +69,7 @@ theorem symm {a a' : Action S Γ τ} (h : EvalEquiv a a') : EvalEquiv a' a := fu
 
 theorem trans {a₁ a₂ a₃ : Action S Γ τ} (h₁₂ : EvalEquiv a₁ a₂) (h₂₃ : EvalEquiv a₂ a₃) :
     EvalEquiv a₁ a₃ := fun subs s ρ α β =>
-  Agree.trans' (h₁₂ subs s ρ α β) (h₂₃ subs s ρ α β)
+  Agree.trans (h₁₂ subs s ρ α β) (h₂₃ subs s ρ α β)
     fun _ _ _ ⟨h₁, h₂⟩ ⟨h₃, h₄⟩ => ⟨h₁.trans h₃, h₂.trans h₄⟩
 
 /-- Actions that evaluate alike are equivalent. -/
@@ -371,13 +307,6 @@ theorem kernelEquiv_schedule (subs : (j : Fin S.length) → Denot S[j].2) (p : P
 
 end Body
 
-/-! ## Optimizations of the schedule only -/
-
-/-- The optimization changes the schedules of the parts only: what the
-kernel never looks at. -/
-def BodyOpt.ScheduleOnly (o : BodyOpt) : Prop :=
-  ∀ {S : Scope} {I : Interface} (p : Body.Parts S I), ∃ sch, o p = { p with schedule := sch }
-
 /-! ## Actions that always fail -/
 
 /-- An action that always fails fails, whatever it runs from. -/
@@ -444,26 +373,6 @@ theorem dropDeadRules_kernelEquiv (subs : (j : Fin S.length) → Denot S[j].2)
     · refine .inl fun s t he => ?_
       obtain ⟨f, hf⟩ := Action.eval_alwaysFails .fjfj subs s _ hk .nil (fun _ => none) []
       simp [Body.runRule, hf] at he
-
-/-- `swapDisjoint` changes the schedule only, or nothing. -/
-theorem swapDisjoint_scheduleOnly (c : String) (k : Nat) :
-    BodyOpt.ScheduleOnly (swapDisjoint c k) := by
-  intro S I p
-  unfold swapDisjoint
-  dsimp only
-  split
-  · split
-    · exact ⟨_, rfl⟩
-    · exact ⟨p.schedule, rfl⟩
-  · exact ⟨p.schedule, rfl⟩
-
-/-- **Swapping two disjoint rules** keeps the kernel's meaning, which has
-no schedule. -/
-theorem swapDisjoint_kernelEquiv (subs : (j : Fin S.length) → Denot S[j].2) (c : String)
-    (k : Nat) (p : Body.Parts S I) : Body.KernelEquiv subs p (swapDisjoint c k p) := by
-  obtain ⟨sch, h⟩ := swapDisjoint_scheduleOnly c k p
-  rw [show swapDisjoint c k p = _ from h]
-  exact Body.kernelEquiv_schedule subs p sch
 
 end Opt
 

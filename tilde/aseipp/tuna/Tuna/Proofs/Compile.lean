@@ -841,7 +841,7 @@ before it. -/
 
 /-- A Boolean read back from whether it is `1`. -/
 theorem ofBool_decide_eq_one (x : BitVec 1) : BitVec.ofBool (decide (x = 1#1)) = x := by
-  rcases Circuit.bool_cases x with rfl | rfl <;> decide
+  rcases Ty.bool_cases x with rfl | rfl <;> decide
 
 /-- Two hardware logs whose wires evaluate alike, each in its own values
 of the previous log, evaluate to the same log. -/

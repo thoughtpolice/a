@@ -234,42 +234,8 @@ abbrev zero : Circuit S I .bool := const 0#1
 Two circuits are equal if they are built alike. The types of the two may
 differ, since the operands of two gates of one type can have different
 types; `eq_of_beq` says that `beq` only holds of equal types and equal
-circuits. -/
-
-/-- Structural equality of unary operators of possibly different types:
-the same operator with the same parameters. -/
-def _root_.Tuna.Unop.beq {σ τ σ' τ' : Ty} : Unop σ τ → Unop σ' τ' → Bool
-  | .not, .not => true
-  | .zext w, .zext w' => w == w'
-  | .sext w, .sext w' => w == w'
-  | .slice lo len, .slice lo' len' => lo == lo' && len == len'
-  | .repeat k, .repeat k' => k == k'
-  | _, _ => false
-
-/-- A binary operator's position in the declaration of `Binop`. Its
-operand types determine the rest, so it is all that `Binop.beq`
-compares. -/
-def _root_.Tuna.Binop.tag {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Nat
-  | .and => 0 | .or => 1 | .xor => 2 | .add => 3 | .sub => 4 | .mul => 5 | .shl => 6
-  | .lshr => 7 | .ashr => 8 | .concat => 9 | .eq => 10 | .ult => 11 | .ule => 12
-  | .slt => 13 | .sle => 14 | .sel => 15
-
-/-- Structural equality of binary operators: the same operator. -/
-def _root_.Tuna.Binop.beq {σ₁ σ₂ τ σ₁' σ₂' τ' : Ty} (op : Binop σ₁ σ₂ τ)
-    (op' : Binop σ₁' σ₂' τ') : Bool :=
-  op.tag == op'.tag
-
--- Kept here: `Binop.eq_of_beq`, `Circuit.eq_of_beq`, `Circuit.eq_of_beq'`, `Circuit.shape_eq_of_beq` need it.
-theorem _root_.Tuna.Unop.eq_of_beq {σ τ τ' : Ty} (op : Unop σ τ) (op' : Unop σ τ')
-    (h : op.beq op' = true) : τ = τ' ∧ HEq op op' := by
-  cases op <;> cases op' <;>
-    simp only [Unop.beq, beq_iff_eq, Bool.and_eq_true, Bool.false_eq_true] at h <;>
-    (try obtain ⟨rfl, rfl⟩ := h) <;> (try subst h) <;> exact ⟨rfl, HEq.rfl⟩
-
--- Kept here: `Circuit.eq_of_beq`, `Circuit.eq_of_beq'`, `Circuit.shape_eq_of_beq` need it.
-theorem _root_.Tuna.Binop.eq_of_beq {σ₁ σ₂ τ τ' : Ty} (op : Binop σ₁ σ₂ τ)
-    (op' : Binop σ₁ σ₂ τ') (h : op.beq op' = true) : τ = τ' ∧ HEq op op' := by
-  cases op <;> cases op' <;> simp_all [Binop.beq, Binop.tag]
+circuits. The operators compare by `Unop.beq` and `Binop.beq`
+(`Tuna.IR.Prims`). -/
 
 /-- Whether two circuits, of possibly different types, are built alike. -/
 def beq : {τ τ' : Ty} → Circuit S I τ → Circuit S I τ' → Bool

@@ -1067,16 +1067,6 @@ namespace Fired
 
 theorem append_def (a b : Fired) : a ++ b = ⟨a.fired ++ b.fired, a.failed ++ b.failed⟩ := rfl
 
-@[simp] theorem forget_append (a b : Fired) : (a ++ b).forget = a.forget ++ b.forget := by
-  simp [forget, append_def]
-
-@[simp] theorem forget_fire (a : Fired) (n : String) : (a.fire n).forget = a.forget.fire n := by
-  simp [forget, fire]
-
-@[simp] theorem forget_fail (a : Fired) (n : String) (f : Failure) :
-    (a.fail n f).forget = a.forget.fail n .abort := by
-  simp [forget, fail]
-
 @[simp] theorem append_empty (a : Fired) : a ++ Fired.empty = a := by
   simp [append_def, empty]
 

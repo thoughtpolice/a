@@ -15,11 +15,14 @@ The optimizations themselves, each a `BodyOpt` built from the pieces of
   constant condition, and drops `skip` before another action;
 - `Opt.dropDeadRules` drops the rules that always abort (`Action.alwaysFails`),
   and their items from the schedules;
-- `Opt.swapDisjoint c k` swaps items `k` and `k + 1` of the schedule of
-  clock `c` when both are rules that call no instance in common, which is
-  what gives a schedule more freedom one step at a time.
+- `Opt.reorder c order` puts the schedule of clock `c` in the order
+  `order` asks for as far as the static conflict analysis allows: each
+  item moves left past the items it should precede while both are
+  conflict-free rules (`Rule.ConflictFree`), the freedom a scheduler has
+  without changing what any tick does.
 
-`Opt.default` runs them all, and `Design.optimize` applies it.
+`Opt.default` runs the first two, and `Design.optimize` applies it; a
+reordering needs an order, so it is a pass of its own.
 -/
 
 @[expose] public section
@@ -69,18 +72,36 @@ def foldConsts : BodyOpt := Body.Parts.mapActions (Action.rewrite foldStep)
 schedules. -/
 def dropDeadRules : BodyOpt := fun p => p.filterRules fun i => !p.rules[i].body.alwaysFails
 
-/-- Swaps items `k` and `k + 1` of the schedule of clock `c`, if both are
-rules with disjoint footprints (`Rule.Disjoint`); otherwise the parts
-are left as they are. -/
-def swapDisjoint (c : String) (k : Nat) : BodyOpt := fun p =>
-  let items := p.schedule c
-  match items[k]?, items[k + 1]? with
-  | some (.rule i), some (.rule j) =>
-    if p.rules[i].Disjoint p.rules[j] then
-      { p with schedule := fun c' => if c' = c then
-          (items.take k ++ [.rule j, .rule i] ++ items.drop (k + 2)) else p.schedule c' }
-    else p
-  | _, _ => p
+/-! ### Reordering a schedule -/
+
+/-- `x` moved left through `rev`, the items before it in reverse order:
+past every item `y` it should come before (`before x y`) and may pass
+(`ok y x`), stopping at the first it may not. -/
+def bubble {A : Type} (ok before : A → A → Bool) (x : A) : List A → List A
+  | [] => [x]
+  | y :: rev => if before x y && ok y x then y :: bubble ok before x rev else x :: y :: rev
+
+/-- `items` each moved left as far as `bubble` takes it, in order: a
+stable insertion sort toward `before` that only ever swaps adjacent items
+`ok` allows (`Opt.sortBy_foldl`, `Tuna.Proofs.Reorder`), so two items
+`ok` never allows past each other keep their order. -/
+def sortBy {A : Type} (ok before : A → A → Bool) (items : List A) : List A :=
+  (items.foldl (fun rev x => bubble ok before x rev) []).reverse
+
+/-- The schedule of clock `c` reordered toward `order`, the positions of
+its items in the order wanted, as far as the static conflict analysis
+allows: each item moves left past the items it should precede while both
+are conflict-free rules (`Body.Parts.conflictFree`), and stops at the
+first that is not. A position `order` leaves out comes after every one it
+lists, where it was; the other clocks' schedules are kept. When every
+pair the order inverts is conflict-free, the result is `order` itself. -/
+def reorder (c : String) (order : List Nat) : BodyOpt := fun p =>
+  let rank := fun k : Nat => order.idxOf k
+  { p with schedule := fun c' =>
+      if c' = c then
+        (sortBy (fun x y => p.conflictFree x.1 y.1) (fun x y => rank x.2 < rank y.2)
+          (p.schedule c).zipIdx).map Prod.fst
+      else p.schedule c' }
 
 /-- Every pass: constants folded first, so that a conditional on a false
 constant becomes an `abort` that `dropDeadRules` then removes. -/

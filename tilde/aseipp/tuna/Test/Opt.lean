@@ -24,14 +24,16 @@ meta import Tuna.Driver
 /-!
 # Tests of the optimizations
 
-The pieces of `Tuna.Opt.Basic` on small inputs, the passes of
-`Tuna.Opt.Local` on them, and every example flattened and optimized
-compared with the flattened example tick by tick: the same registers,
-the same printed state and log, the same rules fired, the same results
-for the environment up to failures (what `Design.applyTop_tick` says),
-and still well formed. The failed rules are not compared, since
-`Opt.dropDeadRules` drops the rules that always fail. Then the same of the
-program: `tuna run --plain --opt` against `tuna run --plain --flatten`.
+The pieces of `Tuna.Opt.Basic` on small inputs (the equality of actions,
+the footprints and the static conflict analysis), the passes of
+`Tuna.Opt.Local` on them, and every example flattened and optimized, or
+reordered, compared with the flattened example tick by tick: the same
+registers, the same printed state and log, the same rules fired (in some
+order, after a reordering), the same results for the environment up to
+failures (what `Design.applyTop_tick` says), and still well formed. The
+failed rules are not compared, since `Opt.dropDeadRules` drops the rules
+that always fail. Then the same of the program: `tuna run --plain --opt`
+against `tuna run --plain --flatten`.
 -/
 
 open Tuna Tuna.Examples Tuna.Test
@@ -108,39 +110,165 @@ def parts2 : Body.Parts scope2 .empty where
   actions := fun m => m.elim0
   schedule := Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]
 
--- `swapDisjoint` swaps two rules on different registers (a dead rule calls
--- nothing, so it commutes with any), and not two on the same one.
-#guard ruleOrder ((Opt.swapDisjoint "clk" 1 (Opt.dropDeadRules parts3)).schedule "clk") == [0, 0, 1]
-#guard ruleOrder ((Opt.swapDisjoint "clk" 0 parts3).schedule "clk") == [1, 0, 2, 0]
-#guard ruleOrder ((Opt.swapDisjoint "clk" 0 parts2).schedule "clk") == [0, 1]
-#guard ruleOrder ((Opt.swapDisjoint "clk" 1 parts2).schedule "clk") == [0, 1]
-#guard !(writesX "a").Disjoint (writesX "c")
-#guard (writesX "a").Disjoint (writesY "b")
+/-! ## Equality of actions -/
+
+-- Terms compare equal to themselves and not to others, across types.
+#guard onePlusTwo == onePlusTwo
+#guard !(onePlusTwo == .binop .add (.const 2#8) (.const 1#8))
+#guard (Action.rd .p0 0 : Action scope2 [] _).beqHet (Action.rd .p0 0 : Action scope2 [] _)
+#guard !(Action.rd .p0 0 : Action scope2 [] _).beqHet (Action.rd .p0 1 : Action scope2 [] _)
+#guard !(Action.rd .p0 0 : Action scope2 [] _).beqHet (Action.rd .p1 0 : Action scope2 [] _)
+#guard !(Action.const 1#8 : Action scope2 [] _).beqHet (Action.const 1#4 : Action scope2 [] _)
+#guard (Action.let_ "v" (.rd .p0 0) (.var .here) : Action scope2 [] _) ==
+  .let_ "v" (.rd .p0 0) (.var .here)
+#guard !((Action.let_ "v" (.rd .p0 0) (.var .here) : Action scope2 [] _) ==
+  .let_ "w" (.rd .p0 0) (.var .here))
+
+/-! ## The static conflict analysis -/
+
+/-- `x.rd0 == v`. -/
+def gx (v : BitVec 8) : Action scope2 [] .bool := .binop .eq (.rd .p0 0) (.const v)
+
+/-- `y.rd0 == v`. -/
+def gy (v : BitVec 8) : Action scope2 [] .bool := .binop .eq (.rd .p0 1) (.const v)
+
+/-- `x.rd1 == v`. -/
+def gx1 (v : BitVec 8) : Action scope2 [] .bool := .binop .eq (.rd .p1 0) (.const v)
+
+/-- A rule guarded by `x.rd0 == v` (`when`): `if g then body else abort`. -/
+def whenX (name : String) (v : BitVec 8) (body : Action scope2 [] .unit) : Rule scope2 :=
+  ⟨name, "clk", .ite (gx v) body .abort⟩
+
+/-- Two rules that both read `x` and write `y`, under guards that cannot
+both hold. -/
+def exA : Rule scope2 := whenX "exA" 0 (.wr .p0 1 (.const 1#8))
+def exB : Rule scope2 := whenX "exB" 1 (.wr .p0 1 (.const 2#8))
+
+/-- A rule under `exA`'s guard that writes `y` too: it conflicts with `exA`. -/
+def exC : Rule scope2 := whenX "exC" 0 (.wr .p0 1 (.const 3#8))
+
+/-- A rule that reads `x` and `y` and writes nothing. -/
+def readsXY (name : String) : Rule scope2 :=
+  ⟨name, "clk", .ifThen (.binop .eq (.rd .p0 0) (.rd .p0 1)) .skip⟩
+
+-- What a rule reads and writes.
+#guard (writesX "a").writes.map (·.val) == [0]
+#guard (writesX "a").footprint.map (·.val) == [0]
+#guard exA.writes.map (·.val) == [1]
+#guard exA.footprint.map (·.val) == [0, 1]
+#guard (readsXY "r").writes.isEmpty
+
+-- Disjoint rules are independent; rules that share an instance are
+-- independent only when neither writes it.
+#guard (writesX "a").Independent (writesY "b")
+#guard !(writesX "a").Independent (writesX "c")
+#guard (readsXY "r").Independent (readsXY "s")
+#guard !(readsXY "r").Independent (writesX "a")
+#guard !exA.Independent exB
+
+-- A guard is `if g then body else abort`; `ifThen` goes on, so it is none.
+#guard exA.body.guard?.isSome
+#guard (writesX "a").body.guard?.isNone
+#guard (readsXY "r").body.guard?.isNone
+
+-- Conditions that cannot both hold: one expression against two constants,
+-- a condition and its negation, a conjunction with such a conjunct, on
+-- either side; not two different expressions, and not the same constant.
+#guard (gx 0).disjoint (gx 1)
+#guard !(gx 0).disjoint (gx 0)
+#guard (gx 0).disjoint (.unop .not (gx 0))
+#guard (Action.unop .not (gx 0)).disjoint (gx 0)
+#guard (Action.binop .and (gx 0) (gy 1)).disjoint (gx 1)
+#guard (gx 1).disjoint (.binop .and (gy 1) (gx 0))
+#guard !(gx 0).disjoint (gy 1)
+#guard !(gx1 0).disjoint (gx 1)
+#guard !(Action.binop .and (gx 0) (gy 1)).disjoint (gy 1)
+
+-- Exclusive guards make two rules that write one register conflict-free.
+#guard exA.ExclusiveGuards exB
+#guard exB.ExclusiveGuards exA
+#guard !exA.ExclusiveGuards exC
+#guard !(writesX "a").ExclusiveGuards exA
+#guard exA.ConflictFree exB
+#guard !exA.ConflictFree exC
+#guard (writesX "a").ConflictFree (writesY "b")
+#guard !(writesX "a").ConflictFree (writesX "c")
+
+-- A guard that writes is not a guard the analysis trusts.
+#guard !(Rule.mk "w" "clk" (.ite (.seq (.wr .p0 1 (.const 0)) (gx 0)) .skip .abort)).ExclusiveGuards
+  exB
+
+/-! ## Reordering -/
+
+-- `sortBy` is a stable insertion toward the order that only passes what
+-- `ok` allows: everything, nothing, or everything but one item.
+#guard Opt.sortBy (fun _ _ => true) (· < ·) [3, 1, 2] == [1, 2, 3]
+#guard Opt.sortBy (fun _ _ => false) (· < ·) [3, 1, 2] == [3, 1, 2]
+#guard Opt.sortBy (fun y _ => y != 2) (· < ·) [3, 2, 1] == [2, 1, 3]
+#guard Opt.sortBy (fun _ _ => true) (· < ·) [2, 2, 1, 1] == [1, 1, 2, 2]
+
+/-- Two rules writing `x` and `y`, scheduled `[a; b]`. -/
+def partsXY : Body.Parts scope2 .empty where
+  rules := [writesX "a", writesY "b"]
+  values := fun m => m.elim0
+  actions := fun m => m.elim0
+  schedule := Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]
+
+/-- The two exclusive rules, scheduled `[exA; exB]`. -/
+def partsEx : Body.Parts scope2 .empty where
+  rules := [exA, exB]
+  values := fun m => m.elim0
+  actions := fun m => m.elim0
+  schedule := Body.singleClock "clk" [.ruleAt 0, .ruleAt 1]
+
+-- `reorder` swaps conflict-free rules and not conflicting ones; a dead
+-- rule calls nothing, so it passes everything, and a rule scheduled twice
+-- does not pass itself. Other clocks are kept.
+#guard ruleOrder ((Opt.reorder "clk" [1, 0] partsXY).schedule "clk") == [1, 0]
+#guard ruleOrder ((Opt.reorder "clk" [1, 0] partsEx).schedule "clk") == [1, 0]
+#guard ruleOrder ((Opt.reorder "clk" [1, 0] parts2).schedule "clk") == [0, 1]
+#guard ruleOrder ((Opt.reorder "clk" [3, 2, 1, 0] parts3).schedule "clk") == [2, 1, 0, 0]
+#guard ruleOrder ((Opt.reorder "clk" [0, 1] partsXY).schedule "clk") == [0, 1]
+#guard ruleOrder ((Opt.reorder "slow" [1, 0] partsXY).schedule "clk") == [0, 1]
+#guard ((Opt.reorder "clk" [1, 0] partsXY).schedule "slow").isEmpty
 
 /-! ## Every example, flattened and optimized -/
 
-/-- Runs `n` silent ticks of `clk` on `D` and on `D.optimize` from their
-initial states and checks after each tick that the registers, the printed
-state and log, the rules fired and the environment's results up to
-failures agree. -/
-def agreeOpt (O : Oracle) (D : Design) (n : Nat) : Bool :=
-  regs O D (D.init O) == regs O D.optimize (D.optimize.init O) && go n (D.init O) (D.optimize.init O)
+/-- Runs `n` silent ticks of `clk` on `D` and on `D'` from their initial
+states and checks after each tick that the registers, the printed state
+and log, the rules fired (in order if `ordered`, else as sets) and the
+environment's results up to failures agree. -/
+def agreeWith (O : Oracle) (D D' : Design) (n : Nat) (ordered : Bool := true) : Bool :=
+  regs O D (D.init O) == regs O D' (D'.init O) && go n (D.init O) (D'.init O)
 where
-  go : Nat → D.State O → D.optimize.State O → Bool
+  go : Nat → D.State O → D'.State O → Bool
     | 0, _, _ => true
     | k + 1, s, s' =>
-      let env := TickEnv.silent D.iface
-      match D.tick .fjfj O "clk" env s, D.optimize.tick .fjfj O "clk" env s' with
+      match D.tick .fjfj O "clk" (TickEnv.silent D.iface) s,
+          D'.tick .fjfj O "clk" (TickEnv.silent D'.iface) s' with
       | (t, r), (t', r') =>
-        regs O D t == regs O D.optimize t' &&
-          toString (D.formatState O t) == toString (D.optimize.formatState O t') &&
-          toString (D.formatLog r.log) == toString (D.optimize.formatLog r'.log) &&
-          r.fired.fired == r'.fired.fired &&
+        let fired (f : Fired) := if ordered then f.fired else f.fired.mergeSort
+        regs O D t == regs O D' t' &&
+          toString (D.formatState O t) == toString (D'.formatState O t') &&
+          toString (D.formatLog r.log) == toString (D'.formatLog r'.log) &&
+          fired r.fired == fired r'.fired &&
           r.out.forget.format.map toString == r'.out.forget.format.map toString &&
           go k t t'
 
-#guard all.all fun e => agreeOpt e.oracle e.design.flatten 6
+#guard all.all fun e => agreeWith e.oracle e.design.flatten e.design.flatten.optimize 6
 #guard all.all fun e => e.design.flatten.optimize.wf
+
+/-- The schedule of `clk` reversed as far as conflict freedom allows: what
+the static analysis lets a scheduler do without changing a tick. -/
+def reverseClk : BodyOpt := Opt.reorder "clk" (List.range 64).reverse
+
+-- Every example reversed ticks as it did, the rules reported in another
+-- order; the reversal changes some example, so this checks something.
+#guard all.all fun e =>
+  agreeWith e.oracle e.design.flatten (e.design.flatten.applyTop reverseClk) 6 false
+#guard all.any fun e =>
+  (e.design.flatten.applyTop reverseClk).toString != e.design.flatten.toString
+#guard all.all fun e => (e.design.flatten.applyTop reverseClk).wf
 
 -- Optimizing twice is optimizing once, on the examples.
 #guard all.all fun e =>

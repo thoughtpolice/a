@@ -12,6 +12,9 @@ public import Tuna.Proofs.Compile
 public import Tuna.Proofs.Equiv
 public import Tuna.Proofs.KernelEquiv
 public import Tuna.Proofs.Schedule
+public import Tuna.Proofs.Reads
+public import Tuna.Proofs.Guard
+public import Tuna.Proofs.Reorder
 
 /-!
 # The theorems
@@ -48,9 +51,12 @@ this file reads as the list of what Tuna guarantees ("Theorems" in
 - **Optimizations** (*Optimizations* in the notes): `rewrite_equiv`,
   `opt_tick_node`, `opt_tick`, `opt_fired`, `opt_compile`, `opt_denot`,
   `oraat_opt`, `itemsCommute_of_disjoint`, `itemsCommute_of_exclusive`,
-  and the passes, `foldConsts_sound`, `dropDeadRules_sound`,
-  `swapDisjoint_sound` (`Tuna.Proofs.Equiv`, `Tuna.Proofs.KernelEquiv`,
-  `Tuna.Proofs.Schedule`).
+  the static conflict analysis over leaf children,
+  `itemsCommute_of_independent`, `exclusive_of_guards`,
+  `itemsCommute_of_conflictFree`, and the passes, `foldConsts_sound`,
+  `dropDeadRules_sound`, `reorder_sound` (`Tuna.Proofs.Equiv`,
+  `Tuna.Proofs.KernelEquiv`, `Tuna.Proofs.Schedule`, `Tuna.Proofs.Reads`,
+  `Tuna.Proofs.Guard`, `Tuna.Proofs.Reorder`).
 
 Nothing is left to prove: a theorem still to prove would be stated here
 as a proposition (`def … : Prop`), with what it is waiting for, and the
@@ -733,16 +739,60 @@ theorem dropDeadRules_sound {S : Scope} {I : Interface} (O : Oracle)
   ⟨⟨Opt.dropDeadRules_tickEquiv O cs p, Opt.dropDeadRules_kernelEquiv _ p⟩,
     Opt.dropDeadRules_fired O cs p⟩
 
-/-- **Swapping two adjacent disjoint rules is sound**
-(`Opt.swapDisjoint_tickEquiv`, `Opt.swapDisjoint_kernelEquiv`): over any
-children, the parts with items `k` and `k + 1` of clock `c`'s schedule
-swapped, when both are rules with disjoint footprints, tick as the parts
-do and mean the same to the kernel (the schedule alone changed); the two
-rules are reported in the other order. This is the step every reordering
-of a schedule is made of. -/
-theorem swapDisjoint_sound {S : Scope} {I : Interface} (O : Oracle)
-    (cs : (j : Fin S.length) → Module S[j].2) (c : String) (k : Nat) (p : Body.Parts S I) :
-    Body.Equiv O cs p (Opt.swapDisjoint c k p) :=
-  ⟨Opt.swapDisjoint_tickEquiv O cs c k p, Opt.swapDisjoint_kernelEquiv _ c k p⟩
+/-- **Independent rules commute in a schedule**
+(`Body.itemsCommute_of_independent`, `Tuna.Proofs.Reads`): over leaf
+children (`Module.LeafChildren`: registers, memories, externs and childless
+nodes, what the top of a flattened design has,
+`Module.flatChildren_leafChildren`), two rules that share only instances
+both of them merely read (`Rule.Independent`) leave the same log and
+results in either order. A read of a leaf returns what the state and the
+earlier rules' writes say and marks itself only, so each rule runs as it
+would have alone and the two logs append in either order. -/
+theorem itemsCommute_of_independent {S : Scope} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (b : Body S)
+    (c : String) (i j : Fin b.rules.length) (h : b.rules[i].Independent b.rules[j] = true) :
+    Body.ItemsCommute O cs b c (.rule i) (.rule j) :=
+  Body.itemsCommute_of_independent O cs hcs b c i j h
+
+/-- **Rules with exclusive guards are exclusive** (`Body.exclusive_of_guards`,
+`Tuna.Proofs.Guard`): over leaf children, two rules written `when g`
+(`Action.guard?`) whose guards read only and can never both hold by their
+syntax (`Action.disjoint`: `g` and `¬g`, `e == c₁` and `e == c₂` with
+`c₁ ≠ c₂`, a conjunction with such a conjunct against the other, the shared
+expression found by the structural equality `Action.beqHet`, sound by
+`Action.beqHet_spec`) are exclusive (`Body.Exclusive`): at most one of them
+fires from any log, and after it fires the other's guard fails or is false,
+since a port-1 read the guard made forbade a port-0 write of the body, and
+a port-0 read or an extern's read after a write fails. -/
+theorem exclusive_of_guards {S : Scope} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (b : Body S)
+    (i j : Fin b.rules.length) (h : b.rules[i].ExclusiveGuards b.rules[j] = true) :
+    Body.Exclusive O cs b i j :=
+  Body.exclusive_of_guards O cs hcs b i j h
+
+/-- **Conflict-free rules commute in a schedule**
+(`Body.itemsCommute_of_conflictFree`, `Tuna.Proofs.Reorder`): Bluespec's
+conflict-free relation, independent or with exclusive guards
+(`Rule.ConflictFree`), over leaf children. -/
+theorem itemsCommute_of_conflictFree {S : Scope} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (b : Body S)
+    (c : String) (i j : Fin b.rules.length) (h : b.rules[i].ConflictFree b.rules[j] = true) :
+    Body.ItemsCommute O cs b c (.rule i) (.rule j) :=
+  Body.itemsCommute_of_conflictFree O cs hcs b c i j h
+
+/-- **Reordering a schedule is sound** (`Opt.reorder_tickEquiv`,
+`Opt.reorder_kernelEquiv`, `Tuna.Proofs.Reorder`): over leaf children, the
+parts with the schedule of `c` put in the order `order` asks for as far as
+conflict freedom allows (`Opt.reorder`: a stable insertion in which an item
+passes the items it should precede while both are conflict-free rules, each
+pass a swap of two commuting items, `Opt.sortBy_foldl`) tick as the parts
+do and mean the same to the kernel (the schedule alone changed); the rules
+are reported in the new order. `Design.flatten_reorder` says it of a
+flattened design's ticks, at the same state type, with nothing to assume. -/
+theorem reorder_sound {S : Scope} {I : Interface} (O : Oracle)
+    (cs : (j : Fin S.length) → Module S[j].2) (hcs : Module.LeafChildren cs) (c : String)
+    (order : List Nat) (p : Body.Parts S I) : Body.Equiv O cs p (Opt.reorder c order p) :=
+  ⟨Opt.reorder_tickEquiv_of_leafChildren O cs hcs c order p,
+    Opt.reorder_kernelEquiv _ c order p⟩
 
 end Tuna.Theorems

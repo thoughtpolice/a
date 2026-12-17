@@ -57,74 +57,6 @@ namespace Action
 
 variable {S : Scope}
 
-/-- What `CycleEquiv` compares of two runs: the value, the log and α, not β. -/
-abbrev SameRun {V L A B : Type} (r r' : V × L × A × B) : Prop :=
-  r.1 = r'.1 ∧ r.2.1 = r'.2.1 ∧ r.2.2.1 = r'.2.2.1
-
-theorem SameRun.agree_trans {ε V L A B : Type} {x y z : Except ε (V × L × A × B)}
-    (h₁ : Agree SameRun x y) (h₂ : Agree SameRun y z) : Agree SameRun x z := by
-  cases x <;> cases y <;> cases z <;> simp only [Agree] at * <;> grind
-
-/-- Two runs that agree up to β, each followed by a continuation that
-does not tell β apart, agree. -/
-theorem SameRun.agree_bind {ε V L A B C D : Type} {r : C → D → Prop}
-    {x y : Except ε (V × L × A × B)} (h : Agree SameRun x y)
-    {f : V × L × A × B → Except ε C} {g : V × L × A × B → Except ε D}
-    (k : ∀ v l a b b', Agree r (f (v, l, a, b)) (g (v, l, a, b'))) :
-    Agree r (x.bind f) (y.bind g) := by
-  refine h.bind fun ⟨v, l, a, b⟩ ⟨v', l', a', b'⟩ ⟨h₁, h₂, h₃⟩ => ?_
-  simp only at h₁ h₂ h₃
-  subst h₁ h₂ h₃
-  exact k _ _ _ _ _
-
-/-- In `Mode.fjfj` an action's run does not depend on β, which it only
-records. -/
-theorem cycleEval_beta {O : Oracle} {children : (j : Fin S.length) → Module S[j].2}
-    (inv : (j : Fin S.length) → Invoker O (children j)) (R : Body.ChildState O children)
-    (L : Body.ChildLog children) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) :
-    ∀ (ρ : Env Γ) (ℓ : Body.ChildLog children) (α : List (Fin S.length))
-      (β β' : List (Fin S.length × Nat)),
-      Agree SameRun (Body.cycleEval .fjfj inv R L a ρ ℓ α β)
-        (Body.cycleEval .fjfj inv R L a ρ ℓ α β') := by
-  induction a with
-  | const | var | abort => intros; simp [Body.cycleEval, Agree, SameRun]
-  | let_ x e body ihe ihb =>
-    intro ρ ℓ α β β'
-    rw [Body.cycleEval_let, Body.cycleEval_let]
-    exact SameRun.agree_bind (ihe ρ ℓ α β β') fun _ _ _ _ _ => ihb ..
-  | seq a b iha ihb =>
-    intro ρ ℓ α β β'
-    rw [Body.cycleEval_seq, Body.cycleEval_seq]
-    exact SameRun.agree_bind (iha ρ ℓ α β β') fun _ _ _ _ _ => ihb ..
-  | ite c t e ihc iht ihe =>
-    intro ρ ℓ α β β'
-    rw [Body.cycleEval_ite, Body.cycleEval_ite]
-    refine SameRun.agree_bind (ihc ρ ℓ α β β') fun v _ _ _ _ => ?_
-    split
-    · exact iht ..
-    · exact ihe ..
-  | unop op a iha =>
-    intro ρ ℓ α β β'
-    rw [Body.cycleEval_unop, Body.cycleEval_unop]
-    exact (iha ρ ℓ α β β').map fun _ _ ⟨h₁, h₂, h₃⟩ => by simp [SameRun, h₁, h₂, h₃]
-  | binop op a b iha ihb =>
-    intro ρ ℓ α β β'
-    rw [Body.cycleEval_binop, Body.cycleEval_binop]
-    refine SameRun.agree_bind (iha ρ ℓ α β β') fun _ _ _ _ _ => ?_
-    exact (ihb ..).map fun _ _ ⟨h₁, h₂, h₃⟩ => by simp [SameRun, h₁, h₂, h₃]
-  | callValue j m arg ih =>
-    intro ρ ℓ α β β'
-    rw [Body.cycleEval_callValue, Body.cycleEval_callValue]
-    exact SameRun.agree_bind (ih ρ ℓ α β β') fun _ _ _ _ _ =>
-      (Agree.refl _).map fun _ _ h => by subst h; exact ⟨rfl, rfl, rfl⟩
-  | callAction j m arg ih =>
-    intro ρ ℓ α β β'
-    rw [Body.cycleEval_callAction, Body.cycleEval_callAction]
-    refine SameRun.agree_bind (ih ρ ℓ α β β') fun _ _ _ _ _ => ?_
-    split
-    · trivial
-    · exact (Agree.refl _).map fun _ _ h => by subst h; exact ⟨rfl, rfl, rfl⟩
-
 namespace CycleEquiv
 
 variable {Γ : Ctx} {τ : Ty}
@@ -225,52 +157,6 @@ end Action
 
 /-! ## Bodies over the same children -/
 
-/-! ### What a tick reports -/
-
-namespace Fired
-
-theorem forget_append (a b : Fired) : (a ++ b).forget = a.forget ++ b.forget := by
-  show (append a b).forget = append a.forget b.forget
-  simp [forget, append]
-
-theorem forget_fire (a : Fired) (n : String) : (a.fire n).forget = a.forget.fire n := by
-  simp [forget, fire]
-
-theorem forget_fail (a : Fired) (n : String) (f : Failure) :
-    (a.fail n f).forget = a.forget.fail n .abort := by
-  simp [forget, fail]
-
-end Fired
-
-namespace TickOut
-
-variable {I : Interface}
-
-theorem forget_values {out out' : TickOut I} (h : out.forget = out'.forget)
-    (m : Fin I.values.length) {x y : Except Failure I.values[m].ret.denote}
-    (hxy : Agree Eq x y) :
-    ({ out with values := updateAt out.values m (some x) } : TickOut I).forget =
-      ({ out' with values := updateAt out'.values m (some y) } : TickOut I).forget := by
-  simp only [forget, mk.injEq] at h ⊢
-  refine ⟨funext fun m' => ?_, h.2⟩
-  by_cases hm : m' = m
-  · subst hm
-    cases x <;> cases y <;> simp_all [Agree, Except.mapError]
-  · simp [updateAt_ne _ _ hm, congrFun h.1 m']
-
-theorem forget_actions {out out' : TickOut I} (h : out.forget = out'.forget)
-    (m : Fin I.actions.length) {x y : Except Failure Unit} (hxy : Agree (fun _ _ => True) x y) :
-    ({ out with actions := updateAt out.actions m (some x) } : TickOut I).forget =
-      ({ out' with actions := updateAt out'.actions m (some y) } : TickOut I).forget := by
-  simp only [forget, mk.injEq] at h ⊢
-  refine ⟨h.1, funext fun m' => ?_⟩
-  by_cases hm : m' = m
-  · subst hm
-    cases x <;> cases y <;> simp_all [Agree, Except.mapError]
-  · simp [updateAt_ne _ _ hm, congrFun h.2 m']
-
-end TickOut
-
 /-! ### Schedules with their rules cast -/
 
 namespace SchedItem
@@ -296,19 +182,6 @@ theorem flatMap_mapRules_id {n n' : Nat} (h : n = n') (l : List (SchedItem S I n
   induction l <;> simp_all [mapRules_id h]
 
 end SchedItem
-
-/-! ### A node's schedule, item by item -/
-
-/-- A node runs its schedule item by item (`Body.runItem`), its children's
-invokers for the calls and their schedules for the `inst` items. -/
-theorem Module.runSchedule_node {S : Scope} (mode : Mode) (O : Oracle) (c : String) (b : Body S)
-    (cs : (j : Fin S.length) → Module S[j].2) (env : Option (TickEnv b.iface))
-    (path : List String) (R : Body.ChildState O cs) (L : Body.ChildLog cs) :
-    (Module.node b cs).runSchedule mode O c env path R L =
-      (b.schedule c).foldl
-        (fun acc item => b.runItem mode (Module.childInvokers mode O cs)
-          (Module.childRun mode O c cs path) env path R item acc)
-        (L, TickOut.empty _, Fired.empty) := rfl
 
 namespace Body
 

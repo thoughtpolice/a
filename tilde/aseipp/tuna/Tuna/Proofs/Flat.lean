@@ -353,6 +353,24 @@ theorem leaves_toLeaf? {I : Interface} (M : Module I) : ∀ x ∈ M.leaves, x.2.
     · rfl
   | _ => simp only [leaves, List.mem_singleton, forall_eq]; rfl
 
+/-- The children of a flattened node, the tree's leaves, are all leaves of
+a flat module (`toLeaf?`): the top of a flattened design has the leaf
+children the static conflict analysis assumes. -/
+theorem flatChildren_leafChildren {S : Scope} (children : (j : Fin S.length) → Module S[j].2) :
+    LeafChildren (flatChildren children) := fun k => by
+  have h := congrArg (fun x : SomeModule => x.2.toLeaf?.isSome)
+    (leafChildren_get (flatLeaves children) k)
+  simp only at h
+  rw [h]
+  have hmem :
+      (flatLeaves children)[k.val]'(by simpa [leafScope] using k.isLt) ∈ flatLeaves children :=
+    List.getElem_mem _
+  have hsnd := List.mem_map_of_mem (f := Prod.snd) hmem
+  rw [flatLeaves_snd] at hsnd
+  simp only [List.mem_flatMap, List.mem_finRange, true_and] at hsnd
+  obtain ⟨j, hj⟩ := hsnd
+  exact leaves_toLeaf? (children j) _ hj
+
 /-- A node's flattening is a flat module (`toFlat?`): its children, the
 tree's leaves, are all leaves of a flat module. A register, a memory or an
 extern flattens to itself, which is not a node, so it has none. -/
@@ -363,19 +381,7 @@ theorem flatten_toFlat? {I : Interface} (M : Module I) :
   | mem m => rfl
   | extern e I args => rfl
   | node body children =>
-    refine (isSome_map_mk _ _).trans (allSome?_isSome fun k => ?_)
-    have h := congrArg (fun x : SomeModule => x.2.toLeaf?.isSome)
-      (leafChildren_get (flatLeaves children) k)
-    simp only at h
-    rw [h]
-    have hmem :
-        (flatLeaves children)[k.val]'(by simpa [leafScope] using k.isLt) ∈ flatLeaves children :=
-      List.getElem_mem _
-    have hsnd := List.mem_map_of_mem (f := Prod.snd) hmem
-    rw [flatLeaves_snd] at hsnd
-    simp only [List.mem_flatMap, List.mem_finRange, true_and] at hsnd
-    obtain ⟨j, hj⟩ := hsnd
-    exact leaves_toLeaf? (children j) _ hj
+    exact (isSome_map_mk _ _).trans (allSome?_isSome (flatChildren_leafChildren children))
 
 /-- Optimizing the top's body keeps the module flat, and not flat: `toFlat?`
 of a node looks at its children only, which `applyTop` keeps. -/

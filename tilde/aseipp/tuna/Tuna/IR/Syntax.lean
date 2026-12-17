@@ -55,6 +55,12 @@ def Env.lookup : {Γ : Ctx} → {τ : Ty} → Env Γ → Var Γ τ → τ.denote
   | _, _, .cons v _, .here => v
   | _, _, .cons _ ρ, .there x => ρ.lookup x
 
+/-- The position of a variable in its context, its de Bruijn index: with
+the context, it determines the variable (`Var.idx_inj`). -/
+def Var.idx : {Γ : Ctx} → {τ : Ty} → Var Γ τ → Nat
+  | _, _, .here => 0
+  | _, _, .there x => x.idx + 1
+
 /-! ## Methods of a scope by number -/
 
 namespace Scope
@@ -284,6 +290,39 @@ def size {Γ : Ctx} {τ : Ty} : Action S Γ τ → Nat
   | binop _ a b => a.size + b.size + 1
   | callValue _ _ arg => arg.size + 1
   | callAction _ _ arg => arg.size + 1
+
+/-! ### Equality
+
+Whether two actions are the same term, decided by comparing the terms
+over any contexts and types (`beqHet`) and sound: terms that compare
+equal are equal (`Action.beqHet_spec`, `Tuna.Proofs.IR`). `deriving
+DecidableEq` cannot handle `callValue` and `callAction`, whose argument's
+type depends on the instance and the method, so the comparison is written
+out: constants by their width and value, variables by their position,
+operators by `Unop.beq` and `Binop.beq`, calls by the positions of the
+instance and the method. -/
+
+/-- Whether two actions, over any contexts and at any types, are the same
+term. -/
+def beqHet : {Γ : Ctx} → {τ : Ty} → {Γ' : Ctx} → {τ' : Ty} → Action S Γ τ → Action S Γ' τ' → Bool
+  | _, τ, _, τ', const v, const v' => τ == τ' && v.toNat == v'.toNat
+  | Γ, τ, Γ', τ', var x, var x' => Γ == Γ' && τ == τ' && x.idx == x'.idx
+  | Γ, τ, Γ', τ', abort, abort => Γ == Γ' && τ == τ'
+  | _, _, _, _, let_ x e body, let_ x' e' body' => x == x' && beqHet e e' && beqHet body body'
+  | _, _, _, _, seq a b, seq a' b' => beqHet a a' && beqHet b b'
+  | _, _, _, _, ite c t e, ite c' t' e' => beqHet c c' && beqHet t t' && beqHet e e'
+  | _, _, _, _, unop op a, unop op' a' => op.beq op' && beqHet a a'
+  | _, _, _, _, binop op a b, binop op' a' b' => op.beq op' && beqHet a a' && beqHet b b'
+  | _, _, _, _, callValue i m arg, callValue i' m' arg' =>
+    i.val == i'.val && m.val == m'.val && beqHet arg arg'
+  | _, _, _, _, callAction i m arg, callAction i' m' arg' =>
+    i.val == i'.val && m.val == m'.val && beqHet arg arg'
+  | _, _, _, _, _, _ => false
+
+/-- Whether two actions are the same term. -/
+def beq {Γ : Ctx} {τ : Ty} (a b : Action S Γ τ) : Bool := beqHet a b
+
+instance {Γ : Ctx} {τ : Ty} : BEq (Action S Γ τ) := ⟨beq⟩
 
 end Action
 

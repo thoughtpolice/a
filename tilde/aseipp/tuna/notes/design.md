@@ -2559,11 +2559,26 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
      within a cycle reads and writes the logs of the instances it calls
      only) and `Body.foldl_swap_adjacent` (adjacent commuting items may be
      swapped under the schedule's fold);
+   - the static conflict analysis, over leaf children
+     (`Module.LeafChildren`, which the top of a flattened design has,
+     `Module.flatChildren_leafChildren`), in `Tuna/Proofs/Reads.lean` and
+     `Tuna/Proofs/Guard.lean`: `itemsCommute_of_independent`: two rules
+     that share only instances both of them merely read
+     (`Rule.Independent`) commute, since a read of a leaf returns what the
+     state and the earlier rules' writes say and marks itself only;
+     `exclusive_of_guards`: two rules guarded by conditions that read only
+     and can never both hold (`Rule.ExclusiveGuards`, by `Action.guard?`,
+     `Action.disjoint` and the structural equality `Action.beqHet`, whose
+     soundness is `Action.beqHet_spec`) are exclusive; so conflict-free
+     rules (`Rule.ConflictFree`, Bluespec's CF: independent or with
+     exclusive guards) commute, `itemsCommute_of_conflictFree`;
    - the passes: `foldConsts_sound` (tick-equivalent, same rules, same
      kernel), `dropDeadRules_sound` (tick-equivalent, same rules fired,
      same kernel; the dropped rules' failures go unreported),
-     `swapDisjoint_sound` (tick-equivalent, same kernel; the two rules
-     reported in the other order).
+     `reorder_sound` (`Tuna/Proofs/Reorder.lean`: over leaf children,
+     tick-equivalent and the same kernel; the rules reported in the new
+     order), with `Opt.sortBy_foldl`, that a stable insertion which only
+     passes commuting items keeps a schedule's log and results.
 
 ## Optimizations
 
@@ -2649,9 +2664,35 @@ contexts above it (`Tuna/Proofs/Equiv.lean`):
    calls only, leaves the others' logs as they were, and logs with
    disjoint supports append in either order), and so do two exclusive
    rules (`Body.Exclusive`: at most one of them can fire from any log,
-   and after one fires the other fails). A schedule with two adjacent
+   and after one fires the other fails). Both have a static form over
+   leaf children, registers, memories, externs and childless nodes
+   (`Module.LeafChildren`), which the top of a flattened design has:
+   two rules are *independent* (`Rule.Independent`) when every instance
+   they share both of them only read, and they commute, since a read of
+   a leaf returns what the state and the earlier rules' writes say and
+   marks itself only (Kôika's Read0 and Read1 check the writes), so each
+   rule runs as it would have alone and the two logs append in either
+   order; two rules whose bodies are `if g then body else abort`, a
+   `when` (`Action.guard?`), with guards that read only and that
+   `Action.disjoint` tells apart (`g` and `¬g`, `e == c₁` and `e == c₂`
+   with `c₁ ≠ c₂`, a conjunction with such a conjunct against the other,
+   the shared `e` found by the structural equality `Action.beqHet`) are
+   exclusive (`Rule.ExclusiveGuards`): after one fires, the other's guard
+   fails or is false, since a port-1 read the guard made forbade the
+   body's port-0 write of that register (Write0 checks `rd1`), a port-0
+   read or an extern's read after a write fails, and a childless node
+   reads nothing. Conflict-free rules, Bluespec's CF, are either
+   (`Rule.ConflictFree`), and they commute. A schedule with two adjacent
    commuting items swapped is tick-equivalent to the original, and
-   swapping is the step every reordering is made of;
+   swapping is the step every reordering is made of: `Opt.reorder c
+   order` puts the schedule of `c` in the order asked for as far as the
+   analysis allows, a stable insertion in which each item moves left
+   past the items it should precede while both are conflict-free rules
+   and stops at the first that is not, so that when every pair the order
+   inverts is conflict-free the result is the order itself; it is a
+   sequence of swaps of adjacent commuting items, each of which keeps
+   every tick, and a change of the schedule alone, so it keeps the
+   kernel;
 4. the design: a tick-equivalent top body gives a design that ticks the
    same (`Design.applyTop_tick`), hence runs the same over any list of
    cycle events, and its kernel is the original's.
@@ -2663,9 +2704,9 @@ branch taken, `skip` before an action is that action), which `rewrite`
 and `mapActions` lift to the design; for `Opt.dropDeadRules`, that a
 rule whose body `Action.alwaysFails` never changes a log in either
 semantics, so dropping it and its schedule items keeps every tick's log
-and results and the kernel's steps; for `Opt.swapDisjoint`, that two
-rules with disjoint footprints commute. Each pass's theorem is stated in
-`Tuna/Theorems.lean` with the others.
+and results and the kernel's steps; for `Opt.reorder`, that conflict-free
+rules commute. Each pass's theorem is stated in `Tuna/Theorems.lean`
+with the others.
 
 **Bluespec's optimizations, in these terms.** Constant folding, CSE of
 value calls (a value call reads the beginning-of-cycle state and the
@@ -2674,10 +2715,15 @@ exclusive branches into one call with a muxed argument are tick
 equivalences of the body. Dropping rules that never fire is a tick
 equivalence up to the names reported. Reordering a schedule so that
 rules that do not conflict fire together, Bluespec's scheduler, is a
-sequence of swaps of commuting items when it keeps a tick's result, and
-otherwise, since the kernel ignores schedules, a change ORAAT explains:
-every tick of the reordered design is a run of the original's rules; what
-such a reordering gains is measured, not proved. Splitting a rule on
+sequence of swaps of commuting items when it keeps a tick's result, which
+is what `Opt.reorder` does with the conflict analysis (Bluespec's
+conflict-free relation; its sequentially composable pairs, which fire
+both in one order only, such as a port-0 read before a port-0 write of
+one register, are not swaps), and otherwise, since the kernel ignores
+schedules, a change ORAAT explains: every tick of the reordered design is
+a run of the original's rules; what such a reordering gains is measured,
+not proved. Which order to ask for, urgency, is the scheduler's policy,
+not a theorem. Splitting a rule on
 `if` into two exclusive rules is a kernel refinement in both directions
 (each half's step is the whole rule's, and the rule's step is one
 half's), not a tick equivalence in general: the second half's condition
@@ -2695,13 +2741,20 @@ optimized by flattening first; an optimization of a child in place would
 need the cycle-level analogue of the refinement congruence (`Body.denot_refines`),
 relating the states of two trees. Well-formedness of the optimized design
 is checked by `tuna check` rather than proved preserved, and ORAAT for the
-optimized design assumes it. The static conflict analysis is coarse:
-footprints are instances, not ports, so two rules reading one register
-through port 0 are not yet known to commute; the finer analysis follows
-Kôika's rules of *Semantics 2* (a `rd0` and a `wr0` of one register are
-sequentially composable in one order only, two `rd0` always). Guards have
-no syntax of their own, so exclusivity is a semantic condition with no
-static check yet.
+optimized design assumes it. The conflict analysis holds over leaf
+children only, which is where optimizations run; within a tree it would
+need the same facts of a node's methods, which a childless node's have
+trivially. It tells reads from writes and no finer: on one register, only
+two reads commute (a read before a write of either port fires in that
+order only), so this is the whole of what commutes; it analyses pairs of
+rules only, so the environment's `value` and `action` items and the
+`inst` items of an unflattened schedule are barriers a rule does not
+pass; and `Action.disjoint` knows the shapes above and no arithmetic
+(`x < 3` and `x > 5` are not told apart). The rules a reordered schedule
+reports come in the new order (`Body.SameFired` does not hold of it).
+Nothing in the backends uses the analysis yet: the circuit compiler still
+checks every pair of rules dynamically, and the certificate would let it
+drop the checks between conflict-free rules, as Bluespec's scheduler does.
 
 ## Why no wires
 
@@ -2891,7 +2944,13 @@ queue, a module with a rule of its own refining a specification that no
 list queue states (*Theorems*, item 4); the proofs rewritten with
 Lean's automation, a quarter shorter, in the style of *Conventions*
 (functional induction and `grind`, the rewrite rules of the semantics
-marked for `grind`, the recurring case analyses as four tactics).
+marked for `grind`, the recurring case analyses as four tactics); the
+optimization framework (*Optimizations*): bodies as parts, local
+rewrites, remapped schedules, the relations each pass preserves and
+their congruences up to a design's runs, constant folding and dead
+rules, `tuna opt` and `--opt`; and the static conflict analysis for the
+scheduler, independent rules and exclusive guards proved to commute over
+leaf children, with the reorder pass (*Theorems*, item 5).
 
 In rough order: a `ddr` module that synthesizes (a RAM without reset
 behind one valid bit per word, which the reset clears), so that `dma` and

@@ -296,6 +296,18 @@ info: 'Tuna.Theorems.replace_refinesSpec' depends on axioms: [propext, Classical
 #guard_msgs in
 #print axioms Theorems.dropDeadRules_sound
 
-/-- info: 'Tuna.Theorems.swapDisjoint_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Tuna.Theorems.itemsCommute_of_independent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms Theorems.swapDisjoint_sound
+#print axioms Theorems.itemsCommute_of_independent
+
+/-- info: 'Tuna.Theorems.exclusive_of_guards' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.exclusive_of_guards
+
+/-- info: 'Tuna.Theorems.itemsCommute_of_conflictFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.itemsCommute_of_conflictFree
+
+/-- info: 'Tuna.Theorems.reorder_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Theorems.reorder_sound

@@ -24,8 +24,18 @@ every rule and method body of the parts; `Body.withRules` replaces the
 rules and remaps the schedules' rule items by position, which is how
 rules are dropped, added or reordered without breaking the schedules'
 indices (`SchedItem.mapRules`); `Body.filterRules` keeps the rules a
-predicate selects. `Rule.footprint` is the instances a rule calls, so two
-rules with disjoint footprints commute in a schedule.
+predicate selects.
+
+The static conflict analysis, what a scheduler may rely on: `Rule.footprint`
+is the instances a rule calls, `Rule.writes` those it calls an action
+method of; two rules with disjoint footprints commute in a schedule
+(`Rule.Disjoint`), and so do two rules that share instances they both only
+read (`Rule.Independent`), and two rules guarded by conditions that can
+never both hold (`Rule.ExclusiveGuards`, from `Action.guard?` and
+`Action.disjoint`): Bluespec's conflict-free rules (`Rule.ConflictFree`,
+`Body.Parts.conflictFree` on the items of a schedule), proved to commute in
+`Tuna.Proofs.Reads` and `Tuna.Proofs.Guard` over leaf children
+(`Module.LeafChildren`).
 -/
 
 @[expose] public section
@@ -60,6 +70,45 @@ evaluation order, with repetitions. -/
 def instances {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : List (Fin S.length) :=
   (a.valueCalls ++ a.actionCalls).map Prod.fst
 
+/-- The instances the action calls a value method of: what it reads. -/
+def reads {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : List (Fin S.length) :=
+  a.valueCalls.map Prod.fst
+
+/-- The instances the action calls an action method of: what it writes.
+`instances` is `reads ++ writes`. -/
+def writes {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : List (Fin S.length) :=
+  a.actionCalls.map Prod.fst
+
+/-! ### Guards -/
+
+/-- The condition and the body of an action written `if g then body else
+abort`: a rule or a method guarded by `when g` in the concrete syntax
+(`ifThen` is the other conditional, after which the rule goes on). -/
+def guard? {Γ : Ctx} : Action S Γ .unit → Option (Action S Γ .bool × Action S Γ .unit)
+  | ite g body abort => some (g, body)
+  | _ => none
+
+/-- Whether two conditions can never both hold, by their syntax: one is
+the negation of the other, they compare one expression with two different
+constants, or one of them is a conjunction with a conjunct that can never
+hold with the other. Sound (`Action.disjoint_spec`, `Tuna.Proofs.Guard`),
+not complete: `x < 3` and `x > 5` are not told apart. Symmetric by
+construction. -/
+def disjoint {Γ : Ctx} (g₁ g₂ : Action S Γ .bool) : Bool :=
+  (match g₁, g₂ with
+    | unop .not a, b => a.beqHet b
+    | a, unop .not b => a.beqHet b
+    | binop .eq a (const c₁), binop .eq b (const c₂) => a.beqHet b && c₁.toNat != c₂.toNat
+    | _, _ => false) ||
+  (match g₁ with
+    | binop .and a b => disjoint a g₂ || disjoint b g₂
+    | _ => false) ||
+  (match g₂ with
+    | binop .and a b => disjoint g₁ a || disjoint g₁ b
+    | _ => false)
+termination_by g₁.size + g₂.size
+decreasing_by all_goals simp_wf <;> simp only [Action.size] <;> omega
+
 end Action
 
 /-! ## Rules -/
@@ -71,11 +120,39 @@ variable {S : Scope}
 /-- The instances a rule calls: everything it reads or writes. -/
 def footprint (r : Rule S) : List (Fin S.length) := r.body.instances
 
+/-- The instances a rule calls an action method of: what it writes. -/
+def writes (r : Rule S) : List (Fin S.length) := r.body.writes
+
 /-- Whether two rules call no instance in common, so that neither can see
 or hinder what the other does within a cycle: they commute in a
-schedule (`Tuna.Proofs.Equiv`). -/
+schedule (`Tuna.Proofs.Schedule`), whatever the children. -/
 def Disjoint (r₁ r₂ : Rule S) : Bool :=
   r₁.footprint.all fun j => !r₂.footprint.contains j
+
+/-- Whether two rules are independent: at every instance, at most one of
+them makes a call, or neither calls an action method. Over leaf children a
+read leaves what another read returns, and whether a write may happen, as
+they were, and the two rules' logs append in either order, so each runs as
+it would have without the other: they commute in a schedule
+(`Tuna.Proofs.Reads`). Disjoint rules are independent. -/
+def Independent (r₁ r₂ : Rule S) : Bool :=
+  r₁.footprint.all fun j =>
+    !r₂.footprint.contains j || (!r₁.writes.contains j && !r₂.writes.contains j)
+
+/-- Whether two rules are guarded (`Action.guard?`) by conditions that read
+only and can never both hold (`Action.disjoint`): over leaf children at
+most one of them fires from any log, and after it fires the other's
+condition fails or is false, so they are exclusive (`Body.Exclusive`,
+`Tuna.Proofs.Guard`) and commute in a schedule. -/
+def ExclusiveGuards (r₁ r₂ : Rule S) : Bool :=
+  match r₁.body.guard?, r₂.body.guard? with
+  | some (g₁, _), some (g₂, _) => !g₁.hasActionCall && !g₂.hasActionCall && g₁.disjoint g₂
+  | _, _ => false
+
+/-- Bluespec's conflict-free rules: independent, or with exclusive guards.
+Over leaf children they commute in a schedule, so a scheduler may put them
+in either order (`Opt.reorder`). -/
+def ConflictFree (r₁ r₂ : Rule S) : Bool := r₁.Independent r₂ || r₁.ExclusiveGuards r₂
 
 end Rule
 
@@ -129,6 +206,14 @@ def filterRules (p : Parts S I) (keep : Fin p.rules.length → Bool) : Parts S I
   p.withRules ((List.finRange p.rules.length).filterMap fun i => if keep i then some p.rules[i] else none)
     fun i => if keep i then [((List.finRange p.rules.length).take i.val).countP keep] else []
 
+/-- Whether two items of a schedule of the parts are known to commute: both
+are rules, and conflict-free (`Rule.ConflictFree`). The environment's calls
+and the sub-instances' schedules are not analysed. -/
+def conflictFree (p : Parts S I) : SchedItem S I p.rules.length → SchedItem S I p.rules.length →
+    Bool
+  | .rule i, .rule j => p.rules[i].ConflictFree p.rules[j]
+  | _, _ => false
+
 end Body.Parts
 
 /-! ## Optimizations -/
@@ -144,6 +229,11 @@ def id : BodyOpt := fun p => p
 
 /-- `o₁` then `o₂`. -/
 def comp (o₁ o₂ : BodyOpt) : BodyOpt := fun p => o₂ (o₁ p)
+
+/-- The optimization changes the schedules of the parts only: what the
+kernel never looks at. -/
+def ScheduleOnly (o : BodyOpt) : Prop :=
+  ∀ {S : Scope} {I : Interface} (p : Body.Parts S I), ∃ sch, o p = { p with schedule := sch }
 
 end BodyOpt
 

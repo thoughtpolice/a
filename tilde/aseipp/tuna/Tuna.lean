@@ -48,6 +48,9 @@ public import Tuna.Proofs.Compile
 public import Tuna.Proofs.Equiv
 public import Tuna.Proofs.KernelEquiv
 public import Tuna.Proofs.Schedule
+public import Tuna.Proofs.Reads
+public import Tuna.Proofs.Reorder
+public import Tuna.Proofs.Guard
 public import Tuna.Theorems
 
 /-!

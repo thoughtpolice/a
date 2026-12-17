@@ -10,7 +10,9 @@ public import Tuna.IR.Syntax
 
 What the proofs use about types, values, primitives and syntax
 (`Tuna.IR.Types`, `Tuna.IR.Prims`, `Tuna.IR.Syntax`), which no definition
-needs.
+needs: ports and the methods of registers and memories, values of width
+1, and the soundness of the structural equality of actions
+(`Action.beqHet_spec`).
 -/
 
 @[expose] public section
@@ -79,6 +81,24 @@ theorem append_splitWrite (m : Mem) (v : BitVec (m.addr + m.data)) :
 
 end Mem
 
+namespace Ty
+
+/-- A value of width 1 is `0#1` or `1#1`. The three facts here are decided
+over the two values: `decide` takes a closed statement, so the value is
+reverted first. -/
+theorem bool_cases (x : Ty.bool.denote) : x = 0#1 ∨ x = 1#1 := by
+  revert x; decide
+
+/-- At width 1, a conjunction holds when both conjuncts do. -/
+theorem bool_and_eq_one {x y : Ty.bool.denote} (h : x &&& y = 1#1) : x = 1#1 ∧ y = 1#1 := by
+  revert x y; decide
+
+/-- At width 1, a negation holds when its operand does not. -/
+theorem bool_not_eq_one {x : Ty.bool.denote} (h : ~~~x = 1#1) : x ≠ 1#1 := by
+  revert x; decide
+
+end Ty
+
 open Ty
 
 /-! ## Lemmas of `Tuna.IR.Prims` -/
@@ -96,5 +116,190 @@ theorem eval_shl {n m : Nat} (x : BitVec n) (y : BitVec m) :
     rfl
 
 end Binop
+
+/-! ## Lemmas of `Tuna.IR.Syntax` -/
+
+/-! ### The structural equality of actions -/
+
+/-- A variable's position determines the variable, with its type. -/
+theorem Var.idx_inj : {Γ : Ctx} → {τ τ' : Ty} → (x : Var Γ τ) → (x' : Var Γ τ') →
+    x.idx = x'.idx → τ = τ' ∧ HEq x x'
+  | _, _, _, .here, .here, _ => ⟨rfl, HEq.rfl⟩
+  | _, _, _, .there x, .there x', h => by
+    obtain ⟨rfl, h⟩ := idx_inj x x' (by simpa [idx] using h)
+    cases h
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, .here, .there _, h | _, _, _, .there _, .here, h => by simp [idx] at h
+
+namespace Action
+
+variable {S : Scope}
+
+/-! The equations of `beqHet` where it compares two terms built alike,
+by definition: Lean cannot generate them, for the last pattern of
+`beqHet` overlaps all the others. -/
+
+/-- Two constants compare by their types and values. -/
+theorem beqHet_const {Γ Γ' : Ctx} {τ τ' : Ty} (v : τ.denote) (v' : τ'.denote) :
+    (const v : Action S Γ τ).beqHet (const v' : Action S Γ' τ') =
+      (τ == τ' && v.toNat == v'.toNat) := rfl
+
+/-- Two variables compare by their contexts, types and positions. -/
+theorem beqHet_var {Γ Γ' : Ctx} {τ τ' : Ty} (x : Var Γ τ) (x' : Var Γ' τ') :
+    (var x : Action S Γ τ).beqHet (var x' : Action S Γ' τ') =
+      (Γ == Γ' && τ == τ' && x.idx == x'.idx) := rfl
+
+/-- Two aborts compare by their contexts and types. -/
+theorem beqHet_abort {Γ Γ' : Ctx} {τ τ' : Ty} :
+    (abort : Action S Γ τ).beqHet (abort : Action S Γ' τ') = (Γ == Γ' && τ == τ') := rfl
+
+/-- Two `let_` compare by their names, bound actions and bodies. -/
+theorem beqHet_let {Γ Γ' : Ctx} {σ τ σ' τ' : Ty} (x : String) (e : Action S Γ σ)
+    (body : Action S ((x, σ) :: Γ) τ) (x' : String) (e' : Action S Γ' σ')
+    (body' : Action S ((x', σ') :: Γ') τ') :
+    (let_ x e body).beqHet (let_ x' e' body') =
+      (x == x' && e.beqHet e' && body.beqHet body') := rfl
+
+/-- Two `seq` compare by their parts. -/
+theorem beqHet_seq {Γ Γ' : Ctx} {τ τ' : Ty} (a : Action S Γ .unit) (b : Action S Γ τ)
+    (a' : Action S Γ' .unit) (b' : Action S Γ' τ') :
+    (seq a b).beqHet (seq a' b') = (a.beqHet a' && b.beqHet b') := rfl
+
+/-- Two `ite` compare by their conditions and branches. -/
+theorem beqHet_ite {Γ Γ' : Ctx} {τ τ' : Ty} (c : Action S Γ .bool) (t e : Action S Γ τ)
+    (c' : Action S Γ' .bool) (t' e' : Action S Γ' τ') :
+    (ite c t e).beqHet (ite c' t' e') = (c.beqHet c' && t.beqHet t' && e.beqHet e') := rfl
+
+/-- Two unary operations compare by their operators and operands. -/
+theorem beqHet_unop {Γ Γ' : Ctx} {σ τ σ' τ' : Ty} (op : Unop σ τ) (a : Action S Γ σ)
+    (op' : Unop σ' τ') (a' : Action S Γ' σ') :
+    (unop op a).beqHet (unop op' a') = (op.beq op' && a.beqHet a') := rfl
+
+/-- Two binary operations compare by their operators and operands. -/
+theorem beqHet_binop {Γ Γ' : Ctx} {σ₁ σ₂ τ σ₁' σ₂' τ' : Ty} (op : Binop σ₁ σ₂ τ)
+    (a : Action S Γ σ₁) (b : Action S Γ σ₂) (op' : Binop σ₁' σ₂' τ') (a' : Action S Γ' σ₁')
+    (b' : Action S Γ' σ₂') :
+    (binop op a b).beqHet (binop op' a' b') = (op.beq op' && a.beqHet a' && b.beqHet b') := rfl
+
+/-- Two value calls compare by their instances, methods and arguments. -/
+theorem beqHet_callValue {Γ Γ' : Ctx} (i : Fin S.length) (m : Fin S[i].2.values.length)
+    (arg : Action S Γ S[i].2.values[m].arg) (i' : Fin S.length)
+    (m' : Fin S[i'].2.values.length) (arg' : Action S Γ' S[i'].2.values[m'].arg) :
+    (callValue i m arg).beqHet (callValue i' m' arg') =
+      (i.val == i'.val && m.val == m'.val && arg.beqHet arg') := rfl
+
+/-- Two action calls compare by their instances, methods and arguments. -/
+theorem beqHet_callAction {Γ Γ' : Ctx} (i : Fin S.length) (m : Fin S[i].2.actions.length)
+    (arg : Action S Γ S[i].2.actions[m].arg) (i' : Fin S.length)
+    (m' : Fin S[i'].2.actions.length) (arg' : Action S Γ' S[i'].2.actions[m'].arg) :
+    (callAction i m arg).beqHet (callAction i' m' arg') =
+      (i.val == i'.val && m.val == m'.val && arg.beqHet arg') := rfl
+
+/-- `beqHet` is sound: two actions over one context that compare equal
+have the same type and are the same term. -/
+theorem beqHet_spec : {Γ : Ctx} → {τ τ' : Ty} → (a : Action S Γ τ) → (b : Action S Γ τ') →
+    a.beqHet b = true → τ = τ' ∧ HEq a b
+  | _, _, _, const v, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    simp only [beqHet_const, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, h⟩ := h
+    exact ⟨rfl, heq_of_eq (congrArg const (BitVec.eq_of_toNat_eq h))⟩
+  | _, _, _, var x, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    simp only [beqHet_var, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, hx⟩ := Var.idx_inj x _ h.2
+    cases hx
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, abort, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    simp only [beqHet_abort, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨-, rfl⟩ := h
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, let_ x e body, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    rename_i x' _ e' body'
+    simp only [beqHet_let, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨rfl, he⟩, hb⟩ := h
+    obtain ⟨rfl, he⟩ := beqHet_spec e e' he
+    cases he
+    obtain ⟨rfl, hb⟩ := beqHet_spec body body' hb
+    cases hb
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, seq a b, b', h => by
+    cases b' <;> try exact absurd h Bool.false_ne_true
+    rename_i a' b'
+    simp only [beqHet_seq, Bool.and_eq_true] at h
+    obtain ⟨-, ha⟩ := beqHet_spec a a' h.1
+    obtain ⟨rfl, hb⟩ := beqHet_spec b b' h.2
+    cases ha; cases hb
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, ite c t e, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    rename_i c' t' e'
+    simp only [beqHet_ite, Bool.and_eq_true] at h
+    obtain ⟨-, hc⟩ := beqHet_spec c c' h.1.1
+    obtain ⟨rfl, ht⟩ := beqHet_spec t t' h.1.2
+    obtain ⟨-, he⟩ := beqHet_spec e e' h.2
+    cases hc; cases ht; cases he
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, unop op a, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    -- `cases` puts the operator, whose type mentions the result type, last.
+    rename_i a' op'
+    simp only [beqHet_unop, Bool.and_eq_true] at h
+    obtain ⟨rfl, ha⟩ := beqHet_spec a a' h.2
+    cases ha
+    obtain ⟨rfl, hop⟩ := Unop.eq_of_beq op op' h.1
+    cases hop
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, binop op a₁ a₂, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    rename_i b₁ b₂ op'
+    simp only [beqHet_binop, Bool.and_eq_true] at h
+    obtain ⟨rfl, h₁⟩ := beqHet_spec a₁ b₁ h.1.2
+    obtain ⟨rfl, h₂⟩ := beqHet_spec a₂ b₂ h.2
+    cases h₁; cases h₂
+    obtain ⟨rfl, hop⟩ := Binop.eq_of_beq op op' h.1.1
+    cases hop
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, callValue i m arg, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    rename_i i' m' arg'
+    simp only [beqHet_callValue, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hi, hm⟩, ha⟩ := h
+    obtain rfl := Fin.ext hi
+    obtain rfl := Fin.ext hm
+    obtain ⟨-, ha⟩ := beqHet_spec arg arg' ha
+    cases ha
+    exact ⟨rfl, HEq.rfl⟩
+  | _, _, _, callAction i m arg, b, h => by
+    cases b <;> try exact absurd h Bool.false_ne_true
+    rename_i i' m' arg'
+    simp only [beqHet_callAction, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hi, hm⟩, ha⟩ := h
+    obtain rfl := Fin.ext hi
+    obtain rfl := Fin.ext hm
+    obtain ⟨-, ha⟩ := beqHet_spec arg arg' ha
+    cases ha
+    exact ⟨rfl, HEq.rfl⟩
+
+/-- At one context and type, `==` on actions is equality. -/
+theorem beq_eq {Γ : Ctx} {τ : Ty} {a b : Action S Γ τ} (h : (a == b) = true) : a = b :=
+  eq_of_heq (beqHet_spec a b h).2
+
+/-- Every action compares equal to itself. -/
+theorem beqHet_refl {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : a.beqHet a = true := by
+  induction a <;>
+    simp_all [beqHet_const, beqHet_var, beqHet_abort, beqHet_let, beqHet_seq, beqHet_ite,
+      beqHet_unop, beqHet_binop, beqHet_callValue, beqHet_callAction, Binop.beq]
+  -- An operator compares equal to itself.
+  rename_i op _ _
+  cases op <;> simp [Unop.beq]
+
+/-- `==` on actions is equality. -/
+instance {Γ : Ctx} {τ : Ty} : LawfulBEq (Action S Γ τ) where
+  eq_of_beq := beq_eq
+  rfl := beqHet_refl _
+end Action
 
 end Tuna

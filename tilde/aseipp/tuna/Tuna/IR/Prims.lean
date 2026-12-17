@@ -95,6 +95,26 @@ def name {σ τ : Ty} : Unop σ τ → String
   | .slice _ _ => "slice"
   | .repeat _ => "repeat"
 
+/-- Structural equality of unary operators of possibly different types:
+the same operator with the same parameters. The operand type is not
+compared: `eq_of_beq` takes operators of one operand type. -/
+def beq {σ τ σ' τ' : Ty} : Unop σ τ → Unop σ' τ' → Bool
+  | .not, .not => true
+  | .zext w, .zext w' => w == w'
+  | .sext w, .sext w' => w == w'
+  | .slice lo len, .slice lo' len' => lo == lo' && len == len'
+  | .repeat k, .repeat k' => k == k'
+  | _, _ => false
+
+-- Kept here: `Action.beqHet_spec`, `Circuit.eq_of_beq` and its siblings need it.
+/-- Operators of one operand type that compare equal are equal, with the
+same result type. -/
+theorem eq_of_beq {σ τ τ' : Ty} (op : Unop σ τ) (op' : Unop σ τ')
+    (h : op.beq op' = true) : τ = τ' ∧ HEq op op' := by
+  cases op <;> cases op' <;>
+    simp only [Unop.beq, beq_iff_eq, Bool.and_eq_true, Bool.false_eq_true] at h <;>
+    (try obtain ⟨rfl, rfl⟩ := h) <;> (try subst h) <;> exact ⟨rfl, HEq.rfl⟩
+
 end Unop
 
 namespace Binop
@@ -138,6 +158,27 @@ def name {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → String
   | .slt => "slt"
   | .sle => "sle"
   | .sel => "sel"
+
+/-- A binary operator's position in the declaration of `Binop`. Its
+operand types determine the rest, so it is all that `Binop.beq`
+compares. -/
+def tag {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Nat
+  | .and => 0 | .or => 1 | .xor => 2 | .add => 3 | .sub => 4 | .mul => 5 | .shl => 6
+  | .lshr => 7 | .ashr => 8 | .concat => 9 | .eq => 10 | .ult => 11 | .ule => 12
+  | .slt => 13 | .sle => 14 | .sel => 15
+
+/-- Structural equality of binary operators of possibly different types:
+the same operator. The operand types are not compared: `eq_of_beq` takes
+operators of the same operand types. -/
+def beq {σ₁ σ₂ τ σ₁' σ₂' τ' : Ty} (op : Binop σ₁ σ₂ τ) (op' : Binop σ₁' σ₂' τ') : Bool :=
+  op.tag == op'.tag
+
+-- Kept here: `Action.beqHet_spec`, `Circuit.eq_of_beq` and its siblings need it.
+/-- Operators of the same operand types that compare equal are equal,
+with the same result type. -/
+theorem eq_of_beq {σ₁ σ₂ τ τ' : Ty} (op : Binop σ₁ σ₂ τ) (op' : Binop σ₁ σ₂ τ')
+    (h : op.beq op' = true) : τ = τ' ∧ HEq op op' := by
+  cases op <;> cases op' <;> simp_all [Binop.beq, Binop.tag]
 
 end Binop
 
