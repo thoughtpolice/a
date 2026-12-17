@@ -27,8 +27,11 @@ fail. Also a few designs of `Test/Cycle.lean` that are not in the
 registry: externs with action methods, an extern's ports called in and
 out of order, an extern sampling resets, the ports of a memory, the
 departures from the paper, a module with all its methods in its
-schedule. Then every design flattened (`Design.flatten`), which always
-compiles: the examples with sub-modules, and a design two levels deep.
+schedule; and `resetDomains`, externs on two clocks that the resets of
+their own clock reach and those of the other do not, with resets of both
+kinds asserted. Then every design flattened (`Design.flatten`), which
+always compiles: the examples with sub-modules, and a design two levels
+deep.
 -/
 
 -- Exposed so that the code generator sees the designs defined here as other
@@ -439,6 +442,38 @@ end resetAcc
     runAgrees resetAcc.O resetAcc.design noResets [.silent "clk"] R == [true] &&
       runAgrees resetAcc.O resetAcc.design noResets [.tick "clk" (.silent _) (asserted ["rst"])] R ==
         [false]
+  | none => false
+
+-- Externs on two clocks, each with a synchronous and an asynchronous
+-- reset (`resetDomains`): at a tick, the circuits reset the extern of the
+-- tick's clock with the asserted resets of that clock, and the other
+-- extern with none, whichever resets are asserted, as the commit does;
+-- the asynchronous events between the ticks are the cycle semantics'.
+#guard agrees resetDomains.oracle resetDomains.design
+  [.silent "clkA", .silent "clkB", .silent "clkA", .silent "clkB",
+   .tick "clkA" (.silent _) (asserted ["rstA"]), .silent "clkB",
+   .tick "clkB" (.silent _) (asserted ["rstB"]), .silent "clkA",
+   .tick "clkA" (.silent _) (asserted ["arstA"]), .tick "clkB" (.silent _) (asserted ["arstB"]),
+   .asyncReset "arstA", .silent "clkA", .asyncReset "arstB", .silent "clkB",
+   .tick "clkA" (.silent _) (asserted ["rstA", "arstA", "rstB", "arstB"]),
+   .tick "clkB" (.silent _) (asserted ["rstA", "arstA", "rstB", "arstB"]),
+   .tick "clkA" (.silent _) (asserted ["rstB", "arstB"]),
+   .tick "clkB" (.silent _) (asserted ["rstA", "arstA"]), .silent "clkA", .silent "clkB"]
+-- The check sees which resets reach an extern: circuits compiled as if
+-- every reset were declared on the tick's clock reset `accA` at a tick of
+-- `clkA` with `rstB` asserted, which reaches nothing in the commit.
+#guard match resetDomains.design.compile with
+  | some C =>
+    let onClock (c : String) : List ResetDecl :=
+      resetDomains.design.resets.map fun d => ⟨d.name, c, d.kind⟩
+    let everywhere : Compiled resetDomains.design :=
+      { C with clock := fun c => C.flat.compile (onClock c) c }
+    let R := resetDomains.design.init resetDomains.oracle
+    let warm : List (Design.CycleEvent resetDomains.design) :=
+      [.silent "clkA", .silent "clkB"]
+    runAgrees resetDomains.oracle resetDomains.design everywhere warm R == [true, true] &&
+      runAgrees resetDomains.oracle resetDomains.design everywhere
+        (warm ++ [.tick "clkA" (.silent _) (asserted ["rstB"])]) R == [true, true, false]
   | none => false
 
 namespace memPorts

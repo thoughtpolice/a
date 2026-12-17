@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `dma` (Tuna/Examples.lean, examples/dma.tuna), on the library's externs on
+# the clock sys: 72 cycles, with the synchronous reset `rst` asserted at the
+# 40th. At the commit of that cycle the registers go back to 0 and every
+# extern to its initial state, after the cycle's calls: the controller drops
+# its queues and its memory, the counter reads 0 and the generator 0x12345678
+# again in the cycle after, whatever the cycle's rules did.
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys rst               # everything starts over
+tick sys                   # t.count = 0, rng.value = 0x12345678
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys
+tick sys

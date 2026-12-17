@@ -14,10 +14,12 @@ every call names a method of an instance in scope with an argument of the
 right type; the checks here are about names (clocks and resets), clock
 domains, schedules, and the static β check:
 
-1. **Declarations.** Every clock that a register, a memory, a method
-   signature (of a node's own interface or of an extern) or a rule names
-   is one of `Design.clocks`; a register's reset is one of
-   `Design.resets`, on the register's clock.
+1. **Declarations.** The design declares each clock once and each reset
+   name once, so that a name means one clock, or one reset on one clock of
+   one kind. Every clock that a register, a memory, a method signature (of
+   a node's own interface or of an extern) or a rule names is one of
+   `Design.clocks`; a register's reset is one of `Design.resets`, on the
+   register's clock.
 2. **Clock discipline.** An action call in a rule or an action method is
    on the caller's clock. A value method calls no action method. Value
    calls may cross clocks; `Tuna.Lint` reports them.
@@ -51,6 +53,11 @@ memory's problems are its parent's: `path` is the parent's and `reg` or
 is a register or a memory). `caller` is the name of a rule or of a method
 of the module at `path`. -/
 inductive Problem where
+  /-- The design declares the clock `clock` more than once. -/
+  | clockDeclaredTwice (clock : String)
+  /-- The design declares a reset named `reset` more than once, on one
+  clock or on several, of one kind or of both. -/
+  | resetDeclaredTwice (reset : String)
   /-- `site`, a register, a memory, a rule or a method signature, names a
   clock that the design does not declare. A method signature of an extern is reported at
   the extern's own path, as one of a node's own interface is at the
@@ -102,6 +109,8 @@ namespace Problem
 
 /-- A problem as one line, starting with the path of its module. -/
 def format : Problem → Std.Format
+  | clockDeclaredTwice clock => s!"the design declares clock {clock} more than once"
+  | resetDeclaredTwice reset => s!"the design declares reset {reset} more than once"
   | undeclaredClock p site clock =>
     s!"{formatPath p}: {site} names the undeclared clock {clock}"
   | undeclaredReset p reg reset =>
@@ -275,6 +284,15 @@ namespace Problems
 
 variable {S : Scope}
 
+/-- The problems of the design's own declarations: every clock and every
+reset name it declares more than once, each once, in the order of their
+first declarations. -/
+def declarations (D : Design) : List Problem :=
+  let twice (names : List String) : List String :=
+    names.eraseDups.filter fun n => 2 ≤ names.count n
+  (twice D.clocks).map .clockDeclaredTwice ++
+    (twice (D.resets.map (·.name))).map .resetDeclaredTwice
+
 /-- The problems of a method signature's clock: `undeclaredClock` if the
 design does not declare it. -/
 def sigClock (clocks : List String) (path : List String) (name clock : String) :
@@ -424,11 +442,12 @@ end Module
 
 namespace Design
 
-/-- Every way in which the design is not well formed, in pre-order of the
-module tree (`Module.problems`). A design whose top module is a register
-or a memory has its problems first, under the design's name. -/
+/-- Every way in which the design is not well formed: those of its clock
+and reset declarations (`Problems.declarations`), then those of the module
+tree in pre-order (`Module.problems`). A design whose top module is a
+register or a memory has its problems first, under the design's name. -/
 def problems (D : Design) : List Problem :=
-  D.top.leafProblems D [] D.name ++ D.top.problems D []
+  Problems.declarations D ++ (D.top.leafProblems D [] D.name ++ D.top.problems D [])
 
 /-- Whether the design is well formed, as a `Bool`. -/
 def wf (D : Design) : Bool := D.problems.isEmpty

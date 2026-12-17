@@ -179,7 +179,10 @@ def liftedRules (subs : (j : Fin S.length) → Denot S[j].2) :
 /-- The meaning of a body over the meanings `subs` of its sub-instances,
 Fjfj's ⟦(S, R, V, A)⟧: the product of their states; the body's own rules,
 then theirs lifted; the method bodies run by `runValue` and `runAction`;
-resets, ticks and printing pointwise, by instance name. -/
+resets, ticks and printing pointwise, by instance name. A reset is
+presented to every sub-instance: which externs a design's reset reaches is
+the design's business (`Design.reset`), since a body does not know on
+which clocks the reset is declared. -/
 def denot (mode : Mode) (body : Body S) (subs : (j : Fin S.length) → Denot S[j].2) :
     Denot body.iface where
   State := Body.State subs
@@ -234,15 +237,32 @@ theorem denot_init (M : Module I) : (M.denot mode O).init = M.init O := by
   | extern name I => rfl
   | node body children ih => exact funext ih
 
-/-- The kernel resets as `Module.reset` says. -/
-theorem denot_reset (M : Module I) : (M.denot mode O).reset = M.reset O := by
+/-- The kernel's denotation presents a reset to every leaf: its `reset` is
+`Module.reset` for the clocks `cs` when every extern of the tree has a
+method on one of `cs`, and for every `cs` when the tree has no extern. A
+design does not reset through it but with `Design.reset`, which presents
+a reset only to the externs with a method on one of the clocks the design
+declares it on. -/
+theorem denot_reset (M : Module I) (cs : List String)
+    (h : ∀ x ∈ M.externs, cs.any x.2.2.hasClock = true) :
+    (M.denot mode O).reset = M.reset O cs := by
   induction M with
   | reg r => rfl
   | mem m => rfl
-  | extern name I => rfl
-  | node body children ih =>
+  | extern name J =>
+    have hc : cs.any J.hasClock = true := h ([], name, J) (List.mem_singleton_self _)
     funext rs s
-    exact funext fun j => congrFun (congrFun (ih j) rs) (s j)
+    have e : (extern name J).reset O cs rs s = (O.denot name J).reset rs s := by
+      simp only [Module.reset, hc, ↓reduceIte]
+      rfl
+    exact e.symm
+  | @node S body children ih =>
+    funext rs s
+    refine funext fun j => congrFun (congrFun (ih j fun x hx => ?_) rs) (s j)
+    have hm : (S[j].1 :: x.1, x.2) ∈ (node body children).externs := by
+      simp only [Module.externs, List.mem_flatMap, List.mem_map]
+      exact ⟨j, List.mem_finRange j, x, hx, rfl⟩
+    exact h (S[j].1 :: x.1, x.2) hm
 
 /-- The kernel prints states as `Module.format` does. -/
 theorem denot_format (M : Module I) : (M.denot mode O).format = M.format O := by

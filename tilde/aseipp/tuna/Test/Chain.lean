@@ -97,7 +97,7 @@ def ms (ns : Nat) : String :=
   s!"{c / 100}.{if c % 100 < 10 then "0" else ""}{c % 100}"
 
 /-- The lines of the chain of `k` rules, printed. -/
-def verilogLines (k : Nat) : List String := ((design k).toVerilog.getD "").splitOn "\n"
+def verilogLines (k : Nat) : List String := ((design k).toVerilog.toOption.getD "").splitOn "\n"
 
 end Tuna.Chain
 
@@ -108,7 +108,7 @@ open Tuna.Chain
 -- Rule `i`'s test of `r` is a wire (`n0`, `n2`, `n6`, `n10`), and so is
 -- whether it writes `r` (`n0`, `n3`, `n7`, `n11`): if no earlier rule did
 -- (`n1`, `n5`, `n9`). `r_next` is `r + 1` if one of them writes.
-#guard (design 4).toVerilog == some r#"// The design chain4, compiled by Tuna. One tick of a clock is one rising edge.
+#guard (design 4).toVerilog.toOption == some r#"// The design chain4, compiled by Tuna. One tick of a clock is one rising edge.
 module chain4 (
   input logic clk
 );
@@ -167,7 +167,7 @@ def main (args : List String) : IO UInt32 := do
     if arg == "--period" then periodNext := true; continue
     let some k := arg.toNat? | IO.eprintln s!"not a number: {arg}"; return 2
     let (h, tc) ← time fun _ => compileHash (design k period)
-    let (v, tv) ← time fun _ => (design k period).toVerilog
+    let (v, tv) ← time fun _ => (design k period).toVerilog.toOption
     let lines := ((v.getD "").splitOn "\n").length
     let (st, ts) ← time fun _ => stepState (design k period)
     IO.println (s!"k = {k}: compile {ms tc} ms, toVerilog {ms tv} ms, step {ms ts} ms, " ++

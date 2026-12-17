@@ -3,7 +3,7 @@
 
 module
 
-public import Tuna.State
+public import Tuna.Externs
 
 /-!
 # Example designs
@@ -11,8 +11,9 @@ public import Tuna.State
 The programs of the Kôika paper (Bourgeat et al., *The Essence of
 Bluespec*, PLDI 2020), transcribed as they are written there, and a few
 more for what the paper does not show: a module with methods (Fjfj),
-several clocks and resets, a design with inputs and outputs, and
-memories.
+several clocks and resets, a design with inputs and outputs, memories,
+designs that use the library's externs (`Tuna.Externs`), and externs on
+two clocks with the resets of each.
 
 Each example lives in its own namespace with its registers, scope, rules,
 body, module and design as separate definitions, so tests and later steps
@@ -24,7 +25,8 @@ without a port are `rd0` and `wr0` (its §2.3). Every design has one clock,
 `"clk"`, unless it says otherwise.
 
 `Examples.all` lists every design with the oracle it runs under, by name,
-for the tests and the `tuna` program.
+for the tests and the `tuna` program: the library's (`Externs.oracle`),
+after the example's own externs if it has any (`Externs.oracleWith`).
 -/
 
 @[expose] public section
@@ -557,12 +559,15 @@ def design : Design where
 /-- The pipeline's externs, which the paper leaves abstract: the input
 stream is the identity on the cycle count, `f1` adds one and `f2` doubles.
 So in cycle `n` (from 1) the stream gives `n - 1`, and after cycle
-`k + 1`, `out` holds `2 · k`. -/
-def oracle : Oracle :=
-  .ofList
-    [("input_stream", ⟨byteFunction, .ofFunction id⟩),
-     ("f1", ⟨byteFunction, .ofFunction (· + 1)⟩),
-     ("f2", ⟨byteFunction, .ofFunction (· * 2)⟩)]
+`k + 1`, `out` holds `2 · k`. They are the example's own, not the
+library's: functions on bytes that only this design needs. -/
+def table : List (String × (Σ I : Interface, Denot I)) :=
+  [("input_stream", ⟨byteFunction, .ofFunction id⟩),
+   ("f1", ⟨byteFunction, .ofFunction (· + 1)⟩),
+   ("f2", ⟨byteFunction, .ofFunction (· * 2)⟩)]
+
+/-- The oracle of the pipeline's externs (`table`). -/
+def oracle : Oracle := .ofList table
 
 end pipeline
 
@@ -969,28 +974,399 @@ def design : Design where
 
 end memConflict
 
+/-! ## `dma`: a reader and a writer over the library's memory controller
+
+A DMA-style engine on the library's externs (`Tuna.Externs`): the memory
+controller `ddr` as `mem`, the cycle counter `tick` as `t` and the
+pseudo-random source `random` as `rng`, all on the design's one clock,
+`sys`, which the externs' interfaces name as the design chooses. `reader` reads the addresses 0 to
+7 in turn, `writer` writes them in turn with the cycle count mixed with a
+random number, and `drain` adds the responses to a checksum when the
+random number is odd. Its schedule follows the controller's rule orders:
+`drain` reads the response and dequeues it, then `reader` issues a read
+and `writer` a write, so that `deq`, `read` and `write` come in method
+order; `reseed` calls `rng.seed` after every read of `rng.value`.
+
+Every path through the controller shows in a run: a read that refuses
+when the read queue is full (four reads in flight or waiting, `drain`
+being slower than `reader`), a write that refuses when its queue is full
+(two writes in flight, one issued every cycle, with a latency of four), a
+`deq` that refuses when no response is ready, and the response path. The
+synchronous reset `rst` puts the registers and the externs back as they
+started. -/
+
+namespace dma
+
+/-- The design's clock. -/
+def clock : String := "sys"
+
+/-- The address `reader` reads next. -/
+def raddr : Reg := .mk' (.bits 3) 0 (clock := clock) (reset := some "rst")
+
+/-- The address `writer` writes next. -/
+def waddr : Reg := .mk' (.bits 3) 0 (clock := clock) (reset := some "rst")
+
+/-- The sum of the responses `drain` took. -/
+def sum : Reg := .mk' (.bits 32) 0 (clock := clock) (reset := some "rst")
+
+/-- How many responses `drain` took. -/
+def count : Reg := .mk' (.bits 8) 0 (clock := clock) (reset := some "rst")
+
+/-- `raddr`, `waddr`, `sum`, `count` (0 to 3), then the externs `mem`, `t`,
+`rng` (4 to 6). -/
+def scope : Scope :=
+  [("raddr", raddr.iface), ("waddr", waddr.iface), ("sum", sum.iface), ("count", count.iface),
+   ("mem", Externs.Ddr.iface clock), ("t", Externs.Tick.iface clock),
+   ("rng", Externs.Random.iface clock)]
+
+/-- ```
+rule drain =
+  if slice[0, 1](rng.value) then
+    sum.wr0(sum.rd0 + mem.data);
+    count.wr0(count.rd0 + 1);
+    mem.deq()
+```
+When the random number is odd, takes the response: `mem.deq()` refuses,
+and the rule aborts, if none is ready. -/
+def drain : Rule scope where
+  name := "drain"
+  clock := clock
+  body :=
+    .when (.unop (.slice 0 1) (.call 6 0 .skip))
+      (.seq (.wr .p0 2 (.binop .add (.rd .p0 2) (.call 4 1 .skip)))
+        (.seq (.wr .p0 3 (inc (.rd .p0 3))) (.act 4 0 .skip)))
+
+/-- `rule reader = mem.read(zext[16](raddr.rd0)); raddr.wr0(raddr.rd0 + 1)`.
+When the read queue is full the read refuses, the rule aborts and
+`raddr` stays. -/
+def reader : Rule scope where
+  name := "reader"
+  clock := clock
+  body := .seq (.act 4 1 (.unop (.zext 16) (.rd .p0 0))) (.wr .p0 0 (inc (.rd .p0 0)))
+
+/-- `rule writer = mem.write(zext[16](waddr.rd0), t.count ^ rng.value);
+waddr.wr0(waddr.rd0 + 1)`. When the write queue is full the write
+refuses and `waddr` stays. -/
+def writer : Rule scope where
+  name := "writer"
+  clock := clock
+  body :=
+    .seq
+      (.act 4 2 (.binop .concat (.unop (.zext 16) (.rd .p0 1))
+        (.binop .xor (.call 5 0 .skip) (.call 6 0 .skip))))
+      (.wr .p0 1 (inc (.rd .p0 1)))
+
+/-- `rule reseed = if slice[0, 4](t.count) == 15 then rng.seed(sum.rd0)`:
+every sixteen cycles the checksum seeds the generator, after `drain` and
+`writer` have read it. -/
+def reseed : Rule scope where
+  name := "reseed"
+  clock := clock
+  body := .when (.binop .eq (.unop (.slice 0 4) (.call 5 0 .skip)) (.const 15)) (.act 6 0 (.rd .p0 2))
+
+/-- The design's output, the checksum. -/
+def iface : Interface where
+  values := [⟨"checksum", .unit, .bits 32, clock⟩]
+  actions := []
+
+/-- `checksum() = sum.rd0` -/
+def checksum : Action scope [("arg", .unit)] (.bits 32) := .rd .p0 2
+
+/-- `[value checksum; drain; reader; writer; reseed]`: the output reads the
+checksum as the cycle starts; then the controller's calls in method
+order. -/
+def body : Body scope where
+  iface := iface
+  rules := [drain, reader, writer, reseed]
+  values := (ValueBodies.cons checksum .nil : ValueBodies scope iface.values).get
+  actions := (ActionBodies.nil : ActionBodies scope iface.actions).get
+  schedule := Body.singleClock clock [.valueAt 0, .ruleAt 0, .ruleAt 1, .ruleAt 2, .ruleAt 3]
+
+/-- The rules over the registers and the library's externs, which the
+instances name as the library does: `mem` is a `ddr`, `t` a `tick`,
+`rng` a `random`. -/
+def module : Module iface :=
+  .node' body
+    (.cons "raddr" (.reg raddr) (.cons "waddr" (.reg waddr) (.cons "sum" (.reg sum)
+      (.cons "count" (.reg count) (.cons "mem" (.extern "ddr" (Externs.Ddr.iface clock))
+        (.cons "t" (.extern "tick" (Externs.Tick.iface clock))
+          (.cons "rng" (.extern "random" (Externs.Random.iface clock)) .nil)))))))
+
+/-- One clock, `sys`, and a synchronous reset, `rst`, which the registers
+and the externs sample. -/
+def design : Design where
+  name := "dma"
+  clocks := [clock]
+  resets := [⟨"rst", clock, .sync⟩]
+  iface := iface
+  top := module
+
+end dma
+
+/-! ## `clockDomains`: the library's externs on two clocks
+
+The library's externs on the clocks a design chooses: a fast clock,
+`fast`, and a slow one, `slow`, with a synchronous reset `rstSlow` on the
+slow one and an asynchronous reset `rstFast` on the fast one. The memory
+controller `mem` (a `ddr`) and the counter `st` (a `tick`) are on `slow`,
+and count its ticks only: a read is ready four ticks of `slow` after its
+call, however many ticks of `fast` come between. The counter `ft` (a
+`tick`) and the generator `rng` (a `random`) are on `fast`. A reset
+reaches the externs of its own clock only: `rstSlow` puts `mem` and `st`
+back with `addr` and `sum`, and leaves `ft` and `rng` alone, and
+`rstFast` puts `ft`, `rng` and `seen` back, at once or at a tick of
+`fast`, and leaves `mem` and `st` alone. `take` adds a ready response to
+`sum` and dequeues it, `issue` reads the addresses 0 to 7 in turn, and
+`store` writes the address of the slow count with the fast count mixed
+with a random number; on `fast`, every eighth tick `reseed` seeds `rng`
+with `seen`, and `sample` copies the slow count to `seen`. The value
+calls of one domain's externs from rules of the other are clock
+crossings, which the lints report. -/
+
+namespace clockDomains
+
+/-- The address `issue` reads next, on `slow`. -/
+def addr : Reg := .mk' (.bits 3) 0 (clock := "slow") (reset := some "rstSlow")
+
+/-- The sum of the responses `take` took, on `slow`. -/
+def sum : Reg := .mk' (.bits 32) 0 (clock := "slow") (reset := some "rstSlow")
+
+/-- The slow count as `sample` saw it, on `fast`; `rstFast` resets it. -/
+def seen : Reg := .mk' (.bits 32) 0 (clock := "fast") (reset := some "rstFast")
+
+/-- `addr`, `sum`, `seen` (0 to 2), then the externs `mem` and `st` on
+`slow` and `ft` and `rng` on `fast` (3 to 6). -/
+def scope : Scope :=
+  [("addr", addr.iface), ("sum", sum.iface), ("seen", seen.iface),
+   ("mem", Externs.Ddr.iface "slow"), ("st", Externs.Tick.iface "slow"),
+   ("ft", Externs.Tick.iface "fast"), ("rng", Externs.Random.iface "fast")]
+
+/-- `rule take @slow = if mem.valid then sum.wr0(sum.rd0 + mem.data);
+mem.deq()`: takes a ready response. -/
+def take : Rule scope where
+  name := "take"
+  clock := "slow"
+  body := .when (.call 3 0 .skip) (.seq (.wr .p0 1 (.binop .add (.rd .p0 1) (.call 3 1 .skip)))
+    (.act 3 0 .skip))
+
+/-- `rule issue @slow = mem.read(zext[16](addr.rd0)); addr.wr0(addr.rd0 +
+1)`, refused while the read queue is full. -/
+def issue : Rule scope where
+  name := "issue"
+  clock := "slow"
+  body := .seq (.act 3 1 (.unop (.zext 16) (.rd .p0 0))) (.wr .p0 0 (inc (.rd .p0 0)))
+
+/-- `rule store @slow = mem.write(zext[16](slice[0, 3](st.count)),
+ft.count ^ rng.value)`, refused while the write queue is full. -/
+def store : Rule scope where
+  name := "store"
+  clock := "slow"
+  body := .act 3 2 (.binop .concat (.unop (.zext 16) (.unop (.slice 0 3) (.call 4 0 .skip)))
+    (.binop .xor (.call 5 0 .skip) (.call 6 0 .skip)))
+
+/-- `rule sample @fast = seen.wr0(st.count)`. -/
+def sample : Rule scope where
+  name := "sample"
+  clock := "fast"
+  body := .wr .p0 2 (.call 4 0 .skip)
+
+/-- `rule reseed @fast = if slice[0, 3](ft.count) == 7 then
+rng.seed(seen.rd0)`. -/
+def reseed : Rule scope where
+  name := "reseed"
+  clock := "fast"
+  body := .when (.binop .eq (.unop (.slice 0 3) (.call 5 0 .skip)) (.const 7)) (.act 6 0 (.rd .p0 2))
+
+/-- The design's output, the sum, on `slow`. -/
+def iface : Interface where
+  values := [⟨"total", .unit, .bits 32, "slow"⟩]
+  actions := []
+
+/-- `total() = sum.rd0` -/
+def total : Action scope [("arg", .unit)] (.bits 32) := .rd .p0 1
+
+/-- `[reseed; sample]` on `fast`, so that `reseed` reads `seen` before
+`sample` writes it; `[value total; take; issue; store]` on `slow`, the
+controller's calls in method order. -/
+def body : Body scope where
+  iface := iface
+  rules := [take, issue, store, sample, reseed]
+  values := (ValueBodies.cons total .nil : ValueBodies scope iface.values).get
+  actions := (ActionBodies.nil : ActionBodies scope iface.actions).get
+  schedule := Body.perClock
+    [("fast", [.ruleAt 4, .ruleAt 3]), ("slow", [.valueAt 0, .ruleAt 0, .ruleAt 1, .ruleAt 2])]
+
+/-- The rules over the registers and the library's externs on two
+clocks. -/
+def module : Module iface :=
+  .node' body
+    (.cons "addr" (.reg addr) (.cons "sum" (.reg sum) (.cons "seen" (.reg seen)
+      (.cons "mem" (.extern "ddr" (Externs.Ddr.iface "slow"))
+        (.cons "st" (.extern "tick" (Externs.Tick.iface "slow"))
+          (.cons "ft" (.extern "tick" (Externs.Tick.iface "fast"))
+            (.cons "rng" (.extern "random" (Externs.Random.iface "fast")) .nil)))))))
+
+/-- Two clocks, `fast` then `slow`, a synchronous reset on `slow` and an
+asynchronous one on `fast`. -/
+def design : Design where
+  name := "clockDomains"
+  clocks := ["fast", "slow"]
+  resets := [⟨"rstSlow", "slow", .sync⟩, ⟨"rstFast", "fast", .async⟩]
+  iface := iface
+  top := module
+
+end clockDomains
+
+/-! ## `resetDomains`: externs on two clocks and their resets
+
+Two clocks, `clkA` and `clkB`, each with a synchronous reset (`rstA`,
+`rstB`) and an asynchronous one (`arstA`, `arstB`), and an accumulator on
+each, `accA` and `accB`, both the example's own extern `accum`
+(`accDenot`). A reset reaches an extern exactly when it is declared on a
+clock that one of the extern's methods is on: `rstA` and `arstA` put
+`accA` back to 0 and leave `accB` alone, and `rstB` and `arstB` the other
+way round, at the commit of a tick of their clock in which they are
+asserted, after the cycle's calls, and the asynchronous ones at once too.
+`bumpA` adds 1 to `accA` and `bumpB` adds 2 to `accB`; `lookA`, on
+`clkA`, copies `accB` into `seenA`, which `rstA` resets, and `lookB`, on
+`clkB`, copies `accA` into `seenB`, which `arstB` resets, each a value
+call across the clock domains; the outputs `outA` and `outB` read the two
+registers as the ticks of their clocks start. The accumulators change
+only through their calls (`Denot.CallDriven`), so one rule at a time
+explains every tick of the design, resets included. -/
+
+namespace resetDomains
+
+/-- An accumulator of bytes on the clock `c`: `peek` reads it, and `add`
+adds to it, modulo 256. -/
+def accIface (c : String) : Interface where
+  values := [⟨"peek", .unit, .bits 8, c⟩]
+  actions := [⟨"add", .bits 8, c⟩]
+
+/-- The accumulator's meaning: its sum, from 0. A reset puts it back to 0
+and the end of a cycle changes nothing, so its state changes between
+resets only through its calls. -/
+def accDenot (c : String) : Denot (accIface c) where
+  State := BitVec 8
+  init := 0
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok s
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [accIface])
+  action
+    | ⟨0, _⟩, s, v => .ok (BitVec.add s v)
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp [accIface])
+  reset _ _ := 0
+  tick _ s := s
+  format s := Externs.showBits s
+
+/-- What `lookA` saw of `accB`, on `clkA`; `rstA` resets it. -/
+def seenA : Reg := .mk' (.bits 8) 0 (clock := "clkA") (reset := some "rstA")
+
+/-- What `lookB` saw of `accA`, on `clkB`; `arstB` resets it. -/
+def seenB : Reg := .mk' (.bits 8) 0 (clock := "clkB") (reset := some "arstB")
+
+/-- `accA`, `accB`, `seenA`, `seenB`. -/
+def scope : Scope :=
+  [("accA", accIface "clkA"), ("accB", accIface "clkB"), ("seenA", seenA.iface),
+   ("seenB", seenB.iface)]
+
+/-- `rule lookA @clkA = seenA.wr0(accB.peek())`, across the domains. -/
+def lookA : Rule scope := ⟨"lookA", "clkA", .wr .p0 2 (.call 1 0 .skip)⟩
+
+/-- `rule bumpA @clkA = accA.add(1)`. -/
+def bumpA : Rule scope := ⟨"bumpA", "clkA", .act 0 0 (.const 1)⟩
+
+/-- `rule lookB @clkB = seenB.wr0(accA.peek())`, across the domains. -/
+def lookB : Rule scope := ⟨"lookB", "clkB", .wr .p0 3 (.call 0 0 .skip)⟩
+
+/-- `rule bumpB @clkB = accB.add(2)`. -/
+def bumpB : Rule scope := ⟨"bumpB", "clkB", .act 1 0 (.const 2)⟩
+
+/-- The design's outputs, `seenA` on `clkA` and `seenB` on `clkB`. -/
+def iface : Interface where
+  values := [⟨"outA", .unit, .bits 8, "clkA"⟩, ⟨"outB", .unit, .bits 8, "clkB"⟩]
+  actions := []
+
+/-- `outA() = seenA.rd0` -/
+def outA : Action scope [("arg", .unit)] (.bits 8) := .rd .p0 2
+
+/-- `outB() = seenB.rd0` -/
+def outB : Action scope [("arg", .unit)] (.bits 8) := .rd .p0 3
+
+/-- `[value outA; lookA; bumpA]` on `clkA`, `[value outB; lookB; bumpB]` on
+`clkB`. -/
+def body : Body scope where
+  iface := iface
+  rules := [lookA, bumpA, lookB, bumpB]
+  values := (ValueBodies.cons outA (.cons outB .nil) : ValueBodies scope iface.values).get
+  actions := (ActionBodies.nil : ActionBodies scope iface.actions).get
+  schedule := Body.perClock
+    [("clkA", [.valueAt 0, .ruleAt 0, .ruleAt 1]), ("clkB", [.valueAt 1, .ruleAt 2, .ruleAt 3])]
+
+/-- The rules over the two accumulators and two registers. -/
+def module : Module iface :=
+  .node' body
+    (.cons "accA" (.extern "accum" (accIface "clkA"))
+      (.cons "accB" (.extern "accum" (accIface "clkB"))
+        (.cons "seenA" (.reg seenA) (.cons "seenB" (.reg seenB) .nil))))
+
+/-- Two clocks, each with a synchronous and an asynchronous reset. -/
+def design : Design where
+  name := "resetDomains"
+  clocks := ["clkA", "clkB"]
+  resets := [⟨"rstA", "clkA", .sync⟩, ⟨"arstA", "clkA", .async⟩, ⟨"rstB", "clkB", .sync⟩,
+    ⟨"arstB", "clkB", .async⟩]
+  iface := iface
+  top := module
+
+/-- The accumulators, the example's own externs, on each clock. -/
+def table : List (String × (Σ I : Interface, Denot I)) :=
+  [("accum", ⟨accIface "clkA", accDenot "clkA"⟩), ("accum", ⟨accIface "clkB", accDenot "clkB"⟩)]
+
+/-- The oracle of the accumulators (`table`). -/
+def oracle : Oracle := .ofList table
+
+end resetDomains
+
 /-! ## The registry -/
 
-/-- An example design and the oracle that gives its externs a meaning. -/
+/-- An example design, the oracle that gives its externs a meaning, and
+the externs that oracle covers besides the library's, by name and
+interface: what `tuna check` holds the design's externs to, with the
+library (`Externs.unbound`). -/
 structure Entry where
   /-- The design's name, which is how the `tuna` program refers to it. -/
   name : String
   design : Design
   oracle : Oracle
+  externs : List (String × Interface)
 
-/-- The entry for `design` under `oracle`, named as the design is. -/
-def Entry.of (design : Design) (oracle : Oracle := .empty) : Entry :=
-  ⟨design.name, design, oracle⟩
+/-- The entry for `design` under `oracle`, named as the design is. The
+oracle is the library's unless told otherwise; `tuna check` holds the
+design's externs to the library's. -/
+def Entry.of (design : Design) (oracle : Oracle := Externs.oracle) : Entry :=
+  ⟨design.name, design, oracle, []⟩
 
-/-- Every example design, in the order of this file. Only `pipeline` has
-externs; the others run under `Oracle.empty`. (`fifo1` is a module, not a
-design: `fifoPipe` and `fjfjViolation` use it.) -/
+/-- The entry for `design` whose externs are those of `table`, then the
+library's (`Externs.oracleWith`, which takes the first entry of a name and
+an interface), named as the design is. -/
+def Entry.withExterns (design : Design) (table : List (String × (Σ I : Interface, Denot I))) :
+    Entry :=
+  ⟨design.name, design, Externs.oracleWith table, table.map fun (n, ⟨I, _⟩) => (n, I)⟩
+
+/-- Every example design, in the order of this file. `pipeline` and
+`resetDomains` have externs of their own, and `dma` and `clockDomains`
+use the library's; every example runs under the library's oracle, after
+its own externs. (`fifo1` is a module, not a design: `fifoPipe` and
+`fjfjViolation` use it.) -/
 def all : List Entry :=
   [.of increment.design, .of swap.design, .of aborts.design, .of conditionalAbort.design,
    .of collatz.design, .of collatzEhr.design, .of fwd.design, .of blocked.design,
-   .of parallel.design, .of oraat.design, .of pipeline.design pipeline.oracle,
+   .of parallel.design, .of oraat.design, .withExterns pipeline.design pipeline.table,
    .of fifoPipe.design, .of fjfjViolation.design, .of twoClocks.design, .of io.design,
-   .of memSum.design, .of memFwd.design, .of memConflict.design]
+   .of memSum.design, .of memFwd.design, .of memConflict.design, .of dma.design,
+   .of clockDomains.design, .withExterns resetDomains.design resetDomains.table]
 
 /-- The example called `name`, if there is one. -/
 def find (name : String) : Option Entry := all.find? (·.name == name)

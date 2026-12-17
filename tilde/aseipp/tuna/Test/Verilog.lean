@@ -21,9 +21,11 @@ the ports of methods; `twoClocks` a synchronous and an asynchronous
 reset; `pipeline` externs, and a register whose name is a reserved word;
 and three designs of this file an extern with an action method, a module
 with all its methods in its schedule, and an extern with a port for a
-reset of its clock. Then checks of every design:
-which compile, and that every wire declared is used; and the designs with
-sub-modules, flattened.
+reset of its clock. Then the instances of the library's externs, which
+are instances of the library's modules (`dma`), what does not compile
+for them, and `--externs`. Then checks of every design: which compile,
+and that every wire declared is used; and the designs with sub-modules,
+flattened.
 -/
 
 -- Exposed so that the code generator sees the definitions here as other
@@ -32,11 +34,16 @@ sub-modules, flattened.
 
 open Tuna Tuna.Examples
 
+-- A constant shifted by a constant folds as the IR's operators do, an
+-- amount of many bits shifting everything out (`Binop.eval_shl`).
+#guard Verilog.fold .shl 8 [(8, 0xff), (200, 2 ^ 199)] == some 0
+#guard Verilog.fold .shl 8 [(8, 0x0f), (4, 4)] == some 0xf0
+
 /-! ## Designs -/
 
 -- Kôika §2.3: `n0` is what `multiply` reads through port 1, `divide`'s
 -- write or `r`; the next value is `multiply`'s write or that.
-#guard collatzEhr.design.toVerilog == some r#"// The design collatzEhr, compiled by Tuna. One tick of a clock is one rising edge.
+#guard collatzEhr.design.toVerilog.toOption == some r#"// The design collatzEhr, compiled by Tuna. One tick of a clock is one rising edge.
 module collatzEhr (
   input logic clk
 );
@@ -55,7 +62,7 @@ endmodule
 
 -- `get` reads `put`'s write through port 1, and `bump` adds one to it.
 -- Both methods always succeed.
-#guard io.design.toVerilog == some r#"// The design io, compiled by Tuna. One tick of a clock is one rising edge.
+#guard io.design.toVerilog.toOption == some r#"// The design io, compiled by Tuna. One tick of a clock is one rising edge.
 module io (
   input logic clk,
   output logic [7:0] get_ret,
@@ -80,7 +87,7 @@ endmodule
 "#
 
 -- `rstA` is synchronous and `rstB` asynchronous.
-#guard twoClocks.design.toVerilog == some r#"// The design twoClocks, compiled by Tuna. One tick of a clock is one rising edge.
+#guard twoClocks.design.toVerilog.toOption == some r#"// The design twoClocks, compiled by Tuna. One tick of a clock is one rising edge.
 module twoClocks (
   input logic clkA,
   input logic clkB,
@@ -114,7 +121,7 @@ endmodule
 -- The netlist finds that `do_f1` always fires: its `empty.rd1` sees
 -- `do_f2`'s write when `do_f2` fires, and a set `empty` otherwise. The
 -- register `input` is `input_`, since `input` is a reserved word.
-#guard pipeline.design.toVerilog == some r#"// The design pipeline, compiled by Tuna. One tick of a clock is one rising edge.
+#guard pipeline.design.toVerilog.toOption == some r#"// The design pipeline, compiled by Tuna. One tick of a clock is one rising edge.
 module pipeline (
   input logic clk
 );
@@ -219,7 +226,7 @@ end fifoTop
 
 -- `add_one` fires when the extern accepts `add(1)`. The design's module
 -- would have the extern's name, so it is `accum_top`.
-#guard accum.design.toVerilog == some r#"// The design accum, compiled by Tuna. One tick of a clock is one rising edge.
+#guard accum.design.toVerilog.toOption == some r#"// The design accum, compiled by Tuna. One tick of a clock is one rising edge.
 module accum_top (
   input logic clk
 );
@@ -250,7 +257,7 @@ endmodule
 "#
 
 -- The FIFO's outputs, and its `valid` with a synchronous reset.
-#guard fifoTop.design.toVerilog == some r#"// The design fifo, compiled by Tuna. One tick of a clock is one rising edge.
+#guard fifoTop.design.toVerilog.toOption == some r#"// The design fifo, compiled by Tuna. One tick of a clock is one rising edge.
 module fifo (
   input logic clk,
   input logic rst,
@@ -323,10 +330,9 @@ end resetAcc
 
 -- An extern instance gets a port for each reset on a clock of its methods,
 -- as it gets one for each such clock: `rst`, and not `rst2`, a reset of
--- `clk2`, which a tick of `clk2` presents to every extern in the semantics
--- but which an extern outside that clock domain is expected to ignore, as
--- it ignores the ticks of `clk2`.
-#guard resetAcc.design.toVerilog == some r#"// The design resetAcc, compiled by Tuna. One tick of a clock is one rising edge.
+-- `clk2`, which reaches no extern without a method on `clk2` in the
+-- semantics either.
+#guard resetAcc.design.toVerilog.toOption == some r#"// The design resetAcc, compiled by Tuna. One tick of a clock is one rising edge.
 module resetAcc (
   input logic clk,
   input logic clk2,
@@ -360,6 +366,163 @@ module resetAcc (
 endmodule
 "#
 
+-- On two clocks with a synchronous and an asynchronous reset each
+-- (`resetDomains`), each accumulator's instance gets its clock and both of
+-- its resets, and none of the other clock's.
+#guard match resetDomains.design.toVerilog with
+  | .ok v =>
+    let ls := v.splitOn "\n"
+    let ports (inst : String) : List String :=
+      ((ls.dropWhile (· != s!"  accum {inst} (")).drop 1).take 4
+    ports "accA" ==
+        ["    .clkA(clkA),", "    .rstA(rstA),", "    .arstA(arstA),", "    .add_rdy_arg(8'h01),"] &&
+      ports "accB" ==
+        ["    .clkB(clkB),", "    .rstB(rstB),", "    .arstB(arstB),", "    .add_rdy_arg(8'h02),"]
+  | .error _ => false
+
+/-! ## The library's externs
+
+An instance of a library extern (`Externs.findIn`) is one of the library's
+module (`sv/tuna_externs.sv`, whose ports `Test/VerilogExterns.lean`
+checks): `clk` is the design's clock of the instance, here `sys`, `rst`
+the design's synchronous reset on it, `arst` its asynchronous ones, of
+which it has none, and every port of the module is connected, the `valid`
+that `dma` never reads left open. -/
+
+-- `dma`, on the clock `sys`.
+#guard dma.design.toVerilog.toOption == some r#"// The design dma, compiled by Tuna. One tick of a clock is one rising edge.
+module dma (
+  input logic sys,
+  input logic rst,
+  output logic [31:0] checksum_ret,
+  output logic checksum_ok
+);
+
+  // State
+  logic [2:0] raddr = 3'h0;
+  logic [2:0] waddr = 3'h0;
+  logic [31:0] sum = 32'h00000000;
+  logic [7:0] count = 8'h00;
+
+  // Extern results
+  wire mem_read_rdy;
+  wire mem_write_rdy;
+  wire mem_deq_rdy;
+  wire [31:0] mem_data_ret;
+  wire [31:0] t_count_ret;
+  wire [31:0] rng_value_ret;
+  wire rng_seed_rdy;
+
+  // Logic
+  wire [15:0] n0 = {13'h0000, raddr};
+  wire [2:0] raddr_next = mem_read_rdy ? (raddr + 3'h1) : raddr;
+  wire [47:0] n1 = {{13'h0000, waddr}, (t_count_ret ^ rng_value_ret)};
+  wire [2:0] waddr_next = mem_write_rdy ? (waddr + 3'h1) : waddr;
+  wire n2 = rng_value_ret[0];
+  wire mem_deq_en = (~n2 | mem_deq_rdy) & n2;
+  wire [31:0] sum_next = mem_deq_en ? (sum + mem_data_ret) : sum;
+  wire [7:0] count_next = mem_deq_en ? (count + 8'h01) : count;
+  wire [15:0] mem_read_arg = mem_read_rdy ? n0 : 16'h0000;
+  wire [47:0] mem_write_arg = mem_write_rdy ? n1 : 48'h000000000000;
+  wire n3 = t_count_ret[3:0] == 4'hf;
+  wire n4 = ~n3;
+  wire rng_seed_en = ((n4 | rng_seed_rdy) & (n4 | ~mem_deq_en)) & n3;
+  wire [31:0] rng_seed_arg = rng_seed_en ? sum : 32'h00000000;
+  assign checksum_ret = sum;
+  assign checksum_ok = 1'b1;
+
+  // Externs
+  ddr mem (
+    .clk(sys),
+    .rst(rst),
+    .arst(1'b0),
+    .valid_ret(),
+    .data_ret(mem_data_ret),
+    .deq_rdy(mem_deq_rdy),
+    .deq_en(mem_deq_en),
+    .read_rdy_arg(n0),
+    .read_rdy(mem_read_rdy),
+    .read_en(mem_read_rdy),
+    .read_arg(mem_read_arg),
+    .write_rdy_arg(n1),
+    .write_rdy(mem_write_rdy),
+    .write_en(mem_write_rdy),
+    .write_arg(mem_write_arg)
+  );
+  tick t (
+    .clk(sys),
+    .rst(rst),
+    .arst(1'b0),
+    .count_ret(t_count_ret)
+  );
+  random rng (
+    .clk(sys),
+    .rst(rst),
+    .arst(1'b0),
+    .value_ret(rng_value_ret),
+    .seed_rdy_arg(sum),
+    .seed_rdy(rng_seed_rdy),
+    .seed_en(rng_seed_en),
+    .seed_arg(rng_seed_arg)
+  );
+
+  // Updates
+  always_ff @(posedge sys)
+    if (rst) begin
+      raddr <= 3'h0;
+      waddr <= 3'h0;
+      sum <= 32'h00000000;
+      count <= 8'h00;
+    end else begin
+      raddr <= raddr_next;
+      waddr <= waddr_next;
+      sum <= sum_next;
+      count <= count_next;
+    end
+endmodule
+"#
+
+/-- A design file whose rules ask `rng.seed` of two arguments, `a` and
+`b`, from an instance of the extern `ext`. -/
+def twoSeeds (ext : String) : String :=
+  "design twoSeeds\nclock clk\nmodule top : {}\n  reg a : bits 32 @clk = 0x00000001#32\n" ++
+    "  reg b : bits 32 @clk = 0x00000002#32\n" ++
+    s!"  extern rng = {ext} : \{ value value : unit -> bits 32 @clk; action seed : bits 32 @clk }\n" ++
+    "  rule s1 @clk =\n    rng.seed(a.rd0)\n  rule s2 @clk =\n    rng.seed(b.rd0)\n" ++
+    "  schedule clk = [s1; s2]\n"
+
+-- The library's module has one `seed_rdy_arg`, so asking `seed`'s
+-- readiness of two arguments does not compile; an extern of another name
+-- gets a port for each.
+#guard Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok (twoSeeds "random"))] ==
+  { err := "tuna: twoSeeds cannot be compiled: rng = random asks whether seed would accept 2 " ++
+      "different arguments, and the library's module random has one port seed_rdy_arg for them\n",
+    code := 2 }
+#guard ((Driver.exec ["verilog", "t.tuna"] [("t.tuna", .ok (twoSeeds "myrandom"))]).out.splitOn
+    "\n").filter (·.startsWith "    .seed_rdy") ==
+  ["    .seed_rdy_arg_0(b),", "    .seed_rdy_0(rng_seed_rdy_0),", "    .seed_rdy_arg_1(a),",
+   "    .seed_rdy_1(rng_seed_rdy_1),"]
+-- Without the library, `dma`'s instances are externs like any other, with
+-- the ports the design uses only.
+/-- Whether `dma`, compiled without the library, has the line `l`. -/
+def dmaAlone (l : String) : Bool :=
+  ((dma.design.toVerilog []).toOption.map fun v => (v.splitOn "\n").contains l).getD false
+
+#guard !dmaAlone "    .valid_ret()," && dmaAlone "    .data_ret(mem_data_ret),"
+
+-- `--externs` appends the library's modules the design instantiates, in
+-- the library's order, so that the text elaborates by itself; it changes
+-- nothing for a design without them, and nothing but `verilog`.
+#guard Driver.exec ["verilog", "--externs", "dma"] ==
+  { out := (Driver.exec ["verilog", "dma"]).out ++
+      "\n// The library's modules that the design instantiates (sv/tuna_externs.sv).\n" ++
+      String.join ([Externs.tick, Externs.random, Externs.ddr].map ("\n" ++ ·.verilog)) }
+#guard (Driver.exec ["verilog", "--externs", "--flatten", "clockDomains"]).out.endsWith
+  ("\n" ++ Externs.ddr.verilog)
+#guard Driver.exec ["verilog", "--externs", "pipeline"] == Driver.exec ["verilog", "pipeline"]
+#guard Driver.exec ["verilog", "--externs", "collatzEhr"] == Driver.exec ["verilog", "collatzEhr"]
+#guard Driver.exec ["print", "--externs", "dma"] == Driver.exec ["print", "dma"]
+
 /-! ## Every design -/
 
 /-- Every design of the registry and of this file. -/
@@ -367,7 +530,7 @@ def designs : List Design :=
   (all.map (·.design)) ++ [accum.design, fifoTop.design, resetAcc.design]
 
 -- Every design compiles but the two whose top module has a sub-module.
-#guard designs.all fun D => D.toVerilog.isSome == !["fifoPipe", "fjfjViolation"].contains D.name
+#guard designs.all fun D => D.toVerilog.toOption.isSome == !["fifoPipe", "fjfjViolation"].contains D.name
 
 /-- The identifiers of a line of SystemVerilog. -/
 def idents (line : String) : List String :=
@@ -394,12 +557,65 @@ def unusedWires (v : String) : List String :=
 
 -- Every wire is read: by another wire, an output, an instance, or an
 -- update.
-#guard designs.all fun D => (D.toVerilog.map unusedWires).getD [] == []
+#guard designs.all fun D => (D.toVerilog.toOption.map unusedWires).getD [] == []
 #guard unusedWires "  wire a = b;\n  wire c = a;\n" == ["c"]
+
+/-! ## Memories
+
+A memory's initial contents are in its declaration's assignment pattern:
+one value, every entry (`memFwd` above), or, when fewer, the most common
+value and the entries that differ, by address (`Mem.image`). Not in an
+`initial` block, which slang rightly refuses for a variable that an
+`always_ff` writes. -/
+
+/-- A design whose only state is `m`, which a rule writes. The bounds are
+proved by hand, since `decide` cannot see through a variable `m`. -/
+def memWith (m : Mem) : Design where
+  name := "memWith"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top :=
+    .node' (S := [("m", m.iface)])
+      (.noMethods [⟨"fill", "clk", .act 0 0 (.const 0) Nat.zero_lt_one (by simp [Mem.iface])⟩]
+        (Body.singleClock "clk" [.ruleAt 0 Nat.zero_lt_one]))
+      (.cons "m" (.mem m) .nil)
+
+/-- The line of `D`'s SystemVerilog that declares `m`, and those after it
+up to the end of its pattern. -/
+def memDecl (D : Design) : List String :=
+  let ls := (D.toVerilog.toOption.getD "").splitOn "\n"
+  let from_ := ls.dropWhile (!·.startsWith "  logic [7:0] m ")
+  match from_ with
+  | [] => []
+  | l :: rest => if l.endsWith ";" then [l] else l :: (rest.takeWhile (· != "  };")) ++ ["  };"]
+
+/-- 16 bytes: 0, but 0x10 at 3 and 0x22 at 9. -/
+def sparse16 : Mem where
+  addr := 4
+  data := 8
+  clock := "clk"
+  init a := if a = 3 then 0x10 else if a = 9 then 0x22 else 0
+
+#guard memDecl (memWith (.mk' 9 8 0x5a)) == ["  logic [7:0] m [0:511] = '{default: 8'h5a};"]
+#guard memDecl (memWith sparse16) == ["  logic [7:0] m [0:15] = '{default: 8'h00, 3: 8'h10, 9: 8'h22};"]
+-- Every entry when the entries that differ are as many: 4 entries, 3 of
+-- them not the smallest of the most common.
+#guard memDecl (memWith { addr := 2, data := 8, clock := "clk", init := fun a => a.setWidth 8 }) ==
+  ["  logic [7:0] m [0:3] = '{8'h00, 8'h01, 8'h02, 8'h03};"]
+-- Eight items a line.
+#guard memDecl (memWith { sparse16 with addr := 5, init := fun a => if a.toNat % 3 = 0 then 1 else 0 }) ==
+  ["  logic [7:0] m [0:31] = '{",
+   "    default: 8'h00, 0: 8'h01, 3: 8'h01, 6: 8'h01, 9: 8'h01, 12: 8'h01, 15: 8'h01, 18: 8'h01,",
+   "    21: 8'h01, 24: 8'h01, 27: 8'h01, 30: 8'h01",
+   "  };"]
+-- 0-bit entries have no state.
+#guard ((memWith (.mk' 3 0 0)).toVerilog.toOption.getD "").splitOn "\n" |>.contains
+  "  // m: 0 bits, no state"
 
 /-! ## The program -/
 
-#guard Driver.exec ["verilog", "memFwd"] == { out := memFwd.design.toVerilog.get! }
+#guard Driver.exec ["verilog", "memFwd"] == { out := memFwd.design.toVerilog.toOption.get! }
 #guard (Driver.exec ["verilog", "fifoPipe"]).code == 2
 #guard (Driver.exec ["verilog", "fifoPipe"]).err.startsWith "tuna: fifoPipe cannot be compiled"
 #guard (Driver.exec ["verilog"]).err.startsWith "tuna: wrong arguments for verilog"
@@ -452,9 +668,9 @@ endmodule
 "# }
 
 -- Every example compiles once flattened, and every wire is read.
-#guard designs.all fun D => D.flatten.toVerilog.isSome
-#guard designs.all fun D => (D.flatten.toVerilog.map unusedWires).getD [] == []
+#guard designs.all fun D => D.flatten.toVerilog.toOption.isSome
+#guard designs.all fun D => (D.flatten.toVerilog.toOption.map unusedWires).getD [] == []
 -- A design without sub-modules is its own flattening, and prints the same.
-#guard designs.all fun D => !D.top.isFlat || D.flatten.toVerilog == D.toVerilog
+#guard designs.all fun D => !D.top.isFlat || D.flatten.toVerilog.toOption == D.toVerilog.toOption
 
 end

@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// A DMA-style reader and writer over the library's memory controller, the
+// example `dma` of Tuna/Examples.lean written by hand: `tuna print` prints
+// both alike. Its externs are bound by name to the library's (`tuna
+// externs` lists them): `mem` is a `ddr`, `t` a `tick` and `rng` a `random`,
+// with the library's interfaces on the design's clock `sys` (a library
+// extern's methods are on one clock, the design's to choose), so `tuna run`
+// interprets their Lean specifications and `tuna cpp` binds them to the
+// providers of cpp/tuna_externs.hpp.
+
+design dma
+clock sys
+reset rst : sync @sys
+module top : { value checksum : unit -> bits 32 @sys }
+  // The addresses read and written next, the sum of the responses taken and
+  // how many there were. The reset puts them back to 0, and the externs too.
+  reg raddr : bits 3 @sys = 0x0#3 reset rst
+  reg waddr : bits 3 @sys = 0x0#3 reset rst
+  reg sum : bits 32 @sys = 0x00000000#32 reset rst
+  reg count : bits 8 @sys = 0x00#8 reset rst
+  // Reads complete four cycles after the call, through a queue of four, and
+  // writes hold one of two places for as long.
+  extern mem = ddr : {
+      value valid : unit -> bits 1 @sys;
+      value data : unit -> bits 32 @sys;
+      action deq : unit @sys;
+      action read : bits 16 @sys;
+      action write : bits 48 @sys }
+  extern t = tick : { value count : unit -> bits 32 @sys }
+  extern rng = random : {
+      value value : unit -> bits 32 @sys;
+      action seed : bits 32 @sys }
+  // When the random number is odd, take the response; `mem.deq()` refuses,
+  // and the rule aborts, if none is ready.
+  rule drain @sys =
+    if slice[0,1](rng.value) then
+      sum.wr0(sum.rd0 + mem.data);
+      count.wr0(count.rd0 + 0x01#8);
+      mem.deq()
+  // A read of the next address, refused while the read queue is full.
+  rule reader @sys =
+    mem.read(zext[16](raddr.rd0));
+    raddr.wr0(raddr.rd0 + 0x1#3)
+  // A write of the next address, refused while the write queue is full.
+  rule writer @sys =
+    mem.write(zext[16](waddr.rd0), t.count ^ rng.value);
+    waddr.wr0(waddr.rd0 + 0x1#3)
+  // Every sixteen cycles the checksum seeds the generator, after the rules
+  // that read it.
+  rule reseed @sys =
+    if slice[0,4](t.count) == 0xf#4 then rng.seed(sum.rd0)
+  method checksum(arg) =
+    sum.rd0
+  // The controller's calls in method order: deq, then read, then write.
+  schedule sys = [value checksum; drain; reader; writer; reseed]

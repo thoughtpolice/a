@@ -1,0 +1,20 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// Summing the entries of a memory, the example `memSum` of
+// Tuna/Examples.lean written by hand: `tuna print` prints both alike.
+
+design memSum
+clock clk
+module top : {}
+  // Four bytes, the entry at address a holding 3 * a; an entry not listed
+  // would hold 0.
+  mem rf : [bits 2] bits 8 @clk = [0, 3, 6, 9]
+  // The address read next, and the sum so far. The address wraps around,
+  // so every four cycles acc gains 0 + 3 + 6 + 9.
+  reg idx : bits 2 @clk = 0
+  reg acc : bits 8 @clk = 0
+  rule step @clk =
+    acc.wr0(acc.rd0 + rf.rd0(idx.rd0));
+    idx.wr0(idx.rd0 + 1)
+  schedule clk = [step]

@@ -264,6 +264,21 @@ def withReset (clocks : List String) (resets : List ResetDecl) : Design where
 #guard (withReset ["clk", "clkB"] [⟨"rstB", "clkB", .sync⟩]).problems ==
   [.resetOnOtherClock [] "r" "rstB"]
 #guard (withReset ["clk"] []).problems == [.undeclaredReset [] "r" "rstB"]
+-- A reset name declared more than once, on two clocks or as two kinds, is
+-- a problem of the design's declarations, once whatever the count; so is a
+-- clock declared twice.
+#guard (withReset ["clk", "clkB"] [⟨"rstB", "clk", .sync⟩, ⟨"rstB", "clkB", .async⟩]).problems ==
+  [.resetDeclaredTwice "rstB"]
+#guard (withReset ["clk"]
+    [⟨"rstB", "clk", .sync⟩, ⟨"rstB", "clk", .async⟩, ⟨"rstB", "clk", .sync⟩]).problems ==
+  [.resetDeclaredTwice "rstB"]
+#guard (withReset ["clk", "clk"] [⟨"rstB", "clk", .sync⟩, ⟨"rstC", "clk", .sync⟩]).problems ==
+  [.clockDeclaredTwice "clk"]
+#guard !(withReset ["clk", "clkB"] [⟨"rstB", "clk", .sync⟩, ⟨"rstB", "clkB", .sync⟩]).WF
+#guard toString (Problem.resetDeclaredTwice "rstB").format ==
+  "the design declares reset rstB more than once"
+#guard toString (Problem.clockDeclaredTwice "clk").format ==
+  "the design declares clock clk more than once"
 
 /-- An 8-bit register on the clock `fast`, which the design below does not
 declare. -/

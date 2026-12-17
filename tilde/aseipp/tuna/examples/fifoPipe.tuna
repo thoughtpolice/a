@@ -1,0 +1,44 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// Rules calling the methods of a one-element FIFO, the example `fifoPipe`
+// of Tuna/Examples.lean written by hand: `tuna print` prints both alike.
+
+design fifoPipe
+clock clk
+module top : {}
+  // The FIFO: `deq` and `first` use port 0 and `enq` port 1, so in a cycle
+  // that dequeues first an enqueue can still fire.
+  inst q =
+    module q : {
+        value first : unit -> bits 8 @clk;
+        value canEnq : unit -> bool @clk;
+        value canDeq : unit -> bool @clk;
+        action deq : unit @clk;
+        action enq : bits 8 @clk }
+      reg valid : bool @clk = 0
+      reg data : bits 8 @clk = 0
+      method first(arg) =
+        if valid.rd0 then data.rd0 else abort
+      method canEnq(arg) =
+        not(valid.rd1)
+      method canDeq(arg) =
+        valid.rd0
+      method deq(arg) =
+        if valid.rd0 then valid.wr0(0) else abort
+      // A method's argument may have any name; the IR calls it `arg`.
+      method enq(x) =
+        if valid.rd1 then abort
+        else
+          data.wr0(x);
+          valid.wr1(1)
+  // What `produce` enqueues next, and what `consume` dequeued last.
+  reg counter : bits 8 @clk = 0
+  reg sink : bits 8 @clk = 0
+  rule produce @clk =
+    q.enq(counter.rd0);
+    counter.wr0(counter.rd0 + 1)
+  rule consume @clk =
+    sink.wr0(q.first);
+    q.deq()
+  schedule clk = [consume; produce; inst q]

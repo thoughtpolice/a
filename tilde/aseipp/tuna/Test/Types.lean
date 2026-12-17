@@ -118,3 +118,20 @@ example (m : Mem) (v : BitVec (m.addr + m.data)) :
 #guard (Mem.formatEntries fun (a : BitVec 4) => a).pretty 200 ==
   "[0x0#4, 0x1#4, 0x2#4, 0x3#4, 0x4#4, 0x5#4, 0x6#4, 0x7#4, ...]"
 #guard (Mem.formatEntries fun (_ : BitVec 0) => 0x7#3).pretty == "[0x7#3]"
+
+/-! ## What the backends support -/
+
+-- The most common value, the smallest of several equally common ones,
+-- with a majority and without one.
+#guard Mem.mostCommon #[5, 5, 2] == 5 && Mem.mostCommon #[] == 0
+#guard Mem.mostCommon #[3, 1, 3, 1] == 1 && Mem.mostCommon #[7, 2, 7, 2, 9] == 2
+#guard Mem.mostCommon #[4, 9, 9, 4, 4, 1] == 4
+-- A memory's contents as the backends write them down: the entries, the
+-- most common value and the entries that differ, by address.
+#guard (Mem.image { m4 with init := fun a => if a = 2 then 7 else 1 }).exceptions == #[(2, 7)]
+#guard (Mem.image m4).entries == #[0, 1, 2, 3] && (Mem.image m4).default == 0 &&
+  (Mem.image m4).exceptions == #[(1, 1), (2, 2), (3, 3)]
+-- Up to `2 ^ 20` entries, and one message for a larger memory.
+#guard Mem.unsupported? "m" 20 == none
+#guard Mem.unsupported? "q.m" 21 ==
+  some "memory q.m has 2 ^ 21 entries (up to 2 ^ 20 are supported)"

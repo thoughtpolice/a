@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `corners` of Test/Cpp.lean: its input `wset` of 100 bits and its output
+# `wget` of 128, which reads through port 1 what `wset` wrote in the cycle,
+# driven with values that need more than 64 bits, in every notation.
+tick clk
+tick clk wset=0xfffffffffffffffffffffffff wget=1
+tick clk wget=340282366920938463463374607431768211455       # 2 ^ 128 - 1
+tick clk wset=0b1#100 echo=0x80
+tick clk wset=1267650600228229401496703205375 wget=0x8000000000000000#128
+tick clk unitv=tt wget=0x10000000000000000
+tick clk

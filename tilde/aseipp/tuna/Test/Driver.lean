@@ -27,7 +27,7 @@ open Tuna Tuna.Examples Tuna.Driver
 #guard exec ["list"] ==
   { out := "increment\nswap\naborts\nconditionalAbort\ncollatz\ncollatzEhr\nfwd\nblocked\n" ++
       "parallel\noraat\npipeline\nfifoPipe\nfjfjViolation\ntwoClocks\nio\nmemSum\nmemFwd\n" ++
-      "memConflict\n" }
+      "memConflict\ndma\nclockDomains\nresetDomains\n" }
 -- Every design of the registry is found by its name, and is the design of
 -- that name.
 #guard all.all fun e => (find e.name).map (·.design.name) == some e.name
@@ -145,7 +145,7 @@ final: { rf := [0x2a#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x2a#8,
 #guard exec ["print", "--flatten", "fifoPipe"] == exec ["flatten", "fifoPipe"]
 #guard exec ["--flatten", "run", "fifoPipe", "2"] ==
   { out := render (runDesign .fjfj .empty fifoPipe.design.flatten 2) }
-#guard exec ["verilog", "fifoPipe", "--flatten"] == { out := fifoPipe.design.flatten.toVerilog.get! }
+#guard exec ["verilog", "fifoPipe", "--flatten"] == { out := fifoPipe.design.flatten.toVerilog.toOption.get! }
 #guard (exec ["verilog", "fifoPipe"]).err.startsWith
   "tuna: fifoPipe cannot be compiled: its top module has a sub-module, and only flat modules compile (`--flatten` flattens it)"
 -- A flat design is its own flattening.
@@ -194,3 +194,43 @@ exits with 2. -/
 -- Without a command, or asked for help, the program says how to use it.
 #guard exec [] == { out := usage }
 #guard exec ["help"] == { out := usage } && exec ["--help"] == { out := usage }
+
+/-! ## Memories larger than the backends support
+
+Every command that writes a memory's contents down refuses one of more than
+`2 ^ 20` entries, with one message (`Mem.unsupported?`): `cpp`, `verilog`,
+`print`, `flatten` and `run --plain`, and `check` reports it as an error.
+The cycle semantics takes it, so `run` without `--plain` and `fire` do. -/
+
+/-- A memory of `2 ^ 24` bytes, all 0, and a rule writing it. The bounds
+are proved by hand, as `decide` does not see through `Mem.mk'`. -/
+def huge : Design where
+  name := "huge"
+  clocks := ["clk"]
+  resets := []
+  iface := .empty
+  top := .node' (S := [("big", (Mem.mk' 24 8 0).iface)])
+    (.noMethods [⟨"poke", "clk", .act 0 0 (.const 1) Nat.zero_lt_one (by simp [Mem.iface])⟩]
+      (Body.singleClock "clk" [.ruleAt 0 Nat.zero_lt_one]))
+    (.cons "big" (.mem (.mk' 24 8 0)) .nil)
+
+/-- What every backend says of it. -/
+def hugeWhy : String := "memory big has 2 ^ 24 entries (up to 2 ^ 20 are supported)"
+
+#guard cpp (.of huge) == { err := s!"tuna: huge cannot be compiled to C++: {hugeWhy}\n", code := 2 }
+#guard verilog (.of huge) == { err := s!"tuna: huge cannot be compiled: {hugeWhy}\n", code := 2 }
+#guard print (.of huge) == { err := s!"tuna: huge cannot be printed: {hugeWhy}\n", code := 2 }
+#guard flatten (.of huge) == { err := s!"tuna: huge cannot be printed: {hugeWhy}\n", code := 2 }
+#guard run .fjfj (.of huge) 1 true ==
+  { err := s!"tuna: huge cannot be traced: {hugeWhy}\n", code := 2 }
+#guard runStimulus .fjfj (.of huge) "s.stim" "tick clk\n" none true ==
+  { err := s!"tuna: huge cannot be traced: {hugeWhy}\n", code := 2 }
+#guard check (.of huge) ==
+  { out := s!"huge: well formed, 1 unsupported memory, 1 lint\n  unsupported: {hugeWhy}\n" ++
+      "  lint: (top): memory big is never read\n",
+    code := 1 }
+#guard (run .fjfj (.of huge) 1).code == 0 && (fire .fjfj (.of huge) ["poke"]).code == 0
+-- The library's printer writes its entry 0, which does not read back.
+#guard match Design.parse huge.toString with
+  | .error e => e.msg == hugeWhy
+  | .ok _ => false

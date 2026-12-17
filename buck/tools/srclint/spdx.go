@@ -118,6 +118,9 @@ var fileTypes = []fileType{
 	{".erl", []commentStyle{erlangStyle}},
 	{".luau", []commentStyle{luaStyle}},
 	{".lean", []commentStyle{luaStyle}},
+	// Tuna designs (tilde/aseipp/tuna), whose comments are "//".
+	{".tuna", []commentStyle{slashStyle}},
+	{".stim", []commentStyle{hashStyle}},
 	{".barf", []commentStyle{hashStyle}},
 	{".test", litStyles},
 	{".check", litStyles},

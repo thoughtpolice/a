@@ -794,10 +794,8 @@ theorem Design.Replays.of_flatten {O : Oracle} {D : Design}
   | @reset rs s₁ s₃ rest _ ih =>
     intro s hs
     subst hs
-    have hrs : D.flatten.reset O rs (D.flatState O s) = D.flatState O (D.reset O rs s) := by
-      have := D.top.flatten_denot_reset O rs s
-      rw [Module.denot_reset, Module.denot_reset] at this
-      exact this
+    have hrs : D.flatten.reset O rs (D.flatState O s) = D.flatState O (D.reset O rs s) :=
+      D.top.flatten_reset O (D.resetClocks rs) rs s
     obtain ⟨s'', hr, he⟩ := ih _ hrs
     exact ⟨s'', .reset hr, he⟩
 

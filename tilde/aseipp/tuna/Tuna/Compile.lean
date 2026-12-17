@@ -54,8 +54,8 @@ The compiler follows the paper's figures, with the semantics' choices:
   data, else `wr0`'s, else its value, or `init` if its reset is asserted;
   a memory gets one write port per port; an extern gets the merged action
   calls and, with whether each is asserted, the design's resets on the
-  tick's clock; every register and memory on another clock keeps its
-  state.
+  tick's clock if one of its methods is on that clock; every register and
+  memory on another clock keeps its state.
 
 The circuits are built with the smart constructors of `Tuna.Circuit`, so
 the read/write-set tracking of rules with static footprints folds away
@@ -250,8 +250,9 @@ structure ExternPort (S : Scope) (I : Interface) (τ : Ty) where
 
 /-- What an extern with interface `J` takes at the end of a tick, as
 circuits: a port for each action method, and the resets the tick presents
-to it (`Module.sampledResets`), each by name with whether it is asserted,
-in declaration order. -/
+to it (`Module.externResets`: those of the tick's clock if one of its
+methods is on it, and none otherwise), each by name with whether it is
+asserted, in declaration order. -/
 structure ExternNext (S : Scope) (I : Interface) (J : Interface) where
   ports : (k : Fin J.actions.length) → ExternPort S I J.actions[k].arg
   resets : List (String × Circuit S I .bool)
@@ -262,8 +263,8 @@ variable {S : Scope} {I : Interface}
 
 /-- What a leaf takes at the end of a tick, as circuits: a register's next
 value, a memory's two write ports (port 0's first), an extern's action
-calls by method and the resets of the tick's clock (`ExternNext`), and
-nothing for a childless node. -/
+calls by method and the resets of the tick's clock if one of its methods
+is on it (`ExternNext`), and nothing for a childless node. -/
 def Next (S : Scope) (I : Interface) : {J : Interface} → Leaf J → Type
   | _, reg r => Circuit S I r.ty
   | _, mem m => WritePort S I m × WritePort S I m
@@ -381,8 +382,8 @@ state (`leafValue j`). A register on `c` takes `wr1`'s data, else `wr0`'s,
 else its value, or `init` if its reset is asserted, and one on another
 clock its value; a memory on `c` gets `L`'s writes as its two ports, and
 one on another clock none; an extern gets its action calls, whatever the
-clock, and the declared resets of `c`, each with `inputReset`; a childless
-node nothing. As `Module.commit`. -/
+clock, and, if one of its methods is on `c`, the declared resets of `c`,
+each with `inputReset`; a childless node nothing. As `Module.commit`. -/
 def next (c : String) (rdecls : List ResetDecl) :
     {J : Interface} → (l : Leaf J) → LeafLog S I J →
       ((m : Fin J.values.length) → Circuit S I J.values[m].arg → Circuit S I J.values[m].ret) →
@@ -401,9 +402,12 @@ def next (c : String) (rdecls : List ResetDecl) :
       (memPort m (L.wr (m.wr .p0)) (L.data (m.wr .p0)),
         memPort m (L.wr (m.wr .p1)) (L.data (m.wr .p1)))
     else (⟨.zero, .const 0, .const 0⟩, ⟨.zero, .const 0, .const 0⟩)
-  | _, extern _ _, L, _ =>
+  | _, extern _ J, L, _ =>
     { ports := fun k => ⟨L.wr k, L.data k⟩
-      resets := (rdecls.filter fun d => d.clock == c).map fun d => (d.name, .inputReset d.name) }
+      resets :=
+        if J.hasClock c then
+          (rdecls.filter fun d => d.clock == c).map fun d => (d.name, .inputReset d.name)
+        else [] }
   | _, childless _ _, _, _ => ()
 
 /-- A memory write port's write, given how to evaluate circuits. -/

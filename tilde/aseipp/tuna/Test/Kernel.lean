@@ -545,8 +545,11 @@ example (O : Oracle) (mode : Mode) {I : Interface} (M : Module I) :
     (M.denot mode O).init = M.init O :=
   Module.denot_init M
 
-example (O : Oracle) (mode : Mode) {I : Interface} (M : Module I) :
-    (M.denot mode O).reset = M.reset O :=
-  Module.denot_reset M
+-- The kernel's denotation presents a reset to every leaf, which is
+-- `Module.reset` when every extern is on one of the reset's clocks.
+example (O : Oracle) (mode : Mode) {I : Interface} (M : Module I) (cs : List String)
+    (h : ∀ x ∈ M.externs, cs.any x.2.2.hasClock = true) :
+    (M.denot mode O).reset = M.reset O cs :=
+  Module.denot_reset M cs h
 
 end

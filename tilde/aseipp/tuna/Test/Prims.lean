@@ -57,6 +57,14 @@ open Tuna
 
 #guard Binop.eval .shl 0b0011#4 2#3 == 0b1100#4
 #guard Binop.eval .shl 0b0011#4 7#3 == 0#4
+-- An amount of many bits shifts everything out, without shifting a `Nat`
+-- by it, which could not be computed (`Binop.eval_shl`); so do the right
+-- shifts and the bit test.
+#guard Binop.eval .shl 0xFF#8 (BitVec.ofNat 200 (2 ^ 199)) == 0#8
+#guard Binop.eval .shl 0xFF#8 (BitVec.ofNat 64 (2 ^ 40)) == 0#8
+#guard Binop.eval .lshr 0xFF#8 (BitVec.ofNat 200 (2 ^ 199)) == 0#8
+#guard Binop.eval .ashr 0x80#8 (BitVec.ofNat 200 (2 ^ 199)) == 0xFF#8
+#guard Binop.eval .sel 0xFF#8 (BitVec.ofNat 200 (2 ^ 199)) == 0#1
 #guard Binop.eval .lshr 0b1000#4 3#2 == 0b0001#4
 #guard Binop.eval .lshr 0xF0#8 0xFF#8 == 0#8
 #guard Binop.eval .ashr 0b1000#4 2#2 == 0b1110#4

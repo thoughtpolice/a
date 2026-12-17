@@ -191,7 +191,9 @@ inductive Module : Interface → Type
 `extern` is an instance whose meaning comes from the environment: an
 external combinational function (one value method, no state), a vendor
 RAM with behaviour `mem` does not cover, a clock-domain crossing
-primitive, or an axiomatic specification. `Module.regs`, `Module.mems`,
+primitive, a simulation model such as a memory controller, or an
+axiomatic specification. It is bound by its name, not by a Lean
+identifier, so that a design file can name it (*Externs*). `Module.regs`, `Module.mems`,
 `Module.externs` and `Module.rules` list the tree's leaves and rules with
 their paths.
 
@@ -209,6 +211,222 @@ structure Design where
   iface  : Interface
   top    : Module iface
 ```
+
+## Concrete syntax
+
+The concrete syntax is what `Tuna.Pretty` prints, and `Tuna.Parse` and
+`Tuna.Elab` read it back: `Design.parse` takes a text to a `Design`,
+through an untyped surface syntax (`Tuna.Surface`) whose nodes carry the
+line and column errors are reported at. In brief, braces and brackets
+for the optional and repeated, `--` for remarks:
+
+```
+design   ::= 'design' name { 'clock' name | 'reset' name ':' ('sync' | 'async') clock }
+             'module' name ':' iface decls
+iface    ::= '{' [ sig { ';' sig } ] '}'
+sig      ::= 'value' name ':' type '->' type clock | 'action' name ':' type clock
+type     ::= 'unit' | 'bool' | 'bits' nat
+clock    ::= '@' name
+decls    ::= { decl }                   -- one per line, at one column
+decl     ::= 'reg' name ':' type clock '=' lit [ 'reset' name ]
+           | 'mem' name ':' '[' type ']' type clock [ '=' contents ]
+           | 'extern' name [ '=' name ] ':' iface      -- instance name = oracle's name
+           | 'inst' name '=' 'module' name ':' iface decls   -- the two names agree
+           | 'rule' name clock '=' block
+           | 'method' name '(' ident ')' '=' block
+           | 'schedule' name '=' '[' [ item { ';' item } ] ']'
+item     ::= name | 'inst' name | 'value' name | 'action' name
+block    ::= stmt { ';' stmt }          -- see the layout rules
+stmt     ::= 'let' ident '=' expr 'in' block    -- the body is the rest of the block
+           | 'if' expr 'then' branch [ 'else' branch ]
+           | expr
+branch   ::= block                      -- starting a line of its own
+           | expr                       -- on the line of `then` or `else`
+           | stmt                       -- an `if`, after `else`: a chain
+expr     ::= operand [ binop operand ]  -- no precedence: nested operations in parentheses
+operand  ::= atom { '[' block ']' }     -- a[b] is sel
+atom     ::= lit | 'skip' | 'abort' | ident
+           | name '.' ident [ '(' [ block [ ',' block ] ] ')' ]   -- a call
+           | unop '(' block ')' | '(' block [ ':' type ] ')'
+unop     ::= 'not' | 'zext' '[' nat ']' | 'sext' '[' nat ']' | 'repeat' '[' nat ']'
+           | 'slice' '[' nat ',' nat ']'
+binop    ::= '&' | '|' | '^' | '+' | '-' | '*' | '<<' | '>>' | '>>>' | '++'
+           | '==' | '<u' | '<=u' | '<s' | '<=s'
+contents ::= lit                        -- every entry
+           | '[' [ lit { ',' lit } ] ']'          -- from address 0, the rest 0
+           | '[' 'default' lit ';' nat ':' lit { ',' nat ':' lit } ']'   -- by address
+lit      ::= num [ '#' nat ] | 'tt'     -- 42, 0x2a, 0b101, 0x2a#8
+name     ::= ident { '.' ident }        -- q.valid, as flattening names things
+```
+
+Comments run from `//` to the end of the line. `let in if then else
+abort skip tt not zext sext slice repeat` are reserved; the other
+keywords (`reg`, `rule`, `clock`, ...) only start declarations, and are
+names everywhere else. Tabs are an error.
+
+**Layout.** Whitespace is insignificant except where the printer uses
+indentation to say where something ends, and there the parser reads it
+the same way:
+
+- A *block* (a body, a branch on lines of its own, a `let`'s body) has
+  the column of its first statement. A statement after `;` continues
+  the block if it starts a line at that column, and otherwise belongs to
+  an enclosing block: `if c then x;` and then `y` at the `if`'s column
+  runs `y` after the `if`, and `y` under `x` runs it in the branch.
+  Between parentheses, brackets and a call's parentheses a `;` always
+  continues the innermost block, since nothing outside can claim it.
+- A branch on the line of its `then` or `else` is one expression, or
+  after `else` an `if`, which makes an `else if` chain.
+- An `else` that starts a line belongs to the innermost open `if` whose
+  line starts at or before the `else`'s column; one in the middle of a
+  line, to the innermost `if`. So `if a then`, an indented `if b then x`,
+  and `else y` at the column of the first gives `y` to `a`.
+- A module's declarations are the lines at the column of its first one,
+  deeper than the line of `module`; a line further left ends it.
+
+To make this hold of everything it prints, the printer lays statements
+out one per line wherever they are: the breaks between statements (after
+`;`, after `in`, around a branch that is a statement) are hard line
+breaks that no enclosing group flattens, so a statement inside an
+expression is on lines of its own, `(let x = e in` and the body on the
+next line. Only expressions wrap.
+
+**Types.** Elaboration is bidirectional: an action is checked against
+the type its position requires where there is one (a call's argument, a
+condition, a body, a branch, the other operand of an operator whose
+operands have one type) and otherwise synthesizes it. A literal needs a
+width only where none is required: `r.wr0(r.rd0 + 1)` is fine, `let x = 1
+in` is not; `0b101` has three bits, as in the Kôika paper. A call with two
+arguments, `rf.wr0(a, d)`, passes `a ++ d`, one argument's width giving
+the other's (both constants: a memory's address and entry). `abort` has
+every type, so where none is required it is written `(abort : bits 8)`,
+and the printer does so (`Action.synth`). Errors say where, and what: an
+unknown name with what is in scope, a mismatch with both types, a missing
+or extra argument, method body or declaration.
+
+**Memories.** A memory's initial contents, a function in the IR, are
+written after `=`: one value when every entry holds it (`= 0x00#8`);
+the entries in address order, `= [0x00#8, 0x03#8, 0x06#8, 0x09#8]`, an
+entry not listed holding 0; or sparsely, a value for every entry but
+those listed by address, `= [default 0xbe#8; 3: 0x10#8, 300: 0x22#8]`,
+each address a number without a width, below the number of entries and
+given once. Without `=` a memory holds zeros. The printer enumerates the
+contents (`Mem.image`) and writes one value if every entry holds it, and
+otherwise the shorter on one line of the list without the zeros at the
+end and the sparse form with the most common value (the smallest of
+several), the list on a tie, so a large memory with a few entries set
+prints in a few lines and exactly. Every memory the backends support,
+up to `2 ^ 20` entries, prints exactly; the elaborator refuses a larger
+one, with the backends' message (*Agreement*), and `tuna print` refuses a
+design with one, so no text the printer gives reads back as another
+design (the library's printer writes such a memory as its entry 0, which
+the elaborator refuses).
+
+**Scope order.** A module's instances print in the order of its scope,
+which is what positions refer to and what states, logs and SystemVerilog
+are laid out by; the parser makes the scope of the declarations in the
+order written.
+
+**The round trip.** For every design whose names are identifiers and not
+reserved, unique where they are looked up (instances of a module, rules
+of a module, methods of an interface), and whose schedules are on its
+declared clocks, printing, parsing and elaborating gives a design that
+prints the same and does the same (a memory of more than `2 ^ 20` entries
+does not print, *Agreement*). It is not always the same term: a sequence
+parses nested to the right, and a method's argument and shadowed
+variables keep the names they print with. `Test/Parse.lean` checks this of every example and of
+every example flattened (the same text, the same cycles and kernel firings
+in both modes, problems, lints, flattening and SystemVerilog), of a
+design of the printer's corner cases, and of memories of `2 ^ 12` and
+`2 ^ 17` entries with sparse contents, whose plain traces, digests of
+every entry included, are the same too.
+
+**Files.** Every `tuna` command that takes an example takes a design file
+instead, `path.tuna` or any existing file not named like an example, and
+`tuna parse <file>` says whether it parses and elaborates. A file's
+externs are bound by name to the library's (`Externs.oracle`, *Externs*):
+`extern mem = ddr : {…}` is the library's `ddr` if the interface is the
+library's on one clock, any one, and the calls of any other extern abort,
+which `tuna check` reports. The driver
+stays pure: `Main` reads the files and passes their contents to
+`Driver.exec` (`Driver.Files`), which reports a file that does not parse or
+elaborate as `tuna: path:line:col: message` with exit code 2. It reads the
+file after `--stimulus` the same way (*Simulator (C++)*, stimuli).
+`examples/` has `collatz.tuna`, `fifoPipe.tuna`, `memSum.tuna` and
+`dma.tuna`, the examples of `Tuna.Examples` written by hand, which the
+`cli-files` test checks print and run as those do (`dma` with its
+stimulus too, and to the same simulator).
+
+## Agreement
+
+**One meaning.** The C++ simulation, the RTL output and the core
+semantics cannot disagree. A design means what the kernel and the cycle
+semantics say, and the circuits, the C++ simulator and the SystemVerilog
+are that meaning, not approximations of it: a behaviour on which two of
+them would differ is a bug in one of them, never a convention (an extern
+"expected to ignore" a signal, a module that "only sees" some), and it is
+fixed by one rule that all of them follow, as for the resets of externs
+(*Externs*). What enforces it differs by artifact. The proofs tie the
+kernel, the cycle semantics and the circuits (theorems 1 and 3). The
+`sim-*` comparisons tie the C++ simulator to the cycle semantics, trace
+for trace, on every example and on stimuli (*Simulator (C++)*). The
+SystemVerilog is printed from the proved circuits, but the library's
+modules are transcribed by hand from the specifications, and only their
+interfaces are checked, by slang's elaboration and the `verilog-externs`
+port test; their behaviour is not yet simulated against the
+specifications (*Externs*).
+
+What ties each pair of artifacts, and what enforces it:
+
+| Invariant | Enforced by |
+| --- | --- |
+| kernel ↔ cycle semantics: a tick is its fired rules run one at a time | the ORAAT theorems (`oraat`, `oraat_run`, `oraat_value`, `oraat_tree`, and with externs for `Oracle.CallDrivenOn`), for well-formed designs; `#print axioms` guards in `Test/Theorems.lean` |
+| a design ↔ its flattening | `flatten_tick`, `flatten_denot` (and `flatten_isFlat`), so every backend can take flat designs only |
+| cycle semantics ↔ circuits | the compiler's theorems (`compile_step`, `compile_outputs`, `compile_fired`, theorem 3) |
+| cycle semantics ↔ C++ simulator | the `sim-*-trace` and `sim-*-stim` targets: the plain trace of `tuna run --plain` against the program's, line for line (rules fired and failed with why, outputs, every register, every memory's first 256 entries and the FNV-1a digest of all of them, every extern's state), on every example flattened, the designs of `Test/Cpp.lean` and the stimuli; `sim-stim-errors` for the stimulus reader's errors |
+| circuits ↔ SystemVerilog | nothing mechanical: the emitter is unverified, as Kôika's is; goldens in `Test/Verilog.lean`, and slang elaboration by hand (0 errors, 0 warnings) |
+| library externs: Lean specification ↔ C++ provider ↔ Verilog module | providers: transcription and the `sim-dma-*` and `sim-clockDomains-*` comparisons; modules: transcription, and the `verilog-externs` test of their ports and every instance's connections; their behaviour is not simulated until a Verilog simulator is in the dev shell |
+| sizes and widths: what one backend takes, the others take or refuse alike | the table below, from one place in the library for memories (`Mem.maxAddr`, `Mem.unsupported?`); every backend takes values of every width, the C++ simulator's of more than 128 bits compared by `wideOps` and `wideState` |
+
+Supported sizes. Every backend takes values of any width, in state, in
+rules and in methods (the C++ simulator's of more than 128 bits are
+`wide` ones, *Simulator (C++)*). The semantics takes any memory; the
+backends write memories down and so have a limit, and a backend that
+cannot take a design says so, never approximates it:
+
+| | semantics (`run`, `fire`) | printer, elaborator | C++ (`cpp`) | SystemVerilog (`verilog`) |
+| --- | --- | --- | --- | --- |
+| memory entries | any | up to `2 ^ 20` | up to `2 ^ 20` | up to `2 ^ 20` |
+
+A memory of more than `2 ^ 20` entries gets one message wherever it is
+refused, `memory m has 2 ^ 24 entries (up to 2 ^ 20 are supported)`
+(`Mem.unsupported?`, by the path joined with dots, as a flattening names
+it): from `tuna cpp` and `tuna verilog` (exit 2, after `tuna: d cannot be
+compiled…:`), `tuna print` and `tuna flatten` (`cannot be printed`),
+`tuna run --plain`, whose digest would enumerate it (`cannot be traced`),
+the elaborator (at the declaration), and `tuna check`, which lists it as
+`unsupported:` and exits with 1 (`Design.unsupported`). `tuna run` and
+`tuna fire` take it, since they enumerate nothing. A stimulus value must
+fit its method's width, whatever that is, both readers saying so alike.
+
+Known gaps, where agreement rests on reading rather than on a check:
+
+- The library's Verilog modules are transcribed from the specifications
+  and never simulated; neither is any emitted design.
+- A design's own externs (not the library's) have whatever C++ and
+  Verilog their user supplies, which only the user can keep in step with
+  the oracle that `tuna run` uses; the generated stubs (value 0, every
+  call accepted) agree with `Oracle.empty`, not with an example's oracle.
+- `Mode.strict` exists only in the semantics: the C++ simulator and the
+  circuits are `Mode.fjfj`, so `tuna run --mode strict` has nothing to be
+  compared with (its dynamic β is not preserved by flattening, which every
+  backend needs; well-formedness checks β statically instead).
+- The C++ simulator holds a `wide` value by value, a rule's on the stack,
+  and takes its width as a template argument of type `unsigned`: values
+  of hundreds of thousands of bits, many to a rule, can exhaust the
+  usual 8 MiB stack, and a width of `2 ^ 32` bits or more does not
+  compile, where the semantics only takes longer. Nothing checks either;
+  hardware comes nowhere near.
 
 ## Semantics 1: the kernel (one rule at a time, Fjfj)
 
@@ -250,6 +468,7 @@ structure Denot (I : Interface) where
   `denot : String → (I : Interface) → Denot I`. `Oracle.empty` makes every
   extern call fail with `abort`; `Oracle.ofList` takes a table, and
   `Denot.ofFunction` is a stateless combinational function.
+  `Externs.oracle` is the library's (*Externs*).
 - `node body children`: Fjfj's ⟦(S, R, V, A)⟧.
   - `State := (j : Fin S.length) → (children j).State`.
   - A rule or method body evaluates with the module's initial state `s`,
@@ -274,6 +493,20 @@ The state type of `Module.denot mode O M` is `Module.State O M`, the
 state type the cycle semantics shares, by definition for every `M`: the
 recursion produces a `Denot.On I (M.State O)`, a `Denot` whose state type
 is a parameter.
+
+**Resets.** `Design.reset O D rs` is `Module.reset` with the clocks on
+which `D.resets` declares `rs` (`Design.resetClocks`): every register
+whose reset is `rs` goes back to `init` (well-formedness puts a register's
+reset on its clock), every extern with a method on one of those clocks
+takes the oracle's `reset rs`, every other extern is untouched, and
+memories have no reset. So **a reset reaches an extern exactly when it is
+declared on a clock that one of the extern's methods is on**, here and in
+the cycle semantics, whose commit and asynchronous reset follow the same
+rule (*Semantics 2*). A module's denotation does not know the design's
+reset declarations, so its `reset` presents a reset to every leaf: it is
+`Module.reset` when every extern of the tree has a method on one of the
+reset's clocks, for instance when the tree has no extern
+(`Module.denot_reset`); a design's `reset rs` event is `Design.reset`.
 
 A **design run** is a list of events, `fire rule | action m arg | reset
 rs`. `Design.run` stops at the first failure; `Design.trace` reports
@@ -453,14 +686,19 @@ a memory samples no reset, and one on another clock is unchanged
 order, the order the conflict rules made them in, each to the state the
 previous one left (skipping a call that fails there), then the oracle's
 `tick c`, at every tick of every clock: the oracle decides what a clock
-means to it. Then it samples the resets: the oracle's `reset rs` for
-every reset `rs` that `rdecls` declares on `c` and that is asserted in
-the tick, in declaration order (`Module.sampledResets`), so that a reset
-wins over the cycle's calls, as a register's reset wins over its writes.
-A tick of `c` presents the asserted resets of `c` to every extern,
-whatever the clocks of its methods: what a reset means to an extern is
-the oracle's business, as `tick c` is, and an extern outside that clock
-domain is expected to ignore it.
+means to it. Then, if one of its methods is on `c`, it samples the
+resets: the oracle's `reset rs` for every reset `rs` that `rdecls`
+declares on `c` and that is asserted in the tick, in declaration order
+(`Module.sampledResets`), so that a reset wins over the cycle's calls, as
+a register's reset wins over its writes; an extern with no method on `c`
+samples none (`Module.externResets`, which is the same as presenting an
+extern the asserted resets of `c` among those declared on its methods'
+clocks, `externResets_eq`). This is the kernel's rule (*Semantics 1*,
+resets): a reset reaches an extern exactly when it is declared on a clock
+that one of the extern's methods is on, a synchronous one at the commit
+of a tick of its clock in which it is asserted, an asynchronous one there
+too and also at once, as an event (below). What a reset that reaches an
+extern does to it is the oracle's business.
 
 `Design.tick mode O D c env s (resets := none asserted)` is the schedule
 from an empty log, then the commit with `D.resets`; it returns the new
@@ -471,11 +709,11 @@ touched (`q.valid: rd0, wr0 := 0x0#1`, `rf: rd1, wr0[0x0#2] := 0x2a#8`,
 
 **Resets.** A `ResetDecl` is synchronous or asynchronous. Both are
 sampled at a tick of the reset's clock, by the registers with that reset
-and by every extern (see the commit). An asynchronous reset is also an
-event of its own, `Design.asyncReset rs`, which sets every register with
-that reset to `init` (and applies the oracle's `reset rs` to externs,
-as `Module.reset` does) without a tick; for a synchronous reset it does
-nothing.
+and by the externs with a method on that clock (see the commit). An
+asynchronous reset is also an event of its own, `Design.asyncReset rs`,
+which is `Design.reset rs` without a tick: every register with that reset
+goes to `init`, and every extern with a method on the reset's clock takes
+the oracle's `reset rs`; for a synchronous reset it does nothing.
 
 **Clocks.** A rule has a clock. Well-formedness requires an action
 method call to be on the rule's clock. A value method call across clocks
@@ -487,7 +725,10 @@ crossing.
 events `tick c env resets | asyncReset rs`. `Design.runCycles` returns
 the final state and, for every event, a `CycleStep`: the tick's result
 (`none` for an asynchronous reset) and the state after the event.
-`Design.cycles n` is `n` ticks of one clock with no inputs or resets.
+`Design.cycles n` is `n` ticks of one clock with no inputs or resets. A
+stimulus file writes a run down in design terms (*Simulator (C++)*);
+`Stimulus.run` runs one for the traces, numbering each tick among the
+ticks of its clock.
 
 ## Well-formedness
 
@@ -498,6 +739,11 @@ decision procedure (`WF` is `problems = []`, decidable; `wf` is the
 `Bool`) and the diagnostic. Schedules are functions, so only the
 schedules of declared clocks are inspected.
 
+- the design declares each clock once and each reset name once
+  (`clockDeclaredTwice`, `resetDeclaredTwice`, one problem per name), so
+  that a reset name means one reset, of one kind, on one clock: two
+  declarations of `rst`, on two clocks or as two kinds, would leave open
+  which ticks sample it and which externs it reaches;
 - every clock named by a register, a memory, a rule, or a method
   signature of a node's own interface or of an extern is declared; a
   register's reset is declared and on the register's clock;
@@ -712,10 +958,11 @@ it (`HwLog.vals`), and records the stage's output there.
 At the end, a register on the tick's clock takes `Mux(reset, init,
 Mux(L.wr1, L.data1, Mux(L.wr0, L.data0, R[r])))`, one on another clock
 `R[r]`; a memory on the clock gets two write ports `(en, addr, data)`; an
-extern gets `(en, arg)` per action method and, for each reset the design
-declares on the clock, its name and `inputReset` (`ExternNext`), so the
-compiler takes the design's reset declarations (`FlatModule.compile
-rdecls`, `D.resets` in `Design.compile`).
+extern gets `(en, arg)` per action method and, if one of its methods is
+on the clock, for each reset the design declares on the clock, its name
+and `inputReset` (`ExternNext`, none for an extern of another clock
+domain), so the compiler takes the design's reset declarations
+(`FlatModule.compile rdecls`, `D.resets` in `Design.compile`).
 
 ```
 structure Compiled (D : Design) where
@@ -732,16 +979,17 @@ circuits in the values of the last stage's log: a register takes its
 circuit's value, a memory applies port 0 then port 1 (`MemLog.apply`),
 an extern applies its enabled calls in method order (`ExternLog.apply`),
 then `tick c`, then the `reset` of each of its resets whose circuit is
-`1`, in order, as `Module.commitExtern`. `outputs` is what the
-environment sees, a `TickOut` without the reasons of failures
-(`TickOut.observe`).
+`1`, in order, as `Module.commitExtern` (`Leaf.extern_resets`).
+`outputs` is what the environment sees, a `TickOut` without the reasons
+of failures (`TickOut.observe`).
 `Test/Compile.lean` checks `C.step … R` against `(D.tick .fjfj …).1`,
 `outputs` against `observe`, and the rules that fire against `Fired`, at
 every tick of runs of every flat example (the runs of `Test/Cycle.lean`,
 with their inputs, two clocks and both kinds of reset), of designs with
-an extern's action method, an extern sampling resets, an extern's ports
-in and out of order, every memory port conflict, methods in the top
-schedule, a value method that writes, and a chain of 20 conflicting
+an extern's action method, an extern sampling resets, externs on two
+clocks with resets of both kinds on each (`resetDomains`), an extern's
+ports in and out of order, every memory port conflict, methods in the
+top schedule, a value method that writes, and a chain of 20 conflicting
 rules, and of every example flattened and a design two levels deep,
 flattened.
 
@@ -760,9 +1008,31 @@ when one method is called with several arguments), `<m>_rdy_arg`/
 `<m>_rdy` per readiness query, `<m>_en`/`<m>_arg` per action method,
 and a port for each clock of its methods and each reset the design
 declares on one of those clocks, named as the design's ports and
-connected to them (an extern does not see the ticks or the resets of
-other clocks, which it is expected to ignore); a childless node (a
-token) as nothing at all.
+connected to them: the resets that reach it in the semantics, and no
+other (an extern does not see the ticks of other clocks either, which the
+semantics presents to it and the library's specifications ignore); an
+instance of a library extern as an instance of the library's module,
+every port of it connected, its resets as `rst` and `arst` (*Externs*); a
+childless node (a token) as nothing at all.
+A memory's initial contents (`Mem.image`) are the assignment pattern of
+its declaration, for every memory, eight items a line: `'{default: v}`
+when every entry holds `v`; every entry, `'{8'ha0, 8'ha1, 8'ha2, 8'ha3}`;
+or, when that writes fewer items, the most common value and the entries
+that differ by address, `'{default: 16'hbeef, 37: 16'h6dcf, …}`. Not
+`'{default: v}` and an `initial` block assigning the others: a variable
+that an `always_ff` writes may not be written by another process
+(IEEE 1800 §9.2.2.4, which slang enforces), and a declaration's
+initializer is not one; it is how the registers get their initial values
+too. The most common value as the default rather than 0 writes the
+fewest items, and every entry of a pattern is a constant, so the
+contents are the same whichever form is printed.
+`Design.toVerilog` returns the text or why there is none: a top module
+that is not flat, a memory of more than `2 ^ 20` entries (the C++
+simulator's message, *Agreement*), or a method of a library instance
+called with several arguments; `tuna verilog` prints the reason with
+exit code 2. With `--externs` (`withModules`) the library's modules that
+the design instantiates follow its module, so that the output elaborates
+by itself.
 The typed circuits of every clock become one hash-consed netlist,
 converted stage by stage as the roots (next states, outputs) reach them:
 a `prev*` wire is the node of the previous stage's wire, so each named
@@ -823,6 +1093,509 @@ worst; and `beq`, the specification of equality, walks circuits as trees,
 which only proofs and tests of small circuits use. Equality also walks two
 equal circuits built apart, as far as their copies go.
 
+## Simulator (C++)
+
+`Design.toCpp` (`Tuna/Cpp.lean`, and `tuna cpp <example>`) prints a flat
+design as one C++17 translation unit that simulates its cycle semantics in
+`Mode.fjfj`, in the style of Cuttlesim (§3): a function per rule that
+returns as soon as the rule aborts, a scheduler that calls them in order,
+and a commit at the end of the cycle. Like the SystemVerilog emitter it
+takes flat designs, `--flatten` first; a token compiles to nothing but
+its α. The mapping:
+
+- **Values.** A value of `w` bits is computed in a `uint64_t` up to 64
+  bits, an `unsigned __int128` (`u128`) up to 128, and above that in a
+  `wide<w>`, the prelude's fixed-width multiword type (`Cpp.cty`): a
+  `std::array` of `⌈w / 64⌉` 64-bit words, the least significant first;
+  always the value in the low bits, those above 0. A `wide` has the C++
+  operators that Tuna's map to (`~ & | ^ + - * << >> == < <=`: carries
+  and borrows across the words, the schoolbook product cut to `w` bits,
+  shifts by any amount, 0 at `w` or more), each keeping the value to its
+  width, so those operators print as the same C++ at every width, and
+  conversions between widths (`zext`, `slice`, `concat`'s operands) are
+  casts, which zero-extend or keep the low bits. What differs on a `wide`:
+  `tuna::sext(a, n)`, `tuna::ashr(a, b)`, `tuna::slt`, `tuna::sle`, the
+  bit test `tuna::sel(a, b)` (0 at `w` or more), and a shift by an amount
+  that is not a constant, `(a << b)`, without the narrower types' test of
+  the amount against the width; an amount or a bit position of more than
+  128 bits is `tuna::amount(b)`, a `uint64_t` that saturates. A literal
+  lists its words, the least significant first, those of 0 at the top
+  left out: `wide<200>{0x1ull, 0x2ull}` is `2 ^ 65 + 1`. Values are held
+  by value, a rule's on the stack (*Agreement*, known gaps).
+- **State.** `struct state_t`: a field per register, of its value's
+  type, and a `std::array` per memory (of `wide` entries above 128
+  bits), at the design's initial values: a memory's constructor fills it
+  with one value, copies every entry from a table, or, when fewer, fills
+  it with the most common value and writes the entries that differ from
+  a table of addresses and values (`Mem.image`, as the SystemVerilog
+  chooses).
+- **Logs.** `struct log_t`: Kôika's log for each leaf that some rule or
+  method writes (the others cannot conflict): `rd1`, `wr0`, `wr1`,
+  `data0`, `data1` per register (`RegLog`; `rd0`, which no rule asks for,
+  is not kept), the same with the writes' addresses per memory (`MemLog`),
+  an enable and an argument per action method of an extern (`ExternLog`).
+  The model keeps `log`, Kôika's `L`, and `acc`, `L ⊎ ℓ`, Cuttlesim's
+  accumulated rule log: reads check `log`, writes check `acc`, and a port-1
+  read forwards `log`'s port-0 write (by address for a memory), never the
+  rule's own.
+- **Rules.** `bool rule_<r>()` evaluates the body in evaluation order:
+  each check is a statement where `Body.cycleEval` makes it, each value an
+  expression over constants and `const` locals, which the rule cannot
+  change (`state` changes at the commit, `log` between rules). On a
+  conflict, an `abort`, α (a flag per instance that a path of the rule
+  calls twice, `maxCalls`) or an extern that refuses, it records the
+  failure as `Failure.format` prints it and returns `false`. The rule's
+  static footprint, the leaves whose `acc` entry it may change, is
+  committed (`log = acc`) when it succeeds and rolled back (`acc = log`)
+  when it fails after changing `acc`; a failure before that just returns.
+  Checks that what is known on every path decides are left out: reads of a
+  leaf nothing writes, a check of `log` that passed before, α at a first
+  call (a second certain one fails outright), and code after a certain
+  failure; operators on constants fold with the IR's own `eval`. A value
+  method in the top module's schedule is a function like a rule's that
+  returns the value, and fails with `valueMethodWrites` after an action
+  call; an action method likewise.
+- **Ticks.** `cycle_<c>(inputs, resets, report*)` is `Design.tick` of `c`:
+  it empties the logs, runs the items of `c`'s schedule in order (`inst`
+  does nothing in a flat design, `value` reads the method with the
+  argument in `inputs`, `action` calls it if `inputs` drives it), then
+  commits: a register on `c` takes `init` if its reset is asserted, else
+  its `wr1`, else its `wr0`; a memory on `c` applies port 0, then port 1;
+  every extern applies its action calls in method order, then `tick c`,
+  then, if one of its methods is on `c`, the asserted resets of `c`
+  (`Module.externResets`). `report` has the rules that fired and failed,
+  and what the environment got. `async_reset` is `Design.asyncReset`: the
+  registers with the reset, and the externs with a method on a clock it
+  is declared on.
+- **Externs.** `struct externs` has, per extern instance, a virtual method
+  per value method (`bool e_m(arg, ret&)`, the argument and the result of
+  `w` bits each in `w`'s type, a `uint64_t`, a `u128` or a `wide<w>`),
+  two per action method (whether
+  a call would succeed in the state the cycle started in, and the call,
+  applied at the commit or refused), and `e_tick`, `e_reset`, `e_show`.
+  The defaults are stubs: value methods return 0, every method succeeds and
+  changes nothing, and the state prints as `()`. An instance of a library
+  extern (its name the library's, its interface the library's on its
+  clock) is bound to the extern's C++ provider instead (*Externs*):
+  `externs` holds a member of the provider's class, and the instance's
+  methods call it, `e_tick(c)` only when `c` is the instance's clock, and
+  `e_reset` whenever the commit or `async_reset` presents it a reset,
+  which is only one of the instance's clock. A program supplies
+  its own externs, or overrides a provider's, by defining `TUNA_NO_MAIN`,
+  including the model and calling `tuna::run`. An extern's failure is
+  reported as `in e.m: abort`.
+
+**The trace.** `tuna run --plain` (`Cpp.runEvents`) and the generated
+program print the same trace: `initial` and the state, then per event a
+line and the state after it, a line per register, memory and extern by
+path, values in Lean's `BitVec` notation (`0x2a#8`), a memory as its first
+256 entries and the digest of all of them, an extern as it prints itself.
+The digest (`Cpp.memDigest`, and the program's `entries`) is 64-bit
+FNV-1a over every entry in address order, each as the `(w + 7) / 8` bytes
+of its `w`-bit value, the least significant first (none at 0 bits), at
+every width: from
+`0xcbf29ce484222325`, each byte XORed in and the hash multiplied by
+`0x100000001b3` modulo `2 ^ 64`, printed `#fnv64 0x` and 16 hexadecimal
+digits: `rf = [0x11#8, 0x00#8, 0x00#8, 0x00#8] #fnv64 0xacd58afcaaf42074`.
+So the comparisons see every entry of every memory, not only those
+listed. A tick's line is `tick k c [put=0x05#8 halfv=0x03#8 rst]: fired a
+b; failed d (why); get = 0x05#8; put ok`: `k` is the tick's number among the ticks of `c` (in a run of
+cycles, its cycle); the brackets are what the environment did, left out if
+nothing (`Stimulus.args`: the inputs driven, the outputs read with an
+argument other than 0 and the resets asserted, each in declaration order);
+the failures are left out if none; then what each output and input
+returned (`TickOut.format`). An asynchronous reset's line is `async rstB`.
+The formatted trace of `tuna run` shows the brackets on a tick's `cycle k
+@c` line, and an asynchronous reset as `async rstB` with the state below
+it. The program takes `tuna run`'s arguments, `[cycles] [--stimulus
+file]`: without a stimulus it runs `cycles` cycles (5 by default), each a
+tick of every clock in the order the design declares them, no input
+driven, outputs read with argument 0, no reset asserted; with one, the
+stimulus (below). A design and its flattening print the same states and
+rules; only some failures' reasons differ (`Design.flatten_tick`).
+
+**Stimuli** (`Tuna/Stimulus.lean`, `stimuli/*.stim`). A stimulus is a run
+of the cycle semantics written down in design terms, a list of
+`CycleEvent`s, which `tuna run --stimulus <file>` and the generated
+program's `--stimulus <file>` both read and run. It is a plain text file,
+one event per line:
+
+```
+# A word that starts with `#` starts a comment, to the end of the line.
+tick clk put=0x05#8 halfv=3 rst   # drive put with 0x05#8, read halfv with 3, assert rst
+tick clk                          # a tick of clk with no inputs and no resets
+async rstB                        # the asynchronous reset rstB, between ticks
+```
+
+- Words are separated by spaces, tabs and carriage returns; a word that
+  starts with `#` starts a comment (so `0x05#8` is a value, `#8` a
+  comment); empty lines are allowed; lines count from 1.
+- `tick c item…` is a tick of the clock `c`. An item `m=v` drives the
+  input (an action method of the top module) `m` with `v`, or reads the
+  output (a value method) `m` with the argument `v`, an input first if a
+  name is both; a bare `r` asserts the reset `r`. An output not listed is
+  read with argument 0 and an input not listed is not driven, as without
+  a stimulus (`TickEnv.silent`), and a reset not listed is not asserted.
+  Each may be listed once per line, and only on a tick of its own clock:
+  anything else would do nothing, and is an error.
+- `async r` is `Design.asyncReset r`; `r` must be declared asynchronous.
+- Values are the IR's literals: decimal, `0x` or `0b` digits, optionally
+  `#w`, or `tt`. A value with a width (`0x05#8`, or a binary literal,
+  which has as many bits as digits) must have the method's argument
+  width, and every value must fit in it; one without takes it.
+- Without a cycle count the run is the stimulus. With one, `n`, it is the
+  stimulus as a run of `n` cycles (`Stimulus.fit`): its longest prefix in
+  which no clock ticks more than `n` times, then ticks with nothing driven
+  or asserted that bring every clock to `n` ticks, in the order of their
+  numbers and, for one number, in declaration order. So `n` cycles without
+  a stimulus are `fit` of the empty stimulus (`Stimulus.cycles`), and a
+  stimulus of those ticks gives the same trace.
+- Errors are reported with the file and the line, `tuna: io.stim:3: put
+  takes bits 8, not 0x05#4`, exit code 2; the program prints the same
+  after its own name. The messages: `expected tick or async, found w`,
+  `expected a clock after tick`, `no clock named c; the clocks are …`, `no
+  input or output named m`, `no reset named r`, `m needs a value, m=v`, `r
+  is a reset, asserted without a value`, `x given twice`, `x is on clock
+  c', not c`, `expected a name before = in w`, `expected a value after
+  m=`, `v is not a value`, `m takes bits w, not v`, `v does not fit in w
+  bits`, `async takes one reset`, `r is synchronous; assert it on a tick
+  of c'`.
+
+The generated program reads a stimulus with a reader of its own in the
+prelude (`parse_stimulus`, `fit`, `bracket`, `read_args`, standard
+library only) against the design's names (`describe()`), a value of any
+width into `bits`, its words, computed in as many as the method's width
+needs, and
+`model::event` drives `cycle_<c>` with a tick's `inputs` and `resets`, or
+calls `async_reset`.
+
+**Supported:** every operator at every width, in state, values and
+methods; memories of up to `2 ^ 20` entries, the limit of every
+backend (*Agreement*); any number of clocks;
+synchronous and asynchronous resets, asserted by a stimulus; externs,
+through `struct externs`, and the library's through their providers. Not supported: `Mode.strict` (its
+β is a dynamic check that flattening does not preserve, so
+well-formedness checks it statically), and designs that are not flat
+(`Design.toCpp` reports them).
+
+**Tests.** `Test/Cpp.lean` checks names, values, the plain trace, a
+golden of `collatz`'s model, a function per rule and per clock for every
+example, and what is not supported. The `sim-*` targets compile the model
+of every example without externs, flattened, with `-Wall -Wextra
+-Werror`, and compare its trace for 8 cycles with `tuna run --plain
+--flatten`, which makes the comparison exact, reasons included; likewise
+`pipeline` and `resetDomains`, with their oracles written in C++, and for
+32 cycles the designs of `Test/Cpp.lean`, against `runPlain`: every
+operator at widths from 0 to 128 (`ops`), and at 129, 192, 256, 300 and
+512 bits (`wideOps`: shifts by amounts beyond the width, of 10, 100 and
+200 bits, one huge with a small low word, and by constants at the words'
+boundaries, sign extensions, slices and concatenations across the words'
+boundaries and slices beyond the width, products that overflow, signed
+comparisons of values that differ in the top bit only, bit tests beyond
+the width, conversions from and to the narrower types), port conflicts,
+forwarding by
+address and α (`ports`), the top module's methods and a childless leaf
+(`methods`), an extern's ports, readiness and resets on two clocks, with
+a method on each, its oracle in C++ (`calls`), what the code generator
+could get wrong (`corners`), and a memory of `2 ^ 12` entries of 16
+bits with sparse initial contents, written through both ports nearly
+always beyond the 256 entries the trace lists, which the digest alone
+shows, and read back into a register (`bigMem`), and `wide` values in
+state, methods and externs: a register of 512 bits, a memory of 512
+entries of 256 bits with sparse initial contents written beyond the 256
+entries the trace lists, an input of 200 bits read through port 1 in its
+cycle, an output that takes 200 bits and returns 512, and an extern whose
+methods take 300 and 192 bits and return 256, its oracle in C++
+(`wideState`); and for 80 cycles `dma`
+and `clockDomains`, whose externs are the library's, on one clock and on two,
+the providers against the specifications (*Externs*). The `sim-*-stim`
+targets run the stimuli of `stimuli/` on both sides, as they are, cut to
+3 cycles and padded to 12, and compare the traces: `io` (its input, and
+`get` forwarding the value put), `twoClocks` (interleaved clocks, a
+synchronous reset and an asynchronous one, as an event and sampled at a
+tick), `calls` (the extern sampling a synchronous reset after its calls
+and an asynchronous one after its tick, and an output with an argument on
+the second clock), `methods` (outputs read with arguments), `corners` (an
+input and an output wider than 64 bits, in every notation), `wideState`
+(its input of 200 bits and its output's argument, in every notation), `dma` (72
+cycles, the reset asserted at the 40th), `clockDomains` (its two clocks
+interleaved unevenly, the externs of each moving at its ticks only, the
+synchronous reset of the slow one asserted twice and the asynchronous one
+of the fast one as an event and at a tick, each resetting the externs of
+its own clock and not those of the other) and `resetDomains` (an
+accumulator on each of two clocks, every reset of both kinds asserted at
+a tick and as an event while the other domain's accumulator holds
+something, which it keeps). `sim-stim-errors` checks that both report
+every error alike, `cli-stimulus` runs `tuna run --stimulus`, and
+`Test/Stimulus.lean` checks the reader, `fit` and the driver. The
+simulator is not verified, as the SystemVerilog emitter is not.
+
+## Externs
+
+An extern is bound by name. A design, written in Lean or in a `.tuna`
+file, declares an instance of the extern it means and the interface it
+expects (`Module.extern name I`, `extern mem = ddr : {…}`), and the
+environment supplies a meaning for that name. As in the Kôika prototype
+(`Koika.Std.Extern`), an extern has three targets:
+
+- a **Lean specification**, a hand-written `Denot` (its state, its
+  methods, `tick c`, `reset rs`, `format`), which the oracle gives the
+  semantics, so that `tuna run` and `tuna fire` interpret it;
+- a **C++ provider**, a class of `cpp/tuna_externs.hpp` in namespace
+  `tuna::ext` with the same state and the same results, which the
+  simulator calls (*Simulator (C++)*), so that `tuna run --plain` and the
+  simulator can be compared cycle by cycle;
+- a **Verilog module** of the extern's name, which the SystemVerilog
+  emitter instantiates (*SystemVerilog*): for a library extern, the
+  library's module (`Extern.verilog`, `sv/tuna_externs.sv`), and for
+  another, one the synthesis or RTL simulation flow supplies.
+
+**The library** (`Tuna/Externs.lean`) is a list of blessed externs
+(`Externs.all`), each a name, a one-line summary, an interface and a
+`Denot` per clock, and the provider's class. A library extern is generic
+in its clock: `Extern.iface c` has every method on the clock `c`, and
+`Extern.denot c` counts the ticks of `c` and ignores those of every other
+clock (its `tick c'` changes nothing unless `c'` is `c`). A design picks
+the clock by the interface it declares, which must have all its methods
+on one clock, any one: `extern t = tick : { value count : unit -> bits 32
+@sys }` is the library's `tick` on `sys` (`Externs.soleClock?`,
+`Extern.clockOf?`, `Externs.findIn`). `Externs.oracleWith own` is the
+oracle of a table `own` of externs of fixed interfaces (an example's
+own), then of the library on the clock of an instance's methods
+(`Externs.table c`, as `Oracle.ofList` takes it), and `Externs.oracle` is
+it with no table of its own. Every reset presented to a library extern
+puts it back in its initial state, whatever the reset's name; which
+resets are presented to it is the design's to say, by the rule of the
+semantics: those declared on the instance's clock, and no other
+(`Module.reset`), synchronous ones at the commit of a tick of that clock
+in which they are asserted and asynchronous ones there and at once. So in
+`clockDomains` the reset of `slow` resets `mem` and `st` and not `ft` and
+`rng`, on `fast`, and the reset of `fast` the other way round, in `tuna
+run`, in the simulator and in the SystemVerilog alike. Value methods
+never fail, so `Oracle.TotalOn` holds and the compiler's theorem applies;
+an action method may refuse, which aborts the rule that calls it. The
+externs have state that `tick` changes, so they are not
+`Denot.CallDriven` and one rule at a time does not explain their cycles.
+`tuna externs` prints each with the declaration a design file makes to
+use it, on the placeholder clock `@c` (`Externs.placeholder`), and says
+that the clock is the design's to choose:
+
+- `tick : { value count : unit -> bits 32 @c }`: the number of ticks of
+  `c` since the start or the last reset, modulo `2 ^ 32`.
+- `random : { value value : unit -> bits 32 @c; action seed : bits 32
+  @c }`: Marsaglia's xorshift32, from `0x12345678`, a step at every tick
+  of `c`. `seed v` replaces the state with `v` (`0x12345678` if `v` is
+  0) at the commit, before the tick advances it, so the next cycle reads
+  `xorshift32 v`.
+- `ddr : { value valid : unit -> bool @c; value data : unit -> bits 32
+  @c; action deq : unit @c; action read : bits 16 @c; action write
+  : bits 48 @c }`: a memory of `2 ^ 16` words of 32 bits behind a read
+  queue of 4 and a write queue of 2, with a latency of 4 cycles of `c`
+  (`Ddr.latency`, `readDepth`, `writeDepth`). `read a` refuses when the
+  read queue is full; it gets the word at `a` as it is at the commit of
+  its cycle, and the response is ready 4 cycles later, `valid` and its
+  `data` (0 when none is) at the head of the queue until `deq`, which
+  refuses when no response is ready. `write (a ++ d)`, the address above
+  the data as a memory's write, refuses when the write queue is full; it
+  changes the word at the commit, so reads of later cycles see it, and
+  holds its place for 4 cycles. A reset empties the queues and the
+  memory. The methods are in the order in which a cycle's calls make
+  sense, since method order is the order in which they take effect
+  (*Semantics 2*): a rule may read `valid` and `data` only before any rule
+  of the cycle called an action method of the instance, then `deq`, `read`
+  and `write` follow in that order, each at most once. So a cycle's rules
+  are those that read and dequeue the response, then the one that reads,
+  then the one that writes, and a read does not see the write of its own
+  cycle. Readiness is asked of the state the cycle started in (a read
+  refuses in the cycle that frees its place by a `deq`) and is ordered
+  (`Ddr.ready_ordered`: a later method accepted on a state is accepted
+  after an earlier one), so the commit applies every call a rule made.
+  `format` prints the queues and the first 8 words written, on one line.
+
+The pipeline's byte functions stay the example's own (`pipeline.table`):
+they are particular to that design, and the library is for externs that
+many designs share.
+
+**Binding.** A design file runs under `Externs.oracle`; an example runs
+under its own oracle, the library's after its own externs
+(`Examples.Entry.withExterns`, which puts the example's table first in
+`Externs.oracleWith`). `Entry.externs` lists the names and interfaces the
+oracle covers besides the library, and `tuna check` holds the design to
+them and to the library (`Externs.unbound`): every extern instance that
+is neither one of them nor a library extern on one clock is an error,
+`unbound extern: path = name: …`, counted in the summary line and making
+the exit code 1 like a problem, since such a design cannot run or
+simulate (its calls abort in `tuna run`, and the simulator's stubs do
+nothing). The message says that there is no extern of that name, with the
+library's names, or how the interface differs from that of the extern of
+that name: for a library extern, that its methods are on more than one
+clock (`methods on more than one clock, clk, sys, where random's are on
+one`), then, on the clock of its first method, the methods missing or
+extra, their order, and per method its argument or result (`value data
+must return bits 32, not bits 16`); for an example's own, the same and
+per method its clock. `tuna cpp` binds an instance whose name is the
+library's and whose interface is the library's on its clock
+(`Cpp.program` with `Externs.all`, `Externs.findIn`) to its provider: the
+generated `externs` holds a `::tuna::ext::ddr mem_impl`, and its methods
+call `mem_impl.valid(arg, ret)`, `mem_impl.read_ready(arg)`,
+`mem_impl.read(arg)`, …, `on_reset()` at every reset presented to the
+instance (by the commit of a tick of its clock and by `async_reset`, as
+`Module.externResets` and `Module.reset` say) and `show()`
+(`Cpp.providerNames`), and `on_tick()` at the ticks of the instance's
+clock: a provider knows no clock, and the generated `e_tick(clock_id c)`
+calls `on_tick()` only if `c` is the instance's clock, so two instances
+of one provider on two clocks each tick with their own. The program
+includes `tuna_externs.hpp`, which the `tuna-externs` library of `BUILD`
+exports to the `sim-*` binaries. The other instances keep the stubs, and
+a program can still override any method with `TUNA_NO_MAIN`.
+
+**SystemVerilog.** Every library extern has a module named as it
+(`Extern.verilog`), a direct transcription of its `Denot`: the same state
+variables (a list as an array of places and a length, the places at and
+above the length 0), the same results, the same update order. The port
+convention (`Verilog.libraryPorts`), in this order:
+
+- `clk`, the instance's clock; `rst`, a synchronous active-high reset;
+  `arst`, an asynchronous active-high reset;
+- per value method `m`: `m_arg` (left out when `m` takes unit) and
+  `m_ret`;
+- per action method `m`: `m_rdy_arg` (left out for unit) and `m_rdy`,
+  whether `m` would accept that argument, then `m_en` and `m_arg` (left
+  out for unit), the call the cycle commits.
+
+Results and readiness are combinational functions of the state the cycle
+started in, never of the cycle's enables, as the cycle semantics asks
+them of `R`. At a rising edge of `clk` a module applies the enabled calls
+in method order, each to the state the one before left and skipped if
+that state refuses it (`ExternLog.apply`), then the extern's tick, then,
+if `rst` or `arst` is high, puts the initial state back, which wins over
+the calls as in `Module.commitExtern`; a rising edge of `arst` puts it
+back at once too, as `Design.asyncReset` does: `always_ff @(posedge clk
+or posedge arst) if (arst) … else if (rst) … else …`, the reset values
+being the specification's initial state, as the registers of a design are
+written (*SystemVerilog*). So `tick` adds one; `random` takes the seed
+(`0x12345678` for 0) and then steps xorshift32; `ddr` dequeues, appends
+the read with the word the memory holds before the cycle's write and a
+count of 4, writes the memory and appends the write's count, then counts
+every read down to 0 and every write down and out of its queue, each call
+refused when its queue is full or no response is ready, as `Ddr.State`
+does; its reset clears the queues and the `2 ^ 16` words.
+
+The emitter binds an instance to the module when `tuna cpp` would bind it
+to the provider (`Externs.findIn`): `clk` is the design's port of the
+instance's clock, `rst` the OR of the design's synchronous resets on that
+clock and `arst` the OR of its asynchronous ones, in declaration order
+(`1'b0` if it has none), the resets that reach the instance in the
+semantics and no other, and every port of the module is connected: an
+enable the design never drives to `1'b0`, an argument or readiness
+argument it never drives to `'0`, an output it never reads left open
+(`.valid_ret()`). The module has one argument port per method, so a
+design that calls a value method of a library instance, or asks the
+readiness of one of its action methods, with more than one argument (two
+rules that call `rng.seed` with `a` and with `b`) does not compile:
+`Design.toVerilog` says so (`rng = random asks whether seed would accept
+2 different arguments, and the library's module random has one port
+seed_rdy_arg for them`) and `tuna verilog` exits with 2. The instances of
+other externs are as before, with numbered ports. `tuna verilog
+--externs` appends the library's modules the design instantiates, in the
+library's order, after a comment; `sv/tuna_externs.sv` is the modules
+after a header, `Externs.verilogFile`, for flows that take the design and
+the library apart (`buck2 run :verilog-externs--bin -- print` prints it).
+
+The binding is exact on resets: the module and the specification are
+reset by the same resets, those of the instance's clock, a synchronous
+one at an edge of that clock at which it is asserted and an asynchronous
+one at once and at every such edge, which is what a stimulus's `async r`
+event and a tick asserting `r` are. So in `clockDomains` `rstSlow`
+resets `mem` and `st` and neither `ft` nor `rng`, and `rstFast` the
+other way round, in `tuna run`, in the simulator and in the modules.
+
+**Verification.** No Verilog simulator is in the build or the dev shell,
+so the modules are elaborated and type-checked, not simulated. The
+`verilog-externs` test reads `sv/tuna_externs.sv`, checks that it is
+`Externs.verilogFile`, and that every module declares exactly the ports
+`libraryPorts` derives from its extern's interface (direction, width and
+name, in order); while it elaborates it checks the same of
+`Extern.verilog`, and that every library instance `tuna verilog` prints,
+in every example flattened and in a design that reads `ddr` only,
+connects exactly those ports (the `ddr`-only design with `rst` and `arst`
+from a synchronous and an asynchronous reset of its clock, and none from
+the reset of its other clock); `Test/Verilog.lean` has `dma`'s module as
+a golden, the error of two arguments for one port, and `--externs`, and
+`Test/Externs.lean` the reset ports of `clockDomains`' instances. By
+hand, with slang 12: `slang <file> --top <design> -Wextra` elaborates
+`tuna verilog --flatten --externs` of `dma`, `clockDomains` (with an
+asynchronous reset on the clock of `ft` and `rng`) and every other
+example but `pipeline` and `resetDomains` (whose externs are their own
+and have no modules), and `tuna verilog --flatten` of `dma`,
+`clockDomains` and the `ddr`-only design (a synchronous and an
+asynchronous reset on the instance's clock) with `sv/tuna_externs.sv`,
+and each module of `sv/tuna_externs.sv` as the top, with 0 errors and 0
+warnings (slang 12 has no `-Wall`: it warns that the option is unknown).
+`-Weverything` adds, besides the designs' own unused inputs, only
+warnings about the convention itself: the `m_rdy_arg` inputs that a
+readiness independent of its argument does not read, and outputs left
+open on purpose. A simulation would need verilator or iverilog in the dev
+shell and a testbench, generated from a design and a stimulus as the C++
+program is, that drives the inputs and resets of each tick at an edge of
+its clock and prints the plain trace, with a `show` per module printing
+what `format` prints; then a `sim-*-sv` target could compare it with
+`tuna run --plain` as the `sim-*` targets compare the C++ simulator.
+Until then the modules are checked against the specifications by reading
+only.
+
+**Adding an extern** to the library: its specification in
+`Tuna/Externs.lean` (an interface and a `Denot` for every clock `c`, the
+interface's methods on `c`, the `Denot`'s `tick c'` acting only when `c'`
+is `c`, value methods that never fail, a `format` that prints the whole
+state on one line), its module (`verilog`, with the ports of
+`Verilog.libraryPorts`, reset to the initial state by `rst` and `arst` as
+the others are, then `sv/tuna_externs.sv` printed again) and its
+entry in `Externs.all`; its provider in `cpp/tuna_externs.hpp`, a class
+named as the entry's `cpp`, with the member functions `Cpp.providerNames`
+lists, taking and returning the arguments and results in the types of
+their widths as `struct externs` does (`uint64_t` for every method of the
+library's, which have at most 64 bits), and a `show()` that prints what
+`format` prints; `#guard`s on the
+specification (`Test/Externs.lean`); and an example that uses it,
+registered for `sim-*` and `sim-*-stim` targets that compare `tuna run
+--plain --flatten` with the simulator, as `dma` and `clockDomains` do
+for the library's three.
+
+**Tests.** `Test/Externs.lean` checks each method of each specification
+(the counter, the xorshift32 sequence and seeding, the controller's
+latency, its responses in order, every refusal and the format), each on
+clocks of other names too (a `tick` on `a` ignores the ticks of `b`, the
+controller's latency counts the ticks of its own clock), the controller
+in the cycle semantics (a read and a write of one cycle in method order
+and out of it, a value call after an action call, readiness on the state
+the cycle started in), binding on any one clock and not on two, the
+oracle's specification on an instance's clock, `tuna externs`, whose
+declarations elaborate to the library's interfaces, what `tuna check`
+says of externs the library does not cover, the C++ that binds the
+providers, each ticked by its instance's clock, and that a reset reaches
+the library's externs of its own clock only: in `clockDomains`, `rstSlow`
+leaves `ft` and `rng`, on `fast`, as they are, through `Design.reset` and
+through a tick of `slow` that asserts it, and resets `mem` and `st`;
+`rstFast` the other way round, as an event; and the simulator's commit
+and `async_reset`, and the instances' `rst` and `arst`, say the same. The
+`dma` example (`Tuna.Examples`, `examples/dma.tuna`) is a reader and a
+writer over `ddr`, with `tick` and `random`, all on the clock `sys`: its
+rules meet a full read queue, a full write queue, a `deq` with no
+response and the response path. The `clockDomains` example has the
+library's externs on two clocks, `ddr` and a `tick` on `slow` and a
+`tick` and `random` on `fast`, with value calls across the clocks, a
+synchronous reset on `slow` and an asynchronous one on `fast`.
+`sim-dma-trace` and `sim-clockDomains-trace` (80 cycles), `sim-dma-stim`
+(`stimuli/dma.stim`, 72 cycles with `rst` asserted at the 40th) and
+`sim-clockDomains-stim` (`stimuli/clockDomains.stim`, 66 ticks of the two
+clocks interleaved unevenly, `rstSlow` asserted at the 14th and the 22nd
+tick of `slow`, `rstFast` twice as an event and once at a tick of `fast`)
+compare the providers with the specifications, and `cli-extern-errors`
+runs `tuna check` on a file with an unknown extern, one whose interface
+differs, one whose methods are on two clocks, and a `tick` on a clock not
+called `clk`, which is bound.
+
 ## Theorems
 
 `Tuna/Theorems.lean` is the index: every theorem below restated with its
@@ -865,9 +1638,10 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    design and every oracle; `tickSteps_fired_tree`, …, for every design).
    The hypotheses are what is true: well-formedness makes the rules and
    inputs of `c`'s schedule write only registers and memories on `c`, the
-   ones `c`'s commit changes; the tick resets registers of `c` only, the
-   kernel's `reset` every register with that reset; kernel events name
-   rules. `Design.oraat_of` states the flat theorem under exactly the
+   ones `c`'s commit changes; the tick resets registers and externs of
+   `c` only, the kernel's `reset` every register with that reset and every
+   extern of the clocks it is declared on; kernel events name rules.
+   `Design.oraat_of` states the flat theorem under exactly the
    consequences of well-formedness it uses (`Module.FlatOK`: flat, with
    call-driven externs; `Module.ActsOnClock`: the rules and inputs of
    `c`'s schedule act on `c`; `Module.ResetsDeclared`: a register's reset
@@ -882,10 +1656,14 @@ axioms but `propext`, `Classical.choice` and `Quot.sound`.
    method order, the order the commit applies them in, so a call applied
    last by the commit is the kernel's last (`ExternLog.foldl_applyStep_last`).
    The commit then applies the oracle's `reset` of the asserted resets of
-   `c` to every extern, in declaration order, after its calls; since every
-   asserted reset is of `c`, these are all the asserted resets
-   (`Module.sampledResets_eq`), the kernel's reset steps, which come after
-   the rules, so an extern's resets may do anything. What the oracle must
+   `c` to every extern with a method on `c`, in declaration order, after
+   its calls; since every asserted reset is of `c`, these are all the
+   asserted resets (`Module.sampledResets_eq`), the kernel's reset steps,
+   which come after the rules, and they reach the same externs in the
+   kernel: an asserted reset is declared on `c` and no other clock, so it
+   reaches an extern there exactly when one of the extern's methods is on
+   `c` (`Module.resetClocks_any`). So an extern's resets may do anything.
+   What the oracle must
    add is `Oracle.CallDrivenOn` (`Denot.CallDriven` for each of the
    design's externs): `tick c` is the identity, since a kernel run has no
    cycles; and ordered readiness, a call of action method `m` that the
@@ -1063,17 +1841,26 @@ if the pattern matters. We keep the core honest about ORAAT first.
 - Tests are `depot.lean.test` targets with `#guard`s and theorems, and
   the paper's examples are reproduced as they are written there.
 - `Tuna.Pretty` is the concrete syntax, close to the Kôika paper's, and
-  what goldens and the driver print (`Design.toString`, 80 columns). A
-  binder that would shadow a name in scope prints as `x_1`. A memory is
-  declared `mem rf : [bits 2] bits 8 @clk` (its initial contents, a
-  function, are not printed); an action call whose argument is a
-  concatenation prints it as two arguments, so a memory's write reads
-  `rf.wr0(a, d)` and its read `rf.rd0(a)`.
-- `Examples.all` lists every example design with its oracle. The `tuna`
-  program (`list`, `print`, `flatten`, `check`, `run`, `fire`, `verilog`,
-  and the options `--mode` and `--flatten`) is `Driver.exec`, a pure
-  function from arguments to output and exit code, tested with `#guard`s;
-  the `cli-*` targets run the binary itself.
+  what goldens and the driver print (`Design.toString`, 80 columns);
+  `Tuna.Parse` reads it back (*Concrete syntax*). A binder that would
+  shadow a name in scope prints as `x_1`. A module's instances print in
+  scope order. A memory is declared `mem rf : [bits 2] bits 8 @clk =
+  [...]`, with its initial contents: one value if every entry holds it,
+  else the entries without the zeros at the end or the most common value
+  and the entries that differ, `[default v; 3: x]`, whichever is shorter.
+  An action call whose argument is a concatenation prints it as two
+  arguments, so a memory's write reads `rf.wr0(a, d)` and its read
+  `rf.rd0(a)`. Statements are one per line wherever they are, and an
+  `abort` whose type no position gives is written `(abort : bits 8)`.
+- `Examples.all` lists every example design with its oracle, the
+  library's after the example's own externs. The `tuna` program (`list`,
+  `externs`, `print`, `flatten`, `check`, `run`, `fire`, `verilog`,
+  `cpp`, `parse`, and the options `--mode`, `--flatten`, `--plain`,
+  `--externs`, for `verilog`, and `--stimulus <file>`, for `run`, on an
+  example or a design file) is
+  `Driver.exec`, a pure function from arguments to output and exit code,
+  tested with `#guard`s; `Main` reads the design and stimulus files it
+  names. The `cli-*` targets run the binary itself.
 - A `let` before a `;` prints in parentheses, `(let x = e in a); b`: its
   body is not indented, so without them `b` would read as part of it.
   Flattening makes such sequences (an inlined action call followed by
@@ -1096,12 +1883,33 @@ earlier rule aborts, and so does an action call after one of a later
 method), compiled; ORAAT with externs, for flat designs and through
 flatten for trees, for oracles with `Oracle.CallDrivenOn`; externs
 sampling the resets of a tick's clock after their calls, compiled and
-emitted, so that ORAAT with externs holds whatever their resets do;
+emitted, so that ORAAT with externs holds whatever their resets do; a
+reset reaching an extern only if it is declared on a clock of one of the
+extern's methods, in the kernel, the cycles, the circuits, the simulator
+and the SystemVerilog alike, the library's modules with a synchronous
+and an asynchronous reset port;
 relational specifications and the congruence with relational children
-(`Body.denotRel`, `Body.denotRel_refines`).
+(`Body.denotRel`, `Body.denotRel_refines`); a parser and
+elaborator for the concrete syntax, so the driver reads `.tuna` files;
+a Cuttlesim-style C++ simulator, compared with the cycle semantics on
+every example; the log named after each schedule item, so that compiled
+circuits are evaluated and emitted in linear time (*Cost*); stimulus
+files, which drive the inputs and assert the resets of `tuna run` and of
+the simulator alike, compared on both; a library of externs bound by
+name, with Lean specifications for `tuna run` and C++ providers for the
+simulator, compared cycle by cycle, and `tuna check` holding a design's
+externs to it; library externs generic in their clock; SystemVerilog
+modules for the library's externs, which the emitter instantiates and
+appends; memories written down exactly by the printer, the C++ and the
+SystemVerilog up to one limit that all of them refuse alike above, the
+plain trace digesting every entry, and a clock or reset declared twice
+made a problem (*Agreement*).
 
-In rough order: linear-time evaluation of circuits (named wires
-per schedule item, see *Cost*); a Cuttlesim-style simulator
-backend; a parser for the concrete syntax, so the driver can read designs
-from files (memories will need their initial contents written down, or
-read from a file); a clocked wire primitive if needed; the front end.
+In rough order: a Verilog simulator in the dev shell and a generated
+testbench, so that the library's modules are compared with the
+specifications cycle by cycle as the providers are; libraries of externs
+outside Tuna (a design
+file naming a Lean module of specifications, a header of providers and a
+file of modules), and externs parametric in their widths; sharing within a stage (a `let` wire) if
+evaluation within a rule ever matters; a clocked wire primitive if
+needed.

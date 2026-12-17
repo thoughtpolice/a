@@ -41,14 +41,13 @@ module top : {}
     if slice[0,1](v) == 0x1#1 then r.wr1((0x03#8 * v) + 0x01#8)
   schedule clk = [divide; multiply]"#
 
--- A module with methods under rules that call them: registers, then the
--- sub-module, then rules and the schedule. The FIFO's interface does not
--- fit on its line, so it has one method per line, indented below it.
+-- A module with methods under rules that call them: the instances in the
+-- order of the scope, the sub-module first, then rules and the schedule.
+-- The FIFO's interface does not fit on its line, so it has one method per
+-- line, indented below it.
 #guard fifoPipe.design.toString == r#"design fifoPipe
 clock clk
 module top : {}
-  reg counter : bits 8 @clk = 0x00#8
-  reg sink : bits 8 @clk = 0x00#8
   inst q =
     module q : {
         value first : unit -> bits 8 @clk;
@@ -71,6 +70,8 @@ module top : {}
         else
           data.wr0(arg);
           valid.wr1(0x1#1)
+  reg counter : bits 8 @clk = 0x00#8
+  reg sink : bits 8 @clk = 0x00#8
   rule produce @clk =
     q.enq(counter.rd0);
     counter.wr0(counter.rd0 + 0x01#8)
@@ -138,16 +139,16 @@ module top : { value get : unit -> bits 8 @clk; action put : bits 8 @clk }
     else abort
   schedule clk = [feed_pipeline; do_f2; do_f1]"#
 
--- A memory is declared with its address type in brackets, after the
--- registers; a read takes the address, and a write the address and the
--- entry as two arguments.
+-- A memory is declared with its address type in brackets and its initial
+-- contents, entry by entry when they differ; a read takes the address, and
+-- a write the address and the entry as two arguments.
 #guard memFwd.design.toString == r#"design memFwd
 clock clk
 module top : {}
+  mem rf : [bits 2] bits 8 @clk = [0xa0#8, 0xa1#8, 0xa2#8, 0xa3#8]
   reg x : bits 8 @clk = 0x2a#8
   reg y : bits 8 @clk = 0x00#8
   reg z : bits 8 @clk = 0x00#8
-  mem rf : [bits 2] bits 8 @clk
   rule writer @clk =
     rf.wr0(0x0#2, x.rd0)
   rule readSame @clk =
@@ -159,9 +160,9 @@ module top : {}
 #guard memSum.design.toString == r#"design memSum
 clock clk
 module top : {}
+  mem rf : [bits 2] bits 8 @clk = [0x00#8, 0x03#8, 0x06#8, 0x09#8]
   reg idx : bits 2 @clk = 0x0#2
   reg acc : bits 8 @clk = 0x00#8
-  mem rf : [bits 2] bits 8 @clk
   rule step @clk =
     acc.wr0(acc.rd0 + rf.rd0(idx.rd0));
     idx.wr0(idx.rd0 + 0x1#2)
@@ -177,8 +178,11 @@ module top : {}
 #guard toString ((Module.extern "ram" byteFunction).pretty "mem") ==
   "extern mem = ram : { value apply : bits 8 -> bits 8 @clk }"
 #guard toString ((Module.mem (.mk' 10 32 0 (clock := "fast"))).pretty "big") ==
-  "mem big : [bits 10] bits 32 @fast"
+  "mem big : [bits 10] bits 32 @fast = 0x00000000#32"
 #guard (Module.mem (.mk' 10 32 0 (clock := "fast"))).clocks == ["fast"]
+-- Long contents are laid out in runs of a number of items.
+#guard chunks 3 [1, 2, 3, 4, 5, 6, 7] == [[1, 2, 3], [4, 5, 6], [7]]
+#guard chunks 2 [1, 2, 3, 4] == [[1, 2], [3, 4]] && chunks 8 ([] : List Nat) == []
 
 /-! ## Actions -/
 

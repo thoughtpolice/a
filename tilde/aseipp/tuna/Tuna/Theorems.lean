@@ -127,10 +127,13 @@ kernel reads, the one the earlier rules left; and the action calls of a
 cycle, which take effect at its end in method order (`ExternLog.apply`),
 were made in that order, the order in which the kernel applies them.
 
-A tick of `c` then presents the asserted resets of `c` to every extern,
-after its calls, in declaration order (`Module.commitExtern`): since every
-asserted reset is of `c`, these are the kernel's reset steps, which come
-after the rules, so an extern's `reset` may do anything.
+A tick of `c` then presents the asserted resets of `c` to every extern
+with a method on `c`, after its calls, in declaration order
+(`Module.commitExtern`): since every asserted reset is of `c`, these are
+the kernel's reset steps, which come after the rules, and they reach the
+same externs there, a reset reaching an extern exactly when it is
+declared on a clock of one of its methods (`Module.reset`); so an
+extern's `reset` may do anything.
 
 What the theorem needs of the oracle is that the design's externs change
 state between resets only through their calls (`Oracle.CallDrivenOn`,

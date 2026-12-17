@@ -18,8 +18,11 @@ did counts (Kôika's Figures 1 and 2). At the end of the tick, every
 register on the clock takes the latest value written to it, or its initial
 value if its reset is asserted, every memory on the clock applies its
 port-0 write and then its port-1 write, and every extern applies the
-action calls it received, then the end of the cycle and the asserted
-resets of the clock, as the oracle says.
+action calls it received, then the end of the cycle and, if one of its
+methods is on the clock, the asserted resets of the clock, as the oracle
+says. A reset reaches the externs of its clock's domain only, at a tick
+and, for an asynchronous one, at once (`Design.asyncReset`), as in the
+kernel (`Module.reset`).
 
 The semantics is compositional, like the kernel's: a node evaluates its
 code against its children's *invokers* (`Invoker`), which say what a call
@@ -817,27 +820,63 @@ theorem commitMem_empty (m : Mem) (c : String) (R : m.Contents) :
   unfold commitMem
   split <;> rfl
 
-/-- The resets a tick of clock `c` presents to every extern: those of the
-declarations `rdecls` that are on `c` and asserted in the tick (`resets`),
-by name, in declaration order. -/
+/-- The resets a tick of clock `c` samples: those of the declarations
+`rdecls` that are on `c` and asserted in the tick (`resets`), by name, in
+declaration order. -/
 def sampledResets (rdecls : List ResetDecl) (c : String) (resets : String → Bool) :
     List String :=
   (rdecls.filter fun d => d.clock == c && resets d.name).map (·.name)
+
+/-- The resets a tick of clock `c` presents to an extern with interface
+`I`: the resets it samples (`sampledResets`) if `I` has a method on `c`,
+and none otherwise. A reset reaches an extern exactly when it is declared
+on a clock that one of the extern's methods is on, as in the kernel
+(`Module.reset`), the circuits, the C++ simulator and the SystemVerilog
+(`externResets_eq`: the asserted resets of `c` declared on the clocks of
+`I`'s methods). -/
+def externResets (I : Interface) (rdecls : List ResetDecl) (c : String)
+    (resets : String → Bool) : List String :=
+  if I.hasClock c then sampledResets rdecls c resets else []
+
+/-- The resets a tick presents to an extern are the asserted resets of the
+tick's clock among those declared on the clocks of the extern's methods. -/
+theorem externResets_eq (I : Interface) (rdecls : List ResetDecl) (c : String)
+    (resets : String → Bool) :
+    externResets I rdecls c resets =
+      sampledResets (rdecls.filter fun d => I.hasClock d.clock) c resets := by
+  unfold externResets sampledResets
+  rw [List.filter_filter]
+  split
+  · rename_i h
+    congr 1
+    apply List.filter_congr
+    intro d _
+    by_cases hc : d.clock = c
+    · subst hc; simp [h]
+    · simp [hc]
+  · rename_i h
+    symm
+    apply List.map_eq_nil_iff.mpr
+    apply List.filter_eq_nil_iff.mpr
+    intro d _
+    by_cases hc : d.clock = c
+    · subst hc; simp [h]
+    · simp [hc]
 
 /-- The state of an extern with meaning `d` at the end of a tick of clock
 `c` that left the log `L`, if it was `R`, with the resets `resets` of the
 declarations `rdecls` asserted: its action calls applied in method order
 (`ExternLog.apply`), then the oracle's `tick c`, then the oracle's `reset`
-of every reset the tick presents to it (`sampledResets`: the asserted
-resets on `c`, in declaration order), so that a reset wins over the
-cycle's calls, as a register's reset wins over its writes. Every extern
-is presented the resets of `c`, whatever the clocks of its methods: what a
-reset means to an extern is the oracle's business, as what a clock means
-is (`tick c`), and an extern outside the reset's clock domain is expected
-to ignore it. -/
+of every reset the tick presents to it (`externResets`: the asserted
+resets on `c`, in declaration order, if one of its methods is on `c`), so
+that a reset wins over the cycle's calls, as a register's reset wins over
+its writes. Every extern sees `tick c`, whatever the clocks of its
+methods: what a clock means to an extern is the oracle's business, and the
+library's ignore the ticks of other clocks. A reset is presented only
+within its clock's domain. -/
 def commitExtern {I : Interface} (d : Denot I) (c : String) (rdecls : List ResetDecl)
     (resets : String → Bool) (L : ExternLog I) (R : d.State) : d.State :=
-  (sampledResets rdecls c resets).foldl (fun s rs => d.reset rs s)
+  (externResets I rdecls c resets).foldl (fun s rs => d.reset rs s)
     (d.tick c (ExternLog.apply d L R))
 
 /-- The state of a module tree at the end of a tick of clock `c` that
@@ -845,7 +884,8 @@ started in `R` and left the log `L`, with the resets `resets` of the
 design's reset declarations `rdecls` asserted: every register as
 `commitReg` says (it samples its own reset only), every memory as
 `commitMem` says, every extern as `commitExtern` says (its action calls,
-the oracle's `tick c`, then the asserted resets of `c`). -/
+the oracle's `tick c`, then the asserted resets of `c` if one of its
+methods is on `c`). -/
 def commit (O : Oracle) (c : String) (rdecls : List ResetDecl) (resets : String → Bool) :
     {I : Interface} → (M : Module I) → M.State O → M.Log → M.State O
   | _, reg r, R, L => commitReg r c resets L R
@@ -884,10 +924,10 @@ def tick (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : TickEnv D.i
   | (L, out, fired) => (D.top.commit O c D.resets resets s L, ⟨L, out, fired⟩)
 
 /-- The asynchronous reset `rs` asserted between ticks: if the design
-declares `rs` asynchronous, every register with that reset goes back to
-its initial value (and every extern does what the oracle's `reset` says);
-a synchronous reset only takes effect when a tick samples it, so here it
-changes nothing. -/
+declares `rs` asynchronous, `Design.reset`, so every register with that
+reset goes back to its initial value and every extern with a method on the
+reset's clock does what the oracle's `reset` says; a synchronous reset
+only takes effect when a tick samples it, so here it changes nothing. -/
 def asyncReset (O : Oracle) (D : Design) (rs : String) (s : D.State O) : D.State O :=
   if D.resets.any fun d => d.name = rs ∧ d.kind = .async then D.reset O rs s else s
 

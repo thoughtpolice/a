@@ -99,7 +99,9 @@ end Unop
 
 namespace Binop
 
-/-- What the operator computes. -/
+/-- What the operator computes. A left shift by the width or more is 0
+(`eval_shl`), which is computed without shifting by the amount: an amount
+of many bits can be far too large to shift a `Nat` by. -/
 def eval {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → σ₁.denote → σ₂.denote → τ.denote
   | .and, x, y => x &&& y
   | .or, x, y => x ||| y
@@ -107,7 +109,7 @@ def eval {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → σ₁.denote → σ₂
   | .add, x, y => x + y
   | .sub, x, y => x - y
   | .mul, x, y => x * y
-  | .shl, x, y => x <<< y.toNat
+  | .shl, x, y => if y.toNat < σ₁.width then x <<< y.toNat else 0
   | .lshr, x, y => x >>> y.toNat
   | .ashr, x, y => x.sshiftRight y.toNat
   | .concat, x, y => x ++ y
@@ -117,6 +119,15 @@ def eval {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → σ₁.denote → σ₂
   | .slt, x, y => BitVec.ofBool (x.slt y)
   | .sle, x, y => BitVec.ofBool (x.sle y)
   | .sel, x, y => BitVec.ofBool (x.getLsbD y.toNat)
+
+/-- `eval` shifts left as `BitVec` does. -/
+theorem eval_shl {n m : Nat} (x : BitVec n) (y : BitVec m) :
+    eval .shl x y = x <<< y.toNat := by
+  simp only [eval]
+  split
+  · rfl
+  · rw [BitVec.shiftLeft_eq_zero (by omega)]
+    rfl
 
 /-- The operator's mnemonic. -/
 def name {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → String

@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `calls` of Test/Cpp.lean: the extern `acc`, an accumulator on `clk` that
+# counts the ticks of both clocks (Test/CallsExterns.cpp), which the output
+# `seen` reads on `clkB`, with its resets: it has a method on each clock, so
+# the resets of both reach it. `rstSum` is synchronous on `clk`: at the
+# commit the extern empties its sum after the cycle's calls, so that the
+# reset wins over `adder`, and `y` goes back to 0. `rstTicks` is asynchronous
+# on `clkB`: the extern forgets its ticks and `z` goes back to 0, between
+# ticks, or at a tick of `clkB` after the extern's own tick. `zplus` is an
+# output on `clkB` with an argument.
+tick clk
+tick clk
+tick clkB zplus=0x10#8
+tick clk
+tick clk rstSum
+tick clk
+tick clkB
+tick clk
+async rstTicks             # ticks = 0 and z = 0, between ticks
+tick clk
+tick clkB rstTicks zplus=1 # ticks = 0 after the tick: the reset comes last
+tick clk
+tick clk rstSum
+tick clkB zplus=0xff
+tick clk

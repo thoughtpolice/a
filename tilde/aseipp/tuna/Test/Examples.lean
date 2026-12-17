@@ -221,12 +221,13 @@ def designs : List Design :=
   [increment.design, swap.design, aborts.design, conditionalAbort.design, collatz.design,
    collatzEhr.design, fwd.design, blocked.design, parallel.design, oraat.design,
    pipeline.design, fifoPipe.design, fjfjViolation.design, twoClocks.design, io.design,
-   memSum.design, memFwd.design, memConflict.design]
+   memSum.design, memFwd.design, memConflict.design, dma.design, clockDomains.design,
+   resetDomains.design]
 
 #guard designs.map (·.name) ==
   ["increment", "swap", "aborts", "conditionalAbort", "collatz", "collatzEhr", "fwd",
    "blocked", "parallel", "oraat", "pipeline", "fifoPipe", "fjfjViolation", "twoClocks", "io",
-   "memSum", "memFwd", "memConflict"]
+   "memSum", "memFwd", "memConflict", "dma", "clockDomains", "resetDomains"]
 -- Every rule is on a declared clock, and every register and memory too.
 #guard designs.all fun d => d.rules.all fun (_, _, c) => d.clocks.contains c
 #guard designs.all fun d => d.regs.all fun (_, r) => d.clocks.contains r.clock

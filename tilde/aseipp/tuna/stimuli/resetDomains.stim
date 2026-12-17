@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `resetDomains` (Tuna/Examples.lean): the accumulator `accA` on `clkA`, which
+# `bumpA` adds 1 to, and `accB` on `clkB`, which `bumpB` adds 2 to, each clock
+# with a synchronous and an asynchronous reset. A reset reaches the extern of
+# its own clock and no other: at the commit of a tick of its clock, after the
+# cycle's calls, so that it wins, and an asynchronous one at once too. `seenA`
+# (on `clkA`, reset by `rstA`) and `seenB` (on `clkB`, reset by `arstB`) copy
+# the other domain's accumulator. Before each reset the other domain's
+# accumulator holds something other than 0, which the reset leaves.
+tick clkA
+tick clkB
+tick clkA
+tick clkB
+tick clkA rstA             # accA = seenA = 0 after the tick's calls; accB = 4
+tick clkB
+tick clkA
+tick clkB rstB             # accB = 0 after bumpB; accA = 1
+tick clkA
+tick clkB
+async arstA                # accA = 0 at once; accB = 2
+tick clkA
+tick clkB
+async arstB                # accB = seenB = 0 at once; accA = 1
+tick clkB
+tick clkA arstA            # sampled at the tick: accA = 0 after bumpA; accB = 2
+tick clkA
+tick clkB arstB            # accB = seenB = 0 after the tick's calls; accA = 1
+tick clkB
+tick clkA rstA arstA       # both kinds at once: accA = seenA = 0; accB = 2
+tick clkA
+tick clkB rstB arstB       # accB = seenB = 0; accA = 1
+tick clkA
+tick clkB

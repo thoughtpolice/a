@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `clockDomains` (Tuna/Examples.lean): the library's externs on two clocks,
+# with the clocks interleaved unevenly, one to three ticks of `fast` between
+# ticks of `slow` and twice two ticks of `slow` in a row. `ft` and `rng` move
+# at the ticks of `fast` only, and `mem` and `st` at those of `slow` only: a
+# read is ready four ticks of `slow` after its call, however many ticks of
+# `fast` come between. A reset reaches the externs of its own clock only. The
+# synchronous reset `rstSlow` is asserted at the 14th and the 22nd tick of
+# `slow`: at its commit `addr`, `sum`, `mem` and `st` go back to their initial
+# state, and `ft` and `rng`, on `fast`, go on. The asynchronous reset `rstFast`
+# puts `seen`, `ft` and `rng` back at once, between ticks, and at a tick of
+# `fast` after the tick's calls, and leaves `mem` and `st` alone.
+tick fast
+tick fast
+tick slow
+tick fast
+tick fast
+tick fast
+tick slow
+tick fast
+tick slow
+tick fast
+tick fast
+tick slow
+tick fast
+tick fast
+tick fast
+tick slow
+tick slow
+tick fast
+tick fast
+async rstFast           # seen, ft and rng start over at once; slow goes on
+tick slow
+tick fast
+tick fast
+tick fast
+tick slow
+tick fast
+tick slow
+tick fast
+tick fast
+tick slow
+tick fast
+tick fast rstFast       # sampled at the tick: seen, ft and rng start over
+tick fast
+tick slow
+tick fast
+tick slow
+tick fast
+tick fast
+tick slow
+tick fast
+tick fast
+tick fast
+tick slow rstSlow       # addr, sum, mem and st start over; ft and rng go on
+tick fast
+tick slow
+tick fast
+tick fast
+tick slow
+tick slow
+tick fast
+tick slow
+tick fast
+tick fast
+tick slow
+tick fast
+tick fast
+tick fast
+tick slow
+tick fast
+tick slow
+tick fast
+tick fast
+tick slow rstSlow       # again
+tick fast
+tick fast
+tick fast
+async rstFast
+tick fast

@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `twoClocks` with its clocks interleaved: `clkA` counts `a`, and `clkB`
+# moves `a` through the synchronizer `s1`, `s2`. `rstA` is synchronous on
+# `clkA`: asserted on a tick of `clkA`, it puts `a` back to 0 at the commit,
+# whatever `countA` wrote. `rstB` is asynchronous on `clkB`: as an event of
+# its own it puts `s1` and `s2` back to 0 between ticks, and asserted on a
+# tick of `clkB` it is sampled there too.
+tick clkA
+tick clkA
+tick clkB
+tick clkA
+tick clkA
+tick clkB
+tick clkB
+tick clkA rstA             # a = 0, countA's write lost
+tick clkB
+async rstB                 # s1 = s2 = 0, between ticks
+tick clkA
+tick clkA
+tick clkB rstB             # sampled at the tick: s1 and s2 stay 0
+tick clkB
+tick clkA
+async rstB
+tick clkB

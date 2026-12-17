@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// The Collatz sequence (Kôika §2.1), the example `collatz` of
+// Tuna/Examples.lean written by hand: `tuna print` prints both alike.
+// Literals without a width take it from where they are used; a shift
+// amount has a width of its own, so it gets one.
+
+design collatz
+clock clk
+module top : {}
+  // The current term. From 7 it reaches 52 before falling to 4, 2, 1.
+  reg r : bits 8 @clk = 7
+  rule divide @clk =
+    let v = r.rd0 in
+    if slice[0,1](v) == 0 then r.wr0(v >> 1#8)
+  rule multiply @clk =
+    let v = r.rd0 in
+    if slice[0,1](v) == 1 then r.wr0((3 * v) + 1)
+  // With port 0 only, the two rules never fire in the same cycle.
+  schedule clk = [divide; multiply]

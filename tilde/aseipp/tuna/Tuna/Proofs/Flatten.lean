@@ -89,9 +89,7 @@ theorem Design.flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I, (O.denot e
     · have e1 : (D.flatten.denot .fjfj O).rules.lookup name = some x := h1
       have e2 : (D.denot .fjfj O).rules.lookup name = some y := h2
       rw [e1, e2]; exact h3 s
-  · have := D.top.flatten_denot_reset O rs s
-    rw [Module.denot_reset, Module.denot_reset] at this
-    exact this
+  · exact D.top.flatten_reset O (D.resetClocks rs) rs s
 
 /-- Firing a rule of the flattening from a flattened state agrees with
 firing it in the design (`Design.flatten_denot`'s third part), assuming

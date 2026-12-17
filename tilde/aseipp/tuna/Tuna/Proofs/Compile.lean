@@ -2518,19 +2518,25 @@ theorem Leaf.mem_port1 {m : Mem} (Lc : LeafLog S I m.iface) :
   · simp only [h, ↓reduceIte]; rfl
   · simp only [h, ↓reduceIte]; rfl
 
-/-- An extern's resets, evaluated one after the other: the oracle's
-`reset` of each declared reset of `c` whose `inputReset` is `1`, which
-is each reset the tick presents to it (`Module.sampledResets`). -/
+/-- An extern's resets, evaluated one after the other: if one of its
+methods is on `c`, the oracle's `reset` of each declared reset of `c`
+whose `inputReset` is `1`, and otherwise none, which is each reset the
+tick presents to it (`Module.externResets`). -/
 theorem Leaf.extern_resets {J : Interface} (d : Denot J) (c : String) (rdecls : List ResetDecl)
     (s : d.State) :
-    (((rdecls.filter fun dc => dc.clock == c).map fun dc =>
-        (dc.name, (Circuit.inputReset dc.name : Circuit S I .bool))).foldl
+    ((if J.hasClock c then
+        (rdecls.filter fun dc => dc.clock == c).map fun dc =>
+          (dc.name, (Circuit.inputReset dc.name : Circuit S I .bool))
+      else []).foldl
       (fun s rs => if ⟪rs.2⟫ = 1#1 then d.reset rs.1 s else s) s) =
-      (Module.sampledResets rdecls c resets).foldl (fun s rs => d.reset rs s) s := by
-  simp only [Module.sampledResets, List.foldl_map, List.foldl_filter]
-  congr 1
-  funext s dc
-  by_cases hc : (dc.clock == c) = true <;> by_cases hr : resets dc.name = true <;> simp [hc, hr]
+      (Module.externResets J rdecls c resets).foldl (fun s rs => d.reset rs s) s := by
+  unfold Module.externResets
+  split
+  · simp only [Module.sampledResets, List.foldl_map, List.foldl_filter]
+    congr 1
+    funext s dc
+    by_cases hc : (dc.clock == c) = true <;> by_cases hr : resets dc.name = true <;> simp [hc, hr]
+  · rfl
 
 /-- The commit, leaf by leaf (§6.3, end): evaluating a leaf's next-state
 circuits from the final hardware log is `Module.commit` of the log it

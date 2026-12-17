@@ -17,7 +17,9 @@ tree and a design.
 The kernel (`Tuna.Kernel`) builds a `Denot` for every module from these;
 the cycle semantics (`Tuna.Cycle`) reuses `Module.State`, `Module.init`,
 `Module.reset` and `Design.State`, so both semantics talk about the same
-states. See "Semantics 1: the kernel" in `notes/design.md`.
+states, and reset them alike: a reset reaches the registers that name it
+and the externs with a method on one of the clocks it is declared on
+(`Design.resetClocks`). See "Semantics 1: the kernel" in `notes/design.md`.
 -/
 
 @[expose] public section
@@ -117,8 +119,10 @@ structure Denot (I : Interface) where
   action : (m : Fin I.actions.length) → State → I.actions[m].arg.denote → Except Failure State
   /-- The effect of the reset signal with the given name: registers with
   that reset go back to their initial values. An extern's is the oracle's
-  business; the cycle semantics applies it at every tick of the reset's
-  clock in which the reset is asserted (`Module.commitExtern`). -/
+  business. A design presents a reset to an extern only if one of the
+  extern's methods is on the reset's clock (`Module.reset`): at every tick
+  of that clock in which the reset is asserted (`Module.commitExtern`), and
+  at once for an asynchronous reset (`Design.asyncReset`). -/
   reset : String → State → State
   /-- The effect of the end of a cycle of the given clock on the state an
   extern keeps itself. The kernel has no cycles and never uses it; for a
@@ -207,8 +211,9 @@ externs (`Design.oraat_externs`) needs of an extern beyond the cycle
 semantics' conflict rules (`Module.externInvoker`), which order a cycle's
 calls of an extern as its interface does: value calls first, then the
 action calls in method order. Its resets may do anything: a tick applies
-the asserted resets of its clock to every extern after its calls
-(`Module.commitExtern`), as the kernel's reset steps after the rules do. -/
+the asserted resets of its clock to every extern on that clock after its
+calls (`Module.commitExtern`), as the kernel's reset steps after the rules
+do. -/
 structure CallDriven (d : Denot I) : Prop where
   /-- The end of a cycle changes nothing, at every clock: a kernel run has
   no cycles, so it has no step that such a change could stand for. -/
@@ -388,14 +393,19 @@ def init (O : Oracle) : {I : Interface} → (M : Module I) → M.State O
   | _, extern name I => (O.denot name I).init
   | _, node _ children => fun j => (children j).init O
 
-/-- The effect of the reset `rs` on a module tree: every register with that
-reset goes back to `init`, every extern does what the oracle says, and
-nothing else changes; memories have no reset. -/
-def reset (O : Oracle) : {I : Interface} → (M : Module I) → String → M.State O → M.State O
-  | _, reg r, rs, s => r.denot.reset rs s
-  | _, mem m, rs, s => m.denot.reset rs s
-  | _, extern name I, rs, s => (O.denot name I).reset rs s
-  | _, node _ children, rs, s => fun j => (children j).reset O rs (s j)
+/-- The effect of the reset `rs`, declared on the clocks `cs`, on a module
+tree: every register with that reset goes back to `init`; every extern
+with a method on one of `cs` does what the oracle's `reset rs` says, and
+every other extern is untouched, since a reset reaches only the externs of
+its clock's domain; nothing else changes, and memories have no reset. A
+register's reset is declared on its clock (well-formedness), so a register
+needs no such test. -/
+def reset (O : Oracle) :
+    {I : Interface} → (M : Module I) → List String → String → M.State O → M.State O
+  | _, reg r, _, rs, s => r.denot.reset rs s
+  | _, mem m, _, rs, s => m.denot.reset rs s
+  | _, extern name I, cs, rs, s => if cs.any I.hasClock then (O.denot name I).reset rs s else s
+  | _, node _ children, cs, rs, s => fun j => (children j).reset O cs rs (s j)
 
 /-- Prints a state of a module tree as nested records named by instance,
 `{ r := 0x1#8, q := { valid := 0x0#1, data := 0x0#8 } }`, a memory as its
@@ -419,9 +429,16 @@ def State (O : Oracle) (D : Design) : Type := D.top.State O
 /-- The state a design starts simulation in. -/
 def init (O : Oracle) (D : Design) : D.State O := D.top.init O
 
-/-- Applies the reset `rs`. A reset cannot fail. -/
+/-- The clocks on which the design declares the reset `rs`, in
+declaration order: one, in a design that declares each reset once. -/
+def resetClocks (D : Design) (rs : String) : List String :=
+  (D.resets.filter (·.name == rs)).map (·.clock)
+
+/-- Applies the reset `rs` (`Module.reset`, with the clocks the design
+declares it on): the registers with that reset, and the externs with a
+method on its clock. A reset cannot fail. -/
 def reset (O : Oracle) (D : Design) (rs : String) (s : D.State O) : D.State O :=
-  D.top.reset O rs s
+  D.top.reset O (D.resetClocks rs) rs s
 
 /-- Prints a state of the design as nested records named by instance. -/
 def formatState (O : Oracle) (D : Design) (s : D.State O) : Std.Format := D.top.format O s

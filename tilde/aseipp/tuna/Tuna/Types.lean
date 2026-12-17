@@ -115,13 +115,21 @@ structure Interface where
 rules, such as a design with no inputs or outputs. -/
 def Interface.empty : Interface := ⟨[], []⟩
 
+/-- Whether some method of `I` is on the clock `c`: whether an instance
+offering `I` is in the clock domain of `c`, which is what decides whether
+the resets of `c` reach an extern (`Module.reset`, `Module.externResets`). -/
+def Interface.hasClock (I : Interface) (c : String) : Bool :=
+  I.values.any (·.clock == c) || I.actions.any (·.clock == c)
+
 /-- The instances a module body can see, each with a name for printing and
 the interface it offers. Code refers to an instance by its position,
 `Fin S.length`, as it refers to a variable. -/
 abbrev Scope := List (String × Interface)
 
 /-- When a reset takes effect. Both kinds are sampled at a tick of the
-reset's clock; an asynchronous reset also takes effect between ticks. -/
+reset's clock; an asynchronous reset also takes effect between ticks. A
+reset reaches the registers that name it and the externs with a method on
+its clock, and nothing else. -/
 inductive ResetKind where
   | sync
   | async
@@ -296,6 +304,71 @@ theorem append_splitWrite (m : Mem) (v : BitVec (m.addr + m.data)) :
 @[simp] theorem wr_arg (m : Mem) (p : Port) :
     m.iface.actions[(m.wr p).val].arg = .bits (m.addr + m.data) := by
   cases p <;> rfl
+
+/-! ### What the backends support
+
+The semantics takes a memory of any size: its contents are a function.
+Everything that writes a memory down enumerates its entries: the C++
+simulator declares an array of them and initializes it, the SystemVerilog
+declares one with its initial contents, the printer writes the contents in
+the concrete syntax and the plain trace digests them. So there is one
+limit, `maxAddr`, which all of them consult through `unsupported?`, and
+they refuse a larger memory with the one message it gives. -/
+
+/-- The address width of the largest memory supported: `2 ^ 20`
+entries. -/
+def maxAddr : Nat := 20
+
+/-- Why a memory called `name` whose addresses have `addr` bits is not
+supported, if it is not: it has more than `2 ^ maxAddr` entries. The C++
+simulator, the SystemVerilog emitter, the printer, the elaborator, `tuna
+check` and the plain trace say this of it. -/
+def unsupported? (name : String) (addr : Nat) : Option String :=
+  if addr ≤ maxAddr then none
+  else some s!"memory {name} has 2 ^ {addr} entries (up to 2 ^ {maxAddr} are supported)"
+
+/-- A memory's initial contents as the backends and the printer write them
+down (`Mem.image`): the value of every entry, in address order; the most
+common value, the smallest of them if several are equally common; and the
+entries that hold another value, as `(address, value)` in address order.
+Each writes the contents either entry by entry or as `default` and the
+`exceptions`, whichever is shorter in its syntax; both say the same. -/
+structure Image where
+  entries : Array Nat
+  default : Nat
+  exceptions : Array (Nat × Nat)
+  deriving Repr
+
+/-- The most common of `vs`, the smallest of them if several are equally
+common, or 0 if `vs` is empty. Boyer and Moore's vote finds the value that
+holds more than half of `vs` if there is one, which is the case of every
+large memory written down sparsely, in linear time; otherwise the values
+are sorted (by merging, which takes `n log n` even when most are equal)
+and the first value of the longest run is the one. -/
+def mostCommon (vs : Array Nat) : Nat :=
+  let (cand, _) := vs.foldl (init := (0, 0)) fun ((c, k) : Nat × Nat) v =>
+    if k == 0 then (v, 1) else if v == c then (c, k + 1) else (c, k - 1)
+  if vs.size < 2 * vs.foldl (fun n v => if v == cand then n + 1 else n) 0 then cand
+  else
+    match vs.toList.mergeSort (· ≤ ·) with
+    | [] => 0
+    | v₀ :: rest =>
+      -- The current value and the length of its run so far, then the best
+      -- value and the length of its run. A later run must be longer to win.
+      let (_, _, best, _) := rest.foldl (init := (v₀, 1, v₀, 1))
+        fun ((cur, run, best, bestRun) : Nat × Nat × Nat × Nat) v =>
+          let run := if v == cur then run + 1 else 1
+          if bestRun < run then (v, run, v, run) else (v, run, best, bestRun)
+      best
+
+/-- The initial contents of `m` (`Image`), for a supported memory: it
+enumerates all `2 ^ m.addr` entries. -/
+def image (m : Mem) : Image :=
+  let entries := (Array.range (2 ^ m.addr)).map fun a => (m.init (BitVec.ofNat m.addr a)).toNat
+  let first := entries[0]?.getD 0
+  let default := if entries.all (· == first) then first else mostCommon entries
+  { entries, default,
+    exceptions := (entries.zipIdx.filter (·.1 != default)).map fun (v, a) => (a, v) }
 
 end Mem
 

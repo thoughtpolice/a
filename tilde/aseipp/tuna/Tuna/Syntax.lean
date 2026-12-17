@@ -521,6 +521,14 @@ def rules (d : Design) : List (List String × String × String) := d.top.rules
 /-- The number of instances in the design, the top module included. -/
 def size (d : Design) : Nat := d.top.size
 
+/-- Why each memory of the design that is too large for the backends is
+not supported (`Mem.unsupported?`), named by its path joined by dots (as a
+flattening names it, and as the C++ and the SystemVerilog name it), or by
+the design's name if it is the top module. -/
+def unsupported (d : Design) : List String :=
+  d.mems.filterMap fun (p, m) =>
+    Mem.unsupported? (if p.isEmpty then d.name else ".".intercalate p) m.addr
+
 end Design
 
 end Tuna

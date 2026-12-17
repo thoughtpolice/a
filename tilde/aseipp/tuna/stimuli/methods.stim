@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `methods` of Test/Cpp.lean: its input `put`, which writes `v` first in the
+# schedule, and its output `halfv`, `h.half(v + arg)`, which aborts on an odd
+# sum, read with arguments. The trace shows an output's argument when it is
+# not 0.
+tick clk
+tick clk put=0x10#8
+tick clk halfv=1
+tick clk put=4 halfv=0x02#8
+tick clk halfv=0           # as if not listed
+tick clk get=tt bad=tt put=0b11111111
+tick clk

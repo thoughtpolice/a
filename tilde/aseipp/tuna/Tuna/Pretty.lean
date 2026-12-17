@@ -33,9 +33,21 @@ longer than the page; an infix operation that is an operand of another is
 always in parentheses, so precedence never matters, and so is a statement
 where an expression is expected.
 
-A module lists its registers, its memories, its externs and its
-sub-modules, then its rules, its methods and a schedule per clock; a
-sub-module is printed in full where it is instantiated.
+A module lists its instances in the order of its scope, which is what
+positions refer to, then its rules, its methods and a schedule per clock;
+a sub-module is printed in full where it is instantiated. A memory's
+initial contents are one value when every entry holds it, and otherwise
+its entries, or its most common value and the entries that differ,
+whichever is shorter (`Mem.prettyInit`).
+
+The output is also the input of `Tuna.Parse`, and printing what it parses
+gives the text back (the section "Concrete syntax" of `notes/design.md`).
+That is why statements are always laid out one per line, with breaks
+that no enclosing group can flatten (`hardLine`): only expressions wrap,
+and the layout of statements is what says where a block ends. It is also
+why an action whose type the parser cannot infer from it alone, an
+`abort` whose type no position determines, is written with its type,
+`(abort : bits 8)` (`Action.synth`).
 
 Everything is built with `Std.Format`, so the output is deterministic and
 wraps at the width it is rendered at: `Design.toString` renders at 80
@@ -50,6 +62,15 @@ readable forms of what a run reports.
 namespace Tuna
 
 open Std (Format)
+
+/-- `xs` in runs of `n` (`n > 0`), the last one shorter if `n` does not
+divide its length, in linear time: how the backends lay a memory's long
+contents out, a number of items a line. -/
+def chunks {α : Type} (n : Nat) (xs : List α) : List (List α) :=
+  let (done, cur, _) := xs.foldl (init := ((#[] : Array (List α)), ([] : List α), 0))
+    fun (done, cur, k) x =>
+      if k + 1 = n then (done.push (x :: cur).reverse, [], 0) else (done, x :: cur, k + 1)
+  (if cur.isEmpty then done else done.push cur.reverse).toList
 
 /-! ## Types and values -/
 
@@ -110,6 +131,12 @@ def Binop.isSel {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Bool
   | .sel => true
   | _ => false
 
+/-- Whether the operator's operands have one type, so that the parser
+can take one operand's type from the other's. -/
+def Binop.sameWidth {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Bool
+  | .and | .or | .xor | .add | .sub | .mul | .eq | .ult | .ule | .slt | .sle => true
+  | _ => false
+
 /-- Whether the operator is `concat`, which an action call's argument
 prints as two arguments, `rf.wr0(a, d)`. -/
 def Binop.isConcat {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Bool
@@ -143,6 +170,14 @@ def freshName (x : String) (taken : List String) : String :=
   else x
 
 /-! ## Actions -/
+
+/-- A line break that no group flattens: a newline at the current
+indentation. Statements are separated by these, so a statement never
+shares a line with the next one, even inside an expression. -/
+def hardLine : Format := Format.text "\n"
+
+/-- `(f : τ)`: an action printed as `f`, with its type. -/
+def ascribed (f : Format) (τ : Ty) : Format := Format.paren (f ++ " : " ++ τ.pretty)
 
 namespace Action
 
@@ -197,6 +232,21 @@ def isSkip : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Bool
 def parenIf (b : Bool) (f : Format) : Format :=
   if b then Format.paren f else f
 
+/-- Whether the parser can tell the action's type from the action alone:
+everything but `abort` and statements that end in one (an `if` both of
+whose branches do). Where the elaborator needs an operand's type without
+a position to give it, the operand of a unary operator, the value a
+`let` binds, one of the two operands of an operator whose operands have
+one type, and both of the others, an action that does not synthesize is
+printed with its type (`ascribed`). This is `Elab.synth` for what the
+printer prints. -/
+def synth : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Bool
+  | _, _, .abort => false
+  | _, _, .let_ _ _ body => body.synth
+  | _, _, .seq _ b => b.synth
+  | _, _, .ite _ t e => t.synth || e.synth
+  | _, _, _ => true
+
 /-- Prints an action at the position `p`, with `names` the names the
 variables of `Γ` are printed with, innermost first (see `freshName`).
 Statements:
@@ -214,21 +264,27 @@ Expressions: `skip` for unit's value and other constants as literals,
 variables and instances by name, `abort`, unary operators as functions,
 binary operators infix (`a[b]` for `sel`), value calls as `q.first` when
 the argument is `skip` and `q.read(a)` otherwise, and action calls as
-`q.deq()`, `q.enq(v)`, and `rf.wr0(a, d)` when the argument is `a ++ d`. -/
+`q.deq()`, `q.enq(v)`, and `rf.wr0(a, d)` when the argument is `a ++ d`.
+An operand or a bound value whose type the parser cannot infer is
+printed with it (`synth`).
+
+The breaks between statements are `hardLine`s, so statements are one per
+line wherever they are. -/
 def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String → Format
   | _, τ, _, .const v, _ => if τ.width = 0 then "skip" else repr v
   | _, _, _, .var x, names => (names[x.index]?.getD x.name : String)
   | _, _, _, .abort, _ => "abort"
-  | _, _, p, .let_ x e body, names =>
+  | _, _, p, @Action.let_ _ _ σ _ x e body, names =>
     let x' := freshName x names
+    let value := if e.synth then fmt .inner e names else ascribed (fmt .arg e names) σ
     parenIf (p = .inner || p = .operand)
-      (Format.text ("let " ++ x' ++ " = ") ++ Format.nest 2 (fmt .inner e names) ++ " in" ++
-        Format.line ++ fmt .stmt body (x' :: names))
+      (Format.text ("let " ++ x' ++ " = ") ++ Format.nest 2 value ++ " in" ++
+        hardLine ++ fmt .stmt body (x' :: names))
   | _, _, p, .seq a b, names =>
     -- A `let` before `;` is in parentheses: its body is not indented, so
     -- without them the statements after the `;` would read as part of it.
     parenIf (p = .inner || p = .operand)
-      (fmt (if a.isLet then .inner else .stmt) a names ++ ";" ++ Format.line ++
+      (fmt (if a.isLet then .inner else .stmt) a names ++ ";" ++ hardLine ++
         fmt .stmt b names)
   | _, _, p, .ite c t e, names =>
     -- `if c then` and the `then` branch. The break before an expression
@@ -238,7 +294,7 @@ def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String �
     -- does not.
     let thenPart :=
       let head := Format.text "if " ++ Format.nest 2 (fmt .inner c names) ++ " then"
-      if t.isStmt then head ++ Format.nest 2 (Format.line ++ fmt .stmt t names)
+      if t.isStmt then head ++ Format.nest 2 (hardLine ++ fmt .stmt t names)
       else Format.group (head ++ Format.nest 2 (Format.line ++ fmt .stmt t names))
     let whole :=
       if e.isSkip then thenPart
@@ -246,21 +302,29 @@ def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String �
         let elsePart :=
           if e.isIte then Format.text "else " ++ fmt .stmt e names
           else if e.isStmt then
-            Format.text "else" ++ Format.nest 2 (Format.line ++ fmt .stmt e names)
+            Format.text "else" ++ Format.nest 2 (hardLine ++ fmt .stmt e names)
           else Format.group (Format.text "else" ++ Format.nest 2 (Format.line ++ fmt .stmt e names))
-        if t.isStmt || e.isStmt then thenPart ++ Format.line ++ elsePart
+        if t.isStmt || e.isStmt then thenPart ++ hardLine ++ elsePart
         else Format.group (thenPart ++ Format.line ++ elsePart)
     parenIf (p = .inner || p = .operand) whole
-  | _, _, _, .unop op a, names => op.pretty (fmt .arg a names)
-  | _, _, p, .binop op a b, names =>
-    if op.isSel then fmt .operand a names ++ "[" ++ Format.nest 2 (fmt .arg b names) ++ "]"
+  | _, _, _, @Action.unop _ _ σ _ op a, names =>
+    op.pretty (if a.synth then fmt .arg a names else ascribed (fmt .arg a names) σ)
+  | _, _, p, @Action.binop _ _ σ₁ σ₂ _ op a b, names =>
+    -- Which operands need their type written: one of the two if the
+    -- operands have one type (or are a call's two arguments), and each
+    -- that lacks one otherwise.
+    let one := op.sameWidth || (p = .args && op.isConcat)
+    let ascA := !a.synth && (!one || !b.synth)
+    let ascB := !one && !b.synth
+    let opA (q : Pos) := if ascA then ascribed (fmt .arg a names) σ₁ else fmt q a names
+    let opB (q : Pos) := if ascB then ascribed (fmt .arg b names) σ₂ else fmt q b names
+    if op.isSel then opA .operand ++ "[" ++ Format.nest 2 (opB .arg) ++ "]"
     else if p = .args && op.isConcat then
-      Format.group (fmt .arg a names ++ "," ++ Format.line ++ fmt .arg b names)
+      Format.group (opA .arg ++ "," ++ Format.line ++ opB .arg)
     else
       parenIf (p = .operand)
         (Format.group (Format.nest 2
-          (fmt .operand a names ++ Format.text (" " ++ op.symbol) ++ Format.line ++
-            fmt .operand b names)))
+          (opA .operand ++ Format.text (" " ++ op.symbol) ++ Format.line ++ opB .operand)))
   | _, _, _, .callValue i m arg, names =>
     let callee := Format.text (S[i].1 ++ "." ++ S[i].2.values[m].name)
     if arg.isSkip then callee else callee ++ "(" ++ Format.nest 2 (fmt .arg arg names) ++ ")"
@@ -301,12 +365,53 @@ def Interface.pretty (I : Interface) : Format :=
     Format.group
       ("{" ++ Format.nest 4 (Format.line ++ Format.joinSep sigs (";" ++ Format.line)) ++ " }")
 
-/-- `mem name : [bits 2] bits 8 @clock`: the address type in brackets, then
-the entry type. The initial contents are a function, and are not
-printed. -/
-def Mem.pretty (name : String) (m : Mem) : Format :=
+/-- A memory's initial contents, as they are written after `=`: the value
+of every entry, `0x00#8`, when they are all equal; otherwise the shorter
+on one line of two forms, the first on a tie. The list form is the
+entries in address order without the zeros at the end, since an entry not
+listed holds 0: `[0x00#8, 0x03#8, 0x06#8, 0x09#8]`. The sparse form is the
+most common value and every entry that holds another, by its address in
+decimal, in address order (`Mem.image`): `[default 0x00#8; 3: 0x10#8,
+300: 0x22#8]`. Both enumerate the contents, so every memory the backends
+support (`Mem.unsupported?`, up to `2 ^ 20` entries) prints exactly. A
+larger one prints as its entry 0, which elaborating refuses with the
+backends' message, so that no text the printer gives reads back as
+another design; `tuna print` refuses such a design at once. -/
+def Mem.prettyInit (m : Mem) : Format :=
+  let τ := Ty.bits m.data
+  let value (v : Nat) : Format := τ.prettyValue (BitVec.ofNat m.data v)
+  if Mem.maxAddr < m.addr then value (m.init 0).toNat
+  else
+    let img := m.image
+    if img.exceptions.isEmpty then value img.default
+    else
+      let shown := (img.entries.toList.reverse.dropWhile (· == 0)).reverse
+      -- Every value of the width prints with as many characters.
+      let w := (value 0).pretty.length
+      let listLength := 2 + shown.length * w + 2 * (shown.length - 1)
+      let sparseLength := "[default ".length + w + 1 +
+        img.exceptions.foldl (fun n (a, _) => n + 1 + (toString a).length + 2 + w) 0 +
+        (img.exceptions.size - 1) + 1
+      if listLength ≤ sparseLength then
+        Format.bracketFill "[" (Format.joinSep (shown.map value) ("," ++ Format.line)) "]"
+      else
+        Format.bracketFill "["
+          ("default " ++ value img.default ++ ";" ++ Format.line ++
+            Format.joinSep
+              (img.exceptions.toList.map fun (a, v) => Format.text s!"{a}: " ++ value v)
+              ("," ++ Format.line))
+          "]"
+
+/-- `mem name : [bits 2] bits 8 @clock`: the address type in brackets,
+the entry type and the clock, without the contents. -/
+def Mem.prettyHead (name : String) (m : Mem) : Format :=
   Format.text ("mem " ++ name ++ " : [") ++ (Ty.bits m.addr).pretty ++ "] " ++
     (Ty.bits m.data).pretty ++ Format.text (" @" ++ m.clock)
+
+/-- `mem name : [bits 2] bits 8 @clock = init`: the address type in
+brackets, the entry type, and the initial contents (`Mem.prettyInit`). -/
+def Mem.pretty (name : String) (m : Mem) : Format :=
+  m.prettyHead name ++ " = " ++ m.prettyInit
 
 /-- `reg name : ty @clock = init`, then `reset rs` if the register has a
 reset. -/
@@ -360,8 +465,7 @@ where
       body.iface.values.map (·.clock) ++ body.iface.actions.map (·.clock) ++
         body.rules.map (·.clock) ++ (List.finRange S.length).flatMap fun j => go (children j)
 
-/-- 0 for a register, 1 for a memory, 2 for an extern and 3 for a node:
-the order in which a node lists its children. -/
+/-- 0 for a register, 1 for a memory, 2 for an extern and 3 for a node. -/
 def kind {I : Interface} : Module I → Nat
   | reg _ => 0
   | mem _ => 1
@@ -382,14 +486,11 @@ def prettyWith (clocks : List String) : {I : Interface} → String → Module I 
   | _, name, @node S body children =>
     let kids := (List.finRange S.length).map fun j =>
       let f := prettyWith clocks S[j].1 (children j)
-      ((children j).kind,
-        if (children j).kind = 3 then
-          Format.text ("inst " ++ S[j].1 ++ " =") ++ Format.nest 2 (Format.line ++ f)
-        else f)
+      if (children j).kind = 3 then
+        Format.text ("inst " ++ S[j].1 ++ " =") ++ Format.nest 2 (Format.line ++ f)
+      else f
     let items : List Format :=
-      (kids.filter (·.1 == 0)).map (·.2) ++ (kids.filter (·.1 == 1)).map (·.2) ++
-        (kids.filter (·.1 == 2)).map (·.2) ++ (kids.filter (·.1 == 3)).map (·.2) ++
-        body.rules.map Rule.pretty ++
+      kids ++ body.rules.map Rule.pretty ++
         (List.finRange body.iface.values.length).map (fun m =>
           Body.prettyMethod body.iface.values[m].name (body.values m).pretty) ++
         (List.finRange body.iface.actions.length).map (fun m =>
@@ -400,9 +501,10 @@ def prettyWith (clocks : List String) : {I : Interface} → String → Module I 
 
 /-- Prints a module tree as the instance `name`. A register, a memory or an
 extern is one line. A node is `module name : iface` followed, indented, by
-its registers, its memories, its externs, its sub-modules (`inst q =` and
-the module below it), its rules, its methods, and its schedule for each of
-`clocks` on which it has one, each kind in scope order. -/
+its instances in scope order, registers, memories and externs on a line
+each and sub-modules as `inst q =` and the module below it, then its
+rules, its methods, and its schedule for each of `clocks` on which it has
+one. -/
 def pretty (name : String) {I : Interface} (M : Module I) (clocks : List String := M.clocks) :
     Format :=
   prettyWith clocks name M

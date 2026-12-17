@@ -1502,21 +1502,21 @@ theorem StateAt.commit {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {
         (hl' q hq)
 
 theorem StateAt.reset {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
-    (rs : String) {I : Interface} (M : Module I) (o : Nat)
+    (cs : List String) (rs : String) {I : Interface} (M : Module I) (o : Nat)
     (hpl : Placed ch M o) (RT : Body.ChildState O ch) (s : M.State O)
     (hs : Module.StateAt O ch RT M o s) :
-    Module.StateAt O ch (fun p => (ch p).reset O rs (RT p)) M o (M.reset O rs s) := by
+    Module.StateAt O ch (fun p => (ch p).reset O cs rs (RT p)) M o (M.reset O cs rs s) := by
   cases hM : M.isLeaf
   · cases M with
     | node body children =>
       intro j
-      exact StateAt.reset rs (children j) _ (hpl.1 j) RT (s j) (hs j)
+      exact StateAt.reset cs rs (children j) _ (hpl.1 j) RT (s j) (hs j)
     | _ => cases hM
   · have hp := placed_leaf M hM o hpl
     have hs' := (valAt_leaf M hM o s).mp hs
     exact (valAt_leaf M hM o _).mpr fun q hq =>
       heq_of_leaf_eq₂ (F := fun x => x.2.State O) (G := fun _ => Unit) (H := fun x => x.2.State O)
-        (fun x s _ => x.2.reset O rs s) (leaf_eq_of_val hp q hq) (hs' q hq) (HEq.refl ())
+        (fun x s _ => x.2.reset O cs rs s) (leaf_eq_of_val hp q hq) (hs' q hq) (HEq.refl ())
 
 theorem StateAt.init {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     {I : Interface} (M : Module I) (o : Nat) (hpl : Placed ch M o) :

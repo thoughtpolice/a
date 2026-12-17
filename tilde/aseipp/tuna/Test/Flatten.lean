@@ -131,14 +131,14 @@ clock clk
 module top : {}
   reg q.valid : bits 1 @clk = 0x0#1
   reg q.data : bits 8 @clk = 0x00#8
-  reg counter : bits 8 @clk = 0x00#8
-  reg sink : bits 8 @clk = 0x00#8
   inst q.tok =
     module q.tok : { action deq : unit @clk; action enq : unit @clk }
       method deq(arg) =
         skip
       method enq(arg) =
         skip
+  reg counter : bits 8 @clk = 0x00#8
+  reg sink : bits 8 @clk = 0x00#8
   rule produce @clk =
     (let arg = counter.rd0 in
      q.tok.enq();

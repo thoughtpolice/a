@@ -20,8 +20,9 @@ it reproduces: which rules of a schedule fire together in a cycle, which
 abort and why, how values forward between rules through the ports, and
 what the registers hold after the cycle. Also: modules with methods,
 externs, inputs and outputs, two clocks with their resets, externs
-sampling resets, the modes, the printed log, and a few facts proved for
-every state.
+sampling resets, externs on two clocks that the resets of their own clock
+reach and those of the other do not (`resetDomains`), the modes, the
+printed log, and a few facts proved for every state.
 -/
 
 -- Exposed so that the code generator sees the designs defined here as other
@@ -639,13 +640,14 @@ def asserted (rs : List String) : String → Bool := fun r => rs.contains r
 
 /-! ### Externs sample resets
 
-A tick of clock `c` presents the asserted resets of `c` to every extern,
-after its action calls and `tick c` (`Module.commitExtern`), so a reset
-wins over the cycle's calls, as a register's reset wins over its writes.
-What a reset means to an extern is the oracle's business: this
-accumulator goes to 16 at every reset it is presented, including one of a
-clock its methods are not on, which an extern outside that clock domain
-would be expected to ignore. -/
+A tick of clock `c` presents the asserted resets of `c` to every extern
+with a method on `c`, after its action calls and `tick c`
+(`Module.commitExtern`), so a reset wins over the cycle's calls, as a
+register's reset wins over its writes; an extern with no method on `c`
+is not presented them. What a reset means to an extern it reaches is the
+oracle's business: this accumulator goes to 16 at every reset it is
+presented, and is presented none of `clk2`, a clock its methods are not
+on. -/
 
 namespace resetAcc
 
@@ -714,16 +716,117 @@ end resetAcc
    "{ acc := 0x11#8, seen := 0x10#8 }",
    -- Nothing asserted: the calls only.
    "{ acc := 0x12#8, seen := 0x11#8 }",
-   -- A tick of `clk2` presents `rst2` to every extern, and this one does
-   -- not ignore it.
-   "{ acc := 0x10#8, seen := 0x11#8 }",
+   -- A tick of `clk2` presents `rst2` only to the externs with a method on
+   -- `clk2`, and this one has none.
+   "{ acc := 0x12#8, seen := 0x11#8 }",
    -- `rst` is synchronous: nothing happens between ticks.
-   "{ acc := 0x10#8, seen := 0x11#8 }",
-   "{ acc := 0x11#8, seen := 0x10#8 }"]
+   "{ acc := 0x12#8, seen := 0x11#8 }",
+   "{ acc := 0x13#8, seen := 0x12#8 }"]
 -- Both rules fire in a tick with the reset asserted: the reset does not
 -- stop the extern's calls, it follows them.
 #guard (resetAcc.design.tick .fjfj resetAcc.O "clk" (.silent _) (resetAcc.design.init resetAcc.O)
     (asserted ["rst"])).2.fired == fired ["look", "add_one"]
+-- The kernel's reset reaches the same externs: `rst` the accumulator,
+-- `rst2` nothing.
+#guard toString (resetAcc.design.formatState resetAcc.O
+    (resetAcc.design.reset resetAcc.O "rst" (resetAcc.design.init resetAcc.O))) ==
+  "{ acc := 0x10#8, seen := 0x00#8 }"
+#guard toString (resetAcc.design.formatState resetAcc.O
+    (resetAcc.design.reset resetAcc.O "rst2" (resetAcc.design.init resetAcc.O))) ==
+  "{ acc := 0x00#8, seen := 0x00#8 }"
+
+/-! ### A reset reaches the externs of its own clock: `resetDomains`
+
+`resetDomains` (`Tuna.Examples`) has an accumulator on each of two clocks,
+`accA` on `clkA` and `accB` on `clkB`, and on each clock a synchronous and
+an asynchronous reset. A tick with a reset of its clock asserted, of
+either kind, and an asynchronous reset as an event of its own, reset the
+accumulator of that clock and the registers with that reset, and nothing
+else; a reset declared on the other clock reaches neither at a tick, and
+the kernel's reset (`Design.reset`) reaches what the asynchronous event
+does. The state is `{ accA, accB, seenA, seenB }`, `seenA` on `clkA` with
+the reset `rstA`, `seenB` on `clkB` with `arstB`. -/
+
+namespace resetDomainsRun
+
+open resetDomains
+
+/-- The state after the events, from the initial state, printed. -/
+def stateAfter (events : List (Design.CycleEvent design)) : String :=
+  toString (design.formatState oracle (design.runCycles .fjfj oracle events (design.init oracle)).1)
+
+/-- Two ticks of each clock, interleaved: every accumulator and register
+holds something other than its initial value. -/
+def warm : List (Design.CycleEvent design) :=
+  [.silent "clkA", .silent "clkB", .silent "clkA", .silent "clkB"]
+
+/-- `warm`, then a tick of `c` with the resets `rs` asserted. -/
+def tickWith (c : String) (rs : List String) : String :=
+  stateAfter (warm ++ [.tick c (.silent _) (asserted rs)])
+
+end resetDomainsRun
+
+open resetDomainsRun in
+#guard stateAfter warm == "{ accA := 0x02#8, accB := 0x04#8, seenA := 0x02#8, seenB := 0x02#8 }"
+open resetDomainsRun in
+-- Without resets, a tick of each clock moves its accumulator and its
+-- register only.
+#guard tickWith "clkA" [] == "{ accA := 0x03#8, accB := 0x04#8, seenA := 0x04#8, seenB := 0x02#8 }"
+open resetDomainsRun in
+#guard tickWith "clkB" [] == "{ accA := 0x02#8, accB := 0x06#8, seenA := 0x02#8, seenB := 0x02#8 }"
+open resetDomainsRun in
+-- The synchronous reset of `clkA` at a tick of `clkA`: `accA` back to 0
+-- after `bumpA`, and `seenA`, whose reset it is, after `lookA`; `accB` and
+-- `seenB` untouched.
+#guard tickWith "clkA" ["rstA"] ==
+  "{ accA := 0x00#8, accB := 0x04#8, seenA := 0x00#8, seenB := 0x02#8 }"
+open resetDomainsRun in
+-- The asynchronous one, sampled at a tick: `accA` back to 0, `seenA` not
+-- (its reset is `rstA`).
+#guard tickWith "clkA" ["arstA"] ==
+  "{ accA := 0x00#8, accB := 0x04#8, seenA := 0x04#8, seenB := 0x02#8 }"
+open resetDomainsRun in
+-- Likewise on `clkB`: `rstB` resets `accB` only, `arstB` `accB` and `seenB`.
+#guard tickWith "clkB" ["rstB"] ==
+  "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x02#8 }"
+open resetDomainsRun in
+#guard tickWith "clkB" ["arstB"] ==
+  "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x00#8 }"
+open resetDomainsRun in
+-- A tick samples the resets of its own clock only: the resets of `clkB`
+-- asserted at a tick of `clkA` reach nothing, `accB` included.
+#guard tickWith "clkA" ["rstB", "arstB"] == tickWith "clkA" []
+open resetDomainsRun in
+#guard tickWith "clkB" ["rstA", "arstA"] == tickWith "clkB" []
+open resetDomainsRun in
+-- An asynchronous reset as an event: `arstA` resets `accA` at once and
+-- nothing else; `arstB` resets `accB` and `seenB`.
+#guard stateAfter (warm ++ [.asyncReset "arstA"]) ==
+  "{ accA := 0x00#8, accB := 0x04#8, seenA := 0x02#8, seenB := 0x02#8 }"
+open resetDomainsRun in
+#guard stateAfter (warm ++ [.asyncReset "arstB"]) ==
+  "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x00#8 }"
+open resetDomainsRun in
+-- A synchronous reset is no event between ticks.
+#guard stateAfter (warm ++ [.asyncReset "rstA"]) == stateAfter warm
+open resetDomainsRun in
+#guard stateAfter (warm ++ [.asyncReset "rstB"]) == stateAfter warm
+open resetDomainsRun resetDomains in
+-- The kernel's reset of each reset reaches the externs of its clock: the
+-- asynchronous ones as `asyncReset` does, and the synchronous ones what
+-- the tick of their clock resets.
+#guard ["rstA", "arstA", "rstB", "arstB"].map (fun rs =>
+    toString (design.formatState oracle
+      (design.reset oracle rs (design.runCycles .fjfj oracle warm (design.init oracle)).1))) ==
+  ["{ accA := 0x00#8, accB := 0x04#8, seenA := 0x00#8, seenB := 0x02#8 }",
+   "{ accA := 0x00#8, accB := 0x04#8, seenA := 0x02#8, seenB := 0x02#8 }",
+   "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x02#8 }",
+   "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x00#8 }"]
+open resetDomainsRun in
+-- The rules fire in a tick with resets asserted: the resets follow them.
+#guard (resetDomains.design.tick .fjfj resetDomains.oracle "clkA" (.silent _)
+    (resetDomains.design.init resetDomains.oracle) (asserted ["rstA", "arstA"])).2.fired ==
+  fired ["lookA", "bumpA"]
 
 /-! ## Departures from the paper
 

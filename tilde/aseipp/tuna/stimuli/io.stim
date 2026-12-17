@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# `io` driven through its input. `put` writes `v` through port 0 before the
+# environment reads `get`, a port-1 read, so `get` returns the value put in
+# the same cycle (forwarding), and `bump` adds one to it through port 1.
+tick clk                   # nothing put: get reads v, bump increments it
+tick clk put=0x05#8        # get = 0x05#8, v = 0x06#8
+tick clk
+tick clk put=42            # decimal, the input's width
+tick clk put=0xff          # bump wraps v around to 0
+tick clk put=0b00000011 get=tt
+tick clk put=0
+tick clk put=0X1F          # either case
+tick clk put=0B101#8       # a binary literal with its width given
+tick clk put=007
+tick clk

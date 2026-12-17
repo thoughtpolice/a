@@ -58,8 +58,11 @@ through its calls (`Denot.CallDriven`, which `Module.LeafOK` and
   only leaves on the tick's clock are written) and that a register's reset
   is on its clock (`Module.ResetsDeclared`); an extern's `tick c` changes
   nothing, and the resets the tick presents to it, the asserted resets of
-  `c` in declaration order, are all the asserted ones, since every
-  asserted reset is of `c` (`Module.sampledResets_eq`). Well-formedness
+  `c` in declaration order if one of its methods is on `c` and none
+  otherwise, are the kernel's reset steps that reach it: every asserted
+  reset is of `c` (`Module.sampledResets_eq`), so it reaches an extern in
+  the kernel exactly when one of the extern's methods is on `c`
+  (`Module.resetClocks_any`). Well-formedness
   gives the first two (`Design.treeWF`, `Design.resetsDeclared`);
   `Design.oraat_of` takes them as hypotheses, so that the flattening of a
   well-formed design, whose well-formedness is not proved, qualifies.
@@ -1919,13 +1922,14 @@ namespace Module
 
 variable {O : Oracle}
 
-theorem reset_reg (r : Reg) (rs : String) (s : (reg r).State O) :
-    (reg r).reset O rs s = if r.reset = some rs then r.init else s := rfl
+theorem reset_reg (r : Reg) (cs : List String) (rs : String) (s : (reg r).State O) :
+    (reg r).reset O cs rs s = if r.reset = some rs then r.init else s := rfl
 
-/-- Resets one after the other on a register: `init` if any of them is the
-register's reset. -/
-theorem foldl_reset_reg (r : Reg) (rss : List String) (s : (reg r).State O) :
-    rss.foldl (fun s rs => (reg r).reset O rs s) s =
+/-- Resets one after the other on a register, each declared on the clocks
+`cs` says: `init` if any of them is the register's reset. -/
+theorem foldl_reset_reg (r : Reg) (cs : String → List String) (rss : List String)
+    (s : (reg r).State O) :
+    rss.foldl (fun s rs => (reg r).reset O (cs rs) rs s) s =
       match r.reset with
       | some rs => if rs ∈ rss then r.init else s
       | none => s := by
@@ -1943,11 +1947,52 @@ theorem foldl_reset_reg (r : Reg) (rss : List String) (s : (reg r).State O) :
         · simp [h₁, h₂]
 
 /-- Resets do nothing to a memory. -/
-theorem foldl_reset_mem (m : Mem) (rss : List String) (s : (mem m).State O) :
-    rss.foldl (fun s rs => (mem m).reset O rs s) s = s := by
+theorem foldl_reset_mem (m : Mem) (cs : String → List String) (rss : List String)
+    (s : (mem m).State O) :
+    rss.foldl (fun s rs => (mem m).reset O (cs rs) rs s) s = s := by
   induction rss generalizing s with
   | nil => rfl
   | cons x rss ih => exact ih s
+
+/-- A fold of functions that agree on the elements of the list. -/
+theorem foldl_congr_mem {α β : Type _} {f g : β → α → β} :
+    ∀ (l : List α) (b : β), (∀ a ∈ l, ∀ b, f b a = g b a) → l.foldl f b = l.foldl g b
+  | [], _, _ => rfl
+  | a :: l, b, h => by
+    simp only [List.foldl_cons]
+    rw [h a List.mem_cons_self b]
+    exact foldl_congr_mem l _ fun a' ha' => h a' (List.mem_cons_of_mem _ ha')
+
+/-- A fold that changes nothing. -/
+theorem foldl_id {α β : Type _} : ∀ (l : List α) (b : β), l.foldl (fun b _ => b) b = b
+  | [], _ => rfl
+  | _ :: l, b => foldl_id l b
+
+/-- When every asserted reset that the design declares is on `c`, an
+asserted reset is declared on `c` and on no other clock, so it reaches an
+extern (`Module.reset`) exactly when one of the extern's methods is on
+`c`, as a tick of `c` presents it (`externResets`). -/
+theorem resetClocks_any (D : Design) {c : String} {resets : String → Bool}
+    (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c) {rs : String}
+    (hrs : rs ∈ D.assertedResets resets) (I : Interface) :
+    (D.resetClocks rs).any I.hasClock = I.hasClock c := by
+  simp only [Design.assertedResets, List.mem_map, List.mem_filter] at hrs
+  obtain ⟨d, ⟨hd, hdr⟩, rfl⟩ := hrs
+  have hall : ∀ x ∈ D.resetClocks d.name, x = c := by
+    intro x hx
+    simp only [Design.resetClocks, List.mem_map, List.mem_filter, beq_iff_eq] at hx
+    obtain ⟨d', ⟨hd', hn⟩, rfl⟩ := hx
+    exact hres d' hd' (hn ▸ hdr)
+  have hmem : c ∈ D.resetClocks d.name := by
+    simp only [Design.resetClocks, List.mem_map, List.mem_filter, beq_iff_eq]
+    exact ⟨d, ⟨hd, rfl⟩, hres d hd hdr⟩
+  cases h : I.hasClock c
+  · rw [List.any_eq_false]
+    intro x hx
+    rw [hall x hx, h]
+    exact Bool.false_ne_true
+  · rw [List.any_eq_true]
+    exact ⟨c, hmem, h⟩
 
 /-- When every asserted reset that `rdecls` declares is on `c`, the
 resets a tick of `c` presents to an extern are all the asserted ones, in
@@ -1969,23 +2014,40 @@ leaves on that clock: the writes of the log applied (`applyLog`), then the
 asserted resets one after the other, as the kernel's events do. At an
 extern, whatever its clock: its calls applied, then `tick c`, which
 changes nothing (`Denot.CallDriven`), then the resets the tick presents to
-it, which are the asserted ones (`sampledResets_eq`). -/
+it, which are the asserted ones if one of its methods is on `c`
+(`sampledResets_eq`) and none otherwise, as the kernel's resets reach it
+(`resetClocks_any`: the asserted resets are declared on `c`). -/
 theorem commit_leaf (D : Design) {c : String} {resets : String → Bool}
     (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c)
     {I : Interface} (M : Module I) (hM : M.LeafOK O) (hrst : M.ResetsDeclared D.resets)
     (R : M.State O) (L : M.Log)
     (hw : M.NoWrites L ∨ ∃ mm : Fin I.actions.length, I.actions[mm].clock = c) :
     M.commit O c D.resets resets R L =
-      (D.assertedResets resets).foldl (fun s rs => M.reset O rs s) (M.applyLog O R L) := by
+      (D.assertedResets resets).foldl (fun s rs => M.reset O (D.resetClocks rs) rs s)
+        (M.applyLog O R L) := by
   cases M
   case extern e =>
     have hd : (O.denot e I).CallDriven := hM
-    show (sampledResets D.resets c resets).foldl (fun s rs => (O.denot e I).reset rs s)
+    show (externResets I D.resets c resets).foldl (fun s rs => (O.denot e I).reset rs s)
         ((O.denot e I).tick c (ExternLog.apply (O.denot e I) L R)) =
-      (D.assertedResets resets).foldl (fun s rs => (O.denot e I).reset rs s)
+      (D.assertedResets resets).foldl
+        (fun s rs => if (D.resetClocks rs).any I.hasClock then (O.denot e I).reset rs s else s)
         (ExternLog.apply (O.denot e I) L R)
-    rw [hd.tick c, sampledResets_eq D.resets hres]
-    rfl
+    have hk : (D.assertedResets resets).foldl
+        (fun s rs => if (D.resetClocks rs).any I.hasClock then (O.denot e I).reset rs s else s)
+        (ExternLog.apply (O.denot e I) L R) =
+      (D.assertedResets resets).foldl
+        (fun s rs => if I.hasClock c then (O.denot e I).reset rs s else s)
+        (ExternLog.apply (O.denot e I) L R) :=
+      foldl_congr_mem _ _ fun rs hrs s => by rw [resetClocks_any D hres hrs I]
+    rw [hd.tick c, hk]
+    unfold externResets
+    cases h : I.hasClock c
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      exact (foldl_id _ _).symm
+    · simp only [↓reduceIte]
+      rw [sampledResets_eq D.resets hres]
+      rfl
   case node S body children =>
     obtain rfl := scope_nil (body := body) (children := children) hM
     funext j; exact j.elim0
@@ -2175,14 +2237,15 @@ namespace Design
 clock. -/
 theorem treeWF {D : Design} (hwf : D.WF) {c : String} (hc : c ∈ D.clocks) : D.top.TreeWF c :=
   Module.treeWF_of_problems D hc D.top []
-    (List.append_eq_nil_iff.mp (show D.top.leafProblems D [] D.name ++ D.top.problems D [] = []
-      from hwf)).2
+    (List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp (show Problems.declarations D ++
+      (D.top.leafProblems D [] D.name ++ D.top.problems D []) = [] from hwf)).2).2
 
 /-- A well-formed design's registers have their resets declared on their
 clocks. -/
 theorem resetsDeclared {D : Design} (hwf : D.WF) : D.top.ResetsDeclared D.resets :=
-  have h := List.append_eq_nil_iff.mp
-    (show D.top.leafProblems D [] D.name ++ D.top.problems D [] = [] from hwf)
+  have h := List.append_eq_nil_iff.mp (List.append_eq_nil_iff.mp
+    (show Problems.declarations D ++ (D.top.leafProblems D [] D.name ++ D.top.problems D []) = []
+      from hwf)).2
   Module.resetsDeclared_of_problems D D.top [] [] D.name h.1 h.2
 
 end Design
@@ -2218,13 +2281,16 @@ theorem tick_fst (mode : Mode) (O : Oracle) (D : Design) (c : String) (env : Tic
   rfl
 
 /-- Resets one after the other on a design whose top module is a node act
-on each child separately. -/
+on each child separately, each declared on the clocks the design declares
+it on. -/
 theorem foldl_reset_node {O : Oracle} {S : Scope} {dname : String} {clocks : List String}
     {rdecls : List ResetDecl} {body : Body S} {children : (j : Fin S.length) → Module S[j].2}
     (rss : List String) (s : (Module.node body children).State O) (j : Fin S.length) :
     (rss.foldl
       (fun s rs => Design.reset O ⟨dname, clocks, rdecls, body.iface, .node body children⟩ rs s)
-      s) j = rss.foldl (fun x rs => (children j).reset O rs x) (s j) := by
+      s) j = rss.foldl (fun x rs => (children j).reset O
+        (Design.resetClocks ⟨dname, clocks, rdecls, body.iface, .node body children⟩ rs) rs x)
+        (s j) := by
   induction rss generalizing s with
   | nil => rfl
   | cons rs rss ih => exact ih _

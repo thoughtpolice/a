@@ -16,7 +16,7 @@ which relates the states the node and the flat module would commit; the
 rules of a subtree (`krulesSim`); and the flattening's methods, rules,
 initial state and resets (`Module.flatten_denot_value`,
 `Module.flatten_denot_action`, `Module.flatten_denot_rules`,
-`Module.flatten_denot_init`, `Module.flatten_denot_reset`).
+`Module.flatten_denot_init`, `Module.flatten_reset`).
 -/
 
 @[expose] public section
@@ -1434,18 +1434,17 @@ theorem Module.flatten_denot_init {I : Interface} (M : Module I) (O : Oracle) :
     exact eq_flatState O body children _ _ fun j =>
       StateAt.init (children j) _ (placed_children children j)
 
-/-- A reset of the flattening is the module's. -/
-theorem Module.flatten_denot_reset {I : Interface} (M : Module I) (O : Oracle) (rs : String)
-    (s : M.State O) :
-    (M.flatten.denot .fjfj O).reset rs (M.flatState O s) =
-      M.flatState O ((M.denot .fjfj O).reset rs s) := by
-  rw [denot_reset, denot_reset]
+/-- A reset of the flattening is the module's, declared on whatever
+clocks: the flattening has the module's registers and externs. -/
+theorem Module.flatten_reset {I : Interface} (M : Module I) (O : Oracle) (cs : List String)
+    (rs : String) (s : M.State O) :
+    M.flatten.reset O cs rs (M.flatState O s) = M.flatState O (M.reset O cs rs s) := by
   cases M with
   | reg r => rfl
   | mem m => rfl
   | extern e I => rfl
   | node body children =>
-    exact eq_flatState O body children _ _ fun j => StateAt.reset rs (children j) _
+    exact eq_flatState O body children _ _ fun j => StateAt.reset cs rs (children j) _
       (placed_children children j) _ (s j) (stateAt_flatState O body children s j)
 
 /-- The rules of the flattening are the module's, in the same order, with

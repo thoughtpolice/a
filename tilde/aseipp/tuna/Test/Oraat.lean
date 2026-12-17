@@ -22,7 +22,10 @@ tick itself, and the events the tick stands for. Then `Design.oraat_tree`
 on the designs with sub-modules, `fifoPipe`, `fjfjViolation` and a design
 two levels deep, whose steps include their sub-modules' rules; and
 `Design.oraat_externs` and `Design.oraat_tree_externs` on designs with a
-stateful extern, whose port conflicts make rules abort.
+stateful extern, whose port conflicts make rules abort, and
+`Design.oraat_externs` on externs on two clocks with resets of both
+kinds asserted (`resetDomains`), which reach the extern of their clock
+only, in the kernel as in the tick.
 -/
 
 -- Exposed so that the code generator sees the designs defined here as other
@@ -719,6 +722,141 @@ open byte in
     let s := ((design rules).cycles .fjfj O n ((design rules).init O)).1
     (sides rules s).1 == .ok (sides rules s).2 &&
       (sides rules s (· == "rst")).1 == .ok (sides rules s (· == "rst")).2
+
+/-! ## Externs on two clocks: `resetDomains`
+
+`Design.oraat_externs` on `resetDomains` (`Tuna.Examples`): an accumulator
+on each of two clocks, and a synchronous and an asynchronous reset on
+each. A tick of `clkA` with the resets of `clkA` asserted is explained by
+the kernel: the rules, then a reset step for every asserted reset, which
+in the kernel reaches the accumulator of `clkA` and not that of `clkB`, as
+the tick's commit does (`Module.resetClocks_any`). -/
+
+namespace resetDomainsOraat
+
+open resetDomains
+
+/-- The accumulator changes between resets only through its calls, on
+every clock; with one action method, readiness is ordered trivially. -/
+theorem accDenot_callDriven (c : String) : (accDenot c).CallDriven where
+  tick _ _ := rfl
+  ready m' m hlt _ _ _ _ _ _ := by
+    have hm : m.val < 1 := m.isLt
+    have : m'.val < m.val := hlt
+    omega
+
+/-- Every extern of the oracle of a table is call-driven when every entry
+of the table is: an extern the table does not cover is `Denot.stuck`,
+whose calls all fail. -/
+theorem ofList_callDriven (table : List (String × (Σ I : Interface, Denot I)))
+    (h : ∀ x ∈ table, x.2.2.CallDriven) (name : String) (I : Interface) :
+    ((Oracle.ofList table).denot name I).CallDriven := by
+  show (Oracle.ofList.find name I table).CallDriven
+  induction table with
+  | nil =>
+    unfold Oracle.ofList.find
+    exact ⟨fun _ _ => rfl, fun _ _ _ _ _ _ _ h' _ => by simp [Denot.stuck] at h'⟩
+  | cons x rest ih =>
+    obtain ⟨n, J, d⟩ := x
+    unfold Oracle.ofList.find
+    split
+    · rename_i hc
+      obtain ⟨rfl, rfl⟩ := hc
+      exact h ⟨n, J, d⟩ List.mem_cons_self
+    · exact ih fun y hy => h y (List.mem_cons_of_mem _ hy)
+
+/-- Both accumulators are call-driven. -/
+theorem callDrivenOn : oracle.CallDrivenOn design := fun _ name I _ =>
+  ofList_callDriven table (fun x hx => by
+    simp only [table, List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl <;> exact accDenot_callDriven _) name I
+
+/-- The resets of `clkA`, both kinds. -/
+def resetsA : String → Bool := fun r => r == "rstA" || r == "arstA"
+
+/-- The resets of `clkB`, both kinds. -/
+def resetsB : String → Bool := fun r => r == "rstB" || r == "arstB"
+
+/-- Two ticks of each clock from the initial state, interleaved. -/
+def warm : design.State oracle :=
+  (design.runCycles .fjfj oracle [.silent "clkA", .silent "clkB", .silent "clkA", .silent "clkB"]
+    (design.init oracle)).1
+
+/-- Both sides of the theorem for a tick of `c` from `s` with the resets
+`resets` asserted, printed: the kernel run of the tick's events, and the
+state the tick commits. -/
+def sides (c : String) (s : design.State oracle) (resets : String → Bool) :
+    Except Failure String × String :=
+  ((design.run .fjfj oracle (design.tickEvents .fjfj oracle c (.silent _) s resets) s).map
+      fun s' => toString (design.formatState oracle s'),
+    toString (design.formatState oracle (design.tick .fjfj oracle c (.silent _) s resets).1))
+
+/-- The steps of a tick of `c` from `s` with `resets` asserted, printed. -/
+def steps (c : String) (s : design.State oracle) (resets : String → Bool) : List String :=
+  (design.tickSteps .fjfj oracle c (.silent _) s resets).map describe
+
+end resetDomainsOraat
+
+/-- `Design.oraat_externs` on `resetDomains`, for every clock, every
+assertion of resets of that clock, every environment and every state. -/
+theorem oraat_resetDomains (mode : Mode) {c : String} (hc : c ∈ resetDomains.design.clocks)
+    {resets : String → Bool}
+    (hres : ∀ d ∈ resetDomains.design.resets, resets d.name = true → d.clock = c)
+    (env : TickEnv resetDomains.design.iface)
+    (R : resetDomains.design.State resetDomains.oracle) :
+    resetDomains.design.Replays mode resetDomains.oracle
+      (resetDomains.design.tickSteps mode resetDomains.oracle c env R resets) R
+      (resetDomains.design.tick mode resetDomains.oracle c env R resets).1 :=
+  Design.oraat_externs mode _ _ (by decide) (by decide) (by decide)
+    resetDomainsOraat.callDrivenOn hc hres env R
+
+open resetDomains resetDomainsOraat in
+-- Both resets of `clkA` asserted at a tick of `clkA`.
+example (mode : Mode) (env : TickEnv design.iface) (R : design.State oracle) :
+    design.run mode oracle (design.tickEvents mode oracle "clkA" env R resetsA) R =
+      .ok (design.tick mode oracle "clkA" env R resetsA).1 :=
+  (oraat_resetDomains mode (by decide) (by decide) env R).run
+
+open resetDomains resetDomainsOraat in
+-- Both resets of `clkB` asserted at a tick of `clkB`.
+example (mode : Mode) (env : TickEnv design.iface) (R : design.State oracle) :
+    design.run mode oracle (design.tickEvents mode oracle "clkB" env R resetsB) R =
+      .ok (design.tick mode oracle "clkB" env R resetsB).1 :=
+  (oraat_resetDomains mode (by decide) (by decide) env R).run
+
+open resetDomains resetDomainsOraat in
+-- Only the synchronous reset of `clkB`.
+example (mode : Mode) (env : TickEnv design.iface) (R : design.State oracle) :
+    design.run mode oracle (design.tickEvents mode oracle "clkB" env R (· == "rstB")) R =
+      .ok (design.tick mode oracle "clkB" env R (· == "rstB")).1 :=
+  (oraat_resetDomains mode (by decide) (by decide) env R).run
+
+open resetDomainsOraat in
+-- The steps: the output, the rules, then the resets, each of which the
+-- kernel applies to the accumulator of `clkA` and to `seenA` (for `rstA`),
+-- leaving `accB` and `seenB` as they were, as the tick does.
+#guard steps "clkA" warm resetsA ==
+  ["value outA(0) = 2", "fire lookA", "fire bumpA", "reset rstA", "reset arstA"]
+open resetDomainsOraat in
+#guard sides "clkA" warm resetsA ==
+  (.ok "{ accA := 0x00#8, accB := 0x04#8, seenA := 0x00#8, seenB := 0x02#8 }",
+    "{ accA := 0x00#8, accB := 0x04#8, seenA := 0x00#8, seenB := 0x02#8 }")
+open resetDomainsOraat in
+#guard steps "clkB" warm resetsB ==
+  ["value outB(0) = 2", "fire lookB", "fire bumpB", "reset rstB", "reset arstB"]
+open resetDomainsOraat in
+#guard sides "clkB" warm resetsB ==
+  (.ok "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x00#8 }",
+    "{ accA := 0x02#8, accB := 0x00#8, seenA := 0x02#8, seenB := 0x00#8 }")
+open resetDomainsOraat in
+-- Each reset alone, at a tick of its clock, and none, from the first four
+-- states of a run: the kernel run of the tick's events is the tick.
+#guard [("clkA", ["rstA"]), ("clkA", ["arstA"]), ("clkA", []), ("clkB", ["rstB"]),
+    ("clkB", ["arstB"]), ("clkB", [])].all fun (c, rs) =>
+  (List.range 4).all fun n =>
+    let s := (resetDomains.design.cycles .fjfj resetDomains.oracle n
+      (resetDomains.design.init resetDomains.oracle) c).1
+    (sides c s (rs.contains ·)).1 == .ok (sides c s (rs.contains ·)).2
 
 /-! The byte below a sub-module, `Design.oraat_tree_externs`: `q` owns the
 byte and offers `peek` and `bump` (`x.add(1)`), and has a rule `dbl` of its
