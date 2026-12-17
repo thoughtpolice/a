@@ -91,7 +91,8 @@ theorem eval_shl {n m : Nat} (x : BitVec n) (y : BitVec m) :
   simp only [eval]
   split
   · rfl
-  · rw [BitVec.shiftLeft_eq_zero (by omega)]
+  · -- a shift by the width or more clears every bit
+    rw [BitVec.shiftLeft_eq_zero (by omega)]
     rfl
 
 end Binop

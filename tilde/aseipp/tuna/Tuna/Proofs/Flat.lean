@@ -61,14 +61,6 @@ theorem exists_block {n : Nat} (sz : Fin n → Nat) {q : Nat} (hq : q < offset s
 
 /-! ### Leaves -/
 
-namespace Module
-
-theorem length_leafOf (name : String) {I : Interface} (M : Module I) :
-    (M.leafOf name).length = M.size := by
-  rw [← length_leaves, ← leafOf_snd name, List.length_map]
-
-end Module
-
 /-! ### The leaves as children -/
 
 theorem length_flatScope {S : Scope} (children : (j : Fin S.length) → Module S[j].2) :
@@ -81,15 +73,13 @@ namespace Module
 
 theorem leaves_isAtom {I : Interface} (M : Module I) : ∀ x ∈ M.leaves, x.2.isAtom = true := by
   induction M with
-  | reg r => simp [leaves, isAtom]
-  | mem m => simp [leaves, isAtom]
-  | extern e I args => simp [leaves, isAtom]
   | node body children ih =>
     simp only [leaves, List.mem_append, List.mem_flatMap, List.mem_finRange, true_and,
       List.mem_singleton]
     rintro x (⟨j, hx⟩ | rfl)
     · exact ih j x hx
     · rfl
+  | _ => simp [leaves, isAtom]
 
 theorem flatten_isFlat {I : Interface} (M : Module I) : M.flatten.IsFlat := by
   cases M with
@@ -148,14 +138,12 @@ theorem ValAt.frame {V V' : (p : Fin T.length) → F (ch p)} {I : Interface} {M 
     (hf : ∀ p : Fin T.length, o ≤ p.val → p.val < o + M.size → V' p = V p) :
     ValAt ch F split V' M o s := by
   induction M generalizing o with
-  | reg r => intro p hp; rw [hf p (by omega) (by simp [Module.size]; omega)]; exact h p hp
-  | mem m => intro p hp; rw [hf p (by omega) (by simp [Module.size]; omega)]; exact h p hp
-  | extern e I args => intro p hp; rw [hf p (by omega) (by simp [Module.size]; omega)]; exact h p hp
   | node body children ih =>
     intro j
     have hb := Module.childStart_add_le children j
     have hs := Module.size_node body children
     exact ih j (h j) fun p h1 h2 => hf p (by omega) (by omega)
+  | _ => intro p hp; rw [hf p (by omega) (by simp [Module.size]; omega)]; exact h p hp
 
 /-- A value of a token's family is unique. -/
 theorem token_unique (tok : ∀ (I : Interface) (a b : F (Module.token I)), a = b) {I : Interface}
@@ -168,15 +156,6 @@ theorem ValAt.unique (tok : ∀ (I : Interface) (a b : F (Module.token I)), a = 
     (hpl : Placed ch M o) (h : ValAt ch F split V M o s) (h' : ValAt ch F split V' M o s) :
     ∀ p : Fin T.length, o ≤ p.val → p.val < o + M.size → V p = V' p := by
   induction M generalizing o with
-  | reg r =>
-    intro p h1 h2; simp [Module.size] at h2
-    exact eq_of_heq ((h p (by omega)).trans (h' p (by omega)).symm)
-  | mem m =>
-    intro p h1 h2; simp [Module.size] at h2
-    exact eq_of_heq ((h p (by omega)).trans (h' p (by omega)).symm)
-  | extern e I args =>
-    intro p h1 h2; simp [Module.size] at h2
-    exact eq_of_heq ((h p (by omega)).trans (h' p (by omega)).symm)
   | node body children ih =>
     intro p h1 h2
     rw [Module.size_node] at h2
@@ -190,6 +169,9 @@ theorem ValAt.unique (tok : ∀ (I : Interface) (a b : F (Module.token I)), a = 
         Fin.ext (show p.val = o + Module.childTotal children by omega)
       subst hpeq
       exact token_unique tok ht _ _
+  | _ =>
+    intro p h1 h2; simp [Module.size] at h2
+    exact eq_of_heq ((h p (by omega)).trans (h' p (by omega)).symm)
 
 theorem length_leafVals (tok : (I : Interface) → F (Module.token I)) {I : Interface}
     (M : Module I) (s : F M) : (leafVals F split tok M s).length = M.size := by
@@ -201,9 +183,6 @@ theorem valAt_of_leafVals (tok : (I : Interface) → F (Module.token I))
     (h : ∀ k (p : Fin T.length), p.val = o + k → ∀ x, (leafVals F split tok M s)[k]? = some x →
       HEq (V p) x.2) : ValAt ch F split V M o s := by
   induction M generalizing o with
-  | reg r => intro p hp; exact h 0 p hp _ rfl
-  | mem m => intro p hp; exact h 0 p hp _ rfl
-  | extern e I args => intro p hp; exact h 0 p hp _ rfl
   | node body children ih =>
     intro j
     apply ih j
@@ -216,6 +195,7 @@ theorem valAt_of_leafVals (tok : (I : Interface) → F (Module.token I))
     rw [getElem?_flatMap_append _ (fun i => (children i).size)
       (fun i => length_leafVals (split := split) tok (children i) _) _ j k hk]
     exact hx
+  | _ => intro p hp; exact h 0 p hp _ rfl
 
 end Values
 
@@ -239,14 +219,11 @@ theorem valAt_flatValOf (F : {I : Interface} → Module I → Type)
     exact (List.getElem?_eq_some_iff.mp hx).1
   refine (leafCast_heq _ _).trans ?_
   have h1 : (flatVals children F split tok R)[p.val]? = some x := by
-    rw [hp, flatVals]
-    rw [← List.append_nil ((List.finRange S.length).flatMap _)]
-    rw [getElem?_flatMap_append _ (fun i => (children i).size)
-      (fun i => length_leafVals (split := split) tok (children i) _) _ j k hk]
+    rw [hp, flatVals, ← List.append_nil ((List.finRange S.length).flatMap _),
+      getElem?_flatMap_append _ (fun i => (children i).size)
+        (fun i => length_leafVals (split := split) tok (children i) _) _ j k hk]
     exact hx
-  rw [List.getElem?_eq_some_iff] at h1
-  obtain ⟨_, h1⟩ := h1
-  rw [h1]
+  rw [(List.getElem?_eq_some_iff.mp h1).2]
 
 end Flat
 
@@ -269,15 +246,13 @@ theorem readVal_eq
     {V : (p : Fin T.length) → F (ch p)} {I : Interface} (M : Module I) (o : Nat) (h : Placed ch M o)
     (s : F M) (hv : ValAt ch F split V M o s) : readVal ch merge V M o h = s := by
   induction M generalizing o with
-  | reg r => exact eq_of_heq ((leafCast_heq _ _).trans (hv _ rfl))
-  | mem m => exact eq_of_heq ((leafCast_heq _ _).trans (hv _ rfl))
-  | extern e I args => exact eq_of_heq ((leafCast_heq _ _).trans (hv _ rfl))
   | node body children ih =>
     simp only [readVal]
     rw [← hms s]
     congr 1
     funext j
     exact ih j _ (h.1 j) _ (hv j)
+  | _ => exact eq_of_heq ((leafCast_heq _ _).trans (hv _ rfl))
 
 end Read
 
@@ -302,29 +277,22 @@ theorem logAt_flatLog {S : Scope} (body : Body S)
 @[simp] theorem unflatState_flatState (O : Oracle) {I : Interface} (M : Module I) (s : M.State O) :
     M.unflatState O (M.flatState O s) = s := by
   cases M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e I args => rfl
   | node body children =>
     funext j
     exact readVal_eq _ (fun _ => rfl) _ _ _ _ (stateAt_flatState O body children s j)
+  | _ => rfl
 
 @[simp] theorem unflatLog_flatLog {I : Interface} (M : Module I) (l : M.Log) :
     M.unflatLog (M.flatLog l) = l := by
   cases M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e I args => rfl
   | node body children =>
     funext j
     exact readVal_eq _ (fun _ => rfl) _ _ _ _ (logAt_flatLog body children l j)
+  | _ => rfl
 
 theorem flatState_injective (O : Oracle) {I : Interface} (M : Module I) :
     Function.Injective (M.flatState O) := fun a b h => by
   rw [← unflatState_flatState O M a, h, unflatState_flatState]
-
-theorem flatLog_injective {I : Interface} (M : Module I) : Function.Injective M.flatLog :=
-  fun a b h => by rw [← unflatLog_flatLog M a, h, unflatLog_flatLog]
 
 /-- A state of the flat module whose leaves hold those of `s` is `flatState s`. -/
 theorem eq_flatState (O : Oracle) {S : Scope} (body : Body S)

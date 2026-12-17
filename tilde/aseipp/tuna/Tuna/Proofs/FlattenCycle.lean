@@ -12,12 +12,13 @@ public import Tuna.Proofs.Semantics
 The proof that a tick of a module's flattening is a tick of the module
 (`Module.flatten_tick`), by lemmas that follow the definitions:
 
-- one constructor of `Body.cycleEval` at a time (`Body.cycleEval_let`, …),
-  that it only adds to α (`Body.cycleEval_alpha_prefix`), that a method body under
-  the caller's variables means what it means alone
-  (`Body.cycleEval_weakenTail`), and that `Action.readOnly` does what the
-  code does when it makes no action call and fails otherwise
-  (`Body.cycleEval_readOnly`, `Body.cycleEval_readOnly_alpha`);
+- with one constructor of `Body.cycleEval` at a time (`Body.cycleEval_let`,
+  …) and that it only adds to α (`Body.cycleEval_alpha_prefix`), from
+  `Tuna.Proofs.Semantics`: that a method body under the caller's variables
+  means what it means alone (`Body.cycleEval_weakenTail`), and that
+  `Action.readOnly` does what the code does when it makes no action call
+  and fails otherwise (`Body.cycleEval_readOnly`,
+  `Body.cycleEval_readOnly_alpha`);
 - one call of a leaf at its place, and of a token (`leaf_value`,
   `leaf_action`, `tokenCall_ok`), moved along equal leaves with `subst`;
 - the simulation of a node's code by its inlining (`nodeSim`, by induction
@@ -40,224 +41,9 @@ and not in the tree.
 
 namespace Tuna
 
-/-! ## Results that agree up to failures -/
-
-namespace Agree
-
-variable {ε A B C D : Type}
-
-theorem bind {r : A → B → Prop} {r' : C → D → Prop} {x : Except ε A} {y : Except ε B}
-    (h : Agree r x y) {f : A → Except ε C} {g : B → Except ε D}
-    (hfg : ∀ a b, r a b → Agree r' (f a) (g b)) : Agree r' (x.bind f) (y.bind g) := by
-  cases x <;> cases y <;> first | exact hfg _ _ h | exact h | trivial
-
-theorem map {r : A → B → Prop} {r' : C → D → Prop} {x : Except ε A} {y : Except ε B}
-    (h : Agree r x y) {f : A → C} {g : B → D} (hfg : ∀ a b, r a b → r' (f a) (g b)) :
-    Agree r' (x.map f) (y.map g) := by
-  cases x <;> cases y <;> first | exact hfg _ _ h | exact h | trivial
-
-theorem mono {r r' : A → B → Prop} {x : Except ε A} {y : Except ε B} (h : Agree r x y)
-    (hr : ∀ a b, r a b → r' a b) : Agree r' x y := by
-  cases x <;> cases y <;> first | exact hr _ _ h | exact h | trivial
-
-theorem error_left {r : A → B → Prop} {f : ε} {y : Except ε B} :
-    Agree r (.error f) y ↔ ∃ g, y = .error g := by
-  cases y <;> simp [Agree]
-
-end Agree
-
-theorem Except.bind_eq_ok {ε A B : Type} {x : Except ε A} {f : A → Except ε B} {b : B} :
-    x.bind f = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
-  cases x <;> simp [Except.bind]
-
-theorem Except.map_eq_ok {ε A B : Type} {x : Except ε A} {f : A → B} {b : B} :
-    x.map f = .ok b ↔ ∃ a, x = .ok a ∧ f a = b := by
-  cases x <;> simp [Except.map]
-
-/-! ## The cycle semantics, one constructor at a time -/
+/-! ## Inlined method bodies, in the cycle semantics -/
 
 namespace Body
-
-
-theorem cycleEval_let {S : Scope} {O : Oracle}
-    {children : (j : Fin S.length) → Module S[j].2}
-    (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L : ChildLog children) {Γ : Ctx} {σ τ : Ty} (x : String) (e : Action S Γ σ)
-    (body : Action S ((x, σ) :: Γ) τ) (ρ : Env Γ) (ℓ : ChildLog children) (α : List (Fin S.length))
-    (β : List (Fin S.length × Nat)) :
-    cycleEval mode inv R L (.let_ x e body) ρ ℓ α β =
-      (cycleEval mode inv R L e ρ ℓ α β).bind fun r =>
-        cycleEval mode inv R L body (.cons r.1 ρ) r.2.1 r.2.2.1 r.2.2.2 := by
-  simp only [cycleEval]
-  generalize cycleEval mode inv R L e ρ ℓ α β = x
-  rcases x with f | ⟨v, ℓ', α', β'⟩ <;> rfl
-
-theorem cycleEval_seq {S : Scope} {O : Oracle}
-    {children : (j : Fin S.length) → Module S[j].2}
-    (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L : ChildLog children) {Γ : Ctx} {τ : Ty} (a : Action S Γ .unit) (b : Action S Γ τ) (ρ : Env Γ)
-    (ℓ : ChildLog children) (α : List (Fin S.length)) (β : List (Fin S.length × Nat)) :
-    cycleEval mode inv R L (.seq a b) ρ ℓ α β =
-      (cycleEval mode inv R L a ρ ℓ α β).bind fun r =>
-        cycleEval mode inv R L b ρ r.2.1 r.2.2.1 r.2.2.2 := by
-  simp only [cycleEval]
-  generalize cycleEval mode inv R L a ρ ℓ α β = x
-  rcases x with f | ⟨v, ℓ', α', β'⟩ <;> rfl
-
-theorem cycleEval_ite {S : Scope} {O : Oracle}
-    {children : (j : Fin S.length) → Module S[j].2}
-    (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L : ChildLog children) {Γ : Ctx} {τ : Ty} (c : Action S Γ .bool) (t e : Action S Γ τ)
-    (ρ : Env Γ)
-    (ℓ : ChildLog children) (α : List (Fin S.length)) (β : List (Fin S.length × Nat)) :
-    cycleEval mode inv R L (.ite c t e) ρ ℓ α β =
-      (cycleEval mode inv R L c ρ ℓ α β).bind fun r =>
-        if r.1 = 1#1 then cycleEval mode inv R L t ρ r.2.1 r.2.2.1 r.2.2.2
-        else cycleEval mode inv R L e ρ r.2.1 r.2.2.1 r.2.2.2 := by
-  simp only [cycleEval]
-  generalize cycleEval mode inv R L c ρ ℓ α β = x
-  rcases x with f | ⟨v, ℓ', α', β'⟩ <;> rfl
-
-theorem cycleEval_unop {S : Scope} {O : Oracle}
-    {children : (j : Fin S.length) → Module S[j].2}
-    (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L : ChildLog children) {Γ : Ctx} {σ τ : Ty} (op : Unop σ τ) (a : Action S Γ σ) (ρ : Env Γ)
-    (ℓ : ChildLog children) (α : List (Fin S.length)) (β : List (Fin S.length × Nat)) :
-    cycleEval mode inv R L (.unop op a) ρ ℓ α β =
-      (cycleEval mode inv R L a ρ ℓ α β).map fun r => (op.eval r.1, r.2) := by
-  simp only [cycleEval]
-  generalize cycleEval mode inv R L a ρ ℓ α β = x
-  rcases x with f | ⟨v, ℓ', α', β'⟩ <;> rfl
-
-theorem cycleEval_binop {S : Scope} {O : Oracle}
-    {children : (j : Fin S.length) → Module S[j].2}
-    (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L : ChildLog children) {Γ : Ctx} {σ₁ σ₂ τ : Ty} (op : Binop σ₁ σ₂ τ) (a : Action S Γ σ₁)
-    (b : Action S Γ σ₂) (ρ : Env Γ) (ℓ : ChildLog children) (α : List (Fin S.length))
-    (β : List (Fin S.length × Nat)) :
-    cycleEval mode inv R L (.binop op a b) ρ ℓ α β =
-      (cycleEval mode inv R L a ρ ℓ α β).bind fun r =>
-        (cycleEval mode inv R L b ρ r.2.1 r.2.2.1 r.2.2.2).map fun r' =>
-          (op.eval r.1 r'.1, r'.2) := by
-  simp only [cycleEval]
-  generalize cycleEval mode inv R L a ρ ℓ α β = x
-  rcases x with f | ⟨v, ℓ', α', β'⟩
-  · rfl
-  · simp only [Except.bind]
-    generalize cycleEval mode inv R L b ρ ℓ' α' β' = y
-    rcases y with f | ⟨v', ℓ'', α'', β''⟩ <;> rfl
-
-theorem cycleEval_callValue {S : Scope} {O : Oracle}
-    {children : (j : Fin S.length) → Module S[j].2}
-    (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L : ChildLog children) {Γ : Ctx} (j : Fin S.length) (m : Fin S[j].2.values.length)
-    (arg : Action S Γ S[j].2.values[m].arg) (ρ : Env Γ) (ℓ : ChildLog children)
-    (α : List (Fin S.length)) (β : List (Fin S.length × Nat)) :
-    cycleEval .fjfj inv R L (.callValue j m arg) ρ ℓ α β =
-      (cycleEval .fjfj inv R L arg ρ ℓ α β).bind fun r =>
-        ((inv j).value m r.1 (R j) (L j) (r.2.1 j)).map fun x =>
-          (x.2, updateAt r.2.1 j x.1, r.2.2.1, (j, m.val) :: r.2.2.2) := by
-  simp only [cycleEval]
-  generalize cycleEval .fjfj inv R L arg ρ ℓ α β = x
-  rcases x with f | ⟨v, ℓ', α', β'⟩
-  · rfl
-  · simp only [Except.bind]
-    rw [ite_eq_right (by simp)]
-    generalize (inv j).value m v (R j) (L j) (ℓ' j) = y
-    rcases y with f | ⟨ℓj, r⟩ <;> rfl
-
-theorem cycleEval_callAction {S : Scope} {O : Oracle}
-    {children : (j : Fin S.length) → Module S[j].2}
-    (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L : ChildLog children) {Γ : Ctx} (j : Fin S.length) (m : Fin S[j].2.actions.length)
-    (arg : Action S Γ S[j].2.actions[m].arg) (ρ : Env Γ) (ℓ : ChildLog children)
-    (α : List (Fin S.length)) (β : List (Fin S.length × Nat)) :
-    cycleEval mode inv R L (.callAction j m arg) ρ ℓ α β =
-      (cycleEval mode inv R L arg ρ ℓ α β).bind fun r =>
-        if j ∈ r.2.2.1 then .error (.repeatedActionCall S[j].1)
-        else ((inv j).action m r.1 (R j) (L j) (r.2.1 j)).map fun ℓj =>
-          (0#0, updateAt r.2.1 j ℓj, j :: r.2.2.1, r.2.2.2) := by
-  simp only [cycleEval]
-  generalize cycleEval mode inv R L arg ρ ℓ α β = x
-  rcases x with f | ⟨v, ℓ', α', β'⟩
-  · rfl
-  · simp only [Except.bind]
-    split
-    · rfl
-    · generalize (inv j).action m v (R j) (L j) (ℓ' j) = y
-      rcases y with f | ℓj <;> rfl
-
-/-- An evaluation only adds to α. -/
-theorem cycleEval_alpha_prefix {S : Scope} {O : Oracle}
-    {children : (j : Fin S.length) → Module S[j].2}
-    (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
-    (L : ChildLog children) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) :
-    ∀ (ρ : Env Γ) (ℓ : ChildLog children) (α : List (Fin S.length)) (β : List (Fin S.length × Nat))
-      r, cycleEval mode inv R L a ρ ℓ α β = .ok r → ∃ ε, r.2.2.1 = ε ++ α := by
-  induction a with
-  | const v => intro ρ ℓ α β r h; cases h; exact ⟨[], rfl⟩
-  | var x => intro ρ ℓ α β r h; cases h; exact ⟨[], rfl⟩
-  | abort => intro ρ ℓ α β r h; cases h
-  | let_ x e body ihe ihb =>
-    intro ρ ℓ α β r h
-    rw [cycleEval_let, Except.bind_eq_ok] at h
-    obtain ⟨r₁, h₁, h₂⟩ := h
-    obtain ⟨ε₁, he₁⟩ := ihe _ _ _ _ _ h₁
-    obtain ⟨ε₂, he₂⟩ := ihb _ _ _ _ _ h₂
-    exact ⟨ε₂ ++ ε₁, by rw [he₂, he₁, List.append_assoc]⟩
-  | seq a b iha ihb =>
-    intro ρ ℓ α β r h
-    rw [cycleEval_seq, Except.bind_eq_ok] at h
-    obtain ⟨r₁, h₁, h₂⟩ := h
-    obtain ⟨ε₁, he₁⟩ := iha _ _ _ _ _ h₁
-    obtain ⟨ε₂, he₂⟩ := ihb _ _ _ _ _ h₂
-    exact ⟨ε₂ ++ ε₁, by rw [he₂, he₁, List.append_assoc]⟩
-  | ite c t e ihc iht ihe =>
-    intro ρ ℓ α β r h
-    rw [cycleEval_ite, Except.bind_eq_ok] at h
-    obtain ⟨r₁, h₁, h₂⟩ := h
-    obtain ⟨ε₁, he₁⟩ := ihc _ _ _ _ _ h₁
-    split at h₂
-    · obtain ⟨ε₂, he₂⟩ := iht _ _ _ _ _ h₂
-      exact ⟨ε₂ ++ ε₁, by rw [he₂, he₁, List.append_assoc]⟩
-    · obtain ⟨ε₂, he₂⟩ := ihe _ _ _ _ _ h₂
-      exact ⟨ε₂ ++ ε₁, by rw [he₂, he₁, List.append_assoc]⟩
-  | unop op a ih =>
-    intro ρ ℓ α β r h
-    rw [cycleEval_unop, Except.map_eq_ok] at h
-    obtain ⟨r₁, h₁, rfl⟩ := h
-    exact ih _ _ _ _ _ h₁
-  | binop op a b iha ihb =>
-    intro ρ ℓ α β r h
-    rw [cycleEval_binop, Except.bind_eq_ok] at h
-    obtain ⟨r₁, h₁, h₂⟩ := h
-    rw [Except.map_eq_ok] at h₂
-    obtain ⟨r₂, h₂, rfl⟩ := h₂
-    obtain ⟨ε₁, he₁⟩ := iha _ _ _ _ _ h₁
-    obtain ⟨ε₂, he₂⟩ := ihb _ _ _ _ _ h₂
-    exact ⟨ε₂ ++ ε₁, by simp only; rw [he₂, he₁, List.append_assoc]⟩
-  | callValue j m arg ih =>
-    intro ρ ℓ α β r h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i r₁ h₁
-      obtain ⟨ε₁, he₁⟩ := ih _ _ _ _ _ h₁
-      split at h
-      · cases h
-      · split at h
-        · cases h
-        · cases h; exact ⟨ε₁, he₁⟩
-  | callAction j m arg ih =>
-    intro ρ ℓ α β r h
-    rw [cycleEval_callAction, Except.bind_eq_ok] at h
-    obtain ⟨r₁, h₁, h₂⟩ := h
-    obtain ⟨ε₁, he₁⟩ := ih _ _ _ _ _ h₁
-    split at h₂
-    · cases h₂
-    · rw [Except.map_eq_ok] at h₂
-      obtain ⟨_, _, rfl⟩ := h₂
-      exact ⟨j :: ε₁, by simp only; rw [he₁, List.cons_append]⟩
 
 /-! ### Environments of inlined method bodies -/
 
@@ -265,6 +51,14 @@ theorem _root_.Tuna.Env.lookup_weakenTail {Γ : Ctx} : {Δ : Ctx} → {τ : Ty} 
     (ρ₂ : Env Γ) → (x : Var Δ τ) → (ρ₁.append ρ₂).lookup x.weakenTail = ρ₁.lookup x
   | _, _, .cons _ _, _, .here => rfl
   | _, _, .cons _ ρ₁, ρ₂, .there x => Env.lookup_weakenTail ρ₁ ρ₂ x
+
+/-- `Env.append` of a `cons`, read backwards, for rewriting under a binder. -/
+private theorem Env.cons_append {Γ Δ : Ctx} {b : String × Ty} (v : b.2.denote) (ρ₁ : Env Δ)
+    (ρ₂ : Env Γ) : Env.cons v (ρ₁.append ρ₂) = (Env.cons v ρ₁).append ρ₂ := rfl
+
+/-- An argument bound before the caller's variables, as `Env.append`. -/
+private theorem _root_.Tuna.Env.cons_eq_append {Γ : Ctx} {b : String × Ty} (v : b.2.denote)
+    (ρ : Env Γ) : Env.cons v ρ = ((Env.cons v .nil).append ρ : Env (b :: Γ)) := rfl
 
 /-- A method body under the caller's variables means what it means alone. -/
 theorem cycleEval_weakenTail {S : Scope} {O : Oracle}
@@ -275,45 +69,8 @@ theorem cycleEval_weakenTail {S : Scope} {O : Oracle}
       (β : List (Fin S.length × Nat)),
       cycleEval mode inv R L (a.weakenTail (Γ := Γ)) (ρ₁.append ρ₂) ℓ α β =
         cycleEval mode inv R L a ρ₁ ℓ α β := by
-  induction a with
-  | const v => intros; rfl
-  | var x => intro ρ₁ ρ₂ ℓ α β; simp only [Action.weakenTail, cycleEval, Env.lookup_weakenTail]
-  | abort => intros; rfl
-  | let_ x e body ihe ihb =>
-    intro ρ₁ ρ₂ ℓ α β
-    simp only [Action.weakenTail]
-    rw [cycleEval_let, cycleEval_let, ihe]
-    congr 1; funext r
-    exact ihb (.cons r.1 ρ₁) ρ₂ _ _ _
-  | seq a b iha ihb =>
-    intro ρ₁ ρ₂ ℓ α β
-    simp only [Action.weakenTail]
-    rw [cycleEval_seq, cycleEval_seq, iha]
-    congr 1; funext r
-    exact ihb ρ₁ ρ₂ _ _ _
-  | ite c t e ihc iht ihe =>
-    intro ρ₁ ρ₂ ℓ α β
-    simp only [Action.weakenTail]
-    rw [cycleEval_ite, cycleEval_ite, ihc]
-    congr 1; funext r
-    rw [iht, ihe]
-  | unop op a ih =>
-    intro ρ₁ ρ₂ ℓ α β
-    simp only [Action.weakenTail]
-    rw [cycleEval_unop, cycleEval_unop, ih]
-  | binop op a b iha ihb =>
-    intro ρ₁ ρ₂ ℓ α β
-    simp only [Action.weakenTail]
-    rw [cycleEval_binop, cycleEval_binop, iha]
-    congr 1; funext r
-    rw [ihb]
-  | callValue j m arg ih =>
-    intro ρ₁ ρ₂ ℓ α β
-    simp only [Action.weakenTail, cycleEval, ih]
-  | callAction j m arg ih =>
-    intro ρ₁ ρ₂ ℓ α β
-    simp only [Action.weakenTail]
-    rw [cycleEval_callAction, cycleEval_callAction, ih]
+  induction a <;> intro ρ₁ ρ₂ ℓ α β <;>
+    simp_all [Action.weakenTail, cycleEval, Env.lookup_weakenTail, Env.cons_append]
 
 /-! ### Read-only code -/
 
@@ -473,6 +230,18 @@ theorem cycleEval_readOnly {S : Scope} {O : Oracle}
       simp at this
       omega
 
+/-- A run of `readOnly a` from α is its run from `[]` with α put back. -/
+private theorem cycleEval_readOnly_nil {S : Scope} {O : Oracle}
+    {children : (j : Fin S.length) → Module S[j].2}
+    (inv : (j : Fin S.length) → Invoker O (children j)) (R : ChildState O children)
+    (L : ChildLog children) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) :
+    ∀ (ρ : Env Γ) (ℓ : ChildLog children) (α : List (Fin S.length))
+      (β : List (Fin S.length × Nat)),
+      cycleEval .fjfj inv R L a.readOnly ρ ℓ α β =
+        (cycleEval .fjfj inv R L a.readOnly ρ ℓ [] β).map fun r => (r.1, r.2.1, α, r.2.2.2) := by
+  induction a <;> intro ρ ℓ α β
+  all_goals grind [Action.readOnly, cycleEval, Except.map]
+
 /-- `readOnly a` does not look at α. -/
 theorem cycleEval_readOnly_alpha {S : Scope} {O : Oracle}
     {children : (j : Fin S.length) → Module S[j].2}
@@ -484,57 +253,9 @@ theorem cycleEval_readOnly_alpha {S : Scope} {O : Oracle}
           r.2.2.2 = r'.2.2.2)
         (cycleEval .fjfj inv R L a.readOnly ρ ℓ α β)
         (cycleEval .fjfj inv R L a.readOnly ρ ℓ α' β) := by
-  induction a with
-  | const v => intros; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  | var x => intros; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  | abort => intros; trivial
-  | let_ x e body ihe ihb =>
-    intro ρ ℓ α α' β
-    simp only [Action.readOnly]
-    rw [cycleEval_let, cycleEval_let]
-    refine Agree.bind (ihe ρ ℓ α α' β) fun r r' ⟨h1, h2, h3, h4, h5⟩ => ?_
-    have := ihb (.cons r.1 ρ) r.2.1 α α' r.2.2.2
-    rw [h1, h2, h5, h3, h4]; rw [h1, h2, h5] at this; exact this
-  | seq a b iha ihb =>
-    intro ρ ℓ α α' β
-    simp only [Action.readOnly]
-    rw [cycleEval_seq, cycleEval_seq]
-    refine Agree.bind (iha ρ ℓ α α' β) fun r r' ⟨h1, h2, h3, h4, h5⟩ => ?_
-    have := ihb ρ r.2.1 α α' r.2.2.2
-    rw [h3, h4]; rw [h2, h5] at this ⊢; exact this
-  | ite c t e ihc iht ihe =>
-    intro ρ ℓ α α' β
-    simp only [Action.readOnly]
-    rw [cycleEval_ite, cycleEval_ite]
-    refine Agree.bind (ihc ρ ℓ α α' β) fun r r' ⟨h1, h2, h3, h4, h5⟩ => ?_
-    rw [h1, h3, h4]; rw [h2, h5]
-    split
-    · exact iht ρ _ α α' _
-    · exact ihe ρ _ α α' _
-  | unop op a ih =>
-    intro ρ ℓ α α' β
-    simp only [Action.readOnly]
-    rw [cycleEval_unop, cycleEval_unop]
-    exact Agree.map (ih ρ ℓ α α' β) fun r r' ⟨h1, h2, h3, h4, h5⟩ =>
-      ⟨by simp only [h1], h2, h3, h4, h5⟩
-  | binop op a b iha ihb =>
-    intro ρ ℓ α α' β
-    simp only [Action.readOnly]
-    rw [cycleEval_binop, cycleEval_binop]
-    refine Agree.bind (iha ρ ℓ α α' β) fun r r' ⟨h1, h2, h3, h4, h5⟩ => ?_
-    have := ihb ρ r.2.1 α α' r.2.2.2
-    rw [h3, h4]; rw [h2, h5] at this ⊢
-    exact Agree.map this fun q q' ⟨g1, g2, g3, g4, g5⟩ => ⟨by simp only [h1, g1], g2, g3, g4, g5⟩
-  | callValue j m arg ih =>
-    intro ρ ℓ α α' β
-    simp only [Action.readOnly]
-    rw [cycleEval_callValue, cycleEval_callValue]
-    refine Agree.bind (ih ρ ℓ α α' β) fun r r' ⟨h1, h2, h3, h4, h5⟩ => ?_
-    rw [← h1, ← h2, ← h5]
-    cases (inv j).value m r.1 (R j) (L j) (r.2.1 j)
-    · trivial
-    · exact ⟨rfl, rfl, h3, h4, rfl⟩
-  | callAction j m arg ih => intros; trivial
+  intro ρ ℓ α α' β
+  rw [cycleEval_readOnly_nil _ _ _ _ _ _ α, cycleEval_readOnly_nil _ _ _ _ _ _ α']
+  cases cycleEval .fjfj inv R L a.readOnly ρ ℓ [] β <;> simp [Agree, Except.map]
 
 end Body
 
@@ -545,75 +266,25 @@ abbrev leafInv (O : Oracle) {T : Scope} (ch : (p : Fin T.length) → Module T[p]
     (p : Fin T.length) → Invoker O (ch p) :=
   fun p => Module.invoker .fjfj O T[p].1 (ch p)
 
-theorem Agree.map_right {ε A B C : Type} {r : A → B → Prop} {r' : A → C → Prop} {x : Except ε A}
-    {y : Except ε B} (h : Agree r x y) {g : B → C} (hg : ∀ a b, r a b → r' a (g b)) :
-    Agree r' x (y.map g) := by
-  cases x <;> cases y <;> first | exact hg _ _ h | exact h | trivial
-
-theorem Agree.map_left {ε A B C : Type} {r : A → B → Prop} {r' : C → B → Prop} {x : Except ε A}
-    {y : Except ε B} (h : Agree r x y) {f : A → C} (hf : ∀ a b, r a b → r' (f a) b) :
-    Agree r' (x.map f) y := by
-  cases x <;> cases y <;> first | exact hf _ _ h | exact h | trivial
-
 /-- An instance's invoker does not depend on its name, except for how
 failures are told. -/
 theorem invoker_value_name {O : Oracle} {I : Interface} (M : Module I) (n n' : String)
     (m : Fin I.values.length) (v : I.values[m].arg.denote) (s : M.State O) (L l : M.Log) :
     Agree Eq ((Module.invoker .fjfj O n M).value m v s L l)
       ((Module.invoker .fjfj O n' M).value m v s L l) := by
-  cases M with
-  | reg r =>
-    obtain ⟨k, hk⟩ := m
-    rcases k with _ | _ | k
-    · simp only [Module.invoker, Module.regInvoker, RegLog.read0]
-      split <;> first | trivial | exact rfl
-    · simp only [Module.invoker, Module.regInvoker, RegLog.read1]
-      split <;> first | trivial | exact rfl
-    · simp [Reg.iface] at hk; omega
-  | mem mm =>
-    obtain ⟨k, hk⟩ := m
-    rcases k with _ | _ | k
-    · simp only [Module.invoker, Module.memInvoker, MemLog.read0]
-      split <;> first | trivial | exact rfl
-    · simp only [Module.invoker, Module.memInvoker, MemLog.read1]
-      split <;> first | trivial | exact rfl
-    · simp [Mem.iface] at hk; omega
-  | extern e I args =>
-    simp only [Module.invoker, Module.externInvoker]
-    repeat' split
-    all_goals first | trivial | exact rfl
-  | node body children =>
-    simp only [Module.invoker]
-    split <;> first | trivial | exact rfl
+  cases M <;> (try obtain ⟨_ | _ | k, hk⟩ := m) <;>
+    simp only [Module.invoker, Module.regInvoker, Module.memInvoker, Module.externInvoker,
+      RegLog.read0, RegLog.read1, MemLog.read0, MemLog.read1] <;> repeat' split
+  all_goals first | trivial | exact rfl | simp [Reg.iface, Mem.iface] at hk
 
 theorem invoker_action_name {O : Oracle} {I : Interface} (M : Module I) (n n' : String)
     (m : Fin I.actions.length) (v : I.actions[m].arg.denote) (s : M.State O) (L l : M.Log) :
     Agree Eq ((Module.invoker .fjfj O n M).action m v s L l)
       ((Module.invoker .fjfj O n' M).action m v s L l) := by
-  cases M with
-  | reg r =>
-    obtain ⟨k, hk⟩ := m
-    rcases k with _ | _ | k
-    · simp only [Module.invoker, Module.regInvoker, RegLog.write0]
-      split <;> first | trivial | exact rfl
-    · simp only [Module.invoker, Module.regInvoker, RegLog.write1]
-      split <;> first | trivial | exact rfl
-    · simp [Reg.iface] at hk; omega
-  | mem mm =>
-    obtain ⟨k, hk⟩ := m
-    rcases k with _ | _ | k
-    · simp only [Module.invoker, Module.memInvoker, MemLog.write0]
-      split <;> first | trivial | exact rfl
-    · simp only [Module.invoker, Module.memInvoker, MemLog.write1]
-      split <;> first | trivial | exact rfl
-    · simp [Mem.iface] at hk; omega
-  | extern e I args =>
-    simp only [Module.invoker, Module.externInvoker]
-    repeat' split
-    all_goals first | trivial | exact rfl
-  | node body children =>
-    simp only [Module.invoker]
-    split <;> first | trivial | exact rfl
+  cases M <;> (try obtain ⟨_ | _ | k, hk⟩ := m) <;>
+    simp only [Module.invoker, Module.regInvoker, Module.memInvoker, Module.externInvoker,
+      RegLog.write0, RegLog.write1, MemLog.write0, MemLog.write1] <;> repeat' split
+  all_goals first | trivial | exact rfl | simp [Reg.iface, Mem.iface] at hk
 
 /-! ## A call of one leaf -/
 
@@ -630,10 +301,7 @@ theorem cycleEval_callValueAs {T : Scope} {O : Oracle} {ch : (p : Fin T.length) 
         Body.cycleEval .fjfj inv RT LT (Action.callValueAs p h m (.const r.1)) ρ r.2.1 r.2.2.1
           r.2.2.2 := by
   subst h
-  simp only [Action.callValueAs]
-  rw [Body.cycleEval_callValue]
-  congr 1; funext r
-  rw [Body.cycleEval_callValue]
+  simp only [Action.callValueAs, Body.cycleEval_callValue]
   rfl
 
 theorem cycleEval_callActionAs {T : Scope} {O : Oracle} {ch : (p : Fin T.length) → Module T[p].2}
@@ -648,10 +316,7 @@ theorem cycleEval_callActionAs {T : Scope} {O : Oracle} {ch : (p : Fin T.length)
         Body.cycleEval .fjfj inv RT LT (Action.callActionAs p h m (.const r.1)) ρ r.2.1 r.2.2.1
           r.2.2.2 := by
   subst h
-  simp only [Action.callActionAs]
-  rw [Body.cycleEval_callAction]
-  congr 1; funext r
-  rw [Body.cycleEval_callAction]
+  simp only [Action.callActionAs, Body.cycleEval_callAction]
   rfl
 
 /-- A value call of a leaf of the flat module is the call of the leaf it
@@ -670,10 +335,7 @@ theorem leaf_value {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : 
   obtain ⟨h1, h2⟩ := Sigma.mk.inj hM
   subst h1
   cases h2; cases hs; cases hL; cases hl
-  simp only [Action.callValueAs]
-  rw [Body.cycleEval_callValue]
-  show Agree _ _ (Except.map (fun x => (x.2, updateAt ℓT p x.1, αT, (p, m.val) :: βT))
-    ((Module.invoker .fjfj O T[p].1 (ch p)).value m v (RT p) (LT p) (ℓT p)))
+  simp only [Action.callValueAs, Body.cycleEval_callValue]
   refine Agree.map_right (invoker_value_name (ch p) name T[p].1 m v (RT p) (LT p) (ℓT p)) ?_
   rintro a b rfl
   exact ⟨rfl, by simp, fun q hq => updateAt_ne _ _ hq, rfl⟩
@@ -695,12 +357,8 @@ theorem leaf_action {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O :
   obtain ⟨h1, h2⟩ := Sigma.mk.inj hM
   subst h1
   cases h2; cases hs; cases hL; cases hl
-  simp only [Action.callActionAs]
-  rw [Body.cycleEval_callAction]
-  show Agree _ _ (if p ∈ αT then _ else _)
-  rw [ite_eq_right hp]
-  show Agree _ _ (Except.map (fun x => (0#0, updateAt ℓT p x, p :: αT, βT))
-    ((Module.invoker .fjfj O T[p].1 (ch p)).action m v (RT p) (LT p) (ℓT p)))
+  simp only [Action.callActionAs, Body.cycleEval_callAction, Body.cycleEval, Except.bind, hp,
+    ite_false]
   refine Agree.map_right (invoker_action_name (ch p) name T[p].1 m v (RT p) (LT p) (ℓT p)) ?_
   rintro a b rfl
   exact ⟨by simp, fun q hq => updateAt_ne _ _ hq, rfl⟩
@@ -715,11 +373,7 @@ theorem leaf_action_blocked {T : Scope} {ch : (p : Fin T.length) → Module T[p]
     ∃ f, Body.cycleEval .fjfj inv RT LT (Action.callActionAs p h m (.const v)) ρ ℓT αT βT =
       .error f := by
   subst h
-  simp only [Action.callActionAs]
-  rw [Body.cycleEval_callAction]
-  show ∃ f, (if p ∈ αT then _ else _) = _
-  rw [ite_eq_left hp]
-  exact ⟨_, rfl⟩
+  simp [Action.callActionAs, Body.cycleEval, hp]
 
 /-! ## Tokens -/
 
@@ -752,11 +406,7 @@ theorem tokenCall_blocked {T : Scope} {ch : (p : Fin T.length) → Module T[p].2
       βT =
       .error f := by
   have hI : T[tok].2 = tokenIface I := congrArg Sigma.fst hM
-  simp only [CallTr.tokenCall]
-  rw [dite_eq_left htok, dite_eq_left hI, Body.cycleEval_callAction]
-  show ∃ f, (if _ ∈ αT then _ else _) = _
-  rw [ite_eq_left hin]
-  exact ⟨_, rfl⟩
+  simp [CallTr.tokenCall, htok, hI, Body.cycleEval, hin]
 
 /-- The token call, when the token has not been called yet. -/
 theorem tokenCall_ok {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
@@ -768,16 +418,11 @@ theorem tokenCall_ok {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O 
       βT =
       .ok (0#0, updateAt ℓT ⟨tok, htok⟩ l', ⟨tok, htok⟩ :: αT, βT) := by
   have hI : T[tok].2 = tokenIface I := congrArg Sigma.fst hM
-  simp only [CallTr.tokenCall]
-  rw [dite_eq_left htok, dite_eq_left hI, Body.cycleEval_callAction]
-  show ∃ l', (if _ ∈ αT then _ else _) = _
-  rw [ite_eq_right hin]
-  obtain ⟨l', hl'⟩ := leaf_token_action RT LT ℓT ⟨tok, htok⟩ (Module.token I) hM
-    (fun n m v s L l => ⟨l, token_action_ok O I n m v s L l⟩) _ 0
-  refine ⟨l', ?_⟩
-  show Except.map _ ((leafInv O ch ⟨tok, htok⟩).action _ 0 (RT _) (LT _) (ℓT _)) = _
-  rw [hl']
-  rfl
+  have hok := leaf_token_action RT LT ℓT ⟨tok, htok⟩ (Module.token I) hM
+    (fun n m v s L l => ⟨l, token_action_ok O I n m v s L l⟩)
+  simp only [CallTr.tokenCall, htok, hI, dite_true, Body.cycleEval, hin, ite_false]
+  obtain ⟨l', hl'⟩ := hok _ 0
+  exact ⟨l', by rw [hl']⟩
 
 /-! ## Blocks -/
 
@@ -808,14 +453,9 @@ theorem inBlock_carrier {S : Scope} (children : (j : Fin S.length) → Module S[
 
 theorem Body.firstCalled_eq_none {S : Scope} (α : List (Fin S.length)) :
     Body.firstCalled α = none ↔ α = [] := by
-  unfold Body.firstCalled
-  rw [List.find?_eq_none]
-  constructor
-  · intro h
-    cases α with
-    | nil => rfl
-    | cons j α => exact absurd (List.mem_finRange j) fun hm => h j hm (by simp)
-  · rintro rfl; simp
+  cases α with
+  | nil => simp [Body.firstCalled]
+  | cons j α => simpa [Body.firstCalled, List.find?_eq_none] using ⟨j, by simp⟩
 
 /-! ## How the flat evaluation follows the tree's -/
 
@@ -852,14 +492,6 @@ theorem Step.refl {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2}
   { h with frameLog := fun _ _ => rfl, frameAlpha := ⟨[], rfl, by simp⟩, grow := ⟨[], rfl⟩,
            same := by simp }
 
-theorem append_eq_self_iff {A : Type} {e : List A} {l : List A} : e ++ l = l ↔ e = [] := by
-  constructor
-  · intro h
-    have := congrArg List.length h
-    simp only [List.length_append] at this
-    exact List.eq_nil_of_length_eq_zero (by omega)
-  · rintro rfl; rfl
-
 theorem Step.trans {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2}
     {children : (j : Fin S.length) → Module S[j].2} {o : Nat} {α₀ : List (Fin S.length)}
     {ℓT₀ : Body.ChildLog ch} {αT₀ : List (Fin T.length)} {ℓ₁ : Body.ChildLog children}
@@ -871,36 +503,65 @@ theorem Step.trans {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2}
   toPre := h₂.toPre
   frameLog p hp := (h₂.frameLog p hp).trans (h₁.frameLog p hp)
   frameAlpha := by
-    obtain ⟨δ₁, h1, hd1⟩ := h₁.frameAlpha
-    obtain ⟨δ₂, h2, hd2⟩ := h₂.frameAlpha
-    refine ⟨δ₂ ++ δ₁, by rw [h2, h1, List.append_assoc], fun p hp => ?_⟩
-    rcases List.mem_append.mp hp with hp | hp
-    · exact hd2 p hp
-    · exact hd1 p hp
+    obtain ⟨δ₁, rfl, hd1⟩ := h₁.frameAlpha
+    obtain ⟨δ₂, rfl, hd2⟩ := h₂.frameAlpha
+    exact ⟨δ₂ ++ δ₁, by simp, by grind⟩
   grow := by
-    obtain ⟨ε₁, h1⟩ := h₁.grow
-    obtain ⟨ε₂, h2⟩ := h₂.grow
-    exact ⟨ε₂ ++ ε₁, by rw [h2, h1, List.append_assoc]⟩
+    obtain ⟨ε₁, rfl⟩ := h₁.grow
+    obtain ⟨ε₂, rfl⟩ := h₂.grow
+    exact ⟨ε₂ ++ ε₁, by simp⟩
   same := by
-    obtain ⟨ε₁, he1⟩ := h₁.grow
-    obtain ⟨ε₂, he2⟩ := h₂.grow
-    obtain ⟨δ₁, hd1, _⟩ := h₁.frameAlpha
-    obtain ⟨δ₂, hd2, _⟩ := h₂.frameAlpha
+    obtain ⟨ε₁, rfl⟩ := h₁.grow
+    obtain ⟨ε₂, rfl⟩ := h₂.grow
+    obtain ⟨δ₁, rfl, _⟩ := h₁.frameAlpha
+    obtain ⟨δ₂, rfl, _⟩ := h₂.frameAlpha
     have s₁ := h₁.same
     have s₂ := h₂.same
-    rw [he1] at s₁; rw [he2] at s₂; rw [hd1] at s₁; rw [hd2] at s₂
-    rw [he2, he1, hd2, hd1, ← List.append_assoc, ← List.append_assoc, append_eq_self_iff,
-      append_eq_self_iff, List.append_eq_nil_iff, List.append_eq_nil_iff]
-    rw [append_eq_self_iff, append_eq_self_iff] at s₁ s₂
-    constructor
-    · rintro ⟨h2, h1⟩; exact ⟨s₂.mp h2, s₁.mp h1⟩
-    · rintro ⟨h2, h1⟩; exact ⟨s₂.mpr h2, s₁.mpr h1⟩
+    simp_all [← List.append_assoc]
 
 theorem LogAt.frame {T : Scope} {ch : (p : Fin T.length) → Module T[p].2}
     {V V' : Body.ChildLog ch} {I : Interface} {M : Module I} {o : Nat} {l : M.Log}
     (h : Module.LogAt ch V M o l) (hf : ∀ p, InBlock o M.size p → V' p = V p) :
     Module.LogAt ch V' M o l :=
   ValAt.frame h fun p h1 h2 => hf p ⟨h1, h2⟩
+
+/-- `Agree.bind` for the simulation: `Step` from the start to the point
+after the first evaluation, then from there on. -/
+theorem Step.bind {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2}
+    {children : (j : Fin S.length) → Module S[j].2} {o : Nat} {α : List (Fin S.length)}
+    {ℓT : Body.ChildLog ch} {αT : List (Fin T.length)} {A B : Type} {F₁ F₂ : Type}
+    {x : Except Failure (A × Body.ChildLog children × List (Fin S.length) × F₁)}
+    {y : Except Failure (A × Body.ChildLog ch × List (Fin T.length) × F₂)}
+    {f : A × Body.ChildLog children × List (Fin S.length) × F₁ →
+      Except Failure (B × Body.ChildLog children × List (Fin S.length) × F₁)}
+    {g : A × Body.ChildLog ch × List (Fin T.length) × F₂ →
+      Except Failure (B × Body.ChildLog ch × List (Fin T.length) × F₂)}
+    (h : Agree (fun r rT => r.1 = rT.1 ∧ Step ch children o α ℓT αT r.2.1 r.2.2.1 rT.2.1 rT.2.2.1)
+      x y)
+    (hfg : ∀ r rT, r.1 = rT.1 → Step ch children o α ℓT αT r.2.1 r.2.2.1 rT.2.1 rT.2.2.1 →
+      Agree (fun q qT => q.1 = qT.1 ∧
+          Step ch children o r.2.2.1 rT.2.1 rT.2.2.1 q.2.1 q.2.2.1 qT.2.1 qT.2.2.1)
+        (f r) (g rT)) :
+    Agree (fun q qT => q.1 = qT.1 ∧ Step ch children o α ℓT αT q.2.1 q.2.2.1 qT.2.1 qT.2.2.1)
+      (x.bind f) (y.bind g) :=
+  Agree.bind h fun r rT ⟨hv, hs⟩ =>
+    Agree.mono (hfg r rT hv hs) fun _ _ ⟨h1, h2⟩ => ⟨h1, hs.trans h2⟩
+
+/-- The children's logs, after child `j`'s log changed in its own block only. -/
+theorem LogAt.updateAt {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2}
+    {children : (j : Fin S.length) → Module S[j].2} {o : Nat} {V V' : Body.ChildLog ch}
+    {ℓ : Body.ChildLog children}
+    (h : ∀ j, Module.LogAt ch V (children j) (o + Module.childStart children j) (ℓ j))
+    (j : Fin S.length) {lj : (children j).Log}
+    (hlog : Module.LogAt ch V' (children j) (o + Module.childStart children j) lj)
+    (hframe : ∀ q, ¬ InBlock (o + Module.childStart children j) (children j).size q →
+      V' q = V q) (j' : Fin S.length) :
+    Module.LogAt ch V' (children j') (o + Module.childStart children j')
+      (Tuna.updateAt ℓ j lj j') := by
+  by_cases hj : j' = j
+  · subst hj; rw [updateAt_same]; exact hlog
+  · rw [updateAt_ne _ _ hj]
+    exact LogAt.frame (h j') fun q hq => hframe q (inBlock_disjoint children o hj q hq)
 
 /-- A value call on child `j` that changed only `j`'s block. -/
 theorem Step.callValue {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2}
@@ -913,11 +574,7 @@ theorem Step.callValue {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2}
     (hframe : ∀ q, ¬ InBlock (o + Module.childStart children j) (children j).size q →
       ℓT' q = ℓT q) :
     Step ch children o α₀ ℓT₀ αT₀ (updateAt ℓ j lj) α ℓT' αT where
-  log j' := by
-    by_cases hj : j' = j
-    · subst hj; rw [updateAt_same]; exact hlog
-    · rw [updateAt_ne _ _ hj]
-      exact LogAt.frame (hs.log j') fun q hq => hframe q (inBlock_disjoint children o hj q hq)
+  log := LogAt.updateAt hs.log j hlog hframe
   called := hs.called
   fresh := hs.fresh
   frameLog q hq := by
@@ -941,56 +598,25 @@ theorem Step.callAction {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2
       (∀ q ∈ δ, InBlock (o + Module.childStart children j) (children j).size q) ∧
       ∃ q ∈ δ, q.val = o + Module.childStart children j + (children j).size - 1) :
     Step ch children o α₀ ℓT₀ αT₀ (updateAt ℓ j lj) (j :: α) ℓT' αT' := by
-  obtain ⟨δ, hαT', hδne, hδin, q₀, hq₀, hq₀v⟩ := hδ
-  subst hαT'
+  obtain ⟨δ, rfl, hδne, hδin, q₀, hq₀, hq₀v⟩ := hδ
+  have hv := hs.callValue j lj ℓT' hlog hframe
+  have hout j' (hj' : j' ≠ j) p (hp : p ∈ δ) :=
+    inBlock_disjoint children o (Ne.symm hj') p (hδin p hp)
+  have hcar := inBlock_carrier children o (n := T.length)
+  have hchild := inBlock_child children o j (n := T.length)
+  have hfresh := hs.fresh
+  have hcalled := hs.called
+  obtain ⟨ε, rfl⟩ := hs.grow
+  obtain ⟨δ₁, rfl, hd1⟩ := hs.frameAlpha
   exact {
-  log := fun j' => by
-    by_cases hj' : j' = j
-    · subst hj'; rw [updateAt_same]; exact hlog
-    · rw [updateAt_ne _ _ hj']
-      exact LogAt.frame (hs.log j') fun q hq => hframe q (inBlock_disjoint children o hj' q hq)
-  called := fun j' => by
-    by_cases hj' : j' = j
-    · subst hj'
-      simp only [List.mem_cons, true_or, true_iff]
-      exact ⟨q₀, List.mem_append_left _ hq₀, hq₀v⟩
-    · rw [List.mem_cons, hs.called j']
-      simp only [hj', false_or, List.mem_append]
-      constructor
-      · rintro ⟨p, hp, hpv⟩; exact ⟨p, .inr hp, hpv⟩
-      · rintro ⟨p, hp | hp, hpv⟩
-        · exact absurd (inBlock_carrier children o j' p hpv)
-            (inBlock_disjoint children o (Ne.symm hj') p (hδin p hp))
-        · exact ⟨p, hp, hpv⟩
-  fresh := fun j' hj' p hp => by
-    simp only [List.mem_cons, not_or] at hj'
-    rcases List.mem_append.mp hp with hp | hp
-    · exact inBlock_disjoint children o (Ne.symm hj'.1) p (hδin p hp)
-    · exact hs.fresh j' hj'.2 p hp
-  frameLog := fun q hq => by
-    rw [hframe q fun h => hq (inBlock_child children o j q h)]
-    exact hs.frameLog q hq
-  frameAlpha := by
-    obtain ⟨δ₁, h1, hd1⟩ := hs.frameAlpha
-    refine ⟨δ ++ δ₁, by rw [h1, List.append_assoc], fun p hp => ?_⟩
-    rcases List.mem_append.mp hp with hp | hp
-    · exact inBlock_child children o j p (hδin p hp)
-    · exact hd1 p hp
-  grow := by
-    obtain ⟨ε, h1⟩ := hs.grow
-    exact ⟨j :: ε, by rw [h1, List.cons_append]⟩
-  same := by
-    obtain ⟨ε, he⟩ := hs.grow
-    obtain ⟨δ₁, hd1, _⟩ := hs.frameAlpha
-    rw [he, hd1]
-    constructor
-    · intro h
-      have := congrArg List.length h
-      simp at this
-      omega
-    · intro h
-      rw [← List.append_assoc, append_eq_self_iff] at h
-      exact absurd (List.append_eq_nil_iff.mp h).1 hδne }
+    log := hv.log
+    called := by grind
+    fresh := by grind
+    frameLog := hv.frameLog
+    frameAlpha := ⟨δ ++ δ₁, by simp, by grind⟩
+    grow := ⟨j :: ε, rfl⟩
+    same := iff_of_false (fun h => by have := congrArg List.length h; simp at this; omega)
+      (by simp_all [← List.append_assoc]) }
 
 /-- The simulation for a node's code: evaluating `a` in the node, with its
 children's invokers, and evaluating `a` inlined in the flat module, with
@@ -1055,6 +681,17 @@ theorem valAt_leaf {T : Scope} {ch : (p : Fin T.length) → Module T[p].2}
 theorem size_leaf {I : Interface} (M : Module I) (hM : M.isLeaf = true) : M.size = 1 := by
   cases M <;> first | rfl | cases hM
 
+/-- A leaf's place is in its block. -/
+theorem inBlock_leaf {T : Scope} {I : Interface} {M : Module I} (hM : M.isLeaf = true) {o : Nat}
+    (hp : o < T.length) : InBlock o M.size (⟨o, hp⟩ : Fin T.length) := by
+  unfold InBlock; simp [size_leaf M hM]
+
+/-- The log of a leaf is the log at its place. -/
+theorem logAt_leaf {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {I : Interface}
+    {M : Module I} (hM : M.isLeaf = true) {o : Nat} (hp : o < T.length) {V : Body.ChildLog ch}
+    {r : M.Log} (h : HEq (V ⟨o, hp⟩) r) : Module.LogAt ch V M o r :=
+  (valAt_leaf M hM o r).mpr fun q hq => by obtain rfl : q = ⟨o, hp⟩ := Fin.ext hq; exact h
+
 /-- The argument of a translated call is evaluated first. -/
 theorem eval_callTr_value {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (inv : (p : Fin T.length) → Invoker O (ch p)) (RT : Body.ChildState O ch)
@@ -1069,9 +706,7 @@ theorem eval_callTr_value {T : Scope} {ch : (p : Fin T.length) → Module T[p].2
   cases hM : M.isLeaf
   · cases M with
     | node body children =>
-      show Body.cycleEval _ _ _ _ (.let_ _ _ _) _ _ _ _ = (Body.cycleEval _ _ _ _ _ _ _ _ _).bind
-        fun r => Body.cycleEval _ _ _ _ (.let_ _ _ _) _ _ _ _
-      rw [Body.cycleEval_let]
+      simp only [Module.callTr, CallTr.inlined, Body.cycleEval_let]
       rfl
     | _ => cases hM
   · obtain ⟨hp, hMe⟩ := placed_leaf M hM o hpl
@@ -1092,9 +727,7 @@ theorem eval_callTr_action {T : Scope} {ch : (p : Fin T.length) → Module T[p].
   cases hM : M.isLeaf
   · cases M with
     | node body children =>
-      show Body.cycleEval _ _ _ _ (.let_ _ _ _) _ _ _ _ = (Body.cycleEval _ _ _ _ _ _ _ _ _).bind
-        fun r => Body.cycleEval _ _ _ _ (.let_ _ _ _) _ _ _ _
-      rw [Body.cycleEval_let]
+      simp only [Module.callTr, CallTr.inlined, Body.cycleEval_let]
       rfl
     | _ => cases hM
   · obtain ⟨hp, hMe⟩ := placed_leaf M hM o hpl
@@ -1126,13 +759,9 @@ theorem step_value {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : 
         ((body.values m).inline (Module.childTr T children o)) (.cons v .nil) ℓT [] βT
       have hind := Body.cycleEval_readOnly_alpha (leafInv O ch) RT LT
         ((body.values m).inline (Module.childTr T children o)) (.cons v .nil) ℓT αT [] βT
-      show Agree _ _ (Body.cycleEval _ _ _ _ (.let_ "arg" (.const v)
-        (((body.values m).inline (Module.childTr T children o)).readOnly.weakenTail)) ρ ℓT αT βT)
-      rw [Body.cycleEval_let]
-      show Agree _ _ (Body.cycleEval _ _ _ _
-        (((body.values m).inline (Module.childTr T children o)).readOnly.weakenTail)
-        ((Env.cons v .nil).append ρ) ℓT αT βT)
-      rw [Body.cycleEval_weakenTail]
+      -- the inlined call: the read-only body under the argument
+      simp only [Module.callTr, CallTr.inlined, Body.cycleEval]
+      rw [Env.cons_eq_append, Body.cycleEval_weakenTail]
       simp only [Module.invoker, Body.cycleValue]
       revert hsim hro hind
       generalize Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (children j)) s L
@@ -1144,43 +773,22 @@ theorem step_value {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : 
       generalize Body.cycleEval .fjfj (leafInv O ch) RT LT
         ((body.values m).inline (Module.childTr T children o)).readOnly (.cons v .nil) ℓT αT βT = W
       intro hsim hro hind
+      have := Module.size_node body children
       rcases X with f | ⟨v', ℓ', α', β'⟩ <;> rcases Y with g | ⟨vT, ℓT', αT', βT'⟩ <;>
-        simp only [Agree] at hsim
-      · -- both failed: so did the read-only run
-        rcases Z with _ | z <;> simp only [Body.ROrel] at hro
-        rcases W with _ | w <;> simp only [Agree] at hind
-        trivial
-      · obtain ⟨hv, hstep⟩ := hsim
-        by_cases hα : α' = []
-        · -- no action call: the read-only run is the run
-          have hαT : αT' = [] := hstep.same.mp hα
-          subst hα
-          rcases Z with _ | z <;> simp only [Body.ROrel] at hro
-          · exact absurd hαT hro
-          · obtain ⟨rfl, -⟩ := hro
-            rcases W with _ | w <;> simp only [Agree] at hind
-            obtain ⟨h1, h2, h3, h4, -⟩ := hind
-            have hfc : Body.firstCalled ([] : List (Fin S.length)) = none :=
-              (Body.firstCalled_eq_none _).mpr rfl
-            dsimp only
-            rw [hfc]
-            refine ⟨hv.trans h1.symm, ?_, fun q hq => ?_, h3⟩
-            · rw [h2]; exact hstep.log
-            · rw [h2]
-              exact hstep.frameLog q fun h => hq (by
-                have := Module.size_node body children
-                unfold InBlock at h ⊢; omega)
-        · -- an action call: both fail
-          have hαT : αT' ≠ [] := fun h => hα (hstep.same.mpr h)
-          obtain ⟨j, hj⟩ : ∃ j, Body.firstCalled α' = some j := by
-            cases h : Body.firstCalled α' with
-            | none => exact absurd ((Body.firstCalled_eq_none _).mp h) hα
-            | some j => exact ⟨j, rfl⟩
-          dsimp only
-          rw [hj]
-          rcases Z with _ | z <;> simp only [Body.ROrel] at hro
-          · rcases W with _ | w <;> simp only [Agree] at hind; trivial
-          · obtain ⟨rfl, h⟩ := hro; exact absurd h hαT
+        rcases Z with _ | z <;> rcases W with _ | w <;>
+        simp only [Agree, Body.ROrel] at hsim hro hind ⊢
+      all_goals try trivial
+      · -- an action call: the read-only run failed, and the call fails
+        rcases h : Body.firstCalled α' with _ | j
+        · exact hro (hsim.2.same.mp ((Body.firstCalled_eq_none _).mp h))
+        · trivial
+      · -- no action call: the read-only run is the run
+        obtain ⟨rfl, hstep⟩ := hsim
+        obtain ⟨rfl, hz⟩ := hro
+        obtain ⟨h1, h2, h3, -, -⟩ := hind
+        rw [(Body.firstCalled_eq_none _).mpr (hstep.same.mpr hz)]
+        refine ⟨h1.symm, h2 ▸ hstep.log, fun q hq => h2 ▸ hstep.frameLog q fun h => hq ?_, h3⟩
+        unfold InBlock at *; omega
     | _ => cases hM
   · obtain ⟨hp, hMe⟩ := placed_leaf M hM o hpl
     have hI := congrArg Sigma.fst (hMe hp)
@@ -1189,14 +797,8 @@ theorem step_value {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : 
     have hL' := (valAt_leaf M hM o L).mp hL
     have hl' := (valAt_leaf M hM o l).mp hl
     refine Agree.mono (leaf_value RT LT ⟨o, hp⟩ hI M (hMe hp) name s (hs' _ rfl) L (hL' _ rfl) m v
-      ρ ℓT
-      αT βT l (hl' _ rfl)) ?_
-    rintro r rT ⟨h1, h2, h3, h4⟩
-    refine ⟨h1, (valAt_leaf M hM o r.1).mpr fun q hq => ?_, fun q hq => h3 q ?_, h4⟩
-    · have : q = ⟨o, hp⟩ := Fin.ext hq
-      subst this; exact h2
-    · intro he; subst he
-      exact hq ⟨Nat.le_refl _, by rw [size_leaf M hM]; simp⟩
+      ρ ℓT αT βT l (hl' _ rfl)) fun r rT ⟨h1, h2, h3, h4⟩ =>
+      ⟨h1, logAt_leaf hM hp h2, fun q hq => h3 q fun he => hq (he ▸ inBlock_leaf hM hp), h4⟩
 
 theorem step_action {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (RT : Body.ChildState O ch) (LT : Body.ChildLog ch) {I : Interface} (M : Module I)
@@ -1221,64 +823,29 @@ theorem step_action {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O :
       have htokin : InBlock o (Module.node body children).size tok := by
         unfold InBlock; simp only [tok]; omega
       have hnot : tok ∉ αT := fun h => hfresh tok h htokin
-      show Agree _ _ (Body.cycleEval _ _ _ _ (.let_ "arg" (.const v)
-        (.seq (CallTr.tokenCall T body.iface (o + Module.childTotal children) m)
-          ((body.actions m).inline (Module.childTr T children o)).weakenTail)) ρ ℓT αT βT)
-      rw [Body.cycleEval_let]
-      show Agree _ _ (Body.cycleEval _ _ _ _ (.seq (CallTr.tokenCall T body.iface
-          (o + Module.childTotal children) m)
-          ((body.actions m).inline (Module.childTr T children o)).weakenTail)
-          (Env.cons (b := ("arg", body.iface.actions[m].arg)) v ρ) ℓT αT βT)
-      rw [Body.cycleEval_seq]
+      -- the inlined call: the token's call, then the body under the argument
       obtain ⟨l', hl'⟩ := tokenCall_ok RT LT body.iface (o + Module.childTotal children) htok
         (htokM htok) m (Env.cons (b := ("arg", body.iface.actions[m].arg)) v ρ) ℓT αT βT hnot
-      rw [hl']
-      show Agree _ _ (Body.cycleEval _ _ _ _
-        ((body.actions m).inline (Module.childTr T children o)).weakenTail
-        ((Env.cons v .nil).append ρ) (updateAt ℓT tok l') (tok :: αT) βT)
-      rw [Body.cycleEval_weakenTail]
+      simp only [Module.callTr, CallTr.inlined, Body.cycleEval, hl']
+      rw [Env.cons_eq_append, Body.cycleEval_weakenTail]
+      have hb := Module.childStart_add_le children
+      have hpos k := Module.size_pos (children k)
       have hpre : Pre ch children o l [] (updateAt ℓT tok l') (tok :: αT) := by
-        refine ⟨fun k => LogAt.frame (hl k) fun q hq => ?_, fun k => ?_, fun k _ q hq => ?_⟩
-        · have hb := Module.childStart_add_le children k
-          have hne : q ≠ tok := by
-            intro he; subst he; unfold InBlock at hq; simp only [tok] at hq; omega
-          exact updateAt_ne _ _ hne
-        · simp only [List.not_mem_nil, false_iff, not_exists, not_and]
-          intro q hq hqv
-          have hb := Module.childStart_add_le children k
-          have hpos := Module.size_pos (children k)
-          rcases List.mem_cons.mp hq with rfl | hq
-          · simp only [tok] at hqv; omega
-          · exact hfresh q hq (by unfold InBlock; omega)
-        · have hb := Module.childStart_add_le children k
-          rcases List.mem_cons.mp hq with rfl | hq
-          · unfold InBlock; simp only [tok]; omega
-          · exact fun h => hfresh q hq (by unfold InBlock at h ⊢; omega)
+        refine ⟨fun k => LogAt.frame (hl k) fun q hq => updateAt_ne _ _ ?_, fun k => ?_,
+          fun k _ q hq => ?_⟩
+        all_goals unfold InBlock at *; grind
       have hsim := ihM o hpl.1 s L hs hL (body.actions m) (.cons v .nil) l [] []
         (updateAt ℓT tok l') (tok :: αT) βT hpre
       simp only [Module.invoker, Body.cycleAction]
-      revert hsim
-      generalize Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (children j)) s L
-        (body.actions m) (.cons v .nil) l [] [] = X
-      generalize Body.cycleEval .fjfj (leafInv O ch) RT LT
-        ((body.actions m).inline (Module.childTr T children o)) (.cons v .nil) (updateAt ℓT tok l')
-        (tok :: αT) βT = Y
-      intro hsim
-      rcases X with f | ⟨v', ℓ', α', β'⟩ <;> rcases Y with g | ⟨vT, ℓT', αT', βT'⟩ <;>
-        simp only [Agree] at hsim
-      · trivial
-      · obtain ⟨-, hstep⟩ := hsim
-        obtain ⟨δ', hδ', hδ'in⟩ := hstep.frameAlpha
-        refine ⟨hstep.log, fun q hq => ?_, δ' ++ [tok], ?_, by simp, fun q hq => ?_,
+      refine Agree.byCases hsim (fun _ _ => trivial) ?_
+      · -- the body succeeded after the token's call: its `Step`, with the token
+        rintro ⟨v', ℓ', α', β'⟩ ⟨vT, ℓT', αT', βT'⟩ ⟨-, hstep⟩
+        dsimp only at hstep ⊢
+        obtain ⟨δ', rfl, hδ'in⟩ := hstep.frameAlpha
+        have hfr := hstep.frameLog
+        refine ⟨hstep.log, fun q hq => ?_, δ' ++ [tok], by simp, by simp, fun q hq => ?_,
           tok, by simp, by simp only [tok]; omega⟩
-        · show ℓT' q = ℓT q
-          rw [hstep.frameLog q fun h => hq (by unfold InBlock at h ⊢; omega)]
-          exact updateAt_ne _ _ fun he => hq (he ▸ htokin)
-        · show αT' = _
-          rw [hδ', List.append_assoc]; rfl
-        · rcases List.mem_append.mp hq with hq | hq
-          · have := hδ'in q hq; unfold InBlock at this ⊢; omega
-          · rw [List.mem_singleton.mp hq]; exact htokin
+        all_goals unfold InBlock at *; grind
     | _ => cases hM
   · obtain ⟨hp, hMe⟩ := placed_leaf M hM o hpl
     have hI := congrArg Sigma.fst (hMe hp)
@@ -1287,16 +854,11 @@ theorem step_action {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O :
     have hs' := (valAt_leaf M hM o s).mp hs
     have hL' := (valAt_leaf M hM o L).mp hL
     have hl' := (valAt_leaf M hM o l).mp hl
-    have hin : InBlock o M.size (⟨o, hp⟩ : Fin T.length) := by unfold InBlock; simp [hsz]
+    have hin := inBlock_leaf hM hp
     refine Agree.mono (leaf_action RT LT ⟨o, hp⟩ hI M (hMe hp) name s (hs' _ rfl) L (hL' _ rfl) m v
-      ρ ℓT αT βT l (hl' _ rfl) fun h => hfresh _ h hin) ?_
-    rintro r rT ⟨h2, h3, h4⟩
-    refine ⟨(valAt_leaf M hM o r).mpr fun q hq => ?_, fun q hq => h3 q ?_,
-      [⟨o, hp⟩], by rw [h4]; rfl, by simp, fun q hq => ?_, ⟨o, hp⟩, by simp, by simp [hsz]⟩
-    · have : q = ⟨o, hp⟩ := Fin.ext hq
-      subst this; exact h2
-    · intro he; subst he; exact hq hin
-    · rw [List.mem_singleton.mp hq]; exact hin
+      ρ ℓT αT βT l (hl' _ rfl) fun h => hfresh _ h hin) fun r rT ⟨h2, h3, h4⟩ =>
+      ⟨logAt_leaf hM hp h2, fun q hq => h3 q fun he => hq (he ▸ hin), [⟨o, hp⟩], h4, by simp,
+        by simpa using hin, ⟨o, hp⟩, by simp, by simp [hsz]⟩
 
 theorem step_blocked {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Oracle}
     (RT : Body.ChildState O ch) (LT : Body.ChildLog ch) {I : Interface} (M : Module I) (o : Nat)
@@ -1313,19 +875,9 @@ theorem step_blocked {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O 
       obtain ⟨q, hq, hqv⟩ := hc
       have hqe : q = ⟨o + Module.childTotal children, htok⟩ := Fin.ext (by simp only; omega)
       subst hqe
-      show ∃ f, Body.cycleEval _ _ _ _ (.let_ "arg" (.const v)
-        (.seq (CallTr.tokenCall T body.iface (o + Module.childTotal children) m)
-          ((body.actions m).inline (Module.childTr T children o)).weakenTail)) ρ ℓT αT βT = _
-      rw [Body.cycleEval_let]
-      show ∃ f, Body.cycleEval _ _ _ _ (.seq (CallTr.tokenCall T body.iface
-          (o + Module.childTotal children) m)
-          ((body.actions m).inline (Module.childTr T children o)).weakenTail)
-          (Env.cons (b := ("arg", body.iface.actions[m].arg)) v ρ) ℓT αT βT = _
-      rw [Body.cycleEval_seq]
       obtain ⟨f, hf⟩ := tokenCall_blocked RT LT body.iface (o + Module.childTotal children) htok
         (htokM htok) m (Env.cons (b := ("arg", body.iface.actions[m].arg)) v ρ) ℓT αT βT hq
-      rw [hf]
-      exact ⟨f, rfl⟩
+      simp [Module.callTr, CallTr.inlined, Body.cycleEval, hf]
     | _ => cases hM
   · obtain ⟨hp, hMe⟩ := placed_leaf M hM o hpl
     have hI := congrArg Sigma.fst (hMe hp)
@@ -1346,93 +898,63 @@ theorem nodeSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Ora
   | extern e I args => trivial
   | @node S body children ih =>
     intro o hpl R L hR hL Γ τ a
-    induction a with
-    | const v => intro ρ ℓ α β ℓT αT βT hpre; exact ⟨rfl, Step.refl hpre⟩
-    | var x => intro ρ ℓ α β ℓT αT βT hpre; exact ⟨rfl, Step.refl hpre⟩
-    | abort => intros; trivial
-    | let_ x e b ihe ihb =>
-      intro ρ ℓ α β ℓT αT βT hpre
-      simp only [Action.inline]
-      rw [Body.cycleEval_let, Body.cycleEval_let]
-      refine Agree.bind (ihe ρ ℓ α β ℓT αT βT hpre) fun r rT ⟨hv, hs₁⟩ => ?_
-      rw [hv]
-      exact Agree.mono (ihb (.cons rT.1 ρ) r.2.1 r.2.2.1 r.2.2.2 rT.2.1 rT.2.2.1 rT.2.2.2 hs₁.toPre)
-        fun _ _ ⟨h1, h2⟩ => ⟨h1, hs₁.trans h2⟩
-    | seq a b iha ihb =>
-      intro ρ ℓ α β ℓT αT βT hpre
-      simp only [Action.inline]
-      rw [Body.cycleEval_seq, Body.cycleEval_seq]
-      refine Agree.bind (iha ρ ℓ α β ℓT αT βT hpre) fun r rT ⟨_, hs₁⟩ => ?_
-      exact Agree.mono (ihb ρ r.2.1 r.2.2.1 r.2.2.2 rT.2.1 rT.2.2.1 rT.2.2.2 hs₁.toPre)
-        fun _ _ ⟨h1, h2⟩ => ⟨h1, hs₁.trans h2⟩
-    | ite c t e ihc iht ihe =>
-      intro ρ ℓ α β ℓT αT βT hpre
-      simp only [Action.inline]
-      rw [Body.cycleEval_ite, Body.cycleEval_ite]
-      refine Agree.bind (ihc ρ ℓ α β ℓT αT βT hpre) fun r rT ⟨hv, hs₁⟩ => ?_
-      rw [hv]
-      by_cases hc : rT.1 = 1#1
-      · rw [ite_eq_left hc, ite_eq_left hc]
-        exact Agree.mono (iht ρ r.2.1 r.2.2.1 r.2.2.2 rT.2.1 rT.2.2.1 rT.2.2.2 hs₁.toPre)
-          fun _ _ ⟨h1, h2⟩ => ⟨h1, hs₁.trans h2⟩
-      · rw [ite_eq_right hc, ite_eq_right hc]
-        exact Agree.mono (ihe ρ r.2.1 r.2.2.1 r.2.2.2 rT.2.1 rT.2.2.1 rT.2.2.2 hs₁.toPre)
-          fun _ _ ⟨h1, h2⟩ => ⟨h1, hs₁.trans h2⟩
-    | unop op a iha =>
-      intro ρ ℓ α β ℓT αT βT hpre
-      simp only [Action.inline]
-      rw [Body.cycleEval_unop, Body.cycleEval_unop]
-      exact Agree.map (iha ρ ℓ α β ℓT αT βT hpre) fun _ _ ⟨h1, h2⟩ => ⟨congrArg op.eval h1, h2⟩
-    | binop op a b iha ihb =>
-      intro ρ ℓ α β ℓT αT βT hpre
-      simp only [Action.inline]
-      rw [Body.cycleEval_binop, Body.cycleEval_binop]
-      refine Agree.bind (iha ρ ℓ α β ℓT αT βT hpre) fun r rT ⟨hv, hs₁⟩ => ?_
-      exact Agree.map (ihb ρ r.2.1 r.2.2.1 r.2.2.2 rT.2.1 rT.2.2.1 rT.2.2.2 hs₁.toPre)
-        fun _ _ ⟨h1, h2⟩ => ⟨by simp only [hv, h1], hs₁.trans h2⟩
-    | callValue j m arg iharg =>
-      intro ρ ℓ α β ℓT αT βT hpre
-      simp only [Action.inline]
-      rw [Body.cycleEval_callValue,
-        eval_callTr_value (leafInv O ch) RT LT (children j) _ (hpl j)]
-      refine Agree.bind (iharg ρ ℓ α β ℓT αT βT hpre) fun r rT ⟨hv, hs₁⟩ => ?_
+    induction a <;> intro ρ ℓ α β ℓT αT βT hpre <;>
+      simp only [Action.inline, Body.cycleEval_let, Body.cycleEval_seq, Body.cycleEval_ite,
+        Body.cycleEval_unop, Body.cycleEval_binop, Body.cycleEval_callValue,
+        Body.cycleEval_callAction]
+    case const | var => exact ⟨rfl, Step.refl hpre⟩
+    case abort => trivial
+    case let_ ihe ihb =>
+      exact Step.bind (ihe ρ ℓ α β ℓT αT βT hpre) fun r rT hv hs => hv ▸ ihb _ _ _ _ _ _ _ hs.toPre
+    case seq iha ihb =>
+      exact Step.bind (iha ρ ℓ α β ℓT αT βT hpre) fun r rT _ hs => ihb _ _ _ _ _ _ _ hs.toPre
+    case ite ihc iht ihe =>
+      refine Step.bind (ihc ρ ℓ α β ℓT αT βT hpre) fun r rT hv hs => ?_
+      rw [hv]; split
+      · exact iht _ _ _ _ _ _ _ hs.toPre
+      · exact ihe _ _ _ _ _ _ _ hs.toPre
+    case unop iha =>
+      exact Agree.map (iha ρ ℓ α β ℓT αT βT hpre) fun _ _ ⟨h1, h2⟩ => ⟨by simp only [h1], h2⟩
+    case binop iha ihb =>
+      refine Step.bind (iha ρ ℓ α β ℓT αT βT hpre) fun r rT hv hs => ?_
+      exact Agree.map (ihb _ _ _ _ _ _ _ hs.toPre) fun _ _ ⟨h1, h2⟩ => ⟨by rw [hv, h1], h2⟩
+    case callValue j m arg iharg =>
+      -- the argument, then one value call of child `j`, which keeps `Step`
+      rw [eval_callTr_value _ _ _ _ _ (hpl j)]
+      refine Step.bind (iharg ρ ℓ α β ℓT αT βT hpre) fun r rT hv hs => ?_
       rw [hv]
       refine Agree.map_left (step_value RT LT (children j) (ih j) _ (hpl j) (R j) (hR j) (L j)
-        (hL j) S[j].1 m rT.1 ρ rT.2.1 rT.2.2.1 rT.2.2.2 (r.2.1 j) (hs₁.log j)) ?_
+        (hL j) S[j].1 m rT.1 ρ rT.2.1 rT.2.2.1 rT.2.2.2 (r.2.1 j) (hs.toPre.log j)) ?_
       rintro a b ⟨h1, h2, h3, h4⟩
-      refine ⟨h1, ?_⟩
-      show Step ch children o α ℓT αT (updateAt r.2.1 j a.1) r.2.2.1 b.2.1 b.2.2.1
-      rw [h4]
-      exact Step.callValue hs₁ j a.1 b.2.1 h2 h3
-    | callAction j m arg iharg =>
-      intro ρ ℓ α β ℓT αT βT hpre
-      simp only [Action.inline]
-      rw [Body.cycleEval_callAction,
-        eval_callTr_action (leafInv O ch) RT LT (children j) _ (hpl j)]
-      refine Agree.bind (iharg ρ ℓ α β ℓT αT βT hpre) fun r rT ⟨hv, hs₁⟩ => ?_
+      exact ⟨h1, h4 ▸ (Step.callValue (Step.refl hs.toPre) j a.1 b.2.1 h2 h3)⟩
+    case callAction j m arg iharg =>
+      -- the argument, then one action call of child `j`: blocked if `j` was called
+      rw [eval_callTr_action _ _ _ _ _ (hpl j)]
+      refine Step.bind (iharg ρ ℓ α β ℓT αT βT hpre) fun r rT hv hs => ?_
       rw [hv]
       by_cases hj : j ∈ r.2.2.1
-      · rw [ite_eq_left hj]
-        obtain ⟨f, hf⟩ := step_blocked RT LT (children j) _ (hpl j) m rT.1 ρ rT.2.1 rT.2.2.1
-          rT.2.2.2 ((hs₁.called j).mp hj)
-        rw [hf]; trivial
+      · obtain ⟨f, hf⟩ := step_blocked RT LT (children j) _ (hpl j) m rT.1 ρ rT.2.1 rT.2.2.1
+          rT.2.2.2 ((hs.called j).mp hj)
+        simp [hj, hf, Agree]
       · rw [ite_eq_right hj]
         refine Agree.map_left (step_action RT LT (children j) (ih j) _ (hpl j) (R j) (hR j) (L j)
-          (hL j) S[j].1 m rT.1 ρ rT.2.1 rT.2.2.1 rT.2.2.2 (r.2.1 j) (hs₁.log j)
-          (hs₁.fresh j hj)) ?_
+          (hL j) S[j].1 m rT.1 ρ rT.2.1 rT.2.2.1 rT.2.2.2 (r.2.1 j) (hs.log j)
+          (hs.fresh j hj)) ?_
         rintro a b ⟨h1, h2, h3⟩
-        exact ⟨(BitVec.eq_nil _).trans (BitVec.eq_nil _).symm,
-          Step.callAction hs₁ j hj a b.2.1 b.2.2.1 h1 h2 h3⟩
+        exact ⟨Subsingleton.elim _ _,
+          Step.callAction (Step.refl hs.toPre) j hj a b.2.1 b.2.2.1 h1 h2 h3⟩
 
 end Sim
 
 /-! ## Moving values along equal leaves -/
 
-theorem heq_of_leaf_eq {F : SomeModule → Type} (f : (x : SomeModule) → F x) {x y : SomeModule} (h : x = y) :
+theorem heq_of_leaf_eq {F : SomeModule → Type} (f : (x : SomeModule) → F x) {x y : SomeModule}
+    (h : x = y) :
     HEq (f x) (f y) := by
   subst h; rfl
 
-theorem heq_of_leaf_eq₂ {F G H : SomeModule → Type} (f : (x : SomeModule) → F x → G x → H x) {x y : SomeModule}
+theorem heq_of_leaf_eq₂ {F G H : SomeModule → Type} (f : (x : SomeModule) → F x → G x → H x)
+    {x y : SomeModule}
     (h : x = y) {a : F x} {a' : F y} (ha : HEq a a') {b : G x} {b' : G y} (hb : HEq b b') :
     HEq (f x a b) (f y a' b') := by
   subst h; cases ha; cases hb; rfl
@@ -1460,6 +982,13 @@ theorem LogAt.empty {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {I :
     exact (valAt_leaf M hM o _).mpr fun q hq =>
       heq_of_leaf_eq (F := fun x => x.2.Log) (fun x => Module.Log.empty x.2)
         (leaf_eq_of_val hp q hq)
+
+/-- `Pre` before anything ran: empty logs, nothing called. -/
+theorem Pre.empty {T S : Scope} {ch : (p : Fin T.length) → Module T[p].2}
+    {children : (j : Fin S.length) → Module S[j].2} {o : Nat}
+    (hpl : ∀ j, Placed ch (children j) (o + Module.childStart children j)) :
+    Pre ch children o Body.ChildLog.empty [] Body.ChildLog.empty [] :=
+  ⟨fun j => LogAt.empty (children j) _ (hpl j), fun j => by simp, fun j _ q hq => by simp at hq⟩
 
 theorem LogAt.append {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {I : Interface}
     (M : Module I) (o : Nat) (hpl : Placed ch M o) (A B : Body.ChildLog ch) (a b : M.Log)
@@ -1550,8 +1079,6 @@ theorem append_def (a b : Fired) : a ++ b = ⟨a.fired ++ b.fired, a.failed ++ b
 
 @[simp] theorem append_empty (a : Fired) : a ++ Fired.empty = a := by
   simp [append_def, empty]
-
-@[simp] theorem forget_empty : Fired.empty.forget = Fired.empty := rfl
 
 theorem append_assoc (a b c : Fired) : a ++ b ++ c = a ++ (b ++ c) := by
   simp [append_def, List.append_assoc]
@@ -1659,46 +1186,25 @@ theorem rule_item {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : O
       (fT₀ ++ (body.runItem .fjfj (fun j => Module.invoker .fjfj O S[j].1 (children j)) subO envO p
         R (.rule k) (L, outO, f)).2.2).forget := by
   subst hidx
-  have hk : k.val < (Module.node body children).ruleCount := by
-    simp only [Module.ruleCount]; omega
-  have hr := hrules k.val hk
-  rw [Module.flatRules_own T body children p o k.val k.isLt] at hr
-  have hlt : ro + k.val < B.rules.length := (List.getElem?_eq_some_iff.mp hr).1
-  have hrk : B.rules[ro + k.val] = _ := (List.getElem?_eq_some_iff.mp hr).2
-  simp only [Module.ruleItem, dite_eq_left hlt, List.foldl_cons, List.foldl_nil]
+  have hr := hrules k.val (by simp only [Module.ruleCount]; omega)
+  rw [Module.flatRules_own T body children p o k.val k.isLt, List.getElem?_eq_some_iff] at hr
+  obtain ⟨hlt, hrk⟩ := hr
   have hsim := nodeSim RT LT (.node body children) o hpl R L hR hL body.rules[k].body .nil
-    Body.ChildLog.empty [] [] Body.ChildLog.empty [] []
-    ⟨fun j => LogAt.empty (children j) _ (hpl j), fun j => by simp, fun j _ q hq => by simp at hq⟩
-  simp only [Body.runItem]
-  have hbody : B.rules[(⟨ro + k.val, hlt⟩ : Fin B.rules.length)].body =
-      body.rules[k].body.inline (Module.childTr T children o) := by
-    show B.rules[ro + k.val].body = _
-    rw [hrk]; rfl
-  have hname : B.rules[(⟨ro + k.val, hlt⟩ : Fin B.rules.length)].name =
-      String.intercalate "." (p ++ [body.rules[k].name]) := by
-    show B.rules[ro + k.val].name = _
-    rw [hrk]; rfl
-  rw [hbody, hname, List.nil_append, String.intercalate_singleton]
-  revert hsim
-  generalize Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (children j)) R L
-    body.rules[k].body .nil Body.ChildLog.empty [] [] = X
-  generalize Body.cycleEval .fjfj (leafInv O ch) RT LT
-    (body.rules[k].body.inline (Module.childTr T children o))
-    .nil Body.ChildLog.empty [] [] = Y
-  intro hsim
-  rcases X with e | ⟨v, ℓ, α, β⟩ <;> rcases Y with e' | ⟨vT, ℓT, αT, βT⟩ <;>
-    simp only [Agree] at hsim
-  · refine ⟨hL, fun _ _ => rfl, rfl, rfl, ?_⟩
-    simp only [Fired.forget_fail, Fired.forget_append] at hf ⊢
-    rw [hf, Fired.append_fail]
-  · obtain ⟨-, hstep⟩ := hsim
-    refine ⟨fun j => LogAt.append (children j) _ (hpl j) LT ℓT (L j) (ℓ j) (hL j) (hstep.log j),
-      fun q hq => ?_, rfl, rfl, ?_⟩
-    · show (LT q).append (ℓT q) = LT q
-      rw [hstep.frameLog q hq]
-      exact Module.Log.append_empty _ _
-    · simp only [Fired.forget_fire, Fired.forget_append] at hf ⊢
-      rw [hf, Fired.append_fire]
+    Body.ChildLog.empty [] [] Body.ChildLog.empty [] [] (Pre.empty hpl)
+  simp only [Module.ruleItem, dite_eq_left hlt, List.foldl_cons, List.foldl_nil, Body.runItem,
+    Fin.getElem_fin, hrk, List.nil_append, String.intercalate_singleton]
+  refine Agree.byCases hsim ?_ ?_
+  · -- the rule failed in both
+    intro e e'
+    exact ⟨hL, fun _ _ => rfl, rfl, rfl, by simp_all [Fired.append_fail]⟩
+  · -- the rule fired in both: the flat log is the tree's, appended
+    rintro ⟨v, ℓ, α, β⟩ ⟨vT, ℓT, αT, βT⟩ ⟨-, hstep⟩
+    dsimp only at hstep ⊢
+    exact ⟨fun j => LogAt.append (children j) _ (hpl j) LT ℓT (L j) (ℓ j) (hL j) (hstep.log j),
+      fun q hq => by
+        rw [Body.ChildLog.append, hstep.frameLog q hq]; exact Module.Log.append_empty _ _,
+      rfl, rfl,
+      by simp_all [Fired.append_fire]⟩
 
 /-- How a run of a node's schedule from `(L, out, f)` and the run of the
 items standing for it in the flat module from `(LT, outT, fT)` relate, when
@@ -1807,38 +1313,11 @@ theorem schedSim {T : Scope} {ch : (p : Fin T.length) → Module T[p].2} {O : Or
     | inst j =>
       obtain ⟨g1, g2, g3, g4⟩ := inst_sub RT B sub envB c (children j) (ih j) _ _ (p ++ [S[j].1])
         (hpl.1 j) (hrules.child j) (R j) (hR j) (La j) Lb outb fb (hab.log j)
-      show SchedRel ch children o LT outT fT
-        (updateAt La j
-            (Module.runSchedule .fjfj O c (children j) none (p ++ [S[j].1]) (R j) (La j)).1,
-          outa,
-          fa ++ (Module.runSchedule .fjfj O c (children j) none (p ++ [S[j].1]) (R j) (La j)).2.2)
-        (((children j).subSchedule T B.iface B.rules.length c
-          (ro + Module.childRuleStart body children j)).foldl
-          (fun acc item => B.runItem .fjfj (leafInv O ch) sub envB [] RT item acc) (Lb, outb, fb))
-      revert g1 g2 g3 g4
-      generalize Module.runSchedule .fjfj O c (children j) none (p ++ [S[j].1]) (R j) (La j) = res
-      generalize ((children j).subSchedule T B.iface B.rules.length c
-        (ro + Module.childRuleStart body children j)).foldl
-          (fun acc item => B.runItem .fjfj (leafInv O ch) sub envB [] RT item acc)
-          (Lb, outb, fb) = resT
-      obtain ⟨Lj, outj, fj⟩ := res
-      obtain ⟨LTj, outTj, fTj⟩ := resT
-      intro g1 g2 g3 g4
-      refine ⟨fun j' => ?_, fun q hq => ?_, g3.trans hab.out, ?_⟩
-      · by_cases hj : j' = j
-        · subst hj; simp only [updateAt_same]; exact g1
-        · simp only; rw [updateAt_ne _ _ hj]
-          exact LogAt.frame (hab.log j') fun q hq => g2 q fun h' =>
-            inBlock_disjoint children o hj q hq h'
-      · simp only at g2 ⊢
-        rw [g2 q fun h' => hq (inBlock_child children o j q h')]
-        exact hab.frame q hq
-      · simp only at g4 ⊢
-        rw [g4]
-        have hf := hab.fired
-        simp only at hf
-        simp only [Fired.forget_append] at hf ⊢
-        rw [hf, Fired.append_assoc]
+      simp only [Body.runItem.eq_2, Module.subItems]
+      have hf := hab.fired
+      refine ⟨LogAt.updateAt hab.log j g1 g2, fun q hq => ?_, g3.trans hab.out, ?_⟩
+      · exact (g2 q fun h' => hq (inBlock_child children o j q h')).trans (hab.frame q hq)
+      · simp_all [Fired.append_assoc]
     | value m => exact hab
     | action m => exact hab
 
@@ -1850,28 +1329,22 @@ theorem TickOut.forget_update_values {I : Interface} (out outT : TickOut I)
     (hxy : x.mapError (fun _ => Failure.abort) = y.mapError (fun _ => Failure.abort)) :
     ({ outT with values := updateAt outT.values m (some x) } : TickOut I).forget =
       ({ out with values := updateAt out.values m (some y) } : TickOut I).forget := by
-  have hv := congrArg TickOut.values h
-  have ha := congrArg TickOut.actions h
-  simp only [forget] at hv ha ⊢
-  congr 1
-  funext m'
+  simp only [forget, mk.injEq] at h ⊢
+  refine ⟨funext fun m' => ?_, h.2⟩
   by_cases hm : m' = m
-  · subst hm; simp only [updateAt_same, Option.map_some, hxy]
-  · simp only [updateAt_ne _ _ hm]; exact congrFun hv m'
+  · subst hm; simp [hxy]
+  · simp [updateAt_ne _ _ hm, congrFun h.1 m']
 
 theorem TickOut.forget_update_actions {I : Interface} (out outT : TickOut I)
     (h : outT.forget = out.forget) (m : Fin I.actions.length) (x y : Except Failure Unit)
     (hxy : x.mapError (fun _ => Failure.abort) = y.mapError (fun _ => Failure.abort)) :
     ({ outT with actions := updateAt outT.actions m (some x) } : TickOut I).forget =
       ({ out with actions := updateAt out.actions m (some y) } : TickOut I).forget := by
-  have hv := congrArg TickOut.values h
-  have ha := congrArg TickOut.actions h
-  simp only [forget] at hv ha ⊢
-  congr 1
-  funext m'
+  simp only [forget, mk.injEq] at h ⊢
+  refine ⟨h.1, funext fun m' => ?_⟩
   by_cases hm : m' = m
-  · subst hm; simp only [updateAt_same, Option.map_some, hxy]
-  · simp only [updateAt_ne _ _ hm]; exact congrFun ha m'
+  · subst hm; simp [hxy]
+  · simp [updateAt_ne _ _ hm, congrFun h.2 m']
 
 /-! ## The top node's schedule -/
 
@@ -1918,39 +1391,25 @@ theorem top_value {S : Scope} {O : Oracle} (body : Body S)
   obtain ⟨Lb, outb, fb⟩ := b
   have hsim := nodeSim RT Lb (.node body children) 0 (placed_children₀ children) R La hR hab.log
     (body.values m) (.cons (env.values m) .nil) Body.ChildLog.empty [] [] Body.ChildLog.empty [] []
-    ⟨fun j => LogAt.empty (children j) _ (placed_children₀ children j), fun j => by simp,
-      fun j _ q hq => by simp at hq⟩
+    (Pre.empty (placed_children₀ children))
   simp only [Body.runItem, Body.cycleValue, flatBody]
-  revert hsim
-  generalize Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (children j)) R La
-    (body.values m) (.cons (env.values m) .nil) Body.ChildLog.empty [] [] = X
-  generalize Body.cycleEval .fjfj (leafInv O (flatChildren children)) RT Lb
-    ((body.values m).inline (Module.childTr (flatScope children) children 0))
-    (.cons (env.values m) .nil) Body.ChildLog.empty [] [] = Y
-  intro hsim
-  rcases X with e | ⟨v, ℓ, α, β⟩ <;> rcases Y with e' | ⟨vT, ℓT, αT, βT⟩ <;>
-    simp only [Agree] at hsim
-  · exact ⟨hab.log, TickOut.forget_update_values _ _ hab.out m _ _ rfl, hab.fired⟩
-  · obtain ⟨hv, hstep⟩ := hsim
+  refine Agree.byCases hsim ?_ ?_
+  · -- the method failed in both
+    exact fun _ _ => ⟨hab.log, TickOut.forget_update_values _ _ hab.out m _ _ rfl, hab.fired⟩
+  · rintro ⟨v, ℓ, α, β⟩ ⟨vT, ℓT, αT, βT⟩ ⟨hv, hstep⟩
+    dsimp only at hv hstep ⊢
     by_cases hα : α = []
-    · have hαT : αT = [] := hstep.same.mp hα
-      subst hα hαT
-      dsimp only
-      rw [(Body.firstCalled_eq_none (S := S) []).mpr rfl,
-        (Body.firstCalled_eq_none (S := flatScope children) []).mpr rfl]
-      refine ⟨fun j => LogAt.append (children j) _ (placed_children₀ children j) Lb ℓT (La j) (ℓ j)
+    · -- no action call: the method's log is appended in both, and its result told
+      obtain rfl := hα
+      obtain rfl := hstep.same.mp rfl
+      rw [(Body.firstCalled_eq_none _).mpr rfl, (Body.firstCalled_eq_none _).mpr rfl]
+      exact ⟨fun j => LogAt.append (children j) _ (placed_children₀ children j) Lb ℓT (La j) (ℓ j)
         (hab.log j) (hstep.log j), TickOut.forget_update_values _ _ hab.out m _ _ (by rw [hv]),
         hab.fired⟩
-    · have hαT : αT ≠ [] := fun h => hα (hstep.same.mpr h)
-      obtain ⟨j, hj⟩ : ∃ j, Body.firstCalled α = some j := by
-        cases h : Body.firstCalled α with
-        | none => exact absurd ((Body.firstCalled_eq_none _).mp h) hα
-        | some j => exact ⟨j, rfl⟩
-      obtain ⟨k, hk⟩ : ∃ k, Body.firstCalled αT = some k := by
-        cases h : Body.firstCalled αT with
-        | none => exact absurd ((Body.firstCalled_eq_none _).mp h) hαT
-        | some k => exact ⟨k, rfl⟩
-      dsimp only
+    · -- an action call: the read fails in both
+      obtain ⟨j, hj⟩ := Option.ne_none_iff_exists'.mp (mt (Body.firstCalled_eq_none α).mp hα)
+      obtain ⟨k, hk⟩ := Option.ne_none_iff_exists'.mp
+        (mt (Body.firstCalled_eq_none αT).mp (mt hstep.same.mpr hα))
       rw [hj, hk]
       exact ⟨hab.log, TickOut.forget_update_values _ _ hab.out m _ _ rfl, hab.fired⟩
 
@@ -1985,20 +1444,13 @@ theorem top_action {S : Scope} {O : Oracle} (body : Body S)
   | some v =>
     have hsim := nodeSim RT Lb (.node body children) 0 (placed_children₀ children) R La hR hab.log
       (body.actions m) (.cons v .nil) Body.ChildLog.empty [] [] Body.ChildLog.empty [] []
-      ⟨fun j => LogAt.empty (children j) _ (placed_children₀ children j), fun j => by simp,
-        fun j _ q hq => by simp at hq⟩
+      (Pre.empty (placed_children₀ children))
     simp only [Body.cycleAction, flatBody]
-    revert hsim
-    generalize Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (children j)) R La
-      (body.actions m) (.cons v .nil) Body.ChildLog.empty [] [] = X
-    generalize Body.cycleEval .fjfj (leafInv O (flatChildren children)) RT Lb
-      ((body.actions m).inline (Module.childTr (flatScope children) children 0))
-      (.cons v .nil) Body.ChildLog.empty [] [] = Y
-    intro hsim
-    rcases X with e | ⟨v', ℓ, α, β⟩ <;> rcases Y with e' | ⟨vT, ℓT, αT, βT⟩ <;>
-      simp only [Agree] at hsim
-    · exact ⟨hab.log, TickOut.forget_update_actions _ _ hab.out m _ _ rfl, hab.fired⟩
-    · obtain ⟨-, hstep⟩ := hsim
+    refine Agree.byCases hsim ?_ ?_
+    · -- the method failed in both
+      exact fun _ _ => ⟨hab.log, TickOut.forget_update_actions _ _ hab.out m _ _ rfl, hab.fired⟩
+    · -- it succeeded in both: its log is appended
+      rintro ⟨v', ℓ, α, β⟩ ⟨vT, ℓT, αT, βT⟩ ⟨-, hstep⟩
       exact ⟨fun j => LogAt.append (children j) _ (placed_children₀ children j) Lb ℓT (La j) (ℓ j)
         (hab.log j) (hstep.log j), TickOut.forget_update_actions _ _ hab.out m _ _ rfl, hab.fired⟩
 
@@ -2067,25 +1519,10 @@ theorem top_inst {S : Scope} {O : Oracle} (c : String) (body : Body S)
   obtain ⟨g1, g2, g3, g4⟩ := inst_sub RT (flatBody body children) sub (some env) c (children j)
     (schedSim RT (flatBody body children) sub (some env) c (children j)) _ _ ([] ++ [S[j].1])
     (placed_children₀ children j) hrj (R j) (hR j) (La j) Lb outb fb (hab.log j)
-  show TopRel (flatChildren children) children
-    (updateAt La j
-        (Module.runSchedule .fjfj O c (children j) none ([] ++ [S[j].1]) (R j) (La j)).1,
-      outa,
-      fa ++ (Module.runSchedule .fjfj O c (children j) none ([] ++ [S[j].1]) (R j) (La j)).2.2)
-    (((children j).subSchedule (flatScope children) (flatBody body children).iface
-      (flatBody body children).rules.length c (Module.childRuleStart body children j)).foldl
-      (fun acc item => (flatBody body children).runItem .fjfj
-        (leafInv O (flatChildren children)) sub (some env) [] RT item acc) (Lb, outb, fb))
-  refine ⟨fun j' => ?_, (congrArg TickOut.forget g3).trans hab.out, ?_⟩
-  · by_cases hj : j' = j
-    · subst hj; simp only [updateAt_same]; exact g1
-    · simp only; rw [updateAt_ne _ _ hj]
-      exact LogAt.frame (hab.log j') fun q hq => g2 q fun h' =>
-        inBlock_disjoint children 0 hj q hq h'
-  · have hf := hab.fired
-    simp only at hf
-    refine g4.trans ?_
-    simp only [Fired.forget_append]; rw [hf]
+  simp only [Body.runItem.eq_2, Module.topItems]
+  have hf := hab.fired
+  exact ⟨LogAt.updateAt hab.log j g1 g2, (congrArg TickOut.forget g3).trans hab.out,
+    g4.trans (by simp [hf])⟩
 
 theorem foldl_rel_flatMap {α β γ δ : Type _} {R : β → γ → Prop} {f : β → α → β}
     {g : γ → δ → γ} (t : α → List δ) (l : List α) {b : β} {c : γ} (h0 : R b c)
@@ -2140,26 +1577,18 @@ theorem Module.flatten_tick {I : Interface} (M : Module I) (O : Oracle) (c : Str
           (M.commit O c rdecls resets R
             (M.runSchedule .fjfj O c (some env) [] R (Log.empty M)).1) := by
   cases M with
-  | reg r => exact ⟨rfl, rfl, rfl, rfl⟩
-  | mem m => exact ⟨rfl, rfl, rfl, rfl⟩
-  | extern e I args => exact ⟨rfl, rfl, rfl, rfl⟩
   | node body children =>
+    -- the top node's schedule (`topSched`), then the commit at every leaf
     have h := topSched O body children c env R (Log.empty (.node body children))
       (Log.empty (Module.node body children).flatten)
       fun j => LogAt.empty (children j) _ (placed_children₀ children j)
-    have hlog : ∀ j, Module.LogAt (flatChildren children)
-        (Module.runSchedule .fjfj O c (Module.node body children).flatten (some env) []
-          ((Module.node body children).flatState O R)
-          (Log.empty (Module.node body children).flatten)).1
-        (children j) (Module.childStart children j)
-        ((Module.runSchedule .fjfj O c (.node body children) (some env) [] R
-          (Log.empty (.node body children))).1 j) := fun j => by
-      have := h.log j; rw [Nat.zero_add] at this; exact this
+    have hlog := h.log
+    simp only [Nat.zero_add] at hlog
     refine ⟨Module.eq_flatLog body children _ _ hlog, h.out, h.fired, ?_⟩
     apply Module.eq_flatState
     intro j
     exact StateAt.commit c rdecls resets (children j) _ (placed_children children j) _ _ (R j) _
       (Module.stateAt_flatState O body children R j) (hlog j)
-
+  | _ => exact ⟨rfl, rfl, rfl, rfl⟩
 
 end Tuna

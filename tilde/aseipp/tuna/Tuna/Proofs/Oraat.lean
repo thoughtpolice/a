@@ -458,77 +458,46 @@ theorem cycleEval_nil (mode : Mode) {O : Oracle}
       (α' : List (Fin ([] : Scope).length)) (β' : Called []),
       cycleEval mode inv R L a ρ ℓ α β = .ok (v, ℓ', α', β') →
       ℓ' = ℓ ∧ α' = α ∧ eval mode subs s a ρ αk β = .ok (v, αk, β') := by
-  induction a with
-  | const v₀ =>
-    intro ρ ℓ α β αk v ℓ' α' β' h
-    simp only [cycleEval] at h
+  intro ρ ℓ α β αk v ℓ' α' β' h
+  -- One case per equation of `cycleEval`. Those that fail, return a value or
+  -- call a child (there is none) are immediate; the others chain the
+  -- induction hypotheses (over the empty scope `grind` does not see through
+  -- `eval`'s matches there).
+  fun_induction cycleEval mode inv R L a ρ ℓ α β generalizing ℓ' α' β'
+  all_goals try (cases h; done)
+  all_goals try (cases h; exact ⟨rfl, rfl, rfl⟩)
+  all_goals try exact (‹Fin ([] : Scope).length›).elim0
+  · -- `let`
+    rename_i he ihe ihb
+    obtain ⟨rfl, rfl, h₁⟩ := ihe _ _ _ _ he
+    obtain ⟨rfl, rfl, h₂⟩ := ihb _ _ _ _ h
+    rw [eval]; simp only [h₁, h₂, and_self]
+  · -- `seq`
+    rename_i ha iha ihb
+    obtain ⟨rfl, rfl, h₁⟩ := iha _ _ _ _ ha
+    obtain ⟨rfl, rfl, h₂⟩ := ihb _ _ _ _ h
+    rw [eval]; simp only [h₁, h₂, and_self]
+  · -- `ite` taking the `then` branch
+    rename_i hc ihc iht
+    obtain ⟨rfl, rfl, h₁⟩ := ihc _ _ _ _ hc
+    obtain ⟨rfl, rfl, h₂⟩ := iht _ _ _ _ h
+    rw [eval]; simp only [h₁, ↓reduceIte, h₂, and_self]
+  · -- `ite` taking the `else` branch
+    rename_i hc hv ihc ihe
+    obtain ⟨rfl, rfl, h₁⟩ := ihc _ _ _ _ hc
+    obtain ⟨rfl, rfl, h₂⟩ := ihe _ _ _ _ h
+    rw [eval]; simp only [h₁, hv, ↓reduceIte, h₂, and_self]
+  · -- `unop`
+    rename_i ha iha
     cases h
-    exact ⟨rfl, rfl, rfl⟩
-  | var x =>
-    intro ρ ℓ α β αk v ℓ' α' β' h
-    simp only [cycleEval] at h
+    obtain ⟨rfl, rfl, h₁⟩ := iha _ _ _ _ ha
+    rw [eval]; simp only [h₁, and_self]
+  · -- `binop`
+    rename_i ha _ _ _ _ hb iha ihb
     cases h
-    exact ⟨rfl, rfl, rfl⟩
-  | abort =>
-    intro ρ ℓ α β αk v ℓ' α' β' h
-    simp only [cycleEval] at h
-    cases h
-  | let_ x e body ihe ihb =>
-    intro ρ ℓ α β αk v ℓ' α' β' h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      obtain ⟨h₁, h₂, hk₁⟩ := ihe ρ ℓ α β αk _ _ _ _ he
-      obtain ⟨h₃, h₄, hk₂⟩ := ihb (.cons v₁ ρ) ℓ₁ α₁ β₁ αk _ _ _ _ h
-      exact ⟨h₃.trans h₁, h₄.trans h₂, by simp only [eval, hk₁, hk₂]⟩
-  | seq a b iha ihb =>
-    intro ρ ℓ α β αk v ℓ' α' β' h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      obtain ⟨h₁, h₂, hk₁⟩ := iha ρ ℓ α β αk _ _ _ _ he
-      obtain ⟨h₃, h₄, hk₂⟩ := ihb ρ ℓ₁ α₁ β₁ αk _ _ _ _ h
-      exact ⟨h₃.trans h₁, h₄.trans h₂, by simp only [eval, hk₁, hk₂]⟩
-  | ite c t e ihc iht ihe =>
-    intro ρ ℓ α β αk v ℓ' α' β' h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ hc
-      obtain ⟨h₁, h₂, hk₁⟩ := ihc ρ ℓ α β αk _ _ _ _ hc
-      by_cases hv : v₁ = 1#1
-      · simp only [hv, ↓reduceIte] at h
-        obtain ⟨h₃, h₄, hk₂⟩ := iht ρ ℓ₁ α₁ β₁ αk _ _ _ _ h
-        exact ⟨h₃.trans h₁, h₄.trans h₂, by simp only [eval, hk₁, hv, ↓reduceIte, hk₂]⟩
-      · simp only [hv, ↓reduceIte] at h
-        obtain ⟨h₃, h₄, hk₂⟩ := ihe ρ ℓ₁ α₁ β₁ αk _ _ _ _ h
-        exact ⟨h₃.trans h₁, h₄.trans h₂, by simp only [eval, hk₁, hv, ↓reduceIte, hk₂]⟩
-  | unop op a iha =>
-    intro ρ ℓ α β αk v ℓ' α' β' h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      cases h
-      obtain ⟨h₁, h₂, hk₁⟩ := iha ρ ℓ α β αk _ _ _ _ he
-      exact ⟨h₁, h₂, by simp only [eval, hk₁]⟩
-  | binop op a b iha ihb =>
-    intro ρ ℓ α β αk v ℓ' α' β' h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      obtain ⟨h₁, h₂, hk₁⟩ := iha ρ ℓ α β αk _ _ _ _ he
-      split at h
-      · cases h
-      · rename_i v₂ ℓ₂ α₂ β₂ he₂
-        cases h
-        obtain ⟨h₃, h₄, hk₂⟩ := ihb ρ ℓ₁ α₁ β₁ αk _ _ _ _ he₂
-        exact ⟨h₃.trans h₁, h₄.trans h₂, by simp only [eval, hk₁, hk₂]⟩
-  | callValue j _ _ _ => exact j.elim0
-  | callAction j _ _ _ => exact j.elim0
+    obtain ⟨rfl, rfl, h₁⟩ := iha _ _ _ _ ha
+    obtain ⟨rfl, rfl, h₂⟩ := ihb _ _ _ _ hb
+    rw [eval]; simp only [h₁, h₂, and_self]
 
 end Body
 
@@ -630,12 +599,7 @@ theorem foldl_applyStep_last (d : Denot I) (l l' : ExternLog I) (m : Fin I.actio
         applyStep_of_none d l s (hl k (Fin.le_refl k)), foldl_applyStep_none d l ks hnone,
         foldl_applyStep_none d l ks hnone]
     · rw [applyStep_congr d s (hk k hkm), foldl_applyStep_last d l l' m hl hk ks hs]
-      have hiff : m ∈ k :: ks ↔ m ∈ ks := by
-        simp only [List.mem_cons]
-        exact ⟨fun h => h.resolve_left fun h' => hkm h'.symm, Or.inr⟩
-      by_cases hm : m ∈ ks
-      · rw [ite_eq_left hm, ite_eq_left (hiff.mpr hm)]
-      · rw [ite_eq_right hm, ite_eq_right (fun h => hm (hiff.mp h))]
+      simp [Ne.symm hkm]
 
 /-- **An action call of an extern, in both semantics.** Let `L` be the
 earlier rules' calls, with none of a method from `m` on, and `ℓ` the
@@ -688,9 +652,7 @@ theorem isPlainLeaf_leafOK {I : Interface} (M : Module I) (h : M.isPlainLeaf) : 
 
 theorem leafOK_isFlatLeaf {I : Interface} (M : Module I) (h : M.LeafOK O) : M.isFlatLeaf := by
   cases M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e J args => rfl
+  | reg _ | mem _ | extern _ _ _ => rfl
   | node body children => exact h
 
 /-- A leaf whose externs are call-driven is a leaf the proof takes. -/
@@ -730,9 +692,7 @@ theorem flatOK_of_flatExt {I : Interface} (M : Module I) (h : M.flatExt)
 
 theorem flatOK_flatExt {I : Interface} (M : Module I) (h : M.FlatOK O) : M.flatExt := by
   cases M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e J args => rfl
+  | reg _ | mem _ | extern _ _ _ => rfl
   | node body children =>
     simp only [flatExt, List.all_eq_true, List.mem_finRange, true_implies]
     exact fun j => leafOK_isFlatLeaf (children j) (h j)
@@ -816,97 +776,48 @@ theorem value_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
     -- The call succeeds only if the earlier rules made no action call on
     -- the extern (Read0), so the kernel reads the state the cycle started in.
     simp only [invoker, externInvoker] at h
-    split at h
-    · cases h
-    · rename_i hany
-      split at h
-      · cases h
-      · rename_i r hr
-        cases h
-        have hnone : ∀ k, (L : ExternLog I).wr k = none :=
-          (ExternLog.anyAction_eq_false L).mp (by simpa using hany)
-        refine ⟨?_, ExternLog.apply_congr _ (fun _ => rfl) R, fun h k => h k⟩
-        show (O.denot e I args).value m (ExternLog.apply (O.denot e I args) L R) v = _
-        rw [ExternLog.apply_of_none _ _ _ hnone]
-        exact hr
+    split_ok h
+    split_ok h
+    rename_i hany _ r hr
+    cases h
+    have hnone := (ExternLog.anyAction_eq_false L).mp (by simpa using hany)
+    refine ⟨?_, ExternLog.apply_congr _ (fun _ => rfl) R, fun h k => h k⟩
+    show (O.denot e I args).value m (ExternLog.apply (O.denot e I args) L R) v = _
+    rwa [ExternLog.apply_of_none _ _ _ hnone]
   case node S body children =>
+    -- A childless node's method calls nothing: it computes the same in the kernel.
     obtain rfl := scope_nil (body := body) (children := children) hM
-    have hcv : body.cycleValue mode (fun j => invoker mode O ([] : Scope)[j].1 (children j)) m v
-        R L ℓ = .ok (ℓ', x) := by
-      revert h
-      simp only [invoker]
-      split
-      · intro h; cases h
-      · rename_i r hr; intro h; cases h; exact hr
+    simp only [invoker] at h
+    split_ok h
+    rename_i _ _ hcv
+    cases h
     simp only [Body.cycleValue] at hcv
-    split at hcv
-    · cases hcv
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      split at hcv
-      · cases hcv
-      · cases hcv
-        obtain ⟨-, -, hk⟩ := Body.cycleEval_nil mode _ R L (fun j => (children j).denot mode O)
-          (applyLog O (node body children) R L) (body.values m) _ _ _ _ (fun _ => none) _ _ _ _ he
-        refine ⟨?_, funext fun j => j.elim0, fun _ j => j.elim0⟩
-        show body.runValue mode (fun j => (children j).denot mode O) m _ v = _
-        unfold Body.runValue
-        rw [hk]
-        rfl
+    split at hcv <;> try (cases hcv; done)
+    split at hcv <;> try (cases hcv; done)
+    rename_i he _ _
+    cases hcv
+    obtain ⟨-, -, hk⟩ := Body.cycleEval_nil mode _ R L (fun j => (children j).denot mode O)
+      (applyLog O (node body children) R L) (body.values m) _ _ _ _ (fun _ => none) _ _ _ _ he
+    refine ⟨?_, funext fun j => j.elim0, fun _ j => j.elim0⟩
+    show body.runValue mode (fun j => (children j).denot mode O) m _ v = _
+    simp only [Body.runValue, hk]
+    rfl
   case reg r =>
+    -- `rd0` succeeds only before any write and `rd1` only before a port-1
+    -- write: the kernel reads what the earlier writes left.
     obtain ⟨r0, r1, w0, w1⟩ := L
-    obtain ⟨s0, s1, u0, u1⟩ := ℓ
-    rcases m with ⟨_ | _ | k, hk⟩
-    · simp only [invoker, regInvoker, RegLog.read0] at h
-      split at h
-      · cases h
-      · rename_i hw
-        simp only [Bool.or_eq_true, Option.isSome_iff_ne_none, ne_eq, not_or,
-          Decidable.not_not] at hw
-        obtain ⟨rfl, rfl⟩ := hw
-        obtain ⟨h1, h2⟩ := Prod.mk.inj (Except.ok.inj h)
-        subst h1 h2
-        refine ⟨rfl, rfl, fun h => h⟩
-    · simp only [invoker, regInvoker, RegLog.read1] at h
-      split at h
-      · cases h
-      · rename_i hw
-        simp only [Option.isSome_iff_ne_none, ne_eq, Decidable.not_not] at hw
-        subst hw
-        obtain ⟨h1, h2⟩ := Prod.mk.inj (Except.ok.inj h)
-        subst h1 h2
-        refine ⟨rfl, rfl, fun h => h⟩
-    · exfalso; simp [Reg.iface] at hk; omega
+    ports m
+    all_goals simp only [invoker, regInvoker, RegLog.read0, RegLog.read1] at h <;>
+      split at h <;> cases h <;>
+      simp_all [Reg.denot, applyLog, RegLog.latest, Log.append, RegLog.append, NoWrites] <;> grind
   case mem mm =>
-    obtain ⟨r0, r1, w0, w1⟩ := L
-    obtain ⟨s0, s1, u0, u1⟩ := ℓ
-    rcases m with ⟨_ | _ | k, hk⟩
-    · simp only [invoker, memInvoker, MemLog.read0] at h
-      split at h
-      · cases h
-      · rename_i hw
-        simp only [Bool.or_eq_true, Option.isSome_iff_ne_none, ne_eq, not_or,
-          Decidable.not_not] at hw
-        obtain ⟨rfl, rfl⟩ := hw
-        obtain ⟨h1, h2⟩ := Prod.mk.inj (Except.ok.inj h)
-        subst h1 h2
-        refine ⟨rfl, rfl, fun h => h⟩
-    · simp only [invoker, memInvoker, MemLog.read1] at h
-      split at h
-      · cases h
-      · rename_i hw
-        simp only [Option.isSome_iff_ne_none, ne_eq, Decidable.not_not] at hw
-        subst hw
-        obtain ⟨h1, h2⟩ := Prod.mk.inj (Except.ok.inj h)
-        subst h1 h2
-        refine ⟨?_, rfl, fun h => h⟩
-        show Except.ok (MemLog.apply _ R v) = Except.ok (MemLog.forward R v _)
-        rcases w0 with _ | ⟨a, d⟩
-        · rfl
-        · simp only [MemLog.apply, MemLog.forward, Mem.update]
-          by_cases hav : a = v
-          · subst hav; simp
-          · simp [hav, Ne.symm hav]
-    · exfalso; simp [Mem.iface] at hk; omega
+    -- As for a register, `rd1` reading what the earlier port-0 write left (`forward`).
+    obtain ⟨r0, r1, _ | ⟨a, d⟩, w1⟩ := L
+    all_goals ports m
+    all_goals simp only [invoker, memInvoker, MemLog.read0, MemLog.read1] at h <;>
+      split at h <;> cases h <;>
+      simp_all [Mem.denot, applyLog, MemLog.apply, Log.append, MemLog.append, MemLog.forward,
+        NoWrites] <;> grind [Mem.update]
 
 /-- A call of a leaf's action method in a cycle, by a rule that has not
 written the leaf yet, records the write the kernel's action method makes
@@ -938,72 +849,38 @@ theorem action_sim (mode : Mode) (name : String) {I : Interface} (M : Module I)
           simpa [ExternLog.append, hℓ' k] using this
         exact ExternLog.action_apply_markWrite (O.denot e I args) hM L ℓ m v R hℓ' hL ⟨t, ht⟩
   case node S body children =>
+    -- A childless node's method calls nothing: it computes the same in the kernel.
     obtain rfl := scope_nil (body := body) (children := children) hM
-    have hca : body.cycleAction mode (fun j => invoker mode O ([] : Scope)[j].1 (children j)) m v
-        R L ℓ = .ok ℓ' := by
-      revert h
-      simp only [invoker]
-      split
-      · intro h; cases h
-      · rename_i r hr; intro h; cases h; exact hr
+    simp only [invoker] at h
+    split_ok h
+    rename_i _ _ hca
+    cases h
     simp only [Body.cycleAction] at hca
-    split at hca
-    · cases hca
-    · rename_i u ℓ₁ α₁ β₁ he
-      cases hca
-      obtain ⟨-, -, hk⟩ := Body.cycleEval_nil mode _ R L (fun j => (children j).denot mode O)
-        (applyLog O (node body children) R L) (body.actions m) _ _ _ _ (fun _ => none) _ _ _ _ he
-      show body.runAction mode (fun j => (children j).denot mode O) m _ v = _
-      simp only [Body.runAction, hk]
-      exact congrArg Except.ok (funext fun j => j.elim0)
+    split at hca <;> try (cases hca; done)
+    rename_i he
+    cases hca
+    obtain ⟨-, -, hk⟩ := Body.cycleEval_nil mode _ R L (fun j => (children j).denot mode O)
+      (applyLog O (node body children) R L) (body.actions m) _ _ _ _ (fun _ => none) _ _ _ _ he
+    show body.runAction mode (fun j => (children j).denot mode O) m _ v = _
+    simp only [Body.runAction, hk]
+    exact congrArg Except.ok (funext fun j => j.elim0)
   case reg r =>
-    obtain ⟨r0, r1, w0, w1⟩ := L
-    obtain ⟨s0, s1, u0, u1⟩ := ℓ
+    -- `wr0` succeeds only before any write and any `rd1`, `wr1` only before
+    -- a port-1 write: the kernel's write is the one the log records last.
+    obtain ⟨s0, s1, _, _⟩ := ℓ
     obtain ⟨rfl, rfl⟩ := hℓ
-    rcases m with ⟨_ | _ | k, hk⟩
-    · simp only [invoker, regInvoker, RegLog.write0] at h
-      split at h
-      · cases h
-      · rename_i hw
-        simp only [RegLog.append, Bool.or_eq_true, Option.isSome_iff_ne_none,
-          ne_eq, not_or, Decidable.not_not] at hw
-        obtain ⟨⟨rfl, rfl⟩, -⟩ := hw
-        cases h
-        rfl
-    · simp only [invoker, regInvoker, RegLog.write1] at h
-      split at h
-      · cases h
-      · rename_i hw
-        simp only [RegLog.append, Option.isSome_iff_ne_none, ne_eq,
-          Decidable.not_not] at hw
-        subst hw
-        cases h
-        rfl
-    · exfalso; simp [Reg.iface] at hk; omega
+    ports m
+    all_goals simp only [invoker, regInvoker, RegLog.write0, RegLog.write1] at h <;>
+      split at h <;> cases h <;>
+      simp_all [Reg.denot, applyLog, RegLog.latest, Log.append, RegLog.append] <;> grind
   case mem mm =>
-    obtain ⟨r0, r1, w0, w1⟩ := L
-    obtain ⟨s0, s1, u0, u1⟩ := ℓ
+    -- As for a register.
+    obtain ⟨s0, s1, _, _⟩ := ℓ
     obtain ⟨rfl, rfl⟩ := hℓ
-    rcases m with ⟨_ | _ | k, hk⟩
-    · simp only [invoker, memInvoker, MemLog.write0] at h
-      split at h
-      · cases h
-      · rename_i hw
-        simp only [MemLog.append, Bool.or_eq_true, Option.isSome_iff_ne_none,
-          ne_eq, not_or, Decidable.not_not] at hw
-        obtain ⟨⟨rfl, rfl⟩, -⟩ := hw
-        cases h
-        rfl
-    · simp only [invoker, memInvoker, MemLog.write1] at h
-      split at h
-      · cases h
-      · rename_i hw
-        simp only [MemLog.append, Option.isSome_iff_ne_none, ne_eq,
-          Decidable.not_not] at hw
-        subst hw
-        cases h
-        rfl
-    · exfalso; simp [Mem.iface] at hk; omega
+    ports m
+    all_goals simp only [invoker, memInvoker, MemLog.write0, MemLog.write1] at h <;>
+      split at h <;> cases h <;>
+      simp_all [Mem.denot, Mem.write, applyLog, MemLog.apply, Log.append, MemLog.append]
 
 /-- A leaf has no schedule to speak of: running it below the top, where
 the environment calls nothing, changes nothing. -/
@@ -1011,35 +888,23 @@ theorem runSchedule_leaf (mode : Mode) (c : String) {I : Interface} (M : Module 
     (hM : M.isFlatLeaf) (path : List String) (R : M.State O) (L : M.Log) :
     M.runSchedule mode O c none path R L = (L, TickOut.empty I, Fired.empty) := by
   cases M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e J args => rfl
+  | reg _ | mem _ | extern _ _ _ => rfl
   | @node S body children =>
+    -- A node with neither children nor rules: below the top, where the
+    -- environment calls nothing, every item of its schedule does nothing.
     have hr : body.rules = [] := by
       simp only [isFlatLeaf, isPlainLeaf, Bool.and_eq_true, List.isEmpty_iff] at hM
       exact hM.2
     obtain rfl := scope_nil (body := body) (children := children) hM
     simp only [runSchedule]
-    suffices h : ∀ (items : List (SchedItem [] body.iface body.rules.length))
-        (acc : Body.ChildLog children × TickOut body.iface × Fired),
-        items.foldl (fun acc item => body.runItem mode (fun j => invoker mode O ([] : Scope)[j].1
-          (children j)) (fun j Rj Lj =>
-            match runSchedule mode O c (children j) none (path ++ [([] : Scope)[j].1]) Rj Lj with
-            | (Lj, _, fj) => (Lj, fj)) none path R item acc) acc = acc from h _ _
-    intro items
-    induction items with
-    | nil => intro acc; rfl
+    induction body.schedule c with
+    | nil => rfl
     | cons item items ih =>
-      intro acc
-      rw [List.foldl_cons]
-      refine Eq.trans ?_ (ih acc)
-      congr 1
-      obtain ⟨L, out, fired⟩ := acc
       cases item with
       | rule i => exact absurd i.isLt (by simp [hr])
       | inst j => exact j.elim0
-      | value m => rfl
-      | action m => rfl
+      | value m => exact ih
+      | action m => exact ih
 
 end Module
 
@@ -1068,259 +933,59 @@ theorem cycleEval_sim (mode : Mode) (hleaf : ∀ j, (children j).LeafOK O)
       ∃ αk', eval mode (fun j => (children j).denot mode O) (applyLog O R L) a ρ αk β =
         .ok (v, αk', β') ∧
         Pending mode O R L ℓ' α' αk' := by
-  induction a with
-  | const v₀ =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
+  intro ρ ℓ α β αk v ℓ' α' β' hP h
+  -- One case per equation of `cycleEval` and per outcome of each call it
+  -- makes; `grind` closes every case but the method calls.
+  fun_induction cycleEval mode (fun j => (children j).invoker mode O S[j].1) R L a ρ ℓ α β
+    generalizing αk ℓ' α' β'
+  all_goals try grind only [eval]
+  · -- A value call that succeeded: the leaf reads in the kernel what it reads in the cycle.
+    rename_i j m arg ρ ℓ α β v₁ ℓ₁ α₁ β₁ he hβ ℓj r hv ih
     cases h
-    exact ⟨αk, by simp only [eval], hP⟩
-  | var x =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
+    obtain ⟨αk₁, hk₁, hP₁⟩ := ih _ _ _ _ _ hP he
+    obtain ⟨hval, happ, hnw⟩ :=
+      Module.value_sim mode S[j].1 (children j) (hleaf j) m v₁ (R j) (L j) (ℓ₁ j) ℓj _ hv
+    refine ⟨αk₁, by simp only [eval, hk₁, hβ, ↓reduceIte, applyLog, hval], ?_⟩
+    unfold Pending at hP₁ ⊢
+    grind
+  · -- An action call that succeeded: the kernel's call leaves what the cycle's log gives.
+    rename_i j m arg ρ ℓ α β v₁ ℓ₁ α₁ β₁ he hjα ℓj hact ih
     cases h
-    exact ⟨αk, by simp only [eval], hP⟩
-  | abort =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
-    cases h
-  | let_ x e body ihe ihb =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      obtain ⟨αk₁, hk₁, hP₁⟩ := ihe ρ ℓ α β αk _ _ _ _ hP he
-      obtain ⟨αk₂, hk₂, hP₂⟩ := ihb (.cons v₁ ρ) ℓ₁ α₁ β₁ αk₁ _ _ _ _ hP₁ h
-      exact ⟨αk₂, by simp only [eval, hk₁, hk₂], hP₂⟩
-  | seq a b iha ihb =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      obtain ⟨αk₁, hk₁, hP₁⟩ := iha ρ ℓ α β αk _ _ _ _ hP he
-      obtain ⟨αk₂, hk₂, hP₂⟩ := ihb ρ ℓ₁ α₁ β₁ αk₁ _ _ _ _ hP₁ h
-      exact ⟨αk₂, by simp only [eval, hk₁, hk₂], hP₂⟩
-  | ite c t e ihc iht ihe =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ hc
-      obtain ⟨αk₁, hk₁, hP₁⟩ := ihc ρ ℓ α β αk _ _ _ _ hP hc
-      by_cases hv : v₁ = 1#1
-      · simp only [hv, ↓reduceIte] at h
-        obtain ⟨αk₂, hk₂, hP₂⟩ := iht ρ ℓ₁ α₁ β₁ αk₁ _ _ _ _ hP₁ h
-        exact ⟨αk₂, by simp only [eval, hk₁, hv, ↓reduceIte, hk₂], hP₂⟩
-      · simp only [hv, ↓reduceIte] at h
-        obtain ⟨αk₂, hk₂, hP₂⟩ := ihe ρ ℓ₁ α₁ β₁ αk₁ _ _ _ _ hP₁ h
-        exact ⟨αk₂, by simp only [eval, hk₁, hv, ↓reduceIte, hk₂], hP₂⟩
-  | unop op a iha =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      cases h
-      obtain ⟨αk₁, hk₁, hP₁⟩ := iha ρ ℓ α β αk _ _ _ _ hP he
-      exact ⟨αk₁, by simp only [eval, hk₁], hP₁⟩
-  | binop op a b iha ihb =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      obtain ⟨αk₁, hk₁, hP₁⟩ := iha ρ ℓ α β αk _ _ _ _ hP he
-      split at h
-      · cases h
-      · rename_i v₂ ℓ₂ α₂ β₂ he₂
-        cases h
-        obtain ⟨αk₂, hk₂, hP₂⟩ := ihb ρ ℓ₁ α₁ β₁ αk₁ _ _ _ _ hP₁ he₂
-        exact ⟨αk₂, by simp only [eval, hk₁, hk₂], hP₂⟩
-  | callValue j m arg ih =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      obtain ⟨αk₁, hk₁, hP₁⟩ := ih ρ ℓ α β αk _ _ _ _ hP he
-      split at h
-      · cases h
-      · rename_i hβ
-        split at h
-        · cases h
-        · rename_i ℓj _ hv
-          cases h
-          obtain ⟨hval, happ, hnw⟩ :=
-            Module.value_sim mode S[j].1 (children j) (hleaf j) m v₁ (R j) (L j) (ℓ₁ j) ℓj _ hv
-          refine ⟨αk₁, ?_, ?_⟩
-          · simp only [eval, hk₁, hβ, ↓reduceIte, applyLog, hval]
-          · intro k
-            by_cases hkj : k = j
-            · subst hkj
-              obtain ⟨hn, hs⟩ := hP₁ k
-              simp only [updateAt_same]
-              exact ⟨fun h0 => ⟨(hn h0).1, hnw (hn h0).2⟩,
-                fun s hs' => ⟨(hs s hs').1, (hs s hs').2.trans happ.symm⟩⟩
-            · simp only [updateAt_ne _ _ hkj]
-              exact hP₁ k
-  | callAction j m arg ih =>
-    intro ρ ℓ α β αk v ℓ' α' β' hP h
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      obtain ⟨αk₁, hk₁, hP₁⟩ := ih ρ ℓ α β αk _ _ _ _ hP he
-      split at h
-      · cases h
-      · rename_i hjα
-        split at h
-        · cases h
-        · rename_i ℓj hact
-          cases h
-          have hnone : αk₁ j = none := by
-            cases hαj : αk₁ j with
-            | none => rfl
-            | some s => exact absurd ((hP₁ j).2 s hαj).1 hjα
-          have hnw := ((hP₁ j).1 hnone).2
-          have hk := Module.action_sim mode S[j].1 (children j) (hleaf j) m v₁ (R j) (L j)
-            (ℓ₁ j) ℓj hnw hact
-          refine ⟨updateAt αk₁ j (some ((children j).applyLog O (R j) ((L j).append ℓj))), ?_, ?_⟩
-          · simp only [eval, hk₁, hnone, applyLog, hk]
-          · intro k
-            by_cases hkj : k = j
-            · subst hkj
-              constructor
-              · intro h0
-                simp only [updateAt_same] at h0
-                cases h0
-              · intro s hs
-                simp only [updateAt_same] at hs
-                refine ⟨by simp, ?_⟩
-                simp only [updateAt_same]
-                exact (Option.some.inj hs).symm
-            · simp only [updateAt_ne _ _ hkj, List.mem_cons, hkj, false_or]
-              exact hP₁ k
+    obtain ⟨αk₁, hk₁, hP₁⟩ := ih _ _ _ _ _ hP he
+    have hnone : αk₁ j = none :=
+      Option.eq_none_iff_forall_ne_some.mpr fun s hs => hjα ((hP₁ j).2 s hs).1
+    have hk := Module.action_sim mode S[j].1 (children j) (hleaf j) m v₁ (R j) (L j) (ℓ₁ j) ℓj
+      ((hP₁ j).1 hnone).2 hact
+    refine ⟨updateAt αk₁ j (some ((children j).applyLog O (R j) ((L j).append ℓj))),
+      by simp only [eval, hk₁, hnone, applyLog, hk], ?_⟩
+    unfold Pending at hP₁ ⊢
+    grind
 
-/-- Every instance an action records in α received an action call that is
-in the action's syntax (`Action.actionCalls`), for any invokers. This is
-what lets well-formedness, a statement about syntax, bound what a rule
-writes. -/
-theorem cycleEval_alpha (mode : Mode) (inv : (j : Fin S.length) → Invoker O (children j))
-    (R : ChildState O children) (L : ChildLog children) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) :
-    ∀ (ρ : Env Γ) (ℓ : ChildLog children) (α : List (Fin S.length)) (β : Called S) (v : τ.denote)
-      (ℓ' : ChildLog children) (α' : List (Fin S.length)) (β' : Called S),
-      cycleEval mode inv R L a ρ ℓ α β = .ok (v, ℓ', α', β') →
-      ∀ j ∈ α', j ∈ α ∨ ∃ mm : Fin S[j].2.actions.length, (j, mm.val) ∈ a.actionCalls := by
-  induction a with
-  | const v₀ =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    cases h
-    exact .inl hj
-  | var x =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    cases h
-    exact .inl hj
-  | abort =>
-    intro ρ ℓ α β v ℓ' α' β' h
-    simp only [cycleEval] at h
-    cases h
-  | let_ x e body ihe ihb =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      rcases ihb _ _ _ _ _ _ _ _ h j hj with h1 | ⟨mm, hmm⟩
-      · rcases ihe _ _ _ _ _ _ _ _ he j h1 with h2 | ⟨mm, hmm⟩
-        · exact .inl h2
-        · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-      · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-  | seq a b iha ihb =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      rcases ihb _ _ _ _ _ _ _ _ h j hj with h1 | ⟨mm, hmm⟩
-      · rcases iha _ _ _ _ _ _ _ _ he j h1 with h2 | ⟨mm, hmm⟩
-        · exact .inl h2
-        · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-      · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-  | ite c t e ihc iht ihe =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ hc
-      by_cases hv : v₁ = 1#1
-      · simp only [hv, ↓reduceIte] at h
-        rcases iht _ _ _ _ _ _ _ _ h j hj with h1 | ⟨mm, hmm⟩
-        · rcases ihc _ _ _ _ _ _ _ _ hc j h1 with h2 | ⟨mm, hmm⟩
-          · exact .inl h2
-          · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-        · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-      · simp only [hv, ↓reduceIte] at h
-        rcases ihe _ _ _ _ _ _ _ _ h j hj with h1 | ⟨mm, hmm⟩
-        · rcases ihc _ _ _ _ _ _ _ _ hc j h1 with h2 | ⟨mm, hmm⟩
-          · exact .inl h2
-          · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-        · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-  | unop op a iha =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      cases h
-      exact iha _ _ _ _ _ _ _ _ he j hj
-  | binop op a b iha ihb =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      split at h
-      · cases h
-      · rename_i v₂ ℓ₂ α₂ β₂ he₂
-        cases h
-        rcases ihb _ _ _ _ _ _ _ _ he₂ j hj with h1 | ⟨mm, hmm⟩
-        · rcases iha _ _ _ _ _ _ _ _ he j h1 with h2 | ⟨mm, hmm⟩
-          · exact .inl h2
-          · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-        · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-  | callValue i m arg ih =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      split at h
-      · cases h
-      · split at h
-        · cases h
-        · cases h
-          rcases ih _ _ _ _ _ _ _ _ he j hj with h1 | ⟨mm, hmm⟩
-          · exact .inl h1
-          · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
-  | callAction i m arg ih =>
-    intro ρ ℓ α β v ℓ' α' β' h j hj
-    simp only [cycleEval] at h
-    split at h
-    · cases h
-    · rename_i v₁ ℓ₁ α₁ β₁ he
-      split at h
-      · cases h
-      · split at h
-        · cases h
-        · cases h
-          rcases List.mem_cons.mp hj with rfl | hj
-          · exact .inr ⟨m, by simp [Action.actionCalls]⟩
-          · rcases ih _ _ _ _ _ _ _ _ he j hj with h1 | ⟨mm, hmm⟩
-            · exact .inl h1
-            · exact .inr ⟨mm, by simp [Action.actionCalls, hmm]⟩
+/-- What `runRule_sim` and `runAction_sim` share: a body that succeeds in
+the cycle semantics with nothing called yet succeeds in the kernel with the
+same value, its commit is the state its log gives after `L`, and it writes
+only instances it calls an action method of in its syntax. -/
+private theorem eval_commit_sim (mode : Mode) (hleaf : ∀ j, (children j).LeafOK O)
+    (R : ChildState O children) (L : ChildLog children) {Γ : Ctx} {τ : Ty} (a : Action S Γ τ)
+    (ρ : Env Γ) {v : τ.denote} {ℓ : ChildLog children} {α : List (Fin S.length)}
+    {β : Called S}
+    (h : cycleEval mode (fun j => (children j).invoker mode O S[j].1) R L a ρ ChildLog.empty
+      [] [] = .ok (v, ℓ, α, β)) :
+    ∃ αk, eval mode (fun j => (children j).denot mode O) (applyLog O R L) a ρ (fun _ => none)
+        [] = .ok (v, αk, β) ∧
+      commit (applyLog O R L) αk = applyLog O R (L.append ℓ) ∧
+      ∀ j, (children j).NoWrites (ℓ j) ∨
+        ∃ mm : Fin S[j].2.actions.length, (j, mm.val) ∈ a.actionCalls := by
+  obtain ⟨αk, hk, hP⟩ := cycleEval_sim mode hleaf R L a ρ ChildLog.empty [] []
+    (fun _ => none) v ℓ α β (pending_empty mode R L) h
+  have hα := cycleEval_alpha mode _ R L a ρ ChildLog.empty [] [] v ℓ α β h
+  -- A child the body did not write keeps its state and has no write in `ℓ`;
+  -- a written one is in α, so the body calls one of its action methods.
+  refine ⟨αk, hk, funext fun j => ?_, fun j => ?_⟩ <;> have := hP j
+  · have := Module.applyLog_append_noWrites (children j) (hleaf j) (R j) (L j) (ℓ := ℓ j)
+    cases hj : αk j <;> grind [commit, applyLog, ChildLog.append]
+  · have := hα j
+    cases hj : αk j <;> grind
 
 /-- A rule of a flat module that succeeds in the cycle semantics fires in
 the kernel, from the state the earlier rules of the cycle left, and leaves
@@ -1335,25 +1000,8 @@ theorem runRule_sim (mode : Mode) (hleaf : ∀ j, (children j).LeafOK O)
         .ok (applyLog O R (L.append ℓ)) ∧
       ∀ j, (children j).NoWrites (ℓ j) ∨
         ∃ mm : Fin S[j].2.actions.length, (j, mm.val) ∈ r.body.actionCalls := by
-  obtain ⟨αk, hk, hP⟩ := cycleEval_sim mode hleaf R L r.body .nil ChildLog.empty [] []
-    (fun _ => none) u ℓ α β (pending_empty mode R L) h
-  have hα := cycleEval_alpha mode _ R L r.body .nil ChildLog.empty [] [] u ℓ α β h
-  refine ⟨?_, ?_⟩
-  · simp only [runRule, hk]
-    congr 1
-    funext j
-    simp only [commit, applyLog, ChildLog.append]
-    cases hj : αk j with
-    | none =>
-      exact (Module.applyLog_append_noWrites _ (hleaf j) _ _ ((hP j).1 hj).2).symm
-    | some s => exact ((hP j).2 s hj).2
-  · intro j
-    cases hj : αk j with
-    | none => exact .inl ((hP j).1 hj).2
-    | some s =>
-      rcases hα j ((hP j).2 s hj).1 with h0 | h1
-      · cases h0
-      · exact .inr h1
+  obtain ⟨αk, hk, hc, hw⟩ := eval_commit_sim mode hleaf R L r.body .nil h
+  exact ⟨by simp only [runRule, hk, hc], hw⟩
 
 /-- A call of an action method of a flat module that succeeds in the cycle
 semantics succeeds in the kernel from the state the earlier rules of the
@@ -1368,30 +1016,11 @@ theorem runAction_sim (mode : Mode) (body : Body S) (hleaf : ∀ j, (children j)
       ∀ j, (children j).NoWrites (ℓ j) ∨
         ∃ mm : Fin S[j].2.actions.length, (j, mm.val) ∈ (body.actions m).actionCalls := by
   simp only [cycleAction] at h
-  split at h
-  · cases h
-  · rename_i u ℓ₁ α₁ β₁ he
-    cases h
-    obtain ⟨αk, hk, hP⟩ := cycleEval_sim mode hleaf R L (body.actions m) _ ChildLog.empty [] []
-      (fun _ => none) _ _ _ _ (pending_empty mode R L) he
-    have hα := cycleEval_alpha mode _ R L (body.actions m) _ ChildLog.empty [] [] _ _ _ _ he
-    refine ⟨?_, ?_⟩
-    · simp only [runAction, hk]
-      congr 1
-      funext j
-      simp only [commit, applyLog, ChildLog.append]
-      cases hj : αk j with
-      | none =>
-        exact (Module.applyLog_append_noWrites _ (hleaf j) _ _ ((hP j).1 hj).2).symm
-      | some s => exact ((hP j).2 s hj).2
-    · intro j
-      cases hj : αk j with
-      | none => exact .inl ((hP j).1 hj).2
-      | some s =>
-        rcases hα j ((hP j).2 s hj).1 with h0 | h1
-        · cases h0
-        · exact .inr h1
-
+  split_ok h
+  rename_i he
+  cases h
+  obtain ⟨αk, hk, hc, hw⟩ := eval_commit_sim mode hleaf R L (body.actions m) _ he
+  exact ⟨by simp only [runAction, hk, hc], hw⟩
 /-- A call of a value method of a flat module that succeeds in the cycle
 semantics returns the same in the kernel, from the state the earlier rules
 of the cycle left, and records no write. -/
@@ -1404,28 +1033,22 @@ theorem runValue_sim (mode : Mode) (body : Body S) (hleaf : ∀ j, (children j).
     body.runValue mode (fun j => (children j).denot mode O) m (applyLog O R L) arg = .ok x ∧
       ∀ j, (children j).NoWrites (ℓ j) := by
   simp only [cycleValue] at h
-  split at h
-  · cases h
-  · rename_i v ℓ₁ α₁ β₁ he
-    split at h
-    · cases h
-    · rename_i hfirst
-      cases h
-      obtain ⟨αk, hk, hP⟩ := cycleEval_sim mode hleaf R L (body.values m) _ ChildLog.empty [] []
-        (fun _ => none) _ _ _ _ (pending_empty mode R L) he
-      have hα : ∀ j, j ∉ α₁ := by
-        intro j hj
-        have := List.find?_eq_none.mp hfirst j (List.mem_finRange j)
-        simp [hj] at this
-      have hnone : ∀ j, αk j = none := by
-        intro j
-        cases hj : αk j with
-        | none => rfl
-        | some s => exact absurd ((hP j).2 s hj).1 (hα j)
-      refine ⟨?_, fun j => ((hP j).1 (hnone j)).2⟩
-      have hw : firstWritten αk = none :=
-        List.find?_eq_none.mpr fun j _ => by simp [hnone j]
-      simp only [runValue, hk, hw]
+  split_ok h
+  split_ok h
+  rename_i v ℓ₁ α₁ β₁ he _ hfirst
+  cases h
+  obtain ⟨αk, hk, hP⟩ := cycleEval_sim mode hleaf R L (body.values m) _ ChildLog.empty [] []
+    (fun _ => none) _ _ _ _ (pending_empty mode R L) he
+  -- The body called no action method (`firstCalled`), so the kernel wrote
+  -- no child either.
+  have hnone : ∀ j, αk j = none := fun j =>
+    Option.eq_none_iff_forall_ne_some.mpr fun s hs => by
+      have := List.find?_eq_none.mp hfirst j (List.mem_finRange j)
+      simp [((hP j).2 s hs).1] at this
+  refine ⟨?_, fun j => ((hP j).1 (hnone j)).2⟩
+  have hw : firstWritten αk = none :=
+    List.find?_eq_none.mpr fun j _ => by simp [hnone j]
+  simp only [runValue, hk, hw]
 
 end Body
 
@@ -1474,19 +1097,9 @@ theorem value_of {pre post : List (TickStep D.iface)} {m : Fin D.iface.values.le
     cases h with
     | value hv _ => exact ⟨s, rfl, hv⟩
   | cons x pre ih =>
-    cases h with
-    | fire hf h =>
-      obtain ⟨s', hr, hv⟩ := ih h
-      exact ⟨s', by simp only [List.filterMap_cons, stepEvent, Design.run, Design.step, hf, hr], hv⟩
-    | action ha h =>
-      obtain ⟨s', hr, hv⟩ := ih h
-      exact ⟨s', by simp only [List.filterMap_cons, stepEvent, Design.run, Design.step, ha, hr], hv⟩
-    | value _ h =>
-      obtain ⟨s', hr, hv⟩ := ih h
-      exact ⟨s', by simpa only [List.filterMap_cons, stepEvent] using hr, hv⟩
-    | reset h =>
-      obtain ⟨s', hr, hv⟩ := ih h
-      exact ⟨s', by simp only [List.filterMap_cons, stepEvent, Design.run, Design.step, hr], hv⟩
+    -- The read is further on: the first step runs (or reads) as the kernel does.
+    cases h <;> rename_i h <;> obtain ⟨s', hr, hv⟩ := ih h <;>
+      exact ⟨s', by simp_all [List.filterMap_cons, stepEvent, Design.run, Design.step], hv⟩
 
 end Replays
 
@@ -1494,14 +1107,7 @@ end Design
 
 /-! ## The steps of a tick -/
 
-/-- Replacing a value by itself changes nothing. -/
-theorem updateAt_self {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k) (j : Fin n) :
-    updateAt f j (f j) = f := by
-  funext k
-  by_cases h : k = j
-  · subst h; exact updateAt_same f k (f k)
-  · exact updateAt_ne f (f j) h
-
+@[simp] theorem Fired.fired_append (a b : Fired) : (a ++ b).fired = a.fired ++ b.fired := rfl
 namespace Body
 
 variable {S : Scope} {O : Oracle} {children : (j : Fin S.length) → Module S[j].2}
@@ -1519,33 +1125,11 @@ theorem runItem_fst (mode : Mode) (body : Body S)
     (body.runItem mode inv sub env path R item acc).1 =
       (body.stepItem mode inv env R item acc.1).2 := by
   obtain ⟨L, out, fired⟩ := acc
-  cases item with
-  | rule i =>
-    simp only [runItem, stepItem]
-    split <;> rename_i h <;> simp only [h]
-  | inst j =>
-    simp only [runItem, stepItem]
-    have := hsub j (R j) (L j)
-    revert this
-    rcases sub j (R j) (L j) with ⟨Lj, fj⟩
-    rintro rfl
-    exact updateAt_self L j
-  | value m =>
-    cases env with
-    | none => rfl
-    | some e =>
-      simp only [runItem, stepItem]
-      split <;> rename_i h <;> simp only [h]
-  | action m =>
-    cases env with
-    | none => rfl
-    | some e =>
-      simp only [runItem, stepItem]
-      cases e.actions m with
-      | none => rfl
-      | some v =>
-        simp only
-        split <;> rename_i h <;> simp only [h]
+  -- An `inst` item puts back the log its child's schedule leaves alone;
+  -- every other item extends the log as `stepItem` does.
+  cases item
+  case inst j => have := hsub j (R j) (L j); grind [runItem, stepItem]
+  all_goals cases env <;> grind [runItem, stepItem]
 
 /-- The cycle's log after a schedule, when running children's schedules
 leaves their logs alone, is `stepSchedule`'s. -/
@@ -1575,59 +1159,12 @@ theorem runItem_out (mode : Mode) (body : Body S)
     (h : OutOK env acc steps) :
     OutOK env (body.runItem mode inv sub (some env) [] R item acc)
       (steps ++ (body.stepItem mode inv (some env) R item acc.1).1) := by
-  obtain ⟨L, out, fired⟩ := acc
-  obtain ⟨hf, hv, ha⟩ := h
-  dsimp only at hf hv ha
-  cases item with
-  | rule i =>
-    rcases h' : cycleEval mode inv R L body.rules[i].body .nil ChildLog.empty [] [] with
-      f | ⟨u, ℓ, α, β⟩
-    · simp only [runItem, stepItem, h', List.append_nil]
-      exact ⟨hf, hv, ha⟩
-    · simp only [runItem, stepItem, h']
-      refine ⟨?_, fun m v hm => List.mem_append_left _ (hv m v hm),
-        fun m hm => (ha m hm).imp fun _ h => ⟨h.1, List.mem_append_left _ h.2⟩⟩
-      simp [Fired.fire, hf, TickStep.rule?, String.intercalate_singleton]
-  | inst j =>
-    simp only [runItem, stepItem, hsub, List.append_nil]
-    exact ⟨(List.append_nil _).trans hf, hv, ha⟩
-  | value m' =>
-    rcases h' : body.cycleValue mode inv m' (env.values m') R L ChildLog.empty with f | ⟨ℓ, r⟩
-    · simp only [runItem, stepItem, h', List.append_nil]
-      refine ⟨hf, fun m v hm => ?_, ha⟩
-      by_cases hmm : m = m'
-      · subst hmm; simp at hm
-      · exact hv m v (by simpa [updateAt_ne _ _ hmm] using hm)
-    · simp only [runItem, stepItem, h']
-      refine ⟨?_, fun m v hm => ?_,
-        fun m hm => (ha m hm).imp fun _ h => ⟨h.1, List.mem_append_left _ h.2⟩⟩
-      · simp only [List.filterMap_append]
-        exact hf.trans (List.append_nil _).symm
-      by_cases hmm : m = m'
-      · subst hmm
-        simp only [updateAt_same, Option.some.injEq, Except.ok.injEq] at hm
-        subst hm
-        simp
-      · exact List.mem_append_left _ (hv m v (by simpa [updateAt_ne _ _ hmm] using hm))
-  | action m' =>
-    rcases hav : env.actions m' with _ | v'
-    · simp only [runItem, stepItem, hav, List.append_nil]
-      exact ⟨hf, hv, ha⟩
-    · rcases h' : body.cycleAction mode inv m' v' R L ChildLog.empty with f | ℓ
-      · simp only [runItem, stepItem, hav, h', List.append_nil]
-        refine ⟨hf, hv, fun m hm => ?_⟩
-        by_cases hmm : m = m'
-        · subst hmm; simp at hm
-        · exact ha m (by simpa [updateAt_ne _ _ hmm] using hm)
-      · simp only [runItem, stepItem, hav, h']
-        refine ⟨?_, fun m v hm => List.mem_append_left _ (hv m v hm), fun m hm => ?_⟩
-        · simp only [List.filterMap_append]
-          exact hf.trans (List.append_nil _).symm
-        by_cases hmm : m = m'
-        · subst hmm
-          exact ⟨v', hav, by simp⟩
-        · exact (ha m (by simpa [updateAt_ne _ _ hmm] using hm)).imp
-            fun _ h => ⟨h.1, List.mem_append_left _ h.2⟩
+  unfold OutOK at h ⊢
+  -- One case per equation of `runItem` and per outcome of the call it makes.
+  generalize henv : some env = oenv
+  fun_cases runItem mode body inv sub oenv [] R item acc <;>
+    simp only [stepItem, *] <;> grind [Fired.fire, Fired.fail, Fired.fired_append, Fired.empty,
+      TickStep.rule?, String.intercalate_singleton]
 
 /-- A top module's schedule keeps `OutOK` (`runItem_out`). -/
 theorem foldl_runItem_out (mode : Mode) (body : Body S)
@@ -1659,6 +1196,19 @@ theorem runSchedule_fst (mode : Mode) (c : String) (body : Body S)
   simp only [Module.runSchedule]
   exact foldl_runItem_fst mode body _ _
     (fun j Rj Lj => by rw [Module.runSchedule_leaf mode c (children j) (hleaf j)]) env path R _ _
+/-- A log on clock `c` stays on `c` after a body's log `ℓ` when the body
+writes only instances it calls an action method of in its syntax
+(`runRule_sim`), and calls action methods on `c` only. -/
+private theorem ClockOK.append {c : String} {L ℓ : ChildLog children} {Γ : Ctx} {τ : Ty}
+    {a : Action S Γ τ} (hL : ClockOK c L) (hleaf : ∀ j, (children j).LeafOK O)
+    (hw : ∀ j, (children j).NoWrites (ℓ j) ∨
+      ∃ mm : Fin S[j].2.actions.length, (j, mm.val) ∈ a.actionCalls)
+    (ha : ActsOn c a) : ClockOK c (L.append ℓ) := fun j => by
+  rcases hL j with h1 | h1
+  · rcases hw j with h2 | ⟨mm, hmm⟩
+    · exact .inl (Module.noWrites_append _ (hleaf j) h1 h2)
+    · exact .inr ⟨mm, ha j mm hmm⟩
+  · exact .inr h1
 
 /-- One item of a flat module's schedule, as `stepItem` runs it, replays
 in the kernel from the state the earlier items left, provided its rules
@@ -1680,58 +1230,27 @@ theorem stepItem_sim (mode : Mode) (dname : String) (clocks : List String)
           item L).2) ∧
       ClockOK c
         (body.stepItem mode (fun j => (children j).invoker mode O S[j].1) env R item L).2 := by
-  cases item with
-  | rule i =>
-    rcases h : cycleEval mode (fun j => (children j).invoker mode O S[j].1) R L body.rules[i].body
-      .nil ChildLog.empty [] [] with f | ⟨u, ℓ, α, β⟩
-    · simp only [stepItem, h]
-      exact ⟨.nil _, hL⟩
-    · simp only [stepItem, h]
-      obtain ⟨hrun, hw⟩ := runRule_sim mode hleaf R L body.rules[i] h
-      refine ⟨.fire ((hfire i _).trans hrun) (.nil _), fun j => ?_⟩
-      rcases hL j with h1 | h1
-      · rcases hw j with h2 | ⟨mm, hmm⟩
-        · exact .inl (Module.noWrites_append _ (hleaf j) h1 h2)
-        · exact .inr ⟨mm, hr i rfl j mm hmm⟩
-      · exact .inr h1
-  | inst j =>
-    exact ⟨.nil _, hL⟩
-  | value m =>
-    cases env with
-    | none => exact ⟨.nil _, hL⟩
-    | some e =>
-      rcases h : body.cycleValue mode (fun j => (children j).invoker mode O S[j].1) m (e.values m)
-        R L ChildLog.empty with f | ⟨ℓ, x⟩
-      · simp only [stepItem, h]
-        exact ⟨.nil _, hL⟩
-      · simp only [stepItem, h]
-        obtain ⟨hrun, hw⟩ := runValue_sim mode body hleaf R L m (e.values m) h
-        have happ : applyLog O R (L.append ℓ) = applyLog O R L :=
-          funext fun j => Module.applyLog_append_noWrites _ (hleaf j) _ _ (hw j)
-        rw [happ]
-        refine ⟨.value hrun (.nil _), fun j => ?_⟩
-        rcases hL j with h1 | h1
-        · exact .inl (Module.noWrites_append _ (hleaf j) h1 (hw j))
-        · exact .inr h1
-  | action m =>
-    cases env with
-    | none => exact ⟨.nil _, hL⟩
-    | some e =>
-      rcases hv : e.actions m with _ | v
-      · simp only [stepItem, hv]
-        exact ⟨.nil _, hL⟩
-      · rcases h : body.cycleAction mode (fun j => (children j).invoker mode O S[j].1) m v R L
-          ChildLog.empty with f | ℓ
-        · simp only [stepItem, hv, h]
-          exact ⟨.nil _, hL⟩
-        · simp only [stepItem, hv, h]
-          obtain ⟨hrun, hw⟩ := runAction_sim mode body hleaf R L m v h
-          refine ⟨.action hrun (.nil _), fun j => ?_⟩
-          rcases hL j with h1 | h1
-          · rcases hw j with h2 | ⟨mm, hmm⟩
-            · exact .inl (Module.noWrites_append _ (hleaf j) h1 h2)
-            · exact .inr ⟨mm, ha m rfl j mm hmm⟩
-          · exact .inr h1
+  -- One case per equation of `stepItem` and per outcome of the call it
+  -- makes; nothing happens where the call fails or there is no call.
+  fun_cases stepItem mode body (fun j => (children j).invoker mode O S[j].1) env R item L
+  all_goals try exact ⟨.nil _, hL⟩
+  · -- A rule that succeeded fires in the kernel (`runRule_sim`).
+    rename_i i _ ℓ _ _ h
+    obtain ⟨hrun, hw⟩ := runRule_sim mode hleaf R L body.rules[i] h
+    exact ⟨.fire ((hfire i _).trans hrun) (.nil _), hL.append hleaf hw (hr i rfl)⟩
+  · -- An output read successfully returns the same in the kernel and writes nothing.
+    rename_i m e ℓ x h
+    obtain ⟨hrun, hw⟩ := runValue_sim mode body hleaf R L m (e.values m) h
+    have happ : applyLog O R (L.append ℓ) = applyLog O R L :=
+      funext fun j => Module.applyLog_append_noWrites _ (hleaf j) _ _ (hw j)
+    dsimp only
+    rw [happ]
+    exact ⟨.value hrun (.nil _), fun j =>
+      (hL j).imp_left fun h1 => Module.noWrites_append _ (hleaf j) h1 (hw j)⟩
+  · -- An input taken successfully is the kernel's call (`runAction_sim`).
+    rename_i m e v _ ℓ h
+    obtain ⟨hrun, hw⟩ := runAction_sim mode body hleaf R L m v h
+    exact ⟨.action hrun (.nil _), hL.append hleaf hw (ha m rfl)⟩
 
 /-- A flat module's schedule, as `stepSchedule` runs it, replays in the
 kernel item by item (`stepItem_sim`). -/
@@ -1764,8 +1283,6 @@ end Body
 
 /-! ## The steps, read off the tick -/
 
-@[simp] theorem Fired.fired_append (a b : Fired) : (a ++ b).fired = a.fired ++ b.fired := rfl
-
 namespace Body
 
 variable {S : Scope} {O : Oracle} {children : (j : Fin S.length) → Module S[j].2}
@@ -1787,31 +1304,10 @@ theorem runItem_fired (mode : Mode) (body : Body S)
     (item : SchedItem S body.iface body.rules.length)
     (acc : ChildLog children × TickOut body.iface × Fired) :
     ∃ xs, (body.runItem mode inv sub env path R item acc).2.2.fired = acc.2.2.fired ++ xs := by
-  obtain ⟨L, out, fired⟩ := acc
-  cases item with
-  | rule i =>
-    simp only [runItem]
-    split
-    · exact ⟨[], by simp [Fired.fail]⟩
-    · exact ⟨_, rfl⟩
-  | inst j =>
-    simp only [runItem]
-    cases sub j (R j) (L j) with
-    | mk Lj fj => exact ⟨fj.fired, rfl⟩
-  | value m =>
-    cases env with
-    | none => exact ⟨[], by simp [runItem]⟩
-    | some e =>
-      simp only [runItem]
-      split <;> exact ⟨[], by simp⟩
-  | action m =>
-    cases env with
-    | none => exact ⟨[], by simp [runItem]⟩
-    | some e =>
-      simp only [runItem]
-      split
-      · exact ⟨[], by simp⟩
-      · split <;> exact ⟨[], by simp⟩
+  -- A rule that succeeds adds itself, an `inst` item its child's rules, and
+  -- every other outcome nothing.
+  fun_cases runItem mode body inv sub env path R item acc <;>
+    first | exact ⟨_, rfl⟩ | exact ⟨[], (List.append_nil _).symm⟩
 
 /-- A run of items each of which only adds rules only adds rules. -/
 theorem foldl_fired {I : Interface} {n : Nat} {X : Type}
@@ -1854,24 +1350,11 @@ theorem itemSteps_runItem (mode : Mode) (body : Body S)
     (acc : ChildLog children × TickOut body.iface × Fired) :
     itemSteps env item acc (body.runItem mode inv sub (some env) [] R item acc) =
       (body.stepItem mode inv (some env) R item acc.1).1 := by
-  obtain ⟨L, out, fired⟩ := acc
-  cases item with
-  | rule i =>
-    simp only [runItem, stepItem]
-    split <;> rename_i h <;> simp only [h] <;> simp [itemSteps, Fired.fire, Fired.fail]
-  | inst j =>
-    simp only [runItem, stepItem, hsub]
-    simp [itemSteps, Fired.empty]
-  | value m =>
-    simp only [runItem, stepItem]
-    split <;> rename_i h <;> simp only [h] <;> simp [itemSteps]
-  | action m =>
-    simp only [runItem, stepItem]
-    cases hv : env.actions m with
-    | none => simp [itemSteps, hv]
-    | some v =>
-      simp only
-      split <;> rename_i h <;> simp only [h] <;> simp [itemSteps, hv]
+  -- One case per equation of `runItem` and per outcome of the call it makes.
+  generalize henv : some env = oenv
+  fun_cases runItem mode body inv sub oenv [] R item acc <;>
+    simp only [stepItem, *] <;> grind [itemSteps, Fired.fire, Fired.fail, Fired.fired_append,
+      Fired.empty, String.intercalate_singleton]
 
 /-- At the top of a flat module, the steps of a schedule are those
 `stepSchedule` says (`itemSteps_runItem`). -/
@@ -1979,21 +1462,11 @@ theorem resetClocks_any (D : Design) {c : String} {resets : String → Bool}
     (D.resetClocks rs).any I.hasClock = I.hasClock c := by
   simp only [Design.assertedResets, List.mem_map, List.mem_filter] at hrs
   obtain ⟨d, ⟨hd, hdr⟩, rfl⟩ := hrs
-  have hall : ∀ x ∈ D.resetClocks d.name, x = c := by
-    intro x hx
-    simp only [Design.resetClocks, List.mem_map, List.mem_filter, beq_iff_eq] at hx
-    obtain ⟨d', ⟨hd', hn⟩, rfl⟩ := hx
-    exact hres d' hd' (hn ▸ hdr)
-  have hmem : c ∈ D.resetClocks d.name := by
-    simp only [Design.resetClocks, List.mem_map, List.mem_filter, beq_iff_eq]
-    exact ⟨d, ⟨hd, rfl⟩, hres d hd hdr⟩
-  cases h : I.hasClock c
-  · rw [List.any_eq_false]
-    intro x hx
-    rw [hall x hx, h]
-    exact Bool.false_ne_true
-  · rw [List.any_eq_true]
-    exact ⟨c, hmem, h⟩
+  -- The reset is declared on `c` (`d`), and on no other clock.
+  have := hres d hd hdr
+  cases h : I.hasClock c <;>
+    simp only [List.any_eq_false, List.any_eq_true, Design.resetClocks, List.mem_map,
+      List.mem_filter, beq_iff_eq] <;> grind
 
 /-- When every asserted reset that `rdecls` declares is on `c`, the
 resets a tick of `c` presents to an extern are all the asserted ones, in
@@ -2053,48 +1526,35 @@ theorem commit_leaf (D : Design) {c : String} {resets : String → Bool}
     obtain rfl := scope_nil (body := body) (children := children) hM
     funext j; exact j.elim0
   case reg r =>
-    rw [foldl_reset_reg]
-    have hw' : r.clock = c ∨ (reg r).NoWrites L := by
-      rcases hw with h | ⟨mm, hmm⟩
-      · exact .inr h
-      · left
-        rcases mm with ⟨_ | _ | k, hk⟩
-        · exact hmm
-        · exact hmm
-        · exfalso; simp [Reg.iface] at hk; omega
     have hdecl : ∀ rs, r.reset = some rs → ∃ d ∈ D.resets, d.name = rs ∧ d.clock = r.clock :=
       hrst
-    have hmem : ∀ rs, rs ∈ D.assertedResets resets ↔
-        ∃ d ∈ D.resets, resets d.name = true ∧ d.name = rs := by
-      intro rs
-      simp [Design.assertedResets, and_assoc]
+    rw [foldl_reset_reg]
     by_cases hrc : r.clock = c
-    · simp only [commit, commitReg, hrc, ↓reduceIte]
-      rcases hr : r.reset with _ | rs
-      · rfl
-      · obtain ⟨d, hd, hdn, -⟩ := hdecl rs hr
-        have : resets rs = true ↔ rs ∈ D.assertedResets resets := by
-          rw [hmem]
-          constructor
-          · intro h; exact ⟨d, hd, hdn ▸ h, hdn⟩
-          · rintro ⟨d', -, h, rfl⟩; exact h
-        by_cases hrs : resets rs = true
-        · simp [hrs, this.mp hrs] <;> rfl
-        · have h' : rs ∉ D.assertedResets resets := fun h => hrs (this.mpr h)
-          simp [hrs, h']
-          rfl
-    · have hnw : (reg r).NoWrites L := hw'.resolve_left hrc
+    · -- On `c`: the register's reset, declared, is asserted exactly when it
+      -- is among the asserted resets.
       simp only [commit, commitReg, hrc, ↓reduceIte]
-      rw [applyLog_noWrites (reg r) trivial R hnw]
       rcases hr : r.reset with _ | rs
       · rfl
-      · have h' : rs ∉ D.assertedResets resets := by
-          rw [hmem]
-          rintro ⟨d', -, hd', rfl⟩
-          obtain ⟨d, hd, hdn, hdc⟩ := hdecl _ hr
-          exact hrc (hdc ▸ hres d hd (hdn ▸ hd'))
-        simp [h']
+      · have : rs ∈ D.assertedResets resets ↔ resets rs := by
+          have := hdecl rs hr
+          grind [Design.assertedResets]
+        simp only [this]
+        rfl
+    · -- On another clock: the log writes nothing (its methods are on the
+      -- register's clock), and the register's reset is not asserted.
+      have hnw : (reg r).NoWrites L := by
+        rcases hw with h | ⟨mm, hmm⟩
+        · exact h
+        · rcases mm with ⟨_ | _ | k, hk⟩ <;>
+            first | exact absurd hmm hrc | (simp [Reg.iface] at hk; omega)
+      simp only [commit, commitReg, hrc, ↓reduceIte, applyLog_noWrites (reg r) trivial R hnw]
+      rcases hr : r.reset with _ | rs
+      · rfl
+      · have := hdecl rs hr
+        have : rs ∉ D.assertedResets resets := by grind [Design.assertedResets]
+        simp [this]
   case mem m =>
+    -- A memory has no reset; on another clock than `c` its log writes nothing.
     rw [foldl_reset_mem]
     simp only [commit, commitMem]
     by_cases hmc : m.clock = c
@@ -2104,11 +1564,8 @@ theorem commit_leaf (D : Design) {c : String} {resets : String → Bool}
       have hnw : (mem m).NoWrites L := by
         rcases hw with h | ⟨mm, hmm⟩
         · exact h
-        · exfalso
-          rcases mm with ⟨_ | _ | k, hk⟩
-          · exact hmc hmm
-          · exact hmc hmm
-          · simp [Mem.iface] at hk; omega
+        · rcases mm with ⟨_ | _ | k, hk⟩ <;>
+            first | exact absurd hmm hmc | (simp [Mem.iface] at hk; omega)
       exact (applyLog_noWrites (mem m) trivial R hnw).symm
 
 end Module
@@ -2221,9 +1678,7 @@ theorem resetsDeclared_of_problems (D : Design) :
 theorem actsOnClock_of_treeWF {c : String} {I : Interface} (M : Module I) (h : M.TreeWF c) :
     M.ActsOnClock c := by
   cases M with
-  | reg r => trivial
-  | mem m => trivial
-  | extern e J args => trivial
+  | reg _ | mem _ | extern _ _ _ => trivial
   | node body children =>
     obtain ⟨⟨hr, ha, hra, haa⟩, -⟩ := h
     refine ⟨fun i hi => ?_, fun m hm => ?_⟩
@@ -2296,6 +1751,21 @@ theorem foldl_reset_node {O : Oracle} {S : Scope} {dname : String} {clocks : Lis
   | nil => rfl
   | cons rs rss ih => exact ih _
 
+/-- `oraat_of` for a design whose top module is a leaf, which runs no
+schedule: the tick is its commit of the empty log, and the steps are the
+asserted resets (`Module.commit_leaf`). -/
+private theorem oraat_leaf (mode : Mode) (O : Oracle) (D : Design) {c : String}
+    {resets : String → Bool} (hres : ∀ d ∈ D.resets, resets d.name = true → d.clock = c)
+    (hM : D.top.LeafOK O) (hrst : D.top.ResetsDeclared D.resets) (env : TickEnv D.iface)
+    (R : D.State O)
+    (hL : (D.top.runSchedule mode O c (some env) [] R (Module.Log.empty D.top)).1 =
+      Module.Log.empty D.top)
+    (hS : D.top.tickSteps mode O c env R = []) :
+    D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1 := by
+  rw [tick_fst, hL, Module.commit_leaf D hres D.top hM hrst R _ (.inl (Module.noWrites_empty _)),
+    Module.applyLog_empty _ hM R]
+  simp only [tickSteps, hS, List.nil_append]
+  exact Replays.resets _ _
 /-- **One rule at a time** (`Design.oraat`, `Design.oraat_externs`) under
 the exact hypotheses the proof uses: the design is flat, and its externs
 change their state between resets only through their calls
@@ -2314,30 +1784,11 @@ theorem oraat_of (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.FlatOK O
     D.Replays mode O (D.tickSteps mode O c env R resets) R (D.tick mode O c env R resets).1 := by
   obtain ⟨dname, clocks, rdecls, I, top⟩ := D
   cases top with
-  | reg r =>
-    have h := Module.commit_leaf (O := O) (c := c) ⟨dname, clocks, rdecls, _, .reg r⟩ hres
-      (.reg r) trivial hrst R _ (.inl (Module.noWrites_empty _))
-    show Replays mode O _ ([] ++ _) R
-      ((Module.reg r).commit O c rdecls resets R (Module.Log.empty (Module.reg r)))
-    refine Eq.mpr (congrArg (Replays mode O _ _ R) h) ?_
-    exact Replays.resets _ _
-  | mem m =>
-    have h := Module.commit_leaf (O := O) (c := c) ⟨dname, clocks, rdecls, _, .mem m⟩ hres
-      (.mem m) trivial hrst R _ (.inl (Module.noWrites_empty _))
-    show Replays mode O _ ([] ++ _) R
-      ((Module.mem m).commit O c rdecls resets R (Module.Log.empty (Module.mem m)))
-    refine Eq.mpr (congrArg (Replays mode O _ _ R) h) ?_
-    exact Replays.resets _ _
-  | extern e _ args =>
-    have hd : (O.denot e I args).CallDriven := hflat
-    have h := Module.commit_leaf (O := O) (c := c) ⟨dname, clocks, rdecls, _, .extern e I args⟩ hres
-      (.extern e I args) hd hrst R _ (.inl (Module.noWrites_empty _))
-    show Replays mode O _ ([] ++ _) R
-      ((Module.extern e I args).commit O c rdecls resets R (Module.Log.empty (Module.extern e I args)))
-    refine Eq.mpr (congrArg (Replays mode O _ _ R) h) ?_
-    rw [Module.applyLog_empty (Module.extern e I args) hd R]
-    exact Replays.resets _ _
+  | reg _ | mem _ | extern _ _ _ => exact oraat_leaf mode O _ hres hflat hrst env R rfl rfl
   | @node S body children =>
+    -- A node over leaves: its schedule replays item by item
+    -- (`Body.stepSchedule_sim`), and its commit is the log applied, then
+    -- the asserted resets, leaf by leaf (`Module.commit_leaf`).
     have hleaf : ∀ j, (children j).LeafOK O := hflat
     have hleaf' : ∀ j, (children j).isFlatLeaf :=
       fun j => Module.leafOK_isFlatLeaf (children j) (hleaf j)
@@ -2348,40 +1799,23 @@ theorem oraat_of (mode : Mode) (O : Oracle) (D : Design) (hflat : D.top.FlatOK O
     have hfire : ∀ (i : Fin body.rules.length) (s : (Module.node body children).State O),
         Design.fire mode O ⟨dname, clocks, rdecls, body.iface, .node body children⟩
           body.rules[i].name s = Body.runRule mode (fun j => (children j).denot mode O)
-            body.rules[i] s := by
-      intro i s
-      have hl : (Design.denot mode O
-            ⟨dname, clocks, rdecls, body.iface, .node body children⟩).rules.lookup
-          body.rules[i].name =
-            some (Body.runRule mode (fun j => (children j).denot mode O) body.rules[i]) :=
-        lookup_rules body.rules (Body.runRule mode (fun j => (children j).denot mode O))
-          (Body.liftedRules fun j => (children j).denot mode O) hnd i
+            body.rules[i] s := fun i s => by
       unfold Design.fire
-      rw [hl]
+      erw [lookup_rules body.rules _ _ hnd i]
+      rfl
     rw [tick_fst]
     erw [Body.runSchedule_fst mode c body hleaf']
     show Replays mode O _ (Module.tickSteps mode O c (.node body children) env R ++ _) R _
     rw [Module.tickSteps_flat mode O c body children hleaf' env R]
-    have hclk0 : Body.ClockOK c (Module.Log.empty (Module.node body children)) :=
-      fun j => .inl (Module.noWrites_empty (children j))
     obtain ⟨hrep, hclk⟩ := Body.stepSchedule_sim mode dname clocks rdecls body hleaf hfire c
-      (some env) R (body.schedule c) (Module.Log.empty (.node body children)) hrule haction hclk0
-    have happ0 : Body.applyLog O R (Module.Log.empty (Module.node body children)) = R :=
-      funext fun j => Module.applyLog_empty (children j) (hleaf j) (R j)
-    rw [happ0] at hrep
-    have hcommit : Module.commit O c rdecls resets (Module.node body children) R
-        (body.stepSchedule mode (fun j => (children j).invoker mode O S[j].1) (some env) R
-          (body.schedule c) (Module.Log.empty (.node body children))).2 =
-        (Design.assertedResets ⟨dname, clocks, rdecls, body.iface, .node body children⟩
-            resets).foldl
-          (fun s rs => Design.reset O ⟨dname, clocks, rdecls, body.iface, .node body children⟩ rs s)
-          (Body.applyLog O R (body.stepSchedule mode (fun j => (children j).invoker mode O S[j].1)
-            (some env) R (body.schedule c) (Module.Log.empty (.node body children))).2) := by
-      funext j
-      erw [foldl_reset_node]
-      exact Module.commit_leaf _ hres (children j) (hleaf j) (hrst j) (R j) _ (hclk j)
-    rw [hcommit]
-    exact hrep.append (Replays.resets _ _)
+      (some env) R (body.schedule c) (Module.Log.empty (.node body children)) hrule haction
+      fun j => .inl (Module.noWrites_empty (children j))
+    rw [show Body.applyLog O R (Module.Log.empty (Module.node body children)) = R from
+      funext fun j => Module.applyLog_empty (children j) (hleaf j) (R j)] at hrep
+    refine (congrArg (Replays mode O _ _ R) ?_).mpr (hrep.append (Replays.resets _ _))
+    funext j
+    erw [foldl_reset_node]
+    exact Module.commit_leaf _ hres (children j) (hleaf j) (hrst j) (R j) _ (hclk j)
 
 /-- **One rule at a time** (Kôika, Theorem 1, in the strengthened form of
 its Lemma 1), for a flat design: a node whose children are registers,
@@ -2472,11 +1906,9 @@ theorem runSchedule_outOK (mode : Mode) (O : Oracle) {I : Interface} (M : Module
     Body.OutOK env (M.runSchedule mode O c (some env) [] R (Log.empty M))
       (M.tickSteps mode O c env R) := by
   cases M with
-  | reg r => exact ⟨rfl, fun m v h => by simp [runSchedule, TickOut.empty] at h,
-      fun m h => by simp [runSchedule, TickOut.empty] at h⟩
-  | mem m => exact ⟨rfl, fun m v h => by simp [runSchedule, TickOut.empty] at h,
-      fun m h => by simp [runSchedule, TickOut.empty] at h⟩
-  | extern e J args => exact ⟨rfl, fun m v h => by simp [runSchedule, TickOut.empty] at h,
+  | reg _ | mem _ | extern _ _ _ =>
+    -- A leaf runs nothing and reports nothing.
+    exact ⟨rfl, fun m v h => by simp [runSchedule, TickOut.empty] at h,
       fun m h => by simp [runSchedule, TickOut.empty] at h⟩
   | node body children =>
     have hleaf : ∀ j, (children j).isFlatLeaf := by simpa [flatExt] using hflat

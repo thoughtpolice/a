@@ -58,6 +58,26 @@ theorem Design.flatten_tick (D : Design) (O : Oracle) (c : String) (env : TickEn
   have := congrArg (fun f : Fired => f.failed.map Prod.fst) h3
   simpa [Fired.forget, Function.comp_def] using this
 
+/-- Firing a rule of the flattening from a flattened state agrees with
+firing it in the design (`Design.flatten_denot`'s third part), assuming
+only that the design's own externs have no rules: for every oracle when
+the design has no externs. -/
+theorem Design.flatten_fire (D : Design) (O : Oracle)
+    (hO : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (name : String)
+    (s : D.State O) :
+    Agree (fun s₁ s₂ => s₁ = D.flatState O s₂) (D.flatten.fire .fjfj O name (D.flatState O s))
+      (D.fire .fjfj O name s) := by
+  simp only [Design.fire]
+  rcases Forall₂.lookup (δ := D.top.flatten.State O → Except Failure (D.top.flatten.State O))
+      (ε := D.top.State O → Except Failure (D.top.State O))
+      (R := fun x y => ∀ s, Agree (fun s₁ s₂ => s₁ = D.top.flatState O s₂)
+      (x (D.top.flatState O s)) (y s)) (D.top.flatten_denot_rules_of hO) name with
+    ⟨h1, h2⟩ | ⟨x, y, h1, h2, h3⟩
+  · rw [show (D.flatten.denot .fjfj O).rules.lookup name = none from h1,
+      show (D.denot .fjfj O).rules.lookup name = none from h2]; trivial
+  · rw [show (D.flatten.denot .fjfj O).rules.lookup name = some x from h1,
+      show (D.denot .fjfj O).rules.lookup name = some y from h2]; exact h3 s
+
 /-- **Flatten, kernel.** The flattened design starts in the flattened
 initial state; it has the same rules, by name and in order; firing a rule,
 reading an output and driving an input from a flattened state agree with
@@ -74,43 +94,10 @@ theorem Design.flatten_denot (D : Design) (O : Oracle) (hO : ∀ e I args, (O.de
       (∀ m arg s, Agree (fun s₁ s₂ => s₁ = D.flatState O s₂)
         (D.flatten.callAction .fjfj O m arg (D.flatState O s)) (D.callAction .fjfj O m arg s)) ∧
       ∀ rs s, D.flatten.reset O rs (D.flatState O s) = D.flatState O (D.reset O rs s) := by
-  have hr := D.top.flatten_denot_rules hO
-  refine ⟨D.top.flatten_denot_init O, hr.map_fst fun _ _ h => h.1, fun name s => ?_,
+  refine ⟨D.top.flatten_denot_init O, (D.top.flatten_denot_rules hO).map_fst fun _ _ h => h.1,
+    fun name s => D.flatten_fire O (fun _ e J args _ => hO e J args) name s,
     fun m arg s => D.top.flatten_denot_value O m s arg,
-    fun m arg s => D.top.flatten_denot_action O m s arg, fun rs s => ?_⟩
-  · simp only [Design.fire]
-    rcases Forall₂.lookup (δ := D.top.flatten.State O → Except Failure (D.top.flatten.State O))
-        (ε := D.top.State O → Except Failure (D.top.State O))
-        (R := fun x y => ∀ s, Agree (fun s₁ s₂ => s₁ = D.top.flatState O s₂)
-        (x (D.top.flatState O s)) (y s)) hr name with ⟨h1, h2⟩ | ⟨x, y, h1, h2, h3⟩
-    · have e1 : (D.flatten.denot .fjfj O).rules.lookup name = none := h1
-      have e2 : (D.denot .fjfj O).rules.lookup name = none := h2
-      rw [e1, e2]; trivial
-    · have e1 : (D.flatten.denot .fjfj O).rules.lookup name = some x := h1
-      have e2 : (D.denot .fjfj O).rules.lookup name = some y := h2
-      rw [e1, e2]; exact h3 s
-  · exact D.top.flatten_reset O (D.resetClocks rs) rs s
-
-/-- Firing a rule of the flattening from a flattened state agrees with
-firing it in the design (`Design.flatten_denot`'s third part), assuming
-only that the design's own externs have no rules: for every oracle when
-the design has no externs. -/
-theorem Design.flatten_fire (D : Design) (O : Oracle)
-    (hO : ∀ p e J args, (p, e, J, args) ∈ D.externs → (O.denot e J args).rules = []) (name : String)
-    (s : D.State O) :
-    Agree (fun s₁ s₂ => s₁ = D.flatState O s₂) (D.flatten.fire .fjfj O name (D.flatState O s))
-      (D.fire .fjfj O name s) := by
-  have hr := D.top.flatten_denot_rules_of hO
-  simp only [Design.fire]
-  rcases Forall₂.lookup (δ := D.top.flatten.State O → Except Failure (D.top.flatten.State O))
-      (ε := D.top.State O → Except Failure (D.top.State O))
-      (R := fun x y => ∀ s, Agree (fun s₁ s₂ => s₁ = D.top.flatState O s₂)
-      (x (D.top.flatState O s)) (y s)) hr name with ⟨h1, h2⟩ | ⟨x, y, h1, h2, h3⟩
-  · have e1 : (D.flatten.denot .fjfj O).rules.lookup name = none := h1
-    have e2 : (D.denot .fjfj O).rules.lookup name = none := h2
-    rw [e1, e2]; trivial
-  · have e1 : (D.flatten.denot .fjfj O).rules.lookup name = some x := h1
-    have e2 : (D.denot .fjfj O).rules.lookup name = some y := h2
-    rw [e1, e2]; exact h3 s
+    fun m arg s => D.top.flatten_denot_action O m s arg,
+    fun rs s => D.top.flatten_reset O (D.resetClocks rs) rs s⟩
 
 end Tuna

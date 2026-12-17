@@ -46,6 +46,7 @@ depot.lean.library(
         "Tuna/Proofs/Refinement.lean",
         "Tuna/Proofs/Semantics.lean",
         "Tuna/Proofs/Spec.lean",
+        "Tuna/Proofs/Tactics.lean",
         "Tuna/Proofs/WellFormed.lean",
         "Tuna/Semantics/Cycle.lean",
         "Tuna/Semantics/Force.lean",

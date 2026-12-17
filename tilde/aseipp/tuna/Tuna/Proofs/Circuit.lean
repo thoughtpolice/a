@@ -51,12 +51,9 @@ namespace Circuit
 variable {S : Scope} {I : Interface}
 
 theorem eq_of_isConst? : {τ : Ty} → {a : Circuit S I τ} → {v : τ.denote} →
-    a.isConst? = some v → a = const v
-  | _, const _, _, h => by cases h; rfl
-  | _, unop _ _, _, h | _, binop _ _ _, _, h | _, mux _ _ _, _, h | _, leafValue _ _ _, _, h
-  | _, leafReady _ _ _, _, h | _, inputArg _, _, h | _, inputEn _, _, h
-  | _, inputActArg _, _, h | _, inputReset _, _, h | _, prevRd _ _, _, h | _, prevWr _ _, _, h
-  | _, prevData _ _, _, h => by cases h
+    a.isConst? = some v → a = const v := by
+  intro τ a v h
+  cases a <;> simp_all [isConst?]
 
 theorem eq_of_asNot? : {τ : Ty} → {a b : Circuit S I τ} →
     a.asNot? = some b → a = unop (Unop.not (σ := .bits τ.width)) b
@@ -79,13 +76,9 @@ theorem eq_of_asOr? : {τ : Ty} → {a b c : Circuit S I τ} →
   | _, prevRd _ _, _, _, h | _, prevWr _ _, _, _, h | _, prevData _ _, _, _, h => by cases h
 
 theorem eq_of_asMux? : {τ : Ty} → {a : Circuit S I τ} → {c : Circuit S I .bool} →
-    {t e : Circuit S I τ} → a.asMux? = some (c, t, e) → a = mux c t e
-  | _, mux _ _ _, _, _, _, h => by cases h; rfl
-  | _, const _, _, _, _, h | _, unop _ _, _, _, _, h | _, binop _ _ _, _, _, _, h
-  | _, leafValue _ _ _, _, _, _, h | _, leafReady _ _ _, _, _, _, h | _, inputArg _, _, _, _, h
-  | _, inputEn _, _, _, _, h | _, inputActArg _, _, _, _, h | _, inputReset _, _, _, _, h
-  | _, prevRd _ _, _, _, _, h | _, prevWr _ _, _, _, _, h | _, prevData _ _, _, _, _, h => by
-    cases h
+    {t e : Circuit S I τ} → a.asMux? = some (c, t, e) → a = mux c t e := by
+  intro τ a c t e h
+  cases a <;> simp_all [asMux?]
 
 end Circuit
 
@@ -107,11 +100,7 @@ variable {O : Oracle} {leaves : (j : Fin S.length) → Leaf (S[j]'j.isLt).2}
 
 /-- A Boolean is one of the two. -/
 theorem bool_cases (x : BitVec 1) : x = 0#1 ∨ x = 1#1 := by
-  have := x.isLt
-  rcases x with ⟨⟨_ | _ | n, h⟩⟩
-  · exact .inl rfl
-  · exact .inr rfl
-  · simp at this; omega
+  revert x; decide
 
 @[simp] theorem eval_const {τ : Ty} (v : τ.denote) :
     (const v : Circuit S I τ).eval O leaves R env resets vals = v := rfl
@@ -149,33 +138,39 @@ theorem eval_andS (a b : Circuit S I .bool) :
     (andS a b).eval O leaves R env resets vals = (and a b).eval O leaves R env resets vals := by
   unfold andS
   split
-  · rename_i v h
+  · -- `a` is a constant
+    rename_i v h
     rw [eq_of_isConst? h]
     rcases bool_cases v with rfl | rfl <;>
-      rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;> simp [hb]
-  · rename_i w _ h
+      rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
+      simp [*]
+  · -- `b` is a constant
+    rename_i w _ h
     rw [eq_of_isConst? h]
     rcases bool_cases w with rfl | rfl <;>
-      rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;> simp [ha]
-  · split
-    · rename_i h; rw [← h]; simp
-    · rfl
+      rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+      simp [*]
+  · -- `a ∧ a` is `a`
+    split <;> simp_all
 
 theorem eval_orS (a b : Circuit S I .bool) :
     (orS a b).eval O leaves R env resets vals = (or a b).eval O leaves R env resets vals := by
   unfold orS
   split
-  · rename_i v h
+  · -- `a` is a constant
+    rename_i v h
     rw [eq_of_isConst? h]
     rcases bool_cases v with rfl | rfl <;>
-      rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;> simp [hb]
-  · rename_i w _ h
+      rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
+      simp [*]
+  · -- `b` is a constant
+    rename_i w _ h
     rw [eq_of_isConst? h]
     rcases bool_cases w with rfl | rfl <;>
-      rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;> simp [ha]
-  · split
-    · rename_i h; rw [← h]; simp
-    · rfl
+      rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+      simp [*]
+  · -- `a ∨ a` is `a`
+    split <;> simp_all
 
 theorem eval_impliesS (a b : Circuit S I .bool) :
     (impliesS a b).eval O leaves R env resets vals =
@@ -188,21 +183,23 @@ theorem eval_muxThenStep {τ : Ty} {c c' : Circuit S I .bool} {x₁ x₂ e r : C
       (mux c (mux c' x₁ x₂) e).eval O leaves R env resets vals := by
   unfold muxThenStep at h
   split at h
-  · rename_i hc
-    cases h; rw [hc]; simp only [eval_mux]; split <;> simp_all
-  · split at h
-    · rename_i hx
-      cases h; rw [← hx]
-      simp only [eval_mux, eval_andS, eval_and]
-      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-        rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;> simp [hc, hc']
-    · split at h
-      · rename_i hx
-        cases h; rw [← hx]
-        simp only [eval_mux, eval_andS, eval_and, eval_notS, eval_not]
-        rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-          rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;> simp [hc, hc']
-      · cases h
+  · -- `mux c (mux c x₁ x₂) e` is `mux c x₁ e`
+    cases h; subst_vars; simp only [eval_mux]; split <;> simp_all
+  split at h
+  · -- `mux c (mux c' x₁ e) e` is `mux (c ∧ c') x₁ e`
+    cases h; subst_vars
+    simp only [eval_mux, eval_andS, eval_and]
+    rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
+      simp [*]
+  split at h
+  · -- `mux c (mux c' e x₂) e` is `mux (c ∧ ¬c') x₂ e`
+    cases h; subst_vars
+    simp only [eval_mux, eval_andS, eval_and, eval_notS, eval_not]
+    rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
+      simp [*]
+  · cases h
 
 theorem eval_muxElseStep {τ : Ty} {c c' : Circuit S I .bool} {t y₁ y₂ r : Circuit S I τ}
     (h : muxElseStep c c' t y₁ y₂ = some r) :
@@ -210,42 +207,47 @@ theorem eval_muxElseStep {τ : Ty} {c c' : Circuit S I .bool} {t y₁ y₂ r : C
       (mux c t (mux c' y₁ y₂)).eval O leaves R env resets vals := by
   unfold muxElseStep at h
   split at h
-  · rename_i hc
-    cases h; rw [hc]; simp only [eval_mux]; split <;> simp_all
-  · split at h
-    · rename_i hy
-      cases h; rw [← hy]
-      simp only [eval_mux, eval_orS, eval_or]
-      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-        rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;> simp [hc, hc']
-    · split at h
-      · rename_i hy
-        cases h; rw [← hy]
-        simp only [eval_mux, eval_orS, eval_or, eval_notS, eval_not]
-        rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-          rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;> simp [hc, hc']
-      · cases h
+  · -- `mux c t (mux c y₁ y₂)` is `mux c t y₂`
+    cases h; subst_vars; simp only [eval_mux]; split <;> simp_all
+  split at h
+  · -- `mux c t (mux c' t y₂)` is `mux (c ∨ c') t y₂`
+    cases h; subst_vars
+    simp only [eval_mux, eval_orS, eval_or]
+    rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
+      simp [*]
+  split at h
+  · -- `mux c t (mux c' y₁ t)` is `mux (c ∨ ¬c') t y₁`
+    cases h; subst_vars
+    simp only [eval_mux, eval_orS, eval_or, eval_notS, eval_not]
+    rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+      rcases bool_cases (c'.eval O leaves R env resets vals) with hc' | hc' <;>
+      simp [*]
+  · cases h
 
 theorem eval_muxStep {τ : Ty} {c : Circuit S I .bool} {t e r : Circuit S I τ}
     (h : muxStep c t e = some r) :
     r.eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by
   unfold muxStep at h
   split at h
-  · rename_i v hc
+  · -- a constant condition picks its branch
+    rename_i v hc
     rw [eq_of_isConst? hc]
     cases h
     rcases bool_cases v with rfl | rfl <;> simp
-  · split at h
-    · rename_i hte
-      cases h; rw [hte]; simp
-    · split at h
-      · rename_i c' x₁ x₂ _ ht
-        rw [eq_of_asMux? ht]
-        exact eval_muxThenStep h
-      · rename_i c' y₁ y₂ _ he
-        rw [eq_of_asMux? he]
-        exact eval_muxElseStep h
-      · cases h
+  split at h
+  · -- equal branches
+    cases h; subst_vars; simp
+  split at h
+  · -- a multiplexer in the first branch
+    rename_i c' x₁ x₂ _ ht
+    rw [eq_of_asMux? ht]
+    exact eval_muxThenStep h
+  · -- a multiplexer in the second branch
+    rename_i c' y₁ y₂ _ he
+    rw [eq_of_asMux? he]
+    exact eval_muxElseStep h
+  · cases h
 
 theorem eval_muxS {τ : Ty} (c : Circuit S I .bool) (t e : Circuit S I τ) :
     (muxS c t e).eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by
@@ -258,46 +260,49 @@ theorem eval_muxBoolStep {c t e r : Circuit S I .bool} (h : muxBoolStep c t e = 
     r.eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by
   unfold muxBoolStep at h
   split at h
-  · rename_i v ht
+  · -- a constant first branch: a disjunction or a conjunction with the condition
+    rename_i v ht
     rw [eq_of_isConst? ht]
     cases h
     rcases bool_cases v with rfl | rfl <;>
       rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
       rcases bool_cases (e.eval O leaves R env resets vals) with he | he <;>
-      simp [hc, he, eval_andS, eval_orS, eval_notS]
-  · rename_i w _ he
+      simp [*, eval_andS, eval_orS, eval_notS]
+  · -- a constant second branch: likewise
+    rename_i w _ he
     rw [eq_of_isConst? he]
     cases h
     rcases bool_cases w with rfl | rfl <;>
       rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
       rcases bool_cases (t.eval O leaves R env resets vals) with ht | ht <;>
-      simp [hc, ht, eval_andS, eval_orS, eval_notS]
-  · split at h
-    · rename_i a b ho
-      split at h
-      · rename_i hae
-        cases h
-        rw [eq_of_asOr? ho, ← hae]
-        rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
-          rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
-          rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
-          simp [hc, ha, hb, eval_andS, eval_orS, eval, Binop.eval]
-      · cases h
+      simp [*, eval_andS, eval_orS, eval_notS]
+  split at h
+  · -- `mux c (a ∨ b) a` is `a ∨ (c ∧ b)`
+    rename_i a b ho
+    split at h
+    · cases h; subst_vars
+      rw [eq_of_asOr? ho]
+      rcases bool_cases (c.eval O leaves R env resets vals) with hc | hc <;>
+        rcases bool_cases (a.eval O leaves R env resets vals) with ha | ha <;>
+        rcases bool_cases (b.eval O leaves R env resets vals) with hb | hb <;>
+        simp [*, eval_andS, eval_orS, eval, Binop.eval]
     · cases h
+  · cases h
 
 theorem eval_muxB (c t e : Circuit S I .bool) :
     (muxB c t e).eval O leaves R env resets vals = (mux c t e).eval O leaves R env resets vals := by
   unfold muxB
   split
   · exact eval_muxS c t e
-  · split
-    · rename_i hte; rw [hte]; simp
-    · cases hb : muxBoolStep c t e with
-      | some r => exact eval_muxBoolStep hb
-      | none =>
-        cases hs : muxStep c t e with
-        | some r => simpa [Option.orElse, hs] using eval_muxStep hs
-        | none => simp [Option.orElse]
+  split
+  · -- equal branches
+    subst_vars; simp
+  cases hb : muxBoolStep c t e with
+  | some r => exact eval_muxBoolStep hb
+  | none =>
+    cases hs : muxStep c t e with
+    | some r => simpa [Option.orElse, hs] using eval_muxStep hs
+    | none => simp [Option.orElse]
 
 end Lemmas
 

@@ -31,42 +31,25 @@ frees a place in the read queue. -/
 theorem State.deq_read {s s' t : State} {a : BitVec 16} (h : s.deq = some s')
     (hr : s.read a = some t) : ∃ t', s'.read a = some t' := by
   unfold State.deq at h
-  split at h
-  · rename_i rest heq
-    cases h
-    unfold State.read at hr ⊢
-    rw [heq] at hr
-    split at hr
-    · rename_i hlt
-      exact ⟨_, ite_eq_left (by simp at hlt ⊢; omega)⟩
-    · cases hr
-  · cases h
+  unfold State.read at hr ⊢
+  split at h <;> cases h <;> simp_all
+  omega
 
 /-- A `write` accepted on a state is accepted after a `deq`, which does
 not touch the write queue. -/
 theorem State.deq_write {s s' t : State} {a : BitVec 16} {d : BitVec 32} (h : s.deq = some s')
     (hw : s.write a d = some t) : ∃ t', s'.write a d = some t' := by
   unfold State.deq at h
-  split at h
-  · cases h
-    unfold State.write at hw ⊢
-    split at hw
-    · exact ⟨_, ite_eq_left ‹_›⟩
-    · cases hw
-  · cases h
+  unfold State.write at hw ⊢
+  split at h <;> cases h <;> simp_all
 
 /-- A `write` accepted on a state is accepted after a `read`, which does
 not touch the write queue. -/
 theorem State.read_write {s s' t : State} {a b : BitVec 16} {d : BitVec 32}
     (h : s.read a = some s') (hw : s.write b d = some t) : ∃ t', s'.write b d = some t' := by
   unfold State.read at h
-  split at h
-  · cases h
-    unfold State.write at hw ⊢
-    split at hw
-    · exact ⟨_, ite_eq_left ‹_›⟩
-    · cases hw
-  · cases h
+  unfold State.write at hw ⊢
+  split at h <;> cases h <;> simp_all
 
 /-- Ordered readiness (`Denot.CallDriven.ready`): a call of a later
 action method that the controller accepts on a state, it still accepts
@@ -79,10 +62,9 @@ theorem ready_ordered (c : String) : ∀ (m' m : Fin (iface c).actions.length), 
     (denot c).action m' s a' = .ok s' → (∃ t, (denot c).action m s a = .ok t) →
     ∃ t, (denot c).action m s' a = .ok t := by
   intro m' m hlt s s' a' a h₁ ⟨t, ht⟩
+  -- the pairs of methods `m' < m` of the three
   rcases m' with ⟨_ | _ | _ | i, hi⟩ <;> rcases m with ⟨_ | _ | _ | j, hj⟩
-  all_goals try (exfalso; simp [iface] at hi <;> omega)
-  all_goals try (exfalso; simp [iface] at hj <;> omega)
-  all_goals try (exfalso; simp [Fin.lt_def] at hlt <;> omega)
+  all_goals try (exfalso; simp [iface] at hi hj hlt <;> omega)
   all_goals simp only [denot] at h₁ ht ⊢
   · obtain ⟨u, hu⟩ := State.deq_read (accept_eq_ok.mp h₁) (accept_eq_ok.mp ht)
     exact ⟨u, accept_eq_ok.mpr hu⟩
@@ -98,29 +80,6 @@ end Tuna.Externs
 /-! ### The library -/
 
 namespace Tuna.Externs
-
-/-- `oracleWith` gives an instance the first entry of `own` of its name and
-interface, whatever its arguments, before the library. -/
-theorem oracleWith_own (own : List (String × (Σ I : Interface, Denot I))) (name : String)
-    (I : Interface) (args : ExternArgs) (d : Denot I) (h : oracleWith.find? name I own = some d) :
-    (oracleWith own).denot name I args = d := by
-  simp only [oracleWith, h]
-
-/-- `oracleWith.find?` is `Oracle.ofList.find` where it finds an entry. -/
-theorem oracleWith_find? (own : List (String × (Σ I : Interface, Denot I))) (name : String)
-    (I : Interface) (d : Denot I) (h : oracleWith.find? name I own = some d) :
-    Oracle.ofList.find name I own = d := by
-  induction own with
-  | nil => cases h
-  | cons x own ih =>
-    obtain ⟨n, J, d'⟩ := x
-    simp only [oracleWith.find?] at h
-    simp only [Oracle.ofList.find]
-    by_cases hc : n = name ∧ J = I
-    · rw [dite_eq_left hc] at h ⊢
-      exact Option.some.inj h
-    · rw [dite_eq_right hc] at h ⊢
-      exact ih h
 
 /-! ### `bram` -/
 

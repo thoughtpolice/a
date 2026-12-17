@@ -94,6 +94,21 @@ inductive Failure where
   | externActionOrder (inst meth later : String)
   deriving DecidableEq, Repr
 
+/-! ## Results that agree up to failures
+
+What the theorems about `flatten`, the compiler and the optimizations
+compare: a failure's reason may differ between a module and what it is
+turned into (for `flatten`, a second action call on a former child is a
+second call on its token, and a failure inside an inlined method is not
+wrapped in `Failure.inMethod`). -/
+
+/-- Two results agree up to failures: both failed, for whatever reasons, or
+both succeeded with results related by `r`. -/
+def Agree {ε A B : Type} (r : A → B → Prop) : Except ε A → Except ε B → Prop
+  | .ok a, .ok b => r a b
+  | .error _, .error _ => True
+  | _, _ => False
+
 /-! ## Denotations -/
 
 /-- The meaning of an instance offering the interface `I`, as a state

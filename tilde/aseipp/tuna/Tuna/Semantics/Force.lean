@@ -150,9 +150,7 @@ theorem ofForced_forced (O : Oracle) (mems : Nat) : {I : Interface} → (M : Mod
   | _, mem _, f => MemTable.get_ofFn f
   | _, extern _ _ _, _ => rfl
   | _, node _ children, s => by
-    show (FinTable.ofFn fun j => if (children j).forces mems then
-      (children j).ofForced O ((children j).forced O mems (s j)) else s j).get = s
-    rw [FinTable.get_ofFn]
+    simp only [ofForced, forced, FinTable.get_ofFn]
     funext j
     split
     · exact ofForced_forced O mems (children j) (s j)
@@ -168,9 +166,7 @@ def force (O : Oracle) (mems : Nat) {I : Interface} (M : Module I) (s : M.State 
 theorem force_eq (O : Oracle) (mems : Nat) {I : Interface} (M : Module I) (s : M.State O) :
     M.force O mems s = s := by
   unfold force
-  split
-  · exact ofForced_forced O mems M s
-  · rfl
+  split <;> simp [ofForced_forced]
 
 /-- The address width up to which a tick forces a memory's contents
 (`Design.tickForced`): 256 entries, few enough to tabulate at every tick,
@@ -212,8 +208,7 @@ theorem Log.ofForced_forced : {I : Interface} → (M : Module I) → (l : M.Log)
   | _, mem _, _ => rfl
   | _, extern _ _ _, l => ExternLog.force_eq l
   | _, node _ children, l => by
-    show (FinTable.ofFn fun j => Log.ofForced (children j) (Log.forced (children j) (l j))).get = l
-    rw [FinTable.get_ofFn]
+    simp only [Log.ofForced, Log.forced, FinTable.get_ofFn]
     exact funext fun j => Log.ofForced_forced (children j) (l j)
 
 /-- The log `l` of a module tree, forced (`Log.forced`): the function at

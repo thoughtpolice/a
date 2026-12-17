@@ -371,7 +371,7 @@ theorem eq_of_beq : {τ τ' : Ty} → (a : Circuit S I τ) → (b : Circuit S I 
     obtain ⟨-, he⟩ := eq_of_beq e e' h.2
     cases hc; cases ht; cases he
     exact ⟨rfl, HEq.rfl⟩
-  | _, _, leafValue j m a, b, h => by
+  | _, _, leafValue j m a, b, h | _, _, leafReady j m a, b, h => by
     cases b <;> simp only [beq, Bool.false_eq_true] at h
     rename_i j' m' a'
     simp only [Bool.and_eq_true, beq_iff_eq] at h
@@ -380,39 +380,12 @@ theorem eq_of_beq : {τ τ' : Ty} → (a : Circuit S I τ) → (b : Circuit S I 
     obtain ⟨-, ha⟩ := eq_of_beq a a' ha
     cases ha
     exact ⟨rfl, HEq.rfl⟩
-  | _, _, leafReady j m a, b, h => by
-    cases b <;> simp only [beq, Bool.false_eq_true] at h
-    rename_i j' m' a'
-    simp only [Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨rfl, hm⟩, ha⟩ := h
-    obtain rfl := Fin.ext hm
-    obtain ⟨-, ha⟩ := eq_of_beq a a' ha
-    cases ha
-    exact ⟨rfl, HEq.rfl⟩
-  | _, _, inputArg m, b, h => by
+  | _, _, inputArg _, b, h | _, _, inputEn _, b, h | _, _, inputActArg _, b, h
+  | _, _, inputReset _, b, h => by
     cases b <;> simp only [beq, Bool.false_eq_true, beq_iff_eq] at h
     subst h
     exact ⟨rfl, HEq.rfl⟩
-  | _, _, inputEn m, b, h => by
-    cases b <;> simp only [beq, Bool.false_eq_true, beq_iff_eq] at h
-    subst h
-    exact ⟨rfl, HEq.rfl⟩
-  | _, _, inputActArg m, b, h => by
-    cases b <;> simp only [beq, Bool.false_eq_true, beq_iff_eq] at h
-    subst h
-    exact ⟨rfl, HEq.rfl⟩
-  | _, _, inputReset rs, b, h => by
-    cases b <;> simp only [beq, Bool.false_eq_true, beq_iff_eq] at h
-    subst h
-    exact ⟨rfl, HEq.rfl⟩
-  | _, _, prevRd j m, b, h | _, _, prevWr j m, b, h => by
-    cases b <;> simp only [beq, Bool.false_eq_true] at h
-    rename_i j' m'
-    simp only [Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨rfl, hm⟩ := h
-    obtain rfl := Fin.ext hm
-    exact ⟨rfl, HEq.rfl⟩
-  | _, _, prevData j m, b, h => by
+  | _, _, prevRd j m, b, h | _, _, prevWr j m, b, h | _, _, prevData j m, b, h => by
     cases b <;> simp only [beq, Bool.false_eq_true] at h
     rename_i j' m'
     simp only [Bool.and_eq_true, beq_iff_eq] at h
@@ -431,20 +404,9 @@ theorem _root_.Tuna.Unop.beq_self {σ τ : Ty} (op : Unop σ τ) : op.beq op = t
 
 -- Kept here: `Circuit.beq_eq_true_iff` needs it.
 /-- Every circuit is built like itself. -/
-theorem beq_self : {τ : Ty} → (a : Circuit S I τ) → a.beq a = true
-  | _, const _ => by simp [beq]
-  | _, unop op a => by simp [beq, Unop.beq_self, beq_self a]
-  | _, binop op a b => by simp [beq, Binop.beq, beq_self a, beq_self b]
-  | _, mux c t e => by simp [beq, beq_self c, beq_self t, beq_self e]
-  | _, leafValue _ _ a => by simp [beq, beq_self a]
-  | _, leafReady _ _ a => by simp [beq, beq_self a]
-  | _, inputArg _ => by simp [beq]
-  | _, inputEn _ => by simp [beq]
-  | _, inputActArg _ => by simp [beq]
-  | _, inputReset _ => by simp [beq]
-  | _, prevRd _ _ => by simp [beq]
-  | _, prevWr _ _ => by simp [beq]
-  | _, prevData _ _ => by simp [beq]
+theorem beq_self : {τ : Ty} → (a : Circuit S I τ) → a.beq a = true := by
+  intro τ a
+  induction a <;> simp_all [beq, Unop.beq_self, Binop.beq]
 
 /-! ## Comparing shared circuits
 

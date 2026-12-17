@@ -627,6 +627,11 @@ structure TickOut (I : Interface) where
 /-- Nothing called. -/
 def TickOut.empty (I : Interface) : TickOut I := ⟨fun _ => none, fun _ => none⟩
 
+/-- The environment's results, every failure told as `abort`. -/
+def TickOut.forget {I : Interface} (out : TickOut I) : TickOut I :=
+  ⟨fun m => (out.values m).map (Except.mapError fun _ => .abort),
+   fun m => (out.actions m).map (Except.mapError fun _ => .abort)⟩
+
 /-- Which rules ran in a tick, in schedule order, each named with the
 path of the instance it belongs to, `q.rule`: those that took effect
 (`fired`), and those that aborted with why (`failed`). A rule that writes
@@ -651,6 +656,9 @@ def fire (r : Fired) (name : String) : Fired := ⟨r.fired ++ [name], r.failed�
 
 /-- Records that the rule `name` aborted with `f`. -/
 def fail (r : Fired) (name : String) (f : Failure) : Fired := ⟨r.fired, r.failed ++ [(name, f)]⟩
+
+/-- The rules that fired and failed, every failure told as `abort`. -/
+def forget (f : Fired) : Fired := ⟨f.fired, f.failed.map fun e => (e.1, .abort)⟩
 
 end Fired
 
@@ -829,7 +837,7 @@ reset goes back to its initial value and every extern with a method on the
 reset's clock does what the oracle's `reset` says; a synchronous reset
 only takes effect when a tick samples it, so here it changes nothing. -/
 def asyncReset (O : Oracle) (D : Design) (rs : String) (s : D.State O) : D.State O :=
-  if D.resets.any fun d => d.name = rs ∧ d.kind = .async then D.reset O rs s else s
+  if D.isAsync rs then D.reset O rs s else s
 
 /-- One thing that can happen to a design in the cycle semantics. Clocks
 interleave arbitrarily, so a run is any list of these. -/

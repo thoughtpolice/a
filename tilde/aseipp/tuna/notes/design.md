@@ -129,7 +129,7 @@ names, so printing is exact: `Ctx := List (String × Ty)`,
 
 ```
 inductive Action (S : Scope) : Ctx → Ty → Type
-  | const      (v : BitVec w)                                   : Action S Γ (bits w)
+  | const      (v : τ.denote)                                   : Action S Γ τ
   | var        (x : Var Γ τ)                                    : Action S Γ τ
   | abort                                                       : Action S Γ τ
   | let_       (x : String) (e : Action S Γ σ)
@@ -139,10 +139,10 @@ inductive Action (S : Scope) : Ctx → Ty → Type
   | unop       (op : Unop σ τ) (a : Action S Γ σ)               : Action S Γ τ
   | binop      (op : Binop σ₁ σ₂ τ) (a : Action S Γ σ₁)
                (b : Action S Γ σ₂)                              : Action S Γ τ
-  | callValue  (i : Fin S.length) (m : Fin (S[i].values.length))
-               (arg : Action S Γ (S[i].values[m].arg))          : Action S Γ (S[i].values[m].ret)
-  | callAction (i : Fin S.length) (m : Fin (S[i].actions.length))
-               (arg : Action S Γ (S[i].actions[m].arg))         : Action S Γ unit
+  | callValue  (i : Fin S.length) (m : Fin (S[i].2.values.length))
+               (arg : Action S Γ (S[i].2.values[m].arg))        : Action S Γ (S[i].2.values[m].ret)
+  | callAction (i : Fin S.length) (m : Fin (S[i].2.actions.length))
+               (arg : Action S Γ (S[i].2.actions[m].arg))       : Action S Γ unit
 ```
 
 `skip` is `const 0#0`. Kôika's `r.rd_p` and `r.wr_p(a)` are `callValue`
@@ -160,8 +160,8 @@ A module body is rules, method bodies and a schedule, over a scope:
 ```
 structure Rule (S) where name : String; clock : String; body : Action S [] unit
 
-inductive SchedItem (S : Scope) (I : Interface)
-  | rule   (i : Nat)                  -- one of this module's rules
+inductive SchedItem (S : Scope) (I : Interface) (n : Nat)   -- n: the module's number of rules
+  | rule   (i : Fin n)                -- one of this module's rules
   | inst   (j : Fin S.length)         -- the whole schedule of sub-instance j, for this clock
   | value  (m : Fin I.values.length)  -- the environment reads value method m here (top module only)
   | action (m : Fin I.actions.length) -- the environment may call action method m here (top module only)
@@ -173,7 +173,7 @@ structure Body (S : Scope) where
                Action S [("arg", iface.values[m].arg)] iface.values[m].ret
   actions  : (m : Fin iface.actions.length) →
                Action S [("arg", iface.actions[m].arg)] unit
-  schedule : String → List (SchedItem S iface)      -- per clock
+  schedule : String → List (SchedItem S iface rules.length)   -- per clock
 ```
 
 Modules form a tree indexed by interface, so a child's interface matches
@@ -2609,6 +2609,38 @@ if the pattern matters. We keep the core honest about ORAAT first.
   definition that needs it, and those that later modules' code needs in
   a last section, *Lemmas the definitions need*. `Tuna/Theorems.lean`
   restates every theorem, and states the ones still to prove.
+- Proof style. A proof by induction on a semantics or a compiler is
+  `fun_induction f …`, one case per equation of `f` and per outcome of
+  each match it makes, with every variable the induction hypotheses must
+  vary in `generalizing` (the result variables), then `all_goals try
+  grind [f]` and the surviving cases by hand, each under a comment naming
+  what it is in the semantics (`Body.eval_sim` is the model); a case
+  analysis on a function's result is `fun_cases` (after `generalize` of
+  an argument that is not a variable). `grind` takes the equations it
+  needs (`grind [f]`, or `grind only […]` from `grind?` where plain
+  `grind` is slow); it does not unfold definitions (`unfold D at h ⊢`
+  first) nor build terms (`cases h` on an `.ok = .ok` equation before it,
+  so that lemmas about `updateAt … k` can match), and facts inside
+  structures reach it by `have`. The rewrite rules it uses everywhere
+  (`updateAt_same`, `updateAt_ne`, the logs' `append_empty`, …) are
+  `@[grind =]` in `Tuna.Proofs.Semantics`, which every proof module
+  imports, with the generic lemmas about `Agree`.
+  Four tactics stand for the case analyses that recur, as macros in
+  `Tuna.Proofs.Tactics`: `split_ok h` (a `match` hypothesis equal to
+  `.ok`, its failing arms closed), `split_result h` (a hypothesis about
+  a match on a result, the goal rewritten by each arm's equation),
+  `past_end hk [defs]` (an index past the end of a concrete interface or
+  scope) and `ports m` (a register's or memory's method index, by port).
+  Syntax is declared there only: declaring it costs a module about half
+  a second, importing it nothing. Costs to know: a `fun_induction` is
+  0.6–0.8 s per call (the unfolding induction principle applied to some
+  twenty cases), which is what made the proof modules 18% slower than
+  before the rewrite for a quarter fewer lines; `simp_all only […]` is
+  much cheaper than `simp_all […]`; `bv_decide` is not used, since its
+  proofs add the axiom `Lean.ofReduceBool`, which `Test/Theorems.lean`
+  would report; neither `grind` nor `simp` identifies a method's type
+  `iface.values[m].ret.denote` with the `BitVec n` it computes to, so a
+  lemma about a method is stated at the goal's exact type.
 
 ## Next steps
 
@@ -2670,7 +2702,10 @@ print` writes, the CPU rewritten with it to the same design (*Concrete
 syntax*); a two-element FIFO of two `fifo1`s and a rule, `fifoPipe` over
 it compared on all three sides, and its refinement of the arbitrary
 queue, a module with a rule of its own refining a specification that no
-list queue states (*Theorems*, item 4).
+list queue states (*Theorems*, item 4); the proofs rewritten with
+Lean's automation, a quarter shorter, in the style of *Conventions*
+(functional induction and `grind`, the rewrite rules of the semantics
+marked for `grind`, the recurring case analyses as four tactics).
 
 In rough order: a `ddr` module that synthesizes (a RAM without reset
 behind one valid bit per word, which the reset clears), so that `dma` and

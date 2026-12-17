@@ -213,8 +213,6 @@ externs. Its state type is `M.State O` by definition, for every `M`. -/
 def denot (mode : Mode) (O : Oracle) {I : Interface} (M : Module I) : Denot I :=
   (M.denotOn mode O).toDenot
 
-variable {mode : Mode} {O : Oracle} {I : Interface}
-
 end Module
 
 /-! ## Designs -/

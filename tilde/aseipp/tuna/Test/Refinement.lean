@@ -116,10 +116,7 @@ def mk {O : Oracle} (v : BitVec 1) (d : BitVec 8) : fifo1.module.State O :=
 /-- Every state of `fifo1` is `mk` of its two registers. -/
 theorem eta {O : Oracle} (s : fifo1.module.State O) : s = mk (s validIdx) (s dataIdx) := by
   funext j
-  rcases j with ⟨_ | _ | k, hk⟩
-  · rfl
-  · rfl
-  · exfalso; simp [fifo1.scope] at hk <;> omega
+  rcases j with ⟨_ | _ | k, hk⟩ <;> first | rfl | past_end hk [fifo1.scope]
 
 /-- `mk`'s `valid`, at any proof of its position. `canEnq` returns the
 complement of `valid`, which `rfl` computes on a literal only (`Nat.xor`
@@ -136,10 +133,7 @@ def Rel {O : Oracle} (s : fifo1.module.State O) (l : List (BitVec 8)) : Prop :=
 theorem reset_self (mode : Mode) (O : Oracle) (rs : String)
     (s : (fifo1.module.denot mode O).State) : (fifo1.module.denot mode O).reset rs s = s := by
   funext j
-  rcases j with ⟨_ | _ | k, hk⟩
-  · rfl
-  · rfl
-  · exfalso; simp [fifo1.scope] at hk <;> omega
+  rcases j with ⟨_ | _ | k, hk⟩ <;> first | rfl | past_end hk [fifo1.scope]
 
 /-- **Fjfj Theorem 6.1**: the one-element FIFO refines the list queue of
 capacity 1, in either mode and under any oracle. Every case is a
@@ -147,41 +141,26 @@ computation once the state is `mk 0#1 d` or `mk 1#1 d`. -/
 theorem fifo1_refines (mode : Mode) (O : Oracle) :
     (fifo1.module.denot mode O).Refines (queueSpec 1) := by
   refine ⟨Rel, ⟨.inl ⟨rfl, rfl⟩, ?_, ?_, ?_, ?_⟩⟩
-  · intro s l m arg v hφ hv
+  · -- Value methods, by method and by mode, `valid` being `0#1` or `1#1`: each case computes.
+    intro s l m arg v hφ hv
     rw [eta s] at hv
-    rcases hφ with ⟨h0, rfl⟩ | ⟨h1, rfl⟩
-    · rw [h0] at hv
-      rcases m with ⟨_ | _ | _ | k, hk⟩
-      · cases mode <;> cases hv
-      · cases mode <;> (cases hv; erw [mk_valid]; rfl)
-      · cases mode <;> (cases hv; rfl)
-      · exfalso; simp [fifo1.iface] at hk <;> omega
-    · rw [h1] at hv
-      rcases m with ⟨_ | _ | _ | k, hk⟩
-      · cases mode <;> (cases hv; rfl)
-      · cases mode <;> (cases hv; erw [mk_valid]; rfl)
-      · cases mode <;> (cases hv; rfl)
-      · exfalso; simp [fifo1.iface] at hk <;> omega
-  · intro s l name f s' _ hm _
-    have : (fifo1.module.denot mode O).rules = [] := rfl
-    rw [this] at hm
-    cases hm
-  · intro s l m arg s' hφ ha
+    obtain ⟨hvalid, rfl⟩ | ⟨hvalid, rfl⟩ := hφ <;> rw [hvalid] at hv <;>
+      rcases m with ⟨_ | _ | _ | k, hk⟩ <;> cases mode <;> try past_end hk [fifo1.iface]
+    all_goals cases hv <;> first | rfl | (erw [mk_valid]; rfl)
+  · -- `fifo1` has no rules.
+    intro s l name f s' _ hm _
+    nomatch hm
+  · -- Action methods, by method and by mode: `enq` when empty, `deq` when full.
+    intro s l m arg s' hφ ha
     rw [eta s] at ha
-    rcases hφ with ⟨h0, rfl⟩ | ⟨h1, rfl⟩
-    · rw [h0] at ha
-      rcases m with ⟨_ | _ | k, hk⟩
-      · cases mode <;> cases ha
-      · cases mode <;> (cases ha; exact ⟨[arg], [arg], rfl, .refl _, .inr ⟨rfl, rfl⟩⟩)
-      · exfalso; simp [fifo1.iface] at hk <;> omega
-    · rw [h1] at ha
-      rcases m with ⟨_ | _ | k, hk⟩
-      · cases mode <;> (cases ha; exact ⟨[], [], rfl, .refl _, .inl ⟨rfl, rfl⟩⟩)
-      · cases mode <;> cases ha
-      · exfalso; simp [fifo1.iface] at hk <;> omega
-  · intro s l rs hφ
-    rw [reset_self]
-    exact hφ
+    obtain ⟨hvalid, rfl⟩ | ⟨hvalid, rfl⟩ := hφ <;> rw [hvalid] at ha <;>
+      rcases m with ⟨_ | _ | k, hk⟩ <;> cases mode <;> try past_end hk [fifo1.iface]
+    all_goals cases ha <;> first
+      | exact ⟨_, _, rfl, .refl _, .inl ⟨rfl, rfl⟩⟩
+      | exact ⟨_, _, rfl, .refl _, .inr ⟨rfl, rfl⟩⟩
+  · -- Resets change nothing (`reset_self`).
+    intro s l rs hφ
+    rwa [reset_self]
 
 /-- Trace inclusion for the FIFO (Fjfj §6.3): whatever the environment
 sees of `fifo1`, it could see of the list queue. -/
@@ -244,7 +223,7 @@ theorem fifoPipe_refines_extern (mode : Mode) :
   have := Module.denot_update_refines mode queueOracle fifoPipe.body children qIdx
     fifo1.module (.extern "queue" fifo1.iface [])
     (fifo1_refines mode queueOracle)
-  rwa [show updateAt children qIdx fifo1.module = children from updateAt_eq_self children qIdx]
+  rwa [show updateAt children qIdx fifo1.module = children from updateAt_self children qIdx]
     at this
 
 end QueueSpec
@@ -349,10 +328,8 @@ theorem pipeline_any_stream (mode : Mode) (f : BitVec 8 → BitVec 8) :
       (pipelineChildren j).denot mode (streamOracle f) =
         (pipelineChildren j).denot mode pipeline.oracle := by
     intro j hj
-    rcases j with ⟨_ | _ | _ | _ | _ | _ | _ | _ | k, hk⟩
-    any_goals rfl
-    · exact absurd rfl hj
-    · exfalso; simp [pipeline.scope] at hk <;> omega
+    rcases j with ⟨_ | _ | _ | _ | _ | _ | _ | _ | k, hk⟩ <;>
+      first | rfl | exact absurd rfl hj | past_end hk [pipeline.scope]
   refine Module.denotRel_node_refines mode (streamOracle f) pipeline.body pipelineChildren _
     fun j => ?_
   by_cases h : j = inputStreamIdx
@@ -438,41 +415,34 @@ theorem queueSpec_refines_anyQueue (n : Nat) (hn : 1 ≤ n) :
     exact ⟨([], n), ⟨rfl, hn⟩, rfl⟩
   · rintro (l : List (BitVec 8)) s m arg v rfl hv
     rcases m with ⟨_ | _ | _ | k, hk⟩
-    · cases l with
-      | nil => cases hv
-      | cons x rest =>
-        cases hv
-        rfl
-    · cases hv
+    · -- `first`: the head.
+      cases l <;> cases hv
+      rfl
+    · -- `canEnq`: true exactly when there is room.
+      cases hv
       by_cases h : l.length < n
-      · exact Or.inr h
-      · exact Or.inl (show (if l.length < n then (1#1 : BitVec 1) else 0#1) = 0#1 by
-          rw [ite_eq_right h])
-    · cases hv
-      cases l with
-      | nil => exact Or.inl rfl
-      | cons x rest => exact Or.inr (List.cons_ne_nil x rest)
-    · exfalso; simp [fifo1.iface] at hk <;> omega
-  · rintro l s l' rfl ⟨r, hr, _⟩
-    have : (queueSpec n).rules = [] := rfl
-    rw [this] at hr
-    cases hr
-  · rintro (l : List (BitVec 8)) s m arg (l' : List (BitVec 8)) rfl ha
+      · exact .inr h
+      · exact .inl (ite_eq_right h)
+    · -- `canDeq`: whether there is something.
+      cases hv
+      cases l
+      · exact .inl rfl
+      · exact .inr (List.cons_ne_nil _ _)
+    · past_end hk [fifo1.iface]
+  · -- The list queue has no rules.
+    rintro l s l' rfl ⟨r, hr, _⟩
+    nomatch hr
+  · -- Action methods: `deq` drops the head, `enq` appends when there is room.
+    rintro (l : List (BitVec 8)) s m arg (l' : List (BitVec 8)) rfl ha
     rcases m with ⟨_ | _ | k, hk⟩
-    · cases l with
-      | nil => cases ha
-      | cons x rest =>
-        cases ha
-        exact ⟨_, _, ⟨by simp, rfl⟩, .refl _, rfl⟩
-    · have ha' : (if l.length < n then Except.ok (l.concat arg) else Except.error Failure.abort) =
-          Except.ok l' := ha
-      by_cases h : l.length < n
-      · rw [ite_eq_left h] at ha'
-        cases ha'
-        exact ⟨_, _, ⟨h, rfl⟩, .refl _, rfl⟩
-      · rw [ite_eq_right h] at ha'
-        cases ha'
-    · exfalso; simp [fifo1.iface] at hk <;> omega
+    · -- `deq`: the tail.
+      cases l <;> cases ha
+      exact ⟨_, _, ⟨by simp, rfl⟩, .refl _, rfl⟩
+    · -- `enq`: the list with the argument appended, if there is room.
+      simp only [queueSpec] at ha
+      split at ha <;> cases ha
+      exact ⟨_, _, ⟨‹_›, rfl⟩, .refl _, rfl⟩
+    · past_end hk [fifo1.iface]
   · rintro l s rs l' rfl rfl
     exact ⟨_, rfl, rfl⟩
 
@@ -599,11 +569,7 @@ theorem produce_step (O : Oracle) (l : List (BitVec 8)) (n : Nat) (c d : BitVec 
         .inl ⟨(c + 1 : BitVec 8), rfl, rfl⟩⟩⟩
   · congr 1
     funext j
-    rcases j with ⟨_ | _ | _ | k, hk⟩
-    · rfl
-    · rfl
-    · rfl
-    · exfalso; simp [fifoPipe.scope] at hk <;> omega
+    rcases j with ⟨_ | _ | _ | k, hk⟩ <;> first | rfl | past_end hk [fifoPipe.scope]
 
 /-- Over the arbitrary queue started at capacity 2, `produce` fires twice
 in a row, as over the list queue of capacity 2 (`pipe2Fires`) and unlike
@@ -615,11 +581,8 @@ example (O : Oracle) :
   refine ⟨?_, .step (produce_step O [] 2 0 0 (by decide))
     (.step (produce_step O [0] 2 1 0 (by decide)) (.refl _))⟩
   intro j
-  rcases j with ⟨_ | _ | _ | k, hk⟩
-  · exact ⟨rfl, (by decide : 1 ≤ 2)⟩
-  · rfl
-  · rfl
-  · exfalso; simp [fifoPipe.scope] at hk <;> omega
+  rcases j with ⟨_ | _ | _ | k, hk⟩ <;>
+    first | rfl | exact ⟨rfl, (by decide : 1 ≤ 2)⟩ | past_end hk [fifoPipe.scope]
 
 end RelSpec
 
@@ -754,92 +717,56 @@ list, `canEnq` and `enq` are `q1`'s and act on its end. -/
 theorem fifo2_body_refines (mode : Mode) :
     (fifo2.body.denotRel mode twoQueues).Refines anyQueue := by
   refine ⟨Rel, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
-  · intro s hs
+  · -- Both queues start empty; the specification's capacity is the sum of theirs.
+    intro s hs
     obtain ⟨h1, c1⟩ := hs q1Idx
     obtain ⟨h2, c2⟩ := hs q2Idx
-    refine ⟨([], (s q1Idx).2 + (s q2Idx).2), ⟨rfl, by omega⟩, ?_⟩
-    simp [Rel, h1, h2]
+    exact ⟨([], (s q1Idx).2 + (s q2Idx).2), ⟨rfl, by omega⟩, by simp [Rel, h1, h2]⟩
   · intro s t m arg v ⟨ht1, ht2, hb1, hb2⟩ hv
     rcases m with ⟨_ | _ | _ | k, hk⟩
-    · show t.1.head? = some v
+    · -- `first`: the head of `q2`, the front of the list.
+      show t.1.head? = some v
       rw [ht1, List.head?_append, first_ok hk hv]
       rfl
-    · show v = 0#1 ∨ t.1.length < t.2
-      rcases canEnq_ok hk hv with h | h
-      · exact .inl h
-      · right
-        rw [ht1, ht2, List.length_append]
-        omega
-    · show v = 0#1 ∨ t.1 ≠ []
+    · -- `canEnq`: room in `q1` is room in the whole.
+      show v = 0#1 ∨ t.1.length < t.2
+      have := canEnq_ok hk hv
+      grind
+    · -- `canDeq`: something in `q2` is something in the whole.
+      show v = 0#1 ∨ t.1 ≠ []
       rcases canDeq_ok hk hv with h | h
       · exact .inl h
-      · right
-        rw [ht1]
-        simp [h]
-    · exfalso; simp [fifo2.body, fifo1.iface] at hk <;> omega
+      · exact .inr (by simp [ht1, h])
+    · past_end hk [fifo2.body, fifo1.iface]
   · rintro s t s' ⟨ht1, ht2, hb1, hb2⟩ (⟨r, hr, hrun⟩ | ⟨j, u, hj, -⟩)
-    · have : fifo2.body.rules = [fifo2.move] := rfl
-      rw [this, List.mem_singleton] at hr
-      subst hr
+    · -- `move`: the head `x` of `q1` goes to the end of `q2`, which the list does not see.
+      obtain rfl := List.mem_singleton.mp hr
       obtain ⟨x, hx, hlen, e1, e2⟩ := move_ok hrun
       refine ⟨t, .refl _, ?_⟩
-      -- `q1` is `x :: rest`; `x` moves to the end of `q2`.
-      obtain ⟨rest, hrest⟩ : ∃ rest, (s q1Idx).1 = x :: rest := by
-        cases h : (s q1Idx).1 with
-        | nil => rw [h] at hx; cases hx
-        | cons y rest =>
-          rw [h] at hx
-          cases hx
-          exact ⟨rest, rfl⟩
-      unfold Rel
-      rw [e1, e2]
-      refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [ht1, ht2, hrest] at * <;> omega
+      simp only [Rel, e1, e2]
+      cases h : (s q1Idx).1 <;> simp_all <;> omega
     · -- The children have no steps.
-      rcases j with ⟨_ | _ | k, hk⟩
-      · exact (hj : False).elim
-      · exact (hj : False).elim
-      · exfalso; simp [fifo2.scope] at hk <;> omega
+      rcases j with ⟨_ | _ | k, hk⟩ <;> first | exact (hj : False).elim | past_end hk [fifo2.scope]
   · intro s t m arg s' ⟨ht1, ht2, hb1, hb2⟩ ha
     rcases m with ⟨_ | _ | k, hk⟩
-    · obtain ⟨hne, e1, e2⟩ := deq_ok hk ha
-      refine ⟨(t.1.tail, t.2), _, ⟨?_, rfl⟩, .refl _, ?_⟩
-      · rw [ht1]
-        simp [hne]
-      · unfold Rel
-        rw [e1, e2]
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · show t.1.tail = _
-          rw [ht1, List.tail_append_of_ne_nil hne]
-        · exact ht2
-        · exact hb1
-        · simp only [List.length_tail]
-          omega
-    · -- The argument as a byte, for the lemmas on lists.
+    · -- `deq`: the head of `q2`, the front of the list.
+      obtain ⟨hne, e1, e2⟩ := deq_ok hk ha
+      refine ⟨(t.1.tail, t.2), _, ⟨by simp [ht1, hne], rfl⟩, .refl _, ?_⟩
+      simp only [Rel, e1, e2]
+      grind [List.tail_append_of_ne_nil]
+    · -- `enq`: the end of `q1`, the end of the list. The argument as a byte, for the lemmas
+      -- on lists.
       obtain ⟨x, rfl⟩ : ∃ x : BitVec 8, x = arg := ⟨arg, rfl⟩
       obtain ⟨hlen, e1, e2⟩ := enq_ok hk ha
-      refine ⟨(t.1.concat x, t.2), _, ⟨?_, rfl⟩, .refl _, ?_⟩
-      · rw [ht1, ht2, List.length_append]
-        omega
-      · unfold Rel
-        rw [e1, e2]
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · show t.1.concat x = _
-          simp [ht1]
-        · exact ht2
-        · show ((s q1Idx).1.concat x).length ≤ (s q1Idx).2
-          rw [List.length_concat]
-          omega
-        · exact hb2
-    · exfalso; simp [fifo2.body, fifo1.iface] at hk <;> omega
-  · intro s t rs s' hφ hr
-    -- The children's resets change nothing, nor does the specification's.
-    have e : s' = s := by
+      refine ⟨(t.1.concat x, t.2), _, ⟨by grind, rfl⟩, .refl _, ?_⟩
+      simp only [Rel, e1, e2]
+      grind
+    · past_end hk [fifo2.body, fifo1.iface]
+  · -- The children's resets change nothing, nor does the specification's.
+    intro s t rs s' hφ hr
+    obtain rfl : s' = s := by
       funext j
-      rcases j with ⟨_ | _ | k, hk⟩
-      · exact hr ⟨0, hk⟩
-      · exact hr ⟨1, hk⟩
-      · exfalso; simp [fifo2.scope] at hk <;> omega
-    subst e
+      rcases j with ⟨_ | _ | k, hk⟩ <;> first | exact hr ⟨_, hk⟩ | past_end hk [fifo2.scope]
     exact ⟨t, rfl, hφ⟩
 
 /-- The children of `fifo2.over q1 q2`. -/
@@ -861,7 +788,7 @@ theorem fifo2_over_refinesSpec (mode : Mode) (O : Oracle) (q1 q2 : Module fifo1.
     rcases j with ⟨_ | _ | k, hk⟩
     · exact h1
     · exact h2
-    · exfalso; simp [fifo2.scope] at hk <;> omega).trans (fifo2_body_refines mode)
+    · past_end hk [fifo2.scope]).trans (fifo2_body_refines mode)
 
 /-- **`fifo2` refines the arbitrary queue**, over two `fifo1`s
 (`fifo1_refinesSpec`), in either mode and under any oracle. -/
@@ -912,10 +839,7 @@ theorem steps_queueSpec {n : Nat} {l l' : (queueSpec n).State} (h : (queueSpec n
     l' = l := by
   induction h with
   | refl => rfl
-  | step hr _ _ =>
-    have : (queueSpec n).rules = [] := rfl
-    rw [this] at hr
-    cases hr
+  | step hr => nomatch hr
 
 /-- **`fifo2` refines no list queue**, of any capacity, in either mode and
 under any oracle: after `enq 7` from the initial state the list queue
@@ -930,19 +854,14 @@ theorem fifo2_not_refines_queueSpec (mode : Mode) (O : Oracle) (n : Nat) :
     cases mode <;> exact ⟨_, rfl, rfl⟩
   obtain ⟨l, l', hl, hsteps, hφ⟩ := hsim.action _ _ enq (7 : BitVec 8) s hsim.init hs
   -- The list queue enqueues `7` in its empty list, then has no rules.
-  have hl' : (if ([] : List (BitVec 8)).length < n then
-      Except.ok (([] : List (BitVec 8)).concat 7) else Except.error Failure.abort) =
-      Except.ok l := hl
-  have e : l = [7] := by
-    split at hl'
-    · cases hl'
-      rfl
-    · cases hl'
-  subst e
+  obtain rfl : l = [7] := by
+    simp only [queueSpec, enq] at hl
+    split at hl <;> cases hl
+    rfl
   obtain rfl := steps_queueSpec hsteps
-  have h := hsim.value _ _ canDeqIdx 0 0#1 hφ hd
-  have h' : (1#1 : BitVec 1) = 0#1 := Except.ok.inj h
-  exact absurd h' (by decide)
+  -- It must answer true to `canDeq`.
+  exact absurd (Except.ok.inj (hsim.value _ _ canDeqIdx 0 0#1 hφ hd) : (1#1 : BitVec 1) = 0#1)
+    (by decide)
 
 /-! ### The pipeline over `fifo2` -/
 
@@ -964,11 +883,7 @@ theorem fifoPipe2_refinesSpec (mode : Mode) (O : Oracle) :
   have e : updateAt (fun j => Spec.ofDenot ((pipeChildren j).denot mode O)) qIdx anyQueue =
       pipeSpecs mode O := by
     funext j
-    rcases j with ⟨_ | _ | _ | k, hk⟩
-    · rfl
-    · rfl
-    · rfl
-    · exfalso; simp [fifoPipe.scope] at hk <;> omega
+    rcases j with ⟨_ | _ | _ | k, hk⟩ <;> first | rfl | past_end hk [fifoPipe.scope]
   rw [← e]
   exact Module.denotRel_replace_refines mode O fifoPipe2.body pipeChildren qIdx anyQueue
     (fifo2_refinesSpec mode O)

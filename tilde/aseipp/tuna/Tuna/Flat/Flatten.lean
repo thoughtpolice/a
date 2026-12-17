@@ -211,22 +211,18 @@ def ruleCount : {I : Interface} → Module I → Nat
 theorem leafOf_snd (name : String) {I : Interface} (M : Module I) :
     (M.leafOf name).map Prod.snd = M.leaves := by
   induction M generalizing name with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e I _ => rfl
   | node body children ih =>
     simp only [leafOf, leaves, List.map_append, List.map_flatMap, ih]
     rfl
+  | _ => rfl
 
 -- Kept here: `length_flatLeaves`, `leaves_node_child`, `leaves_node_token`, `placed_children` need it.
 theorem length_leaves {I : Interface} (M : Module I) : M.leaves.length = M.size := by
   induction M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e I _ => rfl
   | node body children ih =>
     simp only [leaves, size, List.length_append, length_flatMap_finRange, ih, sum_map_finRange]
     rfl
+  | _ => rfl
 
 end Module
 
@@ -629,10 +625,8 @@ theorem leaves_node_child {S : Scope} (body : Body S)
   rw [List.getElem?_append_left (by
     rw [length_flatMap_finRange]; simp only [Module.length_leaves, Module.childTotal] at hb ⊢
     omega)]
-  have := getElem?_flatMap_finRange (fun i => (children i).leaves) j k (by
-    rw [Module.length_leaves]; exact hk)
-  simp only [Module.length_leaves] at this
-  exact this
+  simpa only [Module.length_leaves] using
+    getElem?_flatMap_finRange (fun i => (children i).leaves) j k (by rwa [Module.length_leaves])
 
 -- Kept here: `placed_of_leaves` needs it.
 /-- The last leaf of a node is its token. -/
@@ -652,10 +646,6 @@ theorem placed_of_leaves {I : Interface} (M : Module I) (o : Nat)
     (h : ∀ k, (hk : k < M.size) → ∃ hp : o + k < T.length,
       some (⟨_, ch ⟨o + k, hp⟩⟩ : SomeModule) = M.leaves[k]?) : Placed ch M o := by
   induction M generalizing o with
-  | reg r => obtain ⟨hp, he⟩ := h 0 (by simp [Module.size]); exact ⟨hp, fun _ => Option.some.inj he⟩
-  | mem m => obtain ⟨hp, he⟩ := h 0 (by simp [Module.size]); exact ⟨hp, fun _ => Option.some.inj he⟩
-  | extern e I _ =>
-    obtain ⟨hp, he⟩ := h 0 (by simp [Module.size]); exact ⟨hp, fun _ => Option.some.inj he⟩
   | node body children ih =>
     have hsize := Module.size_node body children
     refine ⟨fun j => ih j _ fun k hk => ?_, ?_⟩
@@ -668,6 +658,7 @@ theorem placed_of_leaves {I : Interface} (M : Module I) (o : Nat)
       refine ⟨hp, fun _ => ?_⟩
       rw [leaves_node_token] at he
       exact Option.some.inj he
+  | _ => obtain ⟨hp, he⟩ := h 0 (by simp [Module.size]); exact ⟨hp, fun _ => Option.some.inj he⟩
 
 end Placement
 
@@ -686,10 +677,8 @@ theorem placed_children {S : Scope} (children : (j : Fin S.length) → Module S[
   have h1 : ((flatLeaves children).map Prod.snd)[Module.childStart children j + k]? =
       (children j).leaves[k]? := by
     rw [flatLeaves_snd]
-    have := getElem?_flatMap_finRange (fun i => (children i).leaves) j k
-      (by rw [Module.length_leaves]; exact hk)
-    simp only [Module.length_leaves] at this
-    exact this
+    simpa only [Module.length_leaves] using
+      getElem?_flatMap_finRange (fun i => (children i).leaves) j k (by rwa [Module.length_leaves])
   rw [List.getElem?_map, List.getElem?_eq_getElem (by omega)] at h1
   exact h1
 
@@ -730,12 +719,10 @@ variable {ch F split}
 theorem leafVals_fst (tok : (I : Interface) → F (Module.token I)) {I : Interface}
     (M : Module I) (s : F M) : (leafVals F split tok M s).map Sigma.fst = M.leaves := by
   induction M with
-  | reg r => rfl
-  | mem m => rfl
-  | extern e I _ => rfl
   | node body children ih =>
     simp only [leafVals, Module.leaves, List.map_append, List.map_flatMap, ih]
     rfl
+  | _ => rfl
 
 end Values
 
@@ -892,27 +879,5 @@ def unflatState (O : Oracle) (D : Design) (s : D.flatten.State O) : D.State O :=
 def flatLog (D : Design) (l : D.top.Log) : D.flatten.top.Log := D.top.flatLog l
 
 end Design
-
-/-! ## Agreeing up to failures
-
-What the theorems about `flatten` compare. A failure's reason may differ
-between a module and its flattening: a second action call on a former
-child is a second call on its token, and a failure inside an inlined
-method is not wrapped in `Failure.inMethod`. -/
-
-/-- Two results agree up to failures: both failed, for whatever reasons, or
-both succeeded with results related by `r`. -/
-def Agree {ε A B : Type} (r : A → B → Prop) : Except ε A → Except ε B → Prop
-  | .ok a, .ok b => r a b
-  | .error _, .error _ => True
-  | _, _ => False
-
-/-- The rules that fired and failed, every failure told as `abort`. -/
-def Fired.forget (f : Fired) : Fired := ⟨f.fired, f.failed.map fun e => (e.1, .abort)⟩
-
-/-- The environment's results, every failure told as `abort`. -/
-def TickOut.forget {I : Interface} (out : TickOut I) : TickOut I :=
-  ⟨fun m => (out.values m).map (Except.mapError fun _ => .abort),
-   fun m => (out.actions m).map (Except.mapError fun _ => .abort)⟩
 
 end Tuna

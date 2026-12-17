@@ -63,8 +63,9 @@ The compiler's circuits are typed by their leaves' interfaces, so a
 register's data circuit has type `r.iface.actions[k].arg`, which is `r.ty`
 only after unfolding `Reg.iface`; `simp` and `rw` do not see through that,
 and the lemmas about a register's or a memory's log (`Leaf.reg_wr0`, …)
-are stated at the semantics' types and proved with `show` and `exact`,
-which do.
+are stated at the semantics' types and proved field by field after
+`dsimp` or `show`, which do. `grind` does not identify the two types
+either: an equation at one of them is closed by `exact`.
 -/
 
 @[expose] public section
@@ -301,13 +302,13 @@ variable {S : Scope} {I : Interface} {O : Oracle} {leaves : (j : Fin S.length) �
   {vals : LogVals S}
 
 theorem bv_and_eq_one (x y : BitVec 1) : x &&& y = 1#1 ↔ x = 1#1 ∧ y = 1#1 := by
-  rcases bool_cases x with rfl | rfl <;> rcases bool_cases y with rfl | rfl <;> decide
+  revert x y; decide
 
 theorem bv_or_eq_one (x y : BitVec 1) : x ||| y = 1#1 ↔ x = 1#1 ∨ y = 1#1 := by
-  rcases bool_cases x with rfl | rfl <;> rcases bool_cases y with rfl | rfl <;> decide
+  revert x y; decide
 
 theorem bv_not_eq_one (x : BitVec 1) : ~~~x = 1#1 ↔ ¬x = 1#1 := by
-  rcases bool_cases x with rfl | rfl <;> decide
+  revert x; decide
 
 theorem ofBool_eq_one (b : Bool) : BitVec.ofBool b = 1#1 ↔ b = true := by
   cases b <;> decide
@@ -336,13 +337,8 @@ theorem ofBool_eq_one (b : Bool) : BitVec.ofBool b = 1#1 ↔ b = true := by
 @[simp] theorem eval_impliesS_eq_one (a b : Circuit S I .bool) :
     (impliesS a b).eval O leaves R env resets vals = 1#1 ↔
       (a.eval O leaves R env resets vals = 1#1 → b.eval O leaves R env resets vals = 1#1) := by
-  rw [eval_impliesS, eval_implies, bv_or_eq_one, bv_not_eq_one]
-  constructor
-  · rintro (h | h) h' <;> first | exact absurd h' h | exact h
-  · intro h
-    by_cases h' : a.eval O leaves R env resets vals = 1#1
-    · exact .inr (h h')
-    · exact .inl h'
+  rw [eval_impliesS, eval_implies, bv_or_eq_one, bv_not_eq_one,
+    Decidable.imp_iff_not_or]
 
 @[simp] theorem eval_muxB_eq_one (c t e : Circuit S I .bool) :
     (muxB c t e).eval O leaves R env resets vals = 1#1 ↔
@@ -360,23 +356,13 @@ theorem ofBool_eq_one (b : Bool) : BitVec.ofBool b = 1#1 ↔ b = true := by
 @[simp] theorem eval_allS_eq_one {α : Type} (xs : List α) (f : α → Circuit S I .bool) :
     (allS xs f).eval O leaves R env resets vals = 1#1 ↔
       ∀ x ∈ xs, (f x).eval O leaves R env resets vals = 1#1 := by
-  induction xs with
-  | nil => simp [allS]
-  | cons x xs ih =>
-    simp only [allS, List.foldr] at ih ⊢
-    rw [eval_andS_eq_one, ih]
-    simp
+  induction xs <;> simp_all [allS]
 
 @[simp] theorem eval_leafReady_eq_one (j : Fin S.length) (m : Fin S[j].2.actions.length)
     (a : Circuit S I S[j].2.actions[m].arg) :
     (leafReady j m a).eval O leaves R env resets vals = 1#1 ↔
       (leaves j).ready O (R j) m (a.eval O leaves R env resets vals) = true := by
   exact ofBool_eq_one _
-
-@[simp] theorem eval_leafValue (j : Fin S.length) (m : Fin S[j].2.values.length)
-    (a : Circuit S I S[j].2.values[m].arg) :
-    (leafValue j m a).eval O leaves R env resets vals =
-      (leaves j).value O (R j) m (a.eval O leaves R env resets vals) := rfl
 
 @[simp] theorem eval_inputEn_eq_one (m : Fin I.actions.length) :
     (inputEn m : Circuit S I .bool).eval O leaves R env resets vals = 1#1 ↔
@@ -505,7 +491,8 @@ namespace Leaf
 (`LeafLog.regLog`, `LeafLog.memLog`). A register's data is `r.ty.denote`,
 which a hardware log's `data` circuit has only up to unfolding
 `Reg.iface`, so these are proved from the lemmas about `LeafLog.rdVal`
-and `LeafLog.wrVal` by `show`, which unfolds what `simp` would not. -/
+and `LeafLog.wrVal` field by field, after `dsimp`, which unfolds what
+`simp` would not. -/
 
 section RegFields
 
@@ -551,52 +538,32 @@ theorem reg_wr1 : (ℓ.regLog O leaves R env resets vals).wr1 =
 theorem reg_markRead0 (h : 0 < r.iface.values.length) :
     (ℓ.markRead ⟨0, h⟩).regLog O leaves R env resets vals =
       { ℓ.regLog O leaves R env resets vals with rd0 := true } := by
-  apply RegLog.ext'
-  · show (ℓ.markRead ⟨0, h⟩).rdVal O leaves R env resets vals ⟨0, h⟩ = true
-    simp [LeafLog.rdVal_markRead]
-  · show (ℓ.markRead ⟨0, h⟩).rdVal O leaves R env resets vals ⟨1, by simp [Reg.iface_values_length]⟩ =
-      ℓ.rdVal O leaves R env resets vals ⟨1, by simp [Reg.iface_values_length]⟩
-    simp [LeafLog.rdVal_markRead, Fin.ext_iff]
-  · rfl
-  · rfl
+  apply RegLog.ext' <;> dsimp only [LeafLog.regLog] <;>
+    first | rfl | (rw [LeafLog.rdVal_markRead]; simp [Fin.ext_iff]) |
+      (rw [LeafLog.wrVal_markWrite]; simp [updateAt, Fin.ext_iff])
 
 theorem reg_markRead1 (h : 1 < r.iface.values.length) :
     (ℓ.markRead ⟨1, h⟩).regLog O leaves R env resets vals =
       { ℓ.regLog O leaves R env resets vals with rd1 := true } := by
-  apply RegLog.ext'
-  · show (ℓ.markRead ⟨1, h⟩).rdVal O leaves R env resets vals ⟨0, by simp [Reg.iface_values_length]⟩ =
-      ℓ.rdVal O leaves R env resets vals ⟨0, by simp [Reg.iface_values_length]⟩
-    simp [LeafLog.rdVal_markRead, Fin.ext_iff]
-  · show (ℓ.markRead ⟨1, h⟩).rdVal O leaves R env resets vals ⟨1, h⟩ = true
-    simp [LeafLog.rdVal_markRead]
-  · rfl
-  · rfl
+  apply RegLog.ext' <;> dsimp only [LeafLog.regLog] <;>
+    first | rfl | (rw [LeafLog.rdVal_markRead]; simp [Fin.ext_iff]) |
+      (rw [LeafLog.wrVal_markWrite]; simp [updateAt, Fin.ext_iff])
 
 theorem reg_markWrite0 (h : 0 < r.iface.actions.length)
     (v : Circuit S I r.iface.actions[(⟨0, h⟩ : Fin _)].arg) :
     (ℓ.markWrite ⟨0, h⟩ v).regLog O leaves R env resets vals =
       { ℓ.regLog O leaves R env resets vals with wr0 := some ⟪v⟫ } := by
-  apply RegLog.ext'
-  · rfl
-  · rfl
-  · show (ℓ.markWrite ⟨0, h⟩ v).wrVal O leaves R env resets vals ⟨0, h⟩ = some ⟪v⟫
-    rw [LeafLog.wrVal_markWrite, updateAt_same]
-  · show (ℓ.markWrite ⟨0, h⟩ v).wrVal O leaves R env resets vals ⟨1, by simp [Reg.iface_actions_length]⟩ =
-      ℓ.wrVal O leaves R env resets vals ⟨1, by simp [Reg.iface_actions_length]⟩
-    rw [LeafLog.wrVal_markWrite, updateAt_ne _ _ (by simp [Fin.ext_iff])]
+  apply RegLog.ext' <;> dsimp only [LeafLog.regLog] <;>
+    first | rfl | (rw [LeafLog.rdVal_markRead]; simp [Fin.ext_iff]) |
+      (rw [LeafLog.wrVal_markWrite]; simp [updateAt, Fin.ext_iff])
 
 theorem reg_markWrite1 (h : 1 < r.iface.actions.length)
     (v : Circuit S I r.iface.actions[(⟨1, h⟩ : Fin _)].arg) :
     (ℓ.markWrite ⟨1, h⟩ v).regLog O leaves R env resets vals =
       { ℓ.regLog O leaves R env resets vals with wr1 := some ⟪v⟫ } := by
-  apply RegLog.ext'
-  · rfl
-  · rfl
-  · show (ℓ.markWrite ⟨1, h⟩ v).wrVal O leaves R env resets vals ⟨0, by simp [Reg.iface_actions_length]⟩ =
-      ℓ.wrVal O leaves R env resets vals ⟨0, by simp [Reg.iface_actions_length]⟩
-    rw [LeafLog.wrVal_markWrite, updateAt_ne _ _ (by simp [Fin.ext_iff])]
-  · show (ℓ.markWrite ⟨1, h⟩ v).wrVal O leaves R env resets vals ⟨1, h⟩ = some ⟪v⟫
-    rw [LeafLog.wrVal_markWrite, updateAt_same]
+  apply RegLog.ext' <;> dsimp only [LeafLog.regLog] <;>
+    first | rfl | (rw [LeafLog.rdVal_markRead]; simp [Fin.ext_iff]) |
+      (rw [LeafLog.wrVal_markWrite]; simp [updateAt, Fin.ext_iff])
 
 end RegFields
 
@@ -635,72 +602,35 @@ theorem mem_wr0 : (ℓ.memLog O leaves R env resets vals).wr0 =
   simp only [LeafLog.memLog, LeafLog.wrVal]
   split <;> rfl
 
-theorem mem_wr1 : (ℓ.memLog O leaves R env resets vals).wr1 =
-    if ⟪ℓ.wr (m.wr .p1)⟫ = 1#1 then
-      some (m.splitWrite
-        (Circuit.eval (τ := .bits (m.addr + m.data)) O leaves R env resets vals
-          (ℓ.data (m.wr .p1))))
-    else none := by
-  simp only [LeafLog.memLog, LeafLog.wrVal]
-  split <;> rfl
-
 theorem mem_markRead0 (h : 0 < m.iface.values.length) :
     (ℓ.markRead ⟨0, h⟩).memLog O leaves R env resets vals =
       { ℓ.memLog O leaves R env resets vals with rd0 := true } := by
-  apply MemLog.ext'
-  · show (ℓ.markRead ⟨0, h⟩).rdVal O leaves R env resets vals ⟨0, h⟩ = true
-    simp [LeafLog.rdVal_markRead]
-  · show (ℓ.markRead ⟨0, h⟩).rdVal O leaves R env resets vals ⟨1, by simp [Mem.iface_values_length]⟩ =
-      ℓ.rdVal O leaves R env resets vals ⟨1, by simp [Mem.iface_values_length]⟩
-    simp [LeafLog.rdVal_markRead, Fin.ext_iff]
-  · rfl
-  · rfl
+  apply MemLog.ext' <;> dsimp only [LeafLog.memLog] <;>
+    first | rfl | (rw [LeafLog.rdVal_markRead]; simp [Fin.ext_iff]) |
+      (rw [LeafLog.wrVal_markWrite]; simp [updateAt, Fin.ext_iff])
 
 theorem mem_markRead1 (h : 1 < m.iface.values.length) :
     (ℓ.markRead ⟨1, h⟩).memLog O leaves R env resets vals =
       { ℓ.memLog O leaves R env resets vals with rd1 := true } := by
-  apply MemLog.ext'
-  · show (ℓ.markRead ⟨1, h⟩).rdVal O leaves R env resets vals ⟨0, by simp [Mem.iface_values_length]⟩ =
-      ℓ.rdVal O leaves R env resets vals ⟨0, by simp [Mem.iface_values_length]⟩
-    simp [LeafLog.rdVal_markRead, Fin.ext_iff]
-  · show (ℓ.markRead ⟨1, h⟩).rdVal O leaves R env resets vals ⟨1, h⟩ = true
-    simp [LeafLog.rdVal_markRead]
-  · rfl
-  · rfl
+  apply MemLog.ext' <;> dsimp only [LeafLog.memLog] <;>
+    first | rfl | (rw [LeafLog.rdVal_markRead]; simp [Fin.ext_iff]) |
+      (rw [LeafLog.wrVal_markWrite]; simp [updateAt, Fin.ext_iff])
 
 theorem mem_markWrite0 (h : 0 < m.iface.actions.length)
     (v : Circuit S I m.iface.actions[(⟨0, h⟩ : Fin _)].arg) :
     (ℓ.markWrite ⟨0, h⟩ v).memLog O leaves R env resets vals =
       { ℓ.memLog O leaves R env resets vals with wr0 := some (m.splitWrite ⟪v⟫) } := by
-  apply MemLog.ext'
-  · rfl
-  · rfl
-  · show Option.map (α := m.iface.actions[(⟨0, h⟩ : Fin _)].arg.denote) m.splitWrite
-        ((ℓ.markWrite ⟨0, h⟩ v).wrVal O leaves R env resets vals ⟨0, h⟩) = some (m.splitWrite ⟪v⟫)
-    rw [LeafLog.wrVal_markWrite, updateAt_same]; rfl
-  · show Option.map (α := m.iface.actions[(⟨1, by simp [Mem.iface_actions_length]⟩ : Fin _)].arg.denote)
-        m.splitWrite ((ℓ.markWrite ⟨0, h⟩ v).wrVal O leaves R env resets vals
-          ⟨1, by simp [Mem.iface_actions_length]⟩) =
-      Option.map (α := m.iface.actions[(⟨1, by simp [Mem.iface_actions_length]⟩ : Fin _)].arg.denote)
-        m.splitWrite (ℓ.wrVal O leaves R env resets vals ⟨1, by simp [Mem.iface_actions_length]⟩)
-    rw [LeafLog.wrVal_markWrite, updateAt_ne _ _ (by simp [Fin.ext_iff])]
+  apply MemLog.ext' <;> dsimp only [LeafLog.memLog] <;>
+    first | rfl | (rw [LeafLog.rdVal_markRead]; simp [Fin.ext_iff]) |
+      (rw [LeafLog.wrVal_markWrite]; simp [updateAt, Fin.ext_iff])
 
 theorem mem_markWrite1 (h : 1 < m.iface.actions.length)
     (v : Circuit S I m.iface.actions[(⟨1, h⟩ : Fin _)].arg) :
     (ℓ.markWrite ⟨1, h⟩ v).memLog O leaves R env resets vals =
       { ℓ.memLog O leaves R env resets vals with wr1 := some (m.splitWrite ⟪v⟫) } := by
-  apply MemLog.ext'
-  · rfl
-  · rfl
-  · show Option.map (α := m.iface.actions[(⟨0, by simp [Mem.iface_actions_length]⟩ : Fin _)].arg.denote)
-        m.splitWrite ((ℓ.markWrite ⟨1, h⟩ v).wrVal O leaves R env resets vals
-          ⟨0, by simp [Mem.iface_actions_length]⟩) =
-      Option.map (α := m.iface.actions[(⟨0, by simp [Mem.iface_actions_length]⟩ : Fin _)].arg.denote)
-        m.splitWrite (ℓ.wrVal O leaves R env resets vals ⟨0, by simp [Mem.iface_actions_length]⟩)
-    rw [LeafLog.wrVal_markWrite, updateAt_ne _ _ (by simp [Fin.ext_iff])]
-  · show Option.map (α := m.iface.actions[(⟨1, h⟩ : Fin _)].arg.denote) m.splitWrite
-        ((ℓ.markWrite ⟨1, h⟩ v).wrVal O leaves R env resets vals ⟨1, h⟩) = some (m.splitWrite ⟪v⟫)
-    rw [LeafLog.wrVal_markWrite, updateAt_same]; rfl
+  apply MemLog.ext' <;> dsimp only [LeafLog.memLog] <;>
+    first | rfl | (rw [LeafLog.rdVal_markRead]; simp [Fin.ext_iff]) |
+      (rw [LeafLog.wrVal_markWrite]; simp [updateAt, Fin.ext_iff])
 
 end MemFields
 
@@ -801,39 +731,17 @@ theorem rises_refl {J : Interface} (l : Leaf J) (a : l.Log) : l.Rises a a := by
 
 theorem rises_trans {J : Interface} (l : Leaf J) {a b c : l.Log} (hab : l.Rises a b)
     (hbc : l.Rises b c) : l.Rises a c := by
-  cases l with
-  | reg r =>
-    simp only [Rises, RegLog.Rises] at hab hbc ⊢
-    exact ⟨hbc.1 ∘ hab.1, hbc.2.1 ∘ hab.2.1, hbc.2.2.1 ∘ hab.2.2.1, hbc.2.2.2 ∘ hab.2.2.2⟩
-  | mem m =>
-    simp only [Rises, MemLog.Rises] at hab hbc ⊢
-    exact ⟨hbc.1 ∘ hab.1, hbc.2.1 ∘ hab.2.1, hbc.2.2.1 ∘ hab.2.2.1, hbc.2.2.2 ∘ hab.2.2.2⟩
-  | extern e J args =>
-    simp only [Rises, ExternLog.Rises] at hab hbc ⊢
-    exact ⟨fun m => hbc.1 m ∘ hab.1 m, fun k => hbc.2 k ∘ hab.2 k⟩
-  | childless body h => trivial
+  cases l <;> simp only [Rises, RegLog.Rises, MemLog.Rises, ExternLog.Rises] at hab hbc ⊢ <;>
+    grind
 
 /-- `Wf L` is antitone along `Rises`: a log with fewer flags conflicts with
 less. -/
 theorem wf_of_rises {J : Interface} (l : Leaf J) {L ℓ ℓ' : l.Log} (h : l.Rises ℓ ℓ')
     (hw : l.Wf L ℓ') : l.Wf L ℓ := by
-  cases l with
-  | reg r =>
-    simp only [Rises, RegLog.Rises, Wf, RegLog.Wf] at h hw ⊢
-    refine ⟨fun h0 => hw.1 (h.1 h0), fun h0 => hw.2.1 (h.2.2.1 h0), fun h0 => hw.2.2 ?_⟩
-    rcases h0 with h0 | h0
-    · exact .inl (h.2.1 h0)
-    · exact .inr (h.2.2.2 h0)
-  | mem m =>
-    simp only [Rises, MemLog.Rises, Wf, MemLog.Wf] at h hw ⊢
-    refine ⟨fun h0 => hw.1 (h.1 h0), fun h0 => hw.2.1 (h.2.2.1 h0), fun h0 => hw.2.2 ?_⟩
-    rcases h0 with h0 | h0
-    · exact .inl (h.2.1 h0)
-    · exact .inr (h.2.2.2 h0)
-  | extern e J args =>
-    simp only [Rises, ExternLog.Rises, Wf, ExternLog.Wf] at h hw ⊢
-    exact ⟨fun m hm => hw.1 m (h.1 m hm), fun m hm => hw.2 m (h.2 m hm)⟩
-  | childless body h => trivial
+  cases l <;>
+    simp only [Rises, RegLog.Rises, MemLog.Rises, ExternLog.Rises, Wf, RegLog.Wf, MemLog.Wf,
+      ExternLog.Wf] at h hw ⊢ <;>
+    grind
 
 /-- The empty log may follow any. -/
 theorem wf_empty {J : Interface} (l : Leaf J) (L : l.Log) : l.Wf L (Module.Log.empty l.toModule) := by
@@ -957,30 +865,14 @@ theorem HwLog.eval_named {ev : {τ : Ty} → Circuit S I τ → τ.denote}
       HwLog.eval O leaves R env resets vals L := by
   funext j
   simp only [HwLog.eval, HwLog.named, Table.get_ofFn]
-  apply Leaf.evalLog_congr
-  · intro m
-    simp only [LeafLog.named, Table.get_ofFn]
-    split
-    · rename_i h
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
-      rw [Circuit.eq_of_isConst? hv]; rfl
-    · simp only [Circuit.eval, HwLog.vals, LeafLog.vals, Table.get_map, hev]
-      exact ofBool_decide_eq_one _
-  · intro m
-    simp only [LeafLog.named, Table.get_ofFn]
-    split
-    · rename_i h
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
-      rw [Circuit.eq_of_isConst? hv]; rfl
-    · simp only [Circuit.eval, HwLog.vals, LeafLog.vals, Table.get_map, hev]
-      exact ofBool_decide_eq_one _
-  · intro m
-    simp only [LeafLog.named, Table.get_ofFn]
-    split
-    · rename_i h
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
-      rw [Circuit.eq_of_isConst? hv]; rfl
-    · simp only [Circuit.eval, HwLog.vals, LeafLog.vals, Table.get_map, hev]
+  -- each wire, `rd`, `wr` and `data`: a constant as it was, or its value as named
+  apply Leaf.evalLog_congr <;> intro m <;> simp only [LeafLog.named, Table.get_ofFn] <;> split
+  all_goals first
+    | (rename_i h
+       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
+       rw [Circuit.eq_of_isConst? hv]; rfl)
+    | (simp only [Circuit.eval, HwLog.vals, LeafLog.vals, Table.get_map, hev]
+       try exact ofBool_decide_eq_one _)
 
 end Logs
 
@@ -1146,135 +1038,82 @@ theorem compileClosed_correct {mode : Mode}
       match Body.cycleEval mode inv Rs Ls a (evρ ρc) ℓ α β with
       | .ok (v, _, _, _) => ⟪vc⟫ = v ∧ (⟪okc'⟫ = 1#1 ↔ ⟪okc⟫ = 1#1)
       | .error _ => ¬⟪okc'⟫ = 1#1 := by
-  intro Γ τ a
-  induction a with
-  | const v =>
-    intro ρc okc ℓ α β vc okc' h
-    simp only [compileClosed, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact ⟨id, rfl, Iff.rfl⟩
-  | var x =>
-    intro ρc okc ℓ α β vc okc' h
-    simp only [compileClosed, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact ⟨id, (CEnv.eval_lookup ρc x).symm, Iff.rfl⟩
-  | abort =>
-    intro ρc okc ℓ α β vc okc' h
-    simp only [compileClosed, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact ⟨fun h => absurd h (Circuit.eval_zero_ne_one), Circuit.eval_zero_ne_one⟩
-  | let_ x e body ihe ihb =>
-    intro ρc okc ℓ α β vc okc' h
-    simp only [compileClosed] at h
-    rcases he : compileClosed e ρc okc with ⟨v1, ok1⟩
-    rw [he] at h
-    have IHe := ihe ρc okc ℓ α β he
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval mode inv Rs Ls e (evρ ρc) ℓ α β with f | ⟨v, ℓ1, α1, β1⟩ <;>
-      rw [hse] at IHe <;> dsimp only
-    · have IHb := ihb (.cons v1 ρc) ok1 ℓ α β h
-      exact ⟨fun h' => IHe.1 (IHb.1 h'), fun h' => IHe.2 (IHb.1 h')⟩
-    · obtain ⟨hv, hok⟩ := IHe.2
-      have IHb := ihb (.cons v1 ρc) ok1 ℓ1 α1 β1 h
-      have hρ : evρ (CEnv.cons (b := (x, _)) v1 ρc) = Env.cons (b := (x, _)) v (evρ ρc) := by
-        simp [CEnv.eval, hv]
-      rw [hρ] at IHb
-      refine ⟨fun h' => IHe.1 (IHb.1 h'), ?_⟩
-      rcases hsb : Body.cycleEval mode inv Rs Ls body (.cons v (evρ ρc)) ℓ1 α1 β1 with
-        f | ⟨w, ℓ2, α2, β2⟩ <;> rw [hsb] at IHb <;> dsimp only
-      · exact IHb.2
-      · exact ⟨IHb.2.1, IHb.2.2.trans hok⟩
-  | seq a b iha ihb =>
-    intro ρc okc ℓ α β vc okc' h
-    simp only [compileClosed] at h
-    rcases he : compileClosed a ρc okc with ⟨v1, ok1⟩
-    rw [he] at h
-    have IHa := iha ρc okc ℓ α β he
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval mode inv Rs Ls a (evρ ρc) ℓ α β with f | ⟨v, ℓ1, α1, β1⟩ <;>
-      rw [hse] at IHa <;> dsimp only
-    · have IHb := ihb ρc ok1 ℓ α β h
-      exact ⟨fun h' => IHa.1 (IHb.1 h'), fun h' => IHa.2 (IHb.1 h')⟩
-    · obtain ⟨_, hok⟩ := IHa.2
-      have IHb := ihb ρc ok1 ℓ1 α1 β1 h
-      refine ⟨fun h' => IHa.1 (IHb.1 h'), ?_⟩
-      rcases hsb : Body.cycleEval mode inv Rs Ls b (evρ ρc) ℓ1 α1 β1 with
-        f | ⟨w, ℓ2, α2, β2⟩ <;> rw [hsb] at IHb <;> dsimp only
-      · exact IHb.2
-      · exact ⟨IHb.2.1, IHb.2.2.trans hok⟩
-  | ite c t e ihc iht ihe =>
-    intro ρc okc ℓ α β vc okc' h
-    simp only [compileClosed] at h
-    rcases hc : compileClosed c ρc okc with ⟨v1, ok1⟩
-    rw [hc] at h
-    rcases ht : compileClosed t ρc ok1 with ⟨tv, tok⟩
-    rcases hte : compileClosed e ρc ok1 with ⟨ev, eok⟩
-    rw [ht, hte] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    have IHc := ihc ρc okc ℓ α β hc
-    have hmono : ⟪Circuit.muxB v1 tok eok⟫ = 1#1 → ⟪ok1⟫ = 1#1 := by
-      rw [Circuit.eval_muxB_eq_one]
-      split
-      · exact (iht ρc ok1 ℓ α β ht).1
-      · exact (ihe ρc ok1 ℓ α β hte).1
-    refine ⟨fun h' => IHc.1 (hmono h'), ?_⟩
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval mode inv Rs Ls c (evρ ρc) ℓ α β with f | ⟨v, ℓ1, α1, β1⟩ <;>
-      rw [hse] at IHc <;> dsimp only
-    · exact fun h' => IHc.2 (hmono h')
-    · obtain ⟨hv, hok⟩ := IHc.2
-      by_cases hv1 : v = 1#1
-      · simp only [hv1, ↓reduceIte]
-        have IHt := iht ρc ok1 ℓ1 α1 β1 ht
-        rcases hst : Body.cycleEval mode inv Rs Ls t (evρ ρc) ℓ1 α1 β1 with
-          f | ⟨w, ℓ2, α2, β2⟩ <;> rw [hst] at IHt <;> dsimp only
-        · rw [Circuit.eval_muxB_eq_one, hv, ite_eq_left hv1]; exact IHt.2
-        · rw [Circuit.eval_muxS', Circuit.eval_muxB_eq_one, hv, ite_eq_left hv1, ite_eq_left hv1]
-          exact ⟨IHt.2.1, IHt.2.2.trans hok⟩
-      · simp only [hv1, ↓reduceIte]
-        have IHe := ihe ρc ok1 ℓ1 α1 β1 hte
-        rcases hst : Body.cycleEval mode inv Rs Ls e (evρ ρc) ℓ1 α1 β1 with
-          f | ⟨w, ℓ2, α2, β2⟩ <;> rw [hst] at IHe <;> dsimp only
-        · rw [Circuit.eval_muxB_eq_one, hv, ite_eq_right hv1]; exact IHe.2
-        · rw [Circuit.eval_muxS', Circuit.eval_muxB_eq_one, hv, ite_eq_right hv1, ite_eq_right hv1]
-          exact ⟨IHe.2.1, IHe.2.2.trans hok⟩
-  | unop op a iha =>
-    intro ρc okc ℓ α β vc okc' h
-    simp only [compileClosed] at h
-    rcases he : compileClosed a ρc okc with ⟨v1, ok1⟩
-    rw [he] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    have IHa := iha ρc okc ℓ α β he
-    refine ⟨IHa.1, ?_⟩
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval mode inv Rs Ls a (evρ ρc) ℓ α β with f | ⟨v, ℓ1, α1, β1⟩ <;>
-      rw [hse] at IHa <;> dsimp only
-    · exact IHa.2
-    · exact ⟨by simp [Circuit.eval, IHa.2.1], IHa.2.2⟩
-  | binop op a b iha ihb =>
-    intro ρc okc ℓ α β vc okc' h
-    simp only [compileClosed] at h
-    rcases he : compileClosed a ρc okc with ⟨v1, ok1⟩
-    rw [he] at h
-    rcases hb : compileClosed b ρc ok1 with ⟨v2, ok2⟩
-    rw [hb] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    have IHa := iha ρc okc ℓ α β he
-    refine ⟨fun h' => IHa.1 ((ihb ρc ok1 ℓ α β hb).1 h'), ?_⟩
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval mode inv Rs Ls a (evρ ρc) ℓ α β with f | ⟨v, ℓ1, α1, β1⟩ <;>
-      rw [hse] at IHa <;> dsimp only
-    · exact fun h' => IHa.2 ((ihb ρc ok1 ℓ α β hb).1 h')
-    · have IHb := ihb ρc ok1 ℓ1 α1 β1 hb
-      rcases hsb : Body.cycleEval mode inv Rs Ls b (evρ ρc) ℓ1 α1 β1 with
-        f | ⟨w, ℓ2, α2, β2⟩ <;> rw [hsb] at IHb <;> dsimp only
-      · exact IHb.2
-      · exact ⟨by simp [Circuit.eval, IHa.2.1, IHb.2.1], IHb.2.2.trans IHa.2.2⟩
-  | callValue j _ _ _ => exact j.elim0
-  | callAction j _ _ _ => exact j.elim0
+  intro Γ τ a ρc okc ℓ α β vc okc' h
+  fun_induction compileClosed a ρc okc generalizing ℓ α β okc'
+  all_goals try (simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h)
+  all_goals simp only [Body.cycleEval]
+  · exact ⟨id, rfl, trivial⟩ -- a constant
+  · exact ⟨id, (CEnv.eval_lookup _ _).symm, trivial⟩ -- a variable
+  · simp -- `abort`
+  · -- `let_`: the bound value, then the body in the environment it extends
+    rename_i v₁ ok₁ he ihe ihb
+    obtain ⟨hm, IHe⟩ := ihe ℓ α β he
+    clear ihe
+    split_result IHe
+    · rename_i v ℓs αs βs
+      obtain ⟨hv, hok⟩ := IHe
+      have IHb := ihb ℓs αs βs h
+      clear ihb
+      simp only [CEnv.eval, hv] at IHb
+      obtain ⟨hm', IHb⟩ := IHb
+      split_result IHb <;> grind
+    · have := (ihb ℓ α β h).1
+      clear ihb
+      grind
+  · -- `seq`: the first action, then the second
+    rename_i v₁ ok₁ he iha ihb
+    obtain ⟨hm, IHa⟩ := iha ℓ α β he
+    clear iha
+    split_result IHa
+    · rename_i v ℓs αs βs
+      obtain ⟨hm', IHb⟩ := ihb ℓs αs βs h
+      clear ihb
+      split_result IHb <;> grind
+    · have := (ihb ℓ α β h).1
+      clear ihb
+      grind
+  · -- `ite`: the condition, then the branch it picks, both compiled and multiplexed
+    rename_i v₁ ok₁ hc tv tok ev eok hte ht ihc iht ihe
+    have hmt := (iht ℓ α β ht).1
+    have hme := (ihe ℓ α β hte).1
+    rw [Circuit.eval_muxB_eq_one, Circuit.eval_muxS']
+    obtain ⟨hm, IHc⟩ := ihc ℓ α β hc
+    clear ihc
+    split_result IHc
+    · rename_i w ℓs αs βs
+      obtain ⟨hv, hok⟩ := IHc
+      by_cases hw₁ : w = 1#1 <;> simp only [hw₁, hv, ↓reduceIte]
+      · obtain ⟨-, IHt⟩ := iht ℓs αs βs ht
+        clear iht ihe
+        split_result IHt <;> grind
+      · obtain ⟨-, IHe⟩ := ihe ℓs αs βs hte
+        clear iht ihe
+        split_result IHe <;> grind
+    · clear iht ihe
+      grind
+  · -- `unop`: the operand
+    rename_i v₁ ok₁ he iha
+    obtain ⟨hm, IHa⟩ := iha ℓ α β he
+    clear iha
+    split_result IHa
+    · grind [Circuit.eval]
+    · grind
+  · -- `binop`: the first operand, then the second
+    rename_i v₁ ok₁ ha v₂ ok₂ hb iha ihb
+    obtain ⟨hm, IHa⟩ := iha ℓ α β ha
+    clear iha
+    split_result IHa
+    · rename_i v ℓs αs βs
+      obtain ⟨hv, hok⟩ := IHa
+      obtain ⟨hm', IHb⟩ := ihb ℓs αs βs hb
+      clear ihb
+      split_result IHb <;> grind [Circuit.eval]
+    · have := (ihb ℓ α β hb).1
+      clear ihb
+      grind
+  -- no calls: the scope is empty
+  · exact ‹Fin [].length›.elim0
+  · exact ‹Fin [].length›.elim0
 
 /-- `compileClosed_correct` for a result named by an equation, so that the
 invokers can be inferred from it. -/
@@ -1356,6 +1195,10 @@ theorem mem_forward {m : Mem} (Lc : LeafLog S I m.iface) (Rl : m.Contents)
     exact ite_iff_eq (ofBool_beq_eq_one _ _) _ _
   · simp only [hc, false_and, ↓reduceIte, hraw]
 
+end Leaf
+
+namespace Leaf
+
 /-- One value call of a leaf (`Leaf.callValue`) against its invoker: if the
 call succeeds, the circuits give its result and log, the call's own
 condition holds, and the log may follow `L` as before; if it fails, the
@@ -1370,122 +1213,65 @@ theorem callValue_correct (name : String) {J : Interface} (l : Leaf J) (hO : l.V
     | .ok (ℓ', v) => ⟪rc⟫ = v ∧ ev[l] ℓc' = ℓ' ∧ ⟪okc⟫ = 1#1 ∧
         (l.Wf (ev[l] Lc) ℓ' ↔ l.Wf (ev[l] Lc) (ev[l] ℓc))
     | .error _ => ¬⟪okc⟫ = 1#1 ∨ ¬l.Wf (ev[l] Lc) (ev[l] ℓc') := by
-  cases l with
-  | reg r =>
-    rcases m with ⟨_ | _ | k, hm⟩
-    · simp only [callValue, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      have e : (Module.invoker .fjfj O name (reg r).toModule).value ⟨0, hm⟩ ⟪a⟫ Rl
-          (ev[reg r] Lc) (ev[reg r] ℓc) =
-            RegLog.read0 name Rl (Lc.regLog O leaves R env resets vals)
-              (ℓc.regLog O leaves R env resets vals) := rfl
-      rw [e]
-      have hs := RegLog.read0_outcome name Rl (Lc.regLog O leaves R env resets vals)
-        (ℓc.regLog O leaves R env resets vals)
-      rcases hrd : RegLog.read0 name Rl (Lc.regLog O leaves R env resets vals)
-          (ℓc.regLog O leaves R env resets vals) with f | ⟨ℓ', v⟩ <;> rw [hrd] at hs <;> dsimp only
-      · right
-        show ¬RegLog.Wf (Lc.regLog O leaves R env resets vals)
-          ((ℓc.markRead ⟨0, hm⟩).regLog O leaves R env resets vals)
-        rw [reg_markRead0]; exact hs
-      · obtain ⟨rfl, rfl, hw⟩ := hs
-        exact ⟨hraw, reg_markRead0 ℓc hm, rfl, hw⟩
-    · simp only [callValue, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      have e : (Module.invoker .fjfj O name (reg r).toModule).value ⟨1, hm⟩ ⟪a⟫ Rl
-          (ev[reg r] Lc) (ev[reg r] ℓc) =
-            RegLog.read1 name Rl (Lc.regLog O leaves R env resets vals)
-              (ℓc.regLog O leaves R env resets vals) := rfl
-      rw [e]
-      have hs := RegLog.read1_outcome name Rl (Lc.regLog O leaves R env resets vals)
-        (ℓc.regLog O leaves R env resets vals)
-      rcases hrd : RegLog.read1 name Rl (Lc.regLog O leaves R env resets vals)
-          (ℓc.regLog O leaves R env resets vals) with f | ⟨ℓ', v⟩ <;> rw [hrd] at hs <;> dsimp only
-      · right
-        show ¬RegLog.Wf (Lc.regLog O leaves R env resets vals)
-          ((ℓc.markRead ⟨1, hm⟩).regLog O leaves R env resets vals)
-        rw [reg_markRead1]; exact hs
-      · obtain ⟨rfl, rfl, hw⟩ := hs
-        refine ⟨(Circuit.eval_muxS' _ _ _).trans (ite_getD_eq (reg_wr0 Lc) hraw),
-          reg_markRead1 ℓc hm, rfl, hw⟩
-    · exact absurd hm (by simp [Reg.iface_values_length])
-  | mem mm =>
-    rcases m with ⟨_ | _ | k, hm⟩
-    · simp only [callValue, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      have e : (Module.invoker .fjfj O name (mem mm).toModule).value ⟨0, hm⟩ ⟪a⟫ Rl
-          (ev[mem mm] Lc) (ev[mem mm] ℓc) =
-            MemLog.read0 name Rl ⟪a⟫ (Lc.memLog O leaves R env resets vals)
-              (ℓc.memLog O leaves R env resets vals) := rfl
-      rw [e]
-      have hs := MemLog.read0_outcome name Rl ⟪a⟫ (Lc.memLog O leaves R env resets vals)
-        (ℓc.memLog O leaves R env resets vals)
-      rcases hrd : MemLog.read0 name Rl ⟪a⟫ (Lc.memLog O leaves R env resets vals)
-          (ℓc.memLog O leaves R env resets vals) with f | ⟨ℓ', v⟩ <;> rw [hrd] at hs <;> dsimp only
-      · right
-        show ¬MemLog.Wf (Lc.memLog O leaves R env resets vals)
-          ((ℓc.markRead ⟨0, hm⟩).memLog O leaves R env resets vals)
-        rw [mem_markRead0]; exact hs
-      · obtain ⟨rfl, rfl, hw⟩ := hs
-        exact ⟨hraw, mem_markRead0 ℓc hm, rfl, hw⟩
-    · simp only [callValue, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      have e : (Module.invoker .fjfj O name (mem mm).toModule).value ⟨1, hm⟩ ⟪a⟫ Rl
-          (ev[mem mm] Lc) (ev[mem mm] ℓc) =
-            MemLog.read1 name Rl ⟪a⟫ (Lc.memLog O leaves R env resets vals)
-              (ℓc.memLog O leaves R env resets vals) := rfl
-      rw [e]
-      have hs := MemLog.read1_outcome name Rl ⟪a⟫ (Lc.memLog O leaves R env resets vals)
-        (ℓc.memLog O leaves R env resets vals)
-      rcases hrd : MemLog.read1 name Rl ⟪a⟫ (Lc.memLog O leaves R env resets vals)
-          (ℓc.memLog O leaves R env resets vals) with f | ⟨ℓ', v⟩ <;> rw [hrd] at hs <;> dsimp only
-      · right
-        show ¬MemLog.Wf (Lc.memLog O leaves R env resets vals)
-          ((ℓc.markRead ⟨1, hm⟩).memLog O leaves R env resets vals)
-        rw [mem_markRead1]; exact hs
-      · obtain ⟨rfl, rfl, hw⟩ := hs
-        exact ⟨mem_forward Lc Rl a raw hraw, mem_markRead1 ℓc hm, rfl, hw⟩
-    · exact absurd hm (by simp [Mem.iface_values_length])
-  | extern e _ args =>
-    simp only [callValue, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl⟩ := h
+  revert h
+  fun_cases Leaf.callValue l Lc ℓc m a raw
+  all_goals
+    intro h; try (simp only [Leaf.callValue, Prod.mk.injEq] at h; obtain ⟨rfl, rfl, rfl⟩ := h)
+  · -- a register's port-0 read: the value it started the cycle with
+    rename_i r ℓc hm raw Lc a
+    simp only [Leaf.toModule, Module.invoker, Module.regInvoker, Leaf.evalLog, Leaf.reg_markRead0]
+    have hs := RegLog.read0_outcome name Rl
+      (Lc.regLog O leaves R env resets vals) (ℓc.regLog O leaves R env resets vals)
+    split_result hs <;>
+      try grind [Leaf.value, Leaf.Wf, Circuit.eval_one_eq_one]
+  · -- a register's port-1 read: port 0's write of the earlier rules, if any
+    rename_i r Lc ℓc hm raw a
+    simp only [Leaf.value] at hraw
+    have := (Circuit.eval_muxS' _ _ _).trans (ite_getD_eq (reg_wr0 Lc) hraw)
+    simp only [Leaf.toModule, Module.invoker, Module.regInvoker, Leaf.evalLog, Leaf.reg_markRead1]
+    have hs := RegLog.read1_outcome name Rl
+      (Lc.regLog O leaves R env resets vals) (ℓc.regLog O leaves R env resets vals)
+    split_result hs <;>
+      try grind [Leaf.value, Leaf.Wf, Circuit.eval_one_eq_one]
+    -- the value, at the semantics' type, which `grind` does not identify with the interface's
+    obtain ⟨rfl, hs⟩ := hs
+    exact ⟨this, by grind [Leaf.Wf, Circuit.eval_one_eq_one]⟩
+  · -- a memory's port-0 read
+    rename_i mm ℓc hm raw Lc a
+    simp only [Leaf.toModule, Module.invoker, Module.memInvoker, Leaf.evalLog, Leaf.mem_markRead0]
+    have hs := MemLog.read0_outcome name Rl ⟪a⟫
+      (Lc.memLog O leaves R env resets vals) (ℓc.memLog O leaves R env resets vals)
+    split_result hs <;>
+      try grind [Leaf.value, Leaf.Wf, Circuit.eval_one_eq_one]
+  · -- a memory's port-1 read: forwarded from port 0's write at the same address
+    rename_i mm Lc ℓc hm a raw
+    have := mem_forward Lc Rl a raw hraw
+    simp only [Leaf.toModule, Module.invoker, Module.memInvoker, Leaf.evalLog, Leaf.mem_markRead1]
+    have hs := MemLog.read1_outcome name Rl ⟪a⟫
+      (Lc.memLog O leaves R env resets vals) (ℓc.memLog O leaves R env resets vals)
+    split_result hs <;>
+      try grind [Leaf.value, Leaf.Wf, Circuit.eval_one_eq_one]
+    obtain ⟨rfl, hs⟩ := hs
+    exact ⟨this, by grind [Leaf.Wf, Circuit.eval_one_eq_one]⟩
+  · -- an extern's value method, which the oracle makes total, after no action call
+    rename_i e args
     obtain ⟨v, hv⟩ := (hO : Leaf.ValueTotal O (extern e J args)) m Rl ⟪a⟫
-    have e1 : (Module.invoker .fjfj O name (extern e J args).toModule).value m ⟪a⟫ Rl
-        (ev[extern e J args] Lc) (ev[extern e J args] ℓc) =
-          if ExternLog.anyAction (ev[extern e J args] Lc) then
-            .error (.externValueAfterAction name J.values[m].name)
-          else .ok (ExternLog.markRead (ev[extern e J args] ℓc) m, v) := by
-      simp only [toModule, Module.invoker, Module.externInvoker, hv]
-    rw [e1]
-    by_cases hL : ExternLog.anyAction (ev[extern e J args] Lc) = true
-    · rw [ite_eq_left hL]
-      dsimp only
-      right
-      obtain ⟨k, -, hk⟩ := List.any_eq_true.mp hL
-      rw [extern_markRead]
-      exact ExternLog.not_wf_markRead _ _ m hk
-    · rw [ite_eq_right hL]
-      dsimp only
-      have hidle := (ExternLog.anyAction_eq_false _).mp (Bool.eq_false_iff.mpr hL)
-      refine ⟨?_, extern_markRead ℓc m, rfl,
-        iff_of_true (ExternLog.wf_of_idle _ hidle) (ExternLog.wf_of_idle _ hidle)⟩
-      rw [hraw]
-      simp only [Leaf.value, hv]
-  | childless body hb =>
-    simp only [callValue] at h
-    rcases hcc : compileClosed (body.values m) (.cons a .nil) .one with ⟨rv, okv⟩
-    rw [hcc] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl⟩ := h
-    simp only [toModule, Module.invoker, Body.cycleValue]
+    simp only [Leaf.toModule, Module.invoker, Module.externInvoker, hv]
+    by_cases hL : ExternLog.anyAction (ev[extern e J args] Lc) = true <;>
+      simp only [hL, ↓reduceIte, Bool.false_eq_true]
+    · obtain ⟨k, -, hk⟩ := List.any_eq_true.mp hL
+      grind [extern_markRead, ExternLog.not_wf_markRead, Leaf.Wf]
+    · have hidle := (ExternLog.anyAction_eq_false _).mp (Bool.eq_false_iff.mpr hL)
+      grind [extern_markRead, ExternLog.wf_of_idle, Leaf.value, Leaf.Wf, Circuit.eval_one_eq_one]
+  · -- a childless node's value method: its body, compiled by `compileClosed`
+    rename_i body hb ℓc m a r ok hcc Lc raw
+    simp only [hcc, Leaf.toModule, Module.invoker, Body.cycleValue]
     generalize hce : Body.cycleEval .fjfj _ Rl (ev[childless body hb] Lc) (body.values m)
       (Env.cons ⟪a⟫ Env.nil) (ev[childless body hb] ℓc) [] [] = res
     have hc := compileClosed_sim hcc hce
-    rcases res with f | ⟨v, ℓ', α', β'⟩ <;> dsimp only at hc ⊢
+    rcases res with f | ⟨v, ℓ', α', β'⟩ <;> simp only [firstCalled_empty_scope] at hc ⊢
     · exact .inl hc.2
-    · rw [firstCalled_empty_scope]
-      dsimp only
-      exact ⟨hc.2.1, funext fun j => j.elim0, hc.2.2.mpr rfl, Iff.rfl⟩
+    · exact ⟨hc.2.1, funext fun j => j.elim0, hc.2.2.mpr rfl, Iff.rfl⟩
 
 /-- One action call of a leaf (`Leaf.callAction`) against its invoker, as
 `callValue_correct`; `ready` is the leaf's readiness wire. -/
@@ -1497,147 +1283,77 @@ theorem callAction_correct (name : String) {J : Interface} (l : Leaf J)
     match (Module.invoker .fjfj O name l.toModule).action m ⟪a⟫ Rl (ev[l] Lc) (ev[l] ℓc) with
     | .ok ℓ' => ev[l] ℓc' = ℓ' ∧ ⟪okc⟫ = 1#1 ∧ (l.Wf (ev[l] Lc) ℓ' ↔ l.Wf (ev[l] Lc) (ev[l] ℓc))
     | .error _ => ¬⟪okc⟫ = 1#1 ∨ ¬l.Wf (ev[l] Lc) (ev[l] ℓc') := by
-  cases l with
-  | reg r =>
-    rcases m with ⟨_ | _ | k, hm⟩
-    · simp only [callAction, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      have e : (Module.invoker .fjfj O name (reg r).toModule).action ⟨0, hm⟩ ⟪a⟫ Rl
-          (ev[reg r] Lc) (ev[reg r] ℓc) =
-            RegLog.write0 name ⟪a⟫ (Lc.regLog O leaves R env resets vals)
-              (ℓc.regLog O leaves R env resets vals) := rfl
-      rw [e]
-      have hs := RegLog.write0_outcome name ⟪a⟫ (Lc.regLog O leaves R env resets vals)
-        (ℓc.regLog O leaves R env resets vals)
-      rcases hrd : RegLog.write0 name ⟪a⟫ (Lc.regLog O leaves R env resets vals)
-          (ℓc.regLog O leaves R env resets vals) with f | ℓ' <;> rw [hrd] at hs <;> dsimp only
-      · rcases hs with hs | hs
-        · exact .inl fun hok => hs ((reg_ports_p0 ℓc).mp hok)
-        · right
-          show ¬RegLog.Wf (Lc.regLog O leaves R env resets vals)
-            ((ℓc.markWrite ⟨0, hm⟩ a).regLog O leaves R env resets vals)
-          rw [reg_markWrite0]; exact hs
-      · obtain ⟨rfl, hc, hw⟩ := hs
-        exact ⟨reg_markWrite0 ℓc hm a, (reg_ports_p0 ℓc).mpr hc, hw⟩
-    · simp only [callAction, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      have e : (Module.invoker .fjfj O name (reg r).toModule).action ⟨1, hm⟩ ⟪a⟫ Rl
-          (ev[reg r] Lc) (ev[reg r] ℓc) =
-            RegLog.write1 name ⟪a⟫ (Lc.regLog O leaves R env resets vals)
-              (ℓc.regLog O leaves R env resets vals) := rfl
-      rw [e]
-      have hs := RegLog.write1_outcome name ⟪a⟫ (Lc.regLog O leaves R env resets vals)
-        (ℓc.regLog O leaves R env resets vals)
-      rcases hrd : RegLog.write1 name ⟪a⟫ (Lc.regLog O leaves R env resets vals)
-          (ℓc.regLog O leaves R env resets vals) with f | ℓ' <;> rw [hrd] at hs <;> dsimp only
-      · rcases hs with hs | hs
-        · exact .inl fun hok => hs ((reg_ports_p1 ℓc).mp hok)
-        · right
-          show ¬RegLog.Wf (Lc.regLog O leaves R env resets vals)
-            ((ℓc.markWrite ⟨1, hm⟩ a).regLog O leaves R env resets vals)
-          rw [reg_markWrite1]; exact hs
-      · obtain ⟨rfl, hc, hw⟩ := hs
-        exact ⟨reg_markWrite1 ℓc hm a, (reg_ports_p1 ℓc).mpr hc, hw⟩
-    · exact absurd hm (by simp [Reg.iface_actions_length])
-  | mem mm =>
-    rcases m with ⟨_ | _ | k, hm⟩
-    · simp only [callAction, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      have e : (Module.invoker .fjfj O name (mem mm).toModule).action ⟨0, hm⟩ ⟪a⟫ Rl
-          (ev[mem mm] Lc) (ev[mem mm] ℓc) =
-            MemLog.write0 name (mm.splitWrite ⟪a⟫) (Lc.memLog O leaves R env resets vals)
-              (ℓc.memLog O leaves R env resets vals) := rfl
-      rw [e]
-      have hs := MemLog.write0_outcome name (mm.splitWrite ⟪a⟫) (Lc.memLog O leaves R env resets vals)
-        (ℓc.memLog O leaves R env resets vals)
-      rcases hrd : MemLog.write0 name (mm.splitWrite ⟪a⟫) (Lc.memLog O leaves R env resets vals)
-          (ℓc.memLog O leaves R env resets vals) with f | ℓ' <;> rw [hrd] at hs <;> dsimp only
-      · rcases hs with hs | hs
-        · exact .inl fun hok => hs ((mem_ports_p0 ℓc).mp hok)
-        · right
-          show ¬MemLog.Wf (Lc.memLog O leaves R env resets vals)
-            ((ℓc.markWrite ⟨0, hm⟩ a).memLog O leaves R env resets vals)
-          rw [mem_markWrite0]; exact hs
-      · obtain ⟨rfl, hc, hw⟩ := hs
-        exact ⟨mem_markWrite0 ℓc hm a, (mem_ports_p0 ℓc).mpr hc, hw⟩
-    · simp only [callAction, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      have e : (Module.invoker .fjfj O name (mem mm).toModule).action ⟨1, hm⟩ ⟪a⟫ Rl
-          (ev[mem mm] Lc) (ev[mem mm] ℓc) =
-            MemLog.write1 name (mm.splitWrite ⟪a⟫) (Lc.memLog O leaves R env resets vals)
-              (ℓc.memLog O leaves R env resets vals) := rfl
-      rw [e]
-      have hs := MemLog.write1_outcome name (mm.splitWrite ⟪a⟫) (Lc.memLog O leaves R env resets vals)
-        (ℓc.memLog O leaves R env resets vals)
-      rcases hrd : MemLog.write1 name (mm.splitWrite ⟪a⟫) (Lc.memLog O leaves R env resets vals)
-          (ℓc.memLog O leaves R env resets vals) with f | ℓ' <;> rw [hrd] at hs <;> dsimp only
-      · rcases hs with hs | hs
-        · exact .inl fun hok => hs ((mem_ports_p1 ℓc).mp hok)
-        · right
-          show ¬MemLog.Wf (Lc.memLog O leaves R env resets vals)
-            ((ℓc.markWrite ⟨1, hm⟩ a).memLog O leaves R env resets vals)
-          rw [mem_markWrite1]; exact hs
-      · obtain ⟨rfl, hc, hw⟩ := hs
-        exact ⟨mem_markWrite1 ℓc hm a, (mem_ports_p1 ℓc).mpr hc, hw⟩
-    · exact absurd hm (by simp [Mem.iface_actions_length])
-  | extern e _ args =>
-    simp only [callAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
+  revert h
+  fun_cases Leaf.callAction l ℓc m a ready
+  all_goals intro h; simp only [Leaf.callAction, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+  · -- a register's port-0 write
+    rename_i r ℓc hm a
+    simp only [Leaf.toModule, Module.invoker, Module.regInvoker, Leaf.evalLog, Leaf.reg_markWrite0]
+    have hs := RegLog.write0_outcome (τ := r.ty) name (⟪a⟫ :)
+      (Lc.regLog O leaves R env resets vals) (ℓc.regLog O leaves R env resets vals)
+    split_result hs
+    · exact ⟨hs.1.symm, (Leaf.reg_ports_p0 ℓc).mpr hs.2.1, hs.2.2⟩
+    · exact hs.imp (fun h hok => h ((Leaf.reg_ports_p0 ℓc).mp hok)) id
+  · -- a register's port-1 write
+    rename_i r ℓc hm a
+    simp only [Leaf.toModule, Module.invoker, Module.regInvoker, Leaf.evalLog, Leaf.reg_markWrite1]
+    have hs := RegLog.write1_outcome (τ := r.ty) name (⟪a⟫ :)
+      (Lc.regLog O leaves R env resets vals) (ℓc.regLog O leaves R env resets vals)
+    split_result hs
+    · exact ⟨hs.1.symm, (Leaf.reg_ports_p1 ℓc).mpr hs.2.1, hs.2.2⟩
+    · exact hs.imp (fun h hok => h ((Leaf.reg_ports_p1 ℓc).mp hok)) id
+  · -- a memory's port-0 write
+    rename_i mm ℓc hm a
+    simp only [Leaf.toModule, Module.invoker, Module.memInvoker, Leaf.evalLog, Leaf.mem_markWrite0]
+    have hs := MemLog.write0_outcome name (mm.splitWrite (⟪a⟫ :))
+      (Lc.memLog O leaves R env resets vals) (ℓc.memLog O leaves R env resets vals)
+    split_result hs
+    · exact ⟨hs.1.symm, (Leaf.mem_ports_p0 ℓc).mpr hs.2.1, hs.2.2⟩
+    · exact hs.imp (fun h hok => h ((Leaf.mem_ports_p0 ℓc).mp hok)) id
+  · -- a memory's port-1 write
+    rename_i mm ℓc hm a
+    simp only [Leaf.toModule, Module.invoker, Module.memInvoker, Leaf.evalLog, Leaf.mem_markWrite1]
+    have hs := MemLog.write1_outcome name (mm.splitWrite (⟪a⟫ :))
+      (Lc.memLog O leaves R env resets vals) (ℓc.memLog O leaves R env resets vals)
+    split_result hs
+    · exact ⟨hs.1.symm, (Leaf.mem_ports_p1 ℓc).mpr hs.2.1, hs.2.2⟩
+    · exact hs.imp (fun h hok => h ((Leaf.mem_ports_p1 ℓc).mp hok)) id
+  · -- an extern's action method: no call of it or a later one in the cycle so far, and the
+    -- oracle's acceptance
+    rename_i e args
     have hok : ⟪Circuit.andS (Circuit.allS (actionsFrom J m) fun k => Circuit.notS (ℓc.wr k))
         ready⟫ = 1#1 ↔ (∀ k, m ≤ k → (ev[extern e J args] ℓc).wr k = none) ∧
           (extern e J args).ready O Rl m ⟪a⟫ = true := by
-      rw [Circuit.eval_andS_eq_one, Circuit.eval_allS_eq_one, hready]
-      refine and_congr_left' (forall_congr' fun k => ?_)
-      simp only [actionsFrom, List.mem_filter, List.mem_finRange, true_and, decide_eq_true_eq,
-        Circuit.eval_notS_eq_one]
-      exact imp_congr_right fun _ => (LeafLog.wrVal_eq_none ℓc k).symm
+      simp [actionsFrom, hready, ← LeafLog.wrVal_eq_none, Leaf.evalLog]
     have hfrom : ExternLog.actionFrom
         (ExternLog.append (ev[extern e J args] Lc) (ev[extern e J args] ℓc)) m = none ↔
           (∀ k, m ≤ k → (ev[extern e J args] ℓc).wr k = none) ∧
             ∀ k, m ≤ k → (ev[extern e J args] Lc).wr k = none := by
-      rw [ExternLog.actionFrom_eq_none]
-      simp only [ExternLog.append, Option.or_eq_none_iff]
-      exact ⟨fun h => ⟨fun k hk => (h k hk).1, fun k hk => (h k hk).2⟩,
-        fun h k hk => ⟨h.1 k hk, h.2 k hk⟩⟩
+      simp [ExternLog.actionFrom_eq_none, ExternLog.append, forall_and, and_comm]
+    simp only [Leaf.toModule, Module.invoker, Module.externInvoker]
     rcases hres : ExternLog.actionFrom
         (ExternLog.append (ev[extern e J args] Lc) (ev[extern e J args] ℓc)) m with _ | k'
-    · obtain ⟨h1, h2⟩ := hfrom.mp hres
-      rcases hact : (O.denot e J args).action m Rl ⟪a⟫ with f | s'
-      · have e1 : (Module.invoker .fjfj O name (extern e J args).toModule).action m ⟪a⟫ Rl
-            (ev[extern e J args] Lc) (ev[extern e J args] ℓc) =
-              .error (.inMethod name J.actions[m].name f) := by
-          simp only [toModule, Module.invoker, Module.externInvoker, hres, hact]
-        rw [e1]
-        exact .inl fun h' => by have := (hok.mp h').2; simp [Leaf.ready, hact] at this
-      · have e1 : (Module.invoker .fjfj O name (extern e J args).toModule).action m ⟪a⟫ Rl
-            (ev[extern e J args] Lc) (ev[extern e J args] ℓc) =
-              .ok (ExternLog.markWrite (ev[extern e J args] ℓc) m ⟪a⟫) := by
-          simp only [toModule, Module.invoker, Module.externInvoker, hres, hact]
-        rw [e1]
-        refine ⟨extern_markWrite ℓc m a, hok.mpr ⟨h1, by simp [Leaf.ready, hact]⟩, ?_⟩
-        exact ExternLog.wf_markWrite_iff _ _ m ⟪a⟫ h2
-    · -- The cycle so far called `m` or a later method: in this rule, and
-      -- the call's own condition fails, or in an earlier one, and `wf`
-      -- fails.
-      obtain ⟨f, e1⟩ : ∃ f, (Module.invoker .fjfj O name (extern e J args).toModule).action m ⟪a⟫ Rl
-          (ev[extern e J args] Lc) (ev[extern e J args] ℓc) = .error f := by
-        simp only [toModule, Module.invoker, Module.externInvoker, hres]
-        split <;> exact ⟨_, rfl⟩
-      rw [e1]
+    · -- no such call: the oracle decides
+      obtain ⟨h1, h2⟩ := hfrom.mp hres
+      rcases hact : (O.denot e J args).action m Rl ⟪a⟫ with f | s' <;> simp only
+      · exact .inl fun h' => by simpa [Leaf.ready, hact] using (hok.mp h').2
+      · exact ⟨extern_markWrite ℓc m a, hok.mpr ⟨h1, by simp [Leaf.ready, hact]⟩,
+          ExternLog.wf_markWrite_iff _ _ m ⟪a⟫ h2⟩
+    · -- the cycle so far called `m` or a later method: in this rule, and the call's own
+      -- condition fails, or in an earlier one, and `wf` fails
       by_cases h1 : ∀ k, m ≤ k → (ev[extern e J args] ℓc).wr k = none
-      · right
-        have h2 : ¬∀ k, m ≤ k → (ev[extern e J args] Lc).wr k = none := fun h2 => by
-          rw [hfrom.mpr ⟨h1, h2⟩] at hres; cases hres
-        simp only [Classical.not_forall, ← Option.isSome_iff_ne_none] at h2
-        obtain ⟨k, hk, hLk⟩ := h2
-        rw [extern_markWrite]
-        exact ExternLog.not_wf_markWrite _ _ m ⟪a⟫ hk hLk
-      · exact .inl fun h' => h1 (hok.mp h').1
-  | childless body hb =>
-    simp only [callAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
+      · have h2 : ¬∀ k, m ≤ k → (ev[extern e J args] Lc).wr k = none := fun h2 => by
+          simp [hfrom.mpr ⟨h1, h2⟩] at hres
+        obtain ⟨k, hk, hLk⟩ : ∃ k, m ≤ k ∧ ((ev[extern e J args] Lc).wr k).isSome := by
+          simpa [Option.isSome_iff_ne_none] using h2
+        by_cases hk' : k' = m <;> simp only [hk', ↓reduceIte] <;>
+          exact .inr (extern_markWrite ℓc m a ▸ ExternLog.not_wf_markWrite _ _ m ⟪a⟫ hk hLk)
+      · by_cases hk' : k' = m <;> simp only [hk', ↓reduceIte] <;>
+          exact .inl fun h' => h1 (hok.mp h').1
+  · -- a childless node's action method: its body, compiled by `compileClosed`
+    rename_i body hb ℓc m a
     rcases hcc : compileClosed (body.actions m) (.cons a .nil) .one with ⟨rv, okv⟩
-    simp only [toModule, Module.invoker, Body.cycleAction]
+    simp only [Leaf.toModule, Module.invoker, Body.cycleAction]
     generalize hce : Body.cycleEval .fjfj _ Rl (ev[childless body hb] Lc) (body.actions m)
       (Env.cons ⟪a⟫ Env.nil) (ev[childless body hb] ℓc) [] [] = res
     have hc := compileClosed_sim hcc hce
@@ -1650,87 +1366,32 @@ theorem callValue_rises {J : Interface} (l : Leaf J) (Lc ℓc : LeafLog S I J)
     (m : Fin J.values.length) (a : Circuit S I J.values[m].arg) (raw : Circuit S I J.values[m].ret)
     {rc : Circuit S I J.values[m].ret} {ℓc' : LeafLog S I J} {okc : Circuit S I .bool}
     (h : l.callValue Lc ℓc m a raw = (rc, ℓc', okc)) : l.Rises (ev[l] ℓc) (ev[l] ℓc') := by
-  cases l with
-  | reg r =>
-    rcases m with ⟨_ | _ | k, hm⟩
-    · simp only [callValue, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      show RegLog.Rises (ℓc.regLog O leaves R env resets vals)
-        ((ℓc.markRead ⟨0, hm⟩).regLog O leaves R env resets vals)
-      rw [reg_markRead0]; simp [RegLog.Rises]
-    · simp only [callValue, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      show RegLog.Rises (ℓc.regLog O leaves R env resets vals)
-        ((ℓc.markRead ⟨1, hm⟩).regLog O leaves R env resets vals)
-      rw [reg_markRead1]; simp [RegLog.Rises]
-    · exact absurd hm (by simp [Reg.iface_values_length])
-  | mem mm =>
-    rcases m with ⟨_ | _ | k, hm⟩
-    · simp only [callValue, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      show MemLog.Rises (ℓc.memLog O leaves R env resets vals)
-        ((ℓc.markRead ⟨0, hm⟩).memLog O leaves R env resets vals)
-      rw [mem_markRead0]; simp [MemLog.Rises]
-    · simp only [callValue, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      show MemLog.Rises (ℓc.memLog O leaves R env resets vals)
-        ((ℓc.markRead ⟨1, hm⟩).memLog O leaves R env resets vals)
-      rw [mem_markRead1]; simp [MemLog.Rises]
-    · exact absurd hm (by simp [Mem.iface_values_length])
-  | extern e _ args =>
-    simp only [callValue, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl⟩ := h
-    rw [extern_markRead]
-    simp only [Rises, ExternLog.Rises]
-    refine ⟨fun k hk => ?_, fun k hk => hk⟩
-    simp only [ExternLog.markRead]
-    by_cases h : k = m
-    · subst h; simp
-    · rw [updateAt_ne _ _ h]; exact hk
-  | childless body hb => trivial
+  revert h
+  fun_cases Leaf.callValue l Lc ℓc m a raw
+  all_goals intro h; simp only [Leaf.callValue, Prod.mk.injEq] at h
+  all_goals try obtain ⟨rfl, rfl, rfl⟩ := h
+  all_goals try obtain ⟨rfl, rfl⟩ := h
+  all_goals simp_all [Leaf.Rises, RegLog.Rises, MemLog.Rises, ExternLog.Rises, Leaf.evalLog,
+    Leaf.reg_markRead0, Leaf.reg_markRead1, Leaf.mem_markRead0, Leaf.mem_markRead1,
+    LeafLog.rdVal_markRead]
 
 theorem callAction_rises {J : Interface} (l : Leaf J) (ℓc : LeafLog S I J)
     (m : Fin J.actions.length) (a : Circuit S I J.actions[m].arg) (ready : Circuit S I .bool)
     {ℓc' : LeafLog S I J} {okc : Circuit S I .bool}
     (h : l.callAction ℓc m a ready = (ℓc', okc)) : l.Rises (ev[l] ℓc) (ev[l] ℓc') := by
-  cases l with
-  | reg r =>
-    rcases m with ⟨_ | _ | k, hm⟩
-    · simp only [callAction, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      show RegLog.Rises (ℓc.regLog O leaves R env resets vals)
-        ((ℓc.markWrite ⟨0, hm⟩ a).regLog O leaves R env resets vals)
-      rw [reg_markWrite0]; simp [RegLog.Rises]
-    · simp only [callAction, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      show RegLog.Rises (ℓc.regLog O leaves R env resets vals)
-        ((ℓc.markWrite ⟨1, hm⟩ a).regLog O leaves R env resets vals)
-      rw [reg_markWrite1]; simp [RegLog.Rises]
-    · exact absurd hm (by simp [Reg.iface_actions_length])
-  | mem mm =>
-    rcases m with ⟨_ | _ | k, hm⟩
-    · simp only [callAction, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      show MemLog.Rises (ℓc.memLog O leaves R env resets vals)
-        ((ℓc.markWrite ⟨0, hm⟩ a).memLog O leaves R env resets vals)
-      rw [mem_markWrite0]; simp [MemLog.Rises]
-    · simp only [callAction, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      show MemLog.Rises (ℓc.memLog O leaves R env resets vals)
-        ((ℓc.markWrite ⟨1, hm⟩ a).memLog O leaves R env resets vals)
-      rw [mem_markWrite1]; simp [MemLog.Rises]
-    · exact absurd hm (by simp [Mem.iface_actions_length])
-  | extern e _ args =>
-    simp only [callAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    rw [extern_markWrite]
-    simp only [Rises, ExternLog.Rises]
-    refine ⟨fun k hk => hk, fun k hk => ?_⟩
-    simp only [ExternLog.markWrite]
-    by_cases hkm : k = m
-    · subst hkm; rw [updateAt_same]; rfl
-    · rw [updateAt_ne _ _ hkm]; exact hk
-  | childless body hb => trivial
+  revert h
+  fun_cases Leaf.callAction l ℓc m a ready
+  all_goals intro h; simp only [Leaf.callAction, Prod.mk.injEq] at h
+  all_goals try obtain ⟨rfl, rfl, rfl⟩ := h
+  all_goals try obtain ⟨rfl, rfl⟩ := h
+  all_goals simp_all [Leaf.Rises, RegLog.Rises, MemLog.Rises, ExternLog.Rises, Leaf.evalLog,
+    Leaf.reg_markWrite0, Leaf.reg_markWrite1, Leaf.mem_markWrite0, Leaf.mem_markWrite1,
+    LeafLog.wrVal_markWrite]
+  -- an extern's: the method called, and the others as they were
+  intro k hk
+  by_cases hkm : k = m
+  · subst hkm; simp
+  · simp [updateAt_ne _ _ hkm, hk]
 
 end Leaf
 
@@ -1763,30 +1424,32 @@ theorem rises_update (ℓ : Body.ChildLog (fun j => (leaves j).toModule)) (j : F
     HwLog.Rises leaves ℓ (updateAt ℓ j x) := by
   intro k
   by_cases hk : k = j
-  · subst hk; rw [updateAt_same]; exact h
-  · rw [updateAt_ne _ _ hk]; exact (leaves k).rises_refl _
+  · subst hk; simpa using h
+  · simpa [updateAt_ne _ _ hk] using (leaves k).rises_refl _
 
 theorem wf_update_iff (L ℓ : Body.ChildLog (fun j => (leaves j).toModule)) (j : Fin S.length)
     (x : (leaves j).Log) (h : (leaves j).Wf (L j) x ↔ (leaves j).Wf (L j) (ℓ j)) :
     HwLog.Wf leaves L (updateAt ℓ j x) ↔ HwLog.Wf leaves L ℓ := by
-  constructor
-  · intro hw k
-    by_cases hk : k = j
-    · subst hk; have := hw k; rw [updateAt_same] at this; exact h.mp this
-    · have := hw k; rw [updateAt_ne _ _ hk] at this; exact this
-  · intro hw k
-    by_cases hk : k = j
-    · subst hk; rw [updateAt_same]; exact h.mpr (hw k)
-    · rw [updateAt_ne _ _ hk]; exact hw k
+  unfold HwLog.Wf
+  refine forall_congr' fun k => ?_
+  by_cases hk : k = j
+  · subst hk; simpa using h
+  · simp [updateAt_ne _ _ hk]
 
 theorem not_wf_update (L ℓ : Body.ChildLog (fun j => (leaves j).toModule)) (j : Fin S.length)
     (x : (leaves j).Log) (h : ¬(leaves j).Wf (L j) x) : ¬HwLog.Wf leaves L (updateAt ℓ j x) := by
-  intro hw
-  have := hw j
-  rw [updateAt_same] at this
-  exact h this
+  exact fun hw => h (by simpa using hw j)
 
 end HwLog
+
+theorem HwLog.eval_apply (ℓ : HwLog S I) (j : Fin S.length) :
+    hw[ℓ] j = ev[leaves j] (ℓ j) := rfl
+
+/-- Two steps of `compileAction_mono`, one after the other. -/
+theorem mono_trans {A B C : Prop} {x y z : Body.ChildLog (fun j => (leaves j).toModule)}
+    (h₁ : (A → B) ∧ HwLog.Rises leaves x y) (h₂ : (C → A) ∧ HwLog.Rises leaves y z) :
+    (C → B) ∧ HwLog.Rises leaves x z :=
+  ⟨h₁.1 ∘ h₂.1, HwLog.rises_trans h₁.2 h₂.2⟩
 
 /-- Along a rule, `ok` only falls and the log's flags only rise, whatever
 the semantics does: Kôika's `rwset_circuit_le_compile_action_correct`. -/
@@ -1796,106 +1459,32 @@ theorem compileAction_mono (Lc : HwLog S I) :
       {okc' : Circuit S I .bool},
       compileAction leaves Lc a ρc ℓc αc okc = (retc, ℓc', αc', okc') →
       (⟪okc'⟫ = 1#1 → ⟪okc⟫ = 1#1) ∧ HwLog.Rises leaves hw[ℓc] hw[ℓc'] := by
-  intro Γ τ a
-  induction a with
-  | const v =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    exact ⟨id, HwLog.rises_refl _⟩
-  | var x =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    exact ⟨id, HwLog.rises_refl _⟩
-  | abort =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    exact ⟨fun h => absurd h Circuit.eval_zero_ne_one, HwLog.rises_refl _⟩
-  | let_ x e body ihe ihb =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc e ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    have h1 := ihe ρc ℓc αc okc he
-    have h2 := ihb (.cons v1 ρc) ℓ1 α1 ok1 h
-    exact ⟨h1.1 ∘ h2.1, HwLog.rises_trans h1.2 h2.2⟩
-  | seq a b iha ihb =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc a ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    have h1 := iha ρc ℓc αc okc he
-    have h2 := ihb ρc ℓ1 α1 ok1 h
-    exact ⟨h1.1 ∘ h2.1, HwLog.rises_trans h1.2 h2.2⟩
-  | ite c t e ihc iht ihe =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction] at h
-    rcases hc : compileAction leaves Lc c ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [hc] at h
-    rcases ht : compileAction leaves Lc t ρc ℓ1 α1 ok1 with ⟨tv, tℓ, tα, tok⟩
-    rcases hte : compileAction leaves Lc e ρc ℓ1 α1 ok1 with ⟨ev, eℓ, eα, eok⟩
-    rw [ht, hte] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have h1 := ihc ρc ℓc αc okc hc
-    have h2 := iht ρc ℓ1 α1 ok1 ht
-    have h3 := ihe ρc ℓ1 α1 ok1 hte
+  intro Γ τ a ρc ℓc αc okc retc ℓc' αc' okc' h
+  fun_induction compileAction leaves Lc a ρc ℓc αc okc generalizing ℓc' αc' okc'
+  all_goals try (simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl, rfl, rfl⟩ := h)
+  · exact ⟨id, HwLog.rises_refl _⟩ -- a constant
+  · exact ⟨id, HwLog.rises_refl _⟩ -- a variable
+  · exact ⟨by simp, HwLog.rises_refl _⟩ -- `abort`
+  · rename_i he ihe ihb; exact mono_trans (ihe he) (ihb h) -- `let_`
+  · rename_i he iha ihb; exact mono_trans (iha he) (ihb h) -- `seq`
+  · -- `ite`: whichever branch the multiplexers pick
+    rename_i hc _ _ _ _ _ _ _ _ hte ht ihc iht ihe
     rw [Circuit.eval_muxB_eq_one, HwLog.eval_mux]
-    by_cases hv : ⟪v1⟫ = 1#1
-    · simp only [hv, ↓reduceIte]
-      exact ⟨h1.1 ∘ h2.1, HwLog.rises_trans h1.2 h2.2⟩
-    · simp only [hv, ↓reduceIte]
-      exact ⟨h1.1 ∘ h3.1, HwLog.rises_trans h1.2 h3.2⟩
-  | unop op a iha =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc a ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    exact iha ρc ℓc αc okc he
-  | binop op a b iha ihb =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc a ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    rcases hb : compileAction leaves Lc b ρc ℓ1 α1 ok1 with ⟨v2, ℓ2, α2, ok2⟩
-    rw [hb] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have h1 := iha ρc ℓc αc okc he
-    have h2 := ihb ρc ℓ1 α1 ok1 hb
-    exact ⟨h1.1 ∘ h2.1, HwLog.rises_trans h1.2 h2.2⟩
-  | callValue j m arg iha =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc arg ρc ℓc αc okc with ⟨a1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    rcases hcv : (leaves j).callValue (Lc j) (ℓ1 j) m a1 (.leafValue j m a1) with ⟨r, ℓj, okj⟩
-    rw [hcv] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have h1 := iha ρc ℓc αc okc he
-    refine ⟨fun h' => h1.1 ((Circuit.eval_andS_eq_one _ _).mp h').1, ?_⟩
+    split
+    · exact mono_trans (ihc hc) (iht ht)
+    · exact mono_trans (ihc hc) (ihe hte)
+  · rename_i he iha; exact iha he -- `unop`
+  · rename_i ha _ _ _ _ hb iha ihb; exact mono_trans (iha ha) (ihb hb) -- `binop`
+  · -- a value call: `ok` gains the call's condition, and the leaf's log only rises
+    rename_i ha _ _ _ hc ih
+    refine mono_trans (ih ha) ⟨fun h => ((Circuit.eval_andS_eq_one _ _).mp h).1, ?_⟩
     rw [HwLog.eval_set]
-    exact HwLog.rises_trans h1.2 (HwLog.rises_update _ j _ (Leaf.callValue_rises _ _ _ _ _ _ hcv))
-  | callAction j m arg iha =>
-    intro ρc ℓc αc okc retc ℓc' αc' okc' h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc arg ρc ℓc αc okc with ⟨a1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    rcases hca : (leaves j).callAction (ℓ1 j) m a1 (.leafReady j m a1) with ⟨ℓj, okj⟩
-    rw [hca] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have h1 := iha ρc ℓc αc okc he
-    refine ⟨fun h' => h1.1 ?_, ?_⟩
-    · simp only [Circuit.eval_andS_eq_one] at h'
-      exact h'.1.1
-    · rw [HwLog.eval_set]
-      exact HwLog.rises_trans h1.2 (HwLog.rises_update _ j _ (Leaf.callAction_rises _ _ _ _ _ hca))
+    exact HwLog.rises_update _ _ _ (Leaf.callValue_rises _ _ _ _ _ _ hc)
+  · -- an action call, likewise
+    rename_i ha _ _ hc ih
+    refine mono_trans (ih ha) ⟨fun h => by simp_all, ?_⟩
+    rw [HwLog.eval_set]
+    exact HwLog.rises_update _ _ _ (Leaf.callAction_rises _ _ _ _ _ hc)
 
 /-- Kôika's main lemma for rules (`compile_action_correct`): if the
 circuits of the variables evaluate to `evρ ρc` and α's circuits to the
@@ -1917,279 +1506,132 @@ theorem compileAction_correct (hO : ∀ j, (leaves j).ValueTotal O) (Lc : HwLog 
           (⟪okc'⟫ = 1#1 ↔ ⟪okc⟫ = 1#1) ∧
           (HwLog.Wf leaves hw[Lc] ℓ' ↔ HwLog.Wf leaves hw[Lc] hw[ℓc])
       | .error _ => ¬⟪okc'⟫ = 1#1 ∨ ¬HwLog.Wf leaves hw[Lc] hw[ℓc'] := by
-  intro Γ τ a
-  induction a with
-  | const v =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    exact ⟨rfl, rfl, hα, Iff.rfl, Iff.rfl⟩
-  | var x =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    exact ⟨(CEnv.eval_lookup ρc x).symm, rfl, hα, Iff.rfl, Iff.rfl⟩
-  | abort =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+  intro Γ τ a ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
+  fun_induction compileAction leaves Lc a ρc ℓc αc okc generalizing α β ℓc' αc' okc'
+  all_goals try (simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl, rfl, rfl⟩ := h)
+  all_goals simp only [Body.cycleEval, reduceCtorEq, false_and, ↓reduceIte]
+  · -- a constant
+    exact ⟨rfl, trivial, hα, trivial, trivial⟩
+  · -- a variable
+    exact ⟨(CEnv.eval_lookup _ _).symm, trivial, hα, trivial, trivial⟩
+  · -- `abort`
     exact .inl Circuit.eval_zero_ne_one
-  | let_ x e body ihe ihb =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc e ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    have IHe := ihe ρc ℓc αc okc α β hα he
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R hw[Lc] e (evρ ρc) hw[ℓc] α β with f | ⟨v, ℓs, αs, βs⟩ <;>
-      rw [hse] at IHe <;> dsimp only
-    · have hm := compileAction_mono (O := O) (R := R) (env := env) (resets := resets)
-        (vals := vals) Lc body (.cons v1 ρc) ℓ1 α1 ok1 h
-      rcases IHe with h1 | h1
-      · exact .inl fun h' => h1 (hm.1 h')
-      · exact .inr fun h' => h1 (HwLog.wf_of_rises hm.2 h')
-    · obtain ⟨hv, hℓ, hα1, hok, hw⟩ := IHe
-      have IHb := ihb (.cons v1 ρc) ℓ1 α1 ok1 αs βs hα1 h
-      have hρ : evρ (CEnv.cons (b := (x, _)) v1 ρc) = Env.cons (b := (x, _)) v (evρ ρc) := by
-        simp [CEnv.eval, hv]
-      rw [hρ, hℓ] at IHb
-      rcases hsb : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-          R hw[Lc] body (.cons v (evρ ρc)) ℓs αs βs with f | ⟨w, ℓ2, α2, β2⟩ <;>
-        rw [hsb] at IHb <;> dsimp only
-      · exact IHb
-      · obtain ⟨h1, h2, h3, h4, h5⟩ := IHb
-        exact ⟨h1, h2, h3, h4.trans hok, h5.trans hw⟩
-  | seq a b iha ihb =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc a ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    have IHa := iha ρc ℓc αc okc α β hα he
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R hw[Lc] a (evρ ρc) hw[ℓc] α β with f | ⟨v, ℓs, αs, βs⟩ <;>
-      rw [hse] at IHa <;> dsimp only
-    · have hm := compileAction_mono (O := O) (R := R) (env := env) (resets := resets)
-        (vals := vals) Lc b ρc ℓ1 α1 ok1 h
-      rcases IHa with h1 | h1
-      · exact .inl fun h' => h1 (hm.1 h')
-      · exact .inr fun h' => h1 (HwLog.wf_of_rises hm.2 h')
-    · obtain ⟨-, hℓ, hα1, hok, hw⟩ := IHa
-      have IHb := ihb ρc ℓ1 α1 ok1 αs βs hα1 h
-      rw [hℓ] at IHb
-      rcases hsb : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-          R hw[Lc] b (evρ ρc) ℓs αs βs with f | ⟨w, ℓ2, α2, β2⟩ <;>
-        rw [hsb] at IHb <;> dsimp only
-      · exact IHb
-      · obtain ⟨h1, h2, h3, h4, h5⟩ := IHb
-        exact ⟨h1, h2, h3, h4.trans hok, h5.trans hw⟩
-  | ite c t e ihc iht ihe =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction] at h
-    rcases hc : compileAction leaves Lc c ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [hc] at h
-    rcases ht : compileAction leaves Lc t ρc ℓ1 α1 ok1 with ⟨tv, tℓ, tα, tok⟩
-    rcases hte : compileAction leaves Lc e ρc ℓ1 α1 ok1 with ⟨ev, eℓ, eα, eok⟩
-    rw [ht, hte] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have IHc := ihc ρc ℓc αc okc α β hα hc
+  · -- `let_`: the bound value, then the body in the environment it extends
+    rename_i v₁ ℓ₁ α₁ ok₁ he ihe ihb
+    have IHe := ihe α β hα he
+    clear ihe
+    split_result IHe
+    · rename_i v ℓs αs βs
+      obtain ⟨hv, rfl, hα₁, hok, hw⟩ := IHe
+      have IHb := ihb αs βs hα₁ h
+      clear ihb
+      simp only [CEnv.eval, hv] at IHb
+      split_result IHb <;> grind
+    · -- the value failed: the body only lowers `ok` and raises flags
+      clear ihb
+      have := compileAction_mono (O := O) (R := R) (env := env) (resets := resets)
+          (vals := vals) _ _ _ _ _ _ h
+      grind [HwLog.wf_of_rises]
+  · -- `seq`: the first action, then the second
+    rename_i v₁ ℓ₁ α₁ ok₁ he iha ihb
+    have IHa := iha α β hα he
+    clear iha
+    split_result IHa
+    · rename_i v ℓs αs βs
+      obtain ⟨-, rfl, hα₁, hok, hw⟩ := IHa
+      have IHb := ihb αs βs hα₁ h
+      clear ihb
+      split_result IHb <;> grind
+    · clear ihb
+      have := compileAction_mono (O := O) (R := R) (env := env) (resets := resets)
+        (vals := vals) _ _ _ _ _ _ h
+      grind [HwLog.wf_of_rises]
+  · -- `ite`: the condition, then the branch it picks, both compiled and multiplexed
+    rename_i v₁ ℓ₁ α₁ ok₁ hc tv tℓ tα tok ev eℓ eα eok hte ht ihc iht ihe
     have hmt := compileAction_mono (O := O) (R := R) (env := env) (resets := resets)
-        (vals := vals) Lc t ρc ℓ1 α1 ok1 ht
+        (vals := vals) _ _ _ _ _ _ ht
     have hme := compileAction_mono (O := O) (R := R) (env := env) (resets := resets)
-        (vals := vals) Lc e ρc ℓ1 α1 ok1 hte
-    simp only [Body.cycleEval]
+        (vals := vals) _ _ _ _ _ _ hte
     rw [Circuit.eval_muxB_eq_one, HwLog.eval_mux]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R hw[Lc] c (evρ ρc) hw[ℓc] α β with f | ⟨w, ℓs, αs, βs⟩ <;>
-      rw [hse] at IHc <;> dsimp only
-    · by_cases hv : ⟪v1⟫ = 1#1
-      · simp only [hv, ↓reduceIte]
-        rcases IHc with h1 | h1
-        · exact .inl fun h' => h1 (hmt.1 h')
-        · exact .inr fun h' => h1 (HwLog.wf_of_rises hmt.2 h')
-      · simp only [hv, ↓reduceIte]
-        rcases IHc with h1 | h1
-        · exact .inl fun h' => h1 (hme.1 h')
-        · exact .inr fun h' => h1 (HwLog.wf_of_rises hme.2 h')
-    · obtain ⟨hv, hℓ, hα1, hok, hw⟩ := IHc
-      by_cases hw1 : w = 1#1
-      · have hv1 : ⟪v1⟫ = 1#1 := hv.trans hw1
-        simp only [hw1, hv1, ↓reduceIte]
-        have IHt := iht ρc ℓ1 α1 ok1 αs βs hα1 ht
-        rw [hℓ] at IHt
-        rcases hst : Body.cycleEval .fjfj
-            (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-            R hw[Lc] t (evρ ρc) ℓs αs βs with f | ⟨u, ℓ2, α2, β2⟩ <;>
-          rw [hst] at IHt <;> dsimp only
-        · exact IHt
-        · obtain ⟨h1, h2, h3, h4, h5⟩ := IHt
-          refine ⟨?_, h2, fun j => ?_, h4.trans hok, h5.trans hw⟩
-          · rw [Circuit.eval_muxS', hv1]; exact h1
-          · rw [Table.get_ofFn, Circuit.eval_muxB_eq_one, hv1]; exact h3 j
-      · have hv1 : ¬⟪v1⟫ = 1#1 := fun h' => hw1 (hv.symm.trans h')
-        simp only [hw1, hv1, ↓reduceIte]
-        have IHe := ihe ρc ℓ1 α1 ok1 αs βs hα1 hte
-        rw [hℓ] at IHe
-        rcases hst : Body.cycleEval .fjfj
-            (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-            R hw[Lc] e (evρ ρc) ℓs αs βs with f | ⟨u, ℓ2, α2, β2⟩ <;>
-          rw [hst] at IHe <;> dsimp only
-        · exact IHe
-        · obtain ⟨h1, h2, h3, h4, h5⟩ := IHe
-          refine ⟨?_, h2, fun j => ?_, h4.trans hok, h5.trans hw⟩
-          · rw [Circuit.eval_muxS']; simp only [hv1, ↓reduceIte]; exact h1
-          · rw [Table.get_ofFn, Circuit.eval_muxB_eq_one]; simp only [hv1, ↓reduceIte]
-            exact h3 j
-  | unop op a iha =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc a ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have IHa := iha ρc ℓc αc okc α β hα he
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R hw[Lc] a (evρ ρc) hw[ℓc] α β with f | ⟨v, ℓs, αs, βs⟩ <;>
-      rw [hse] at IHa <;> dsimp only
+    have IHc := ihc α β hα hc
+    clear ihc
+    split_result IHc
+    · rename_i w ℓs αs βs
+      obtain ⟨hv, rfl, hα₁, hok, hw⟩ := IHc
+      by_cases hw₁ : w = 1#1
+      · simp only [hw₁, hv, ↓reduceIte]
+        have IHt := iht αs βs hα₁ ht
+        clear iht ihe
+        split_result IHt <;>
+          grind [Circuit.eval_muxS', Circuit.eval_muxB_eq_one, Table.get_ofFn]
+      · simp only [hw₁, hv, ↓reduceIte]
+        have IHe := ihe αs βs hα₁ hte
+        clear iht ihe
+        split_result IHe <;>
+          grind [Circuit.eval_muxS', Circuit.eval_muxB_eq_one, Table.get_ofFn]
+    · clear iht ihe
+      grind [HwLog.wf_of_rises]
+  · -- `unop`: the operand
+    rename_i v₁ ℓ₁ α₁ ok₁ ha iha
+    have IHa := iha α β hα ha
+    clear iha
+    split_result IHa
+    · grind [Circuit.eval]
     · exact IHa
-    · obtain ⟨h1, h2, h3, h4, h5⟩ := IHa
-      exact ⟨by simp [Circuit.eval, h1], h2, h3, h4, h5⟩
-  | binop op a b iha ihb =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc a ρc ℓc αc okc with ⟨v1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    rcases hb : compileAction leaves Lc b ρc ℓ1 α1 ok1 with ⟨v2, ℓ2, α2, ok2⟩
-    rw [hb] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have IHa := iha ρc ℓc αc okc α β hα he
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R hw[Lc] a (evρ ρc) hw[ℓc] α β with f | ⟨v, ℓs, αs, βs⟩ <;>
-      rw [hse] at IHa <;> dsimp only
-    · have hm := compileAction_mono (O := O) (R := R) (env := env) (resets := resets)
-        (vals := vals) Lc b ρc ℓ1 α1 ok1 hb
-      rcases IHa with h1 | h1
-      · exact .inl fun h' => h1 (hm.1 h')
-      · exact .inr fun h' => h1 (HwLog.wf_of_rises hm.2 h')
-    · obtain ⟨hv, hℓ, hα1, hok, hw⟩ := IHa
-      have IHb := ihb ρc ℓ1 α1 ok1 αs βs hα1 hb
-      rw [hℓ] at IHb
-      rcases hsb : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-          R hw[Lc] b (evρ ρc) ℓs αs βs with f | ⟨w, ℓt, αt, βt⟩ <;>
-        rw [hsb] at IHb <;> dsimp only
-      · exact IHb
-      · obtain ⟨h1, h2, h3, h4, h5⟩ := IHb
-        exact ⟨by simp [Circuit.eval, hv, h1], h2, h3, h4.trans hok, h5.trans hw⟩
-  | callValue j m arg iha =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc arg ρc ℓc αc okc with ⟨a1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    rcases hcv : (leaves j).callValue (Lc j) (ℓ1 j) m a1 (.leafValue j m a1) with ⟨r, ℓj, okj⟩
-    rw [hcv] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have IHa := iha ρc ℓc αc okc α β hα he
-    have hrise : HwLog.Rises leaves hw[ℓ1] hw[ℓ1.set j ℓj] := by
+  · -- `binop`: the first operand, then the second
+    rename_i v₁ ℓ₁ α₁ ok₁ ha v₂ ℓ₂ α₂ ok₂ hb iha ihb
+    have IHa := iha α β hα ha
+    clear iha
+    split_result IHa
+    · rename_i v ℓs αs βs
+      obtain ⟨hv, rfl, hα₁, hok, hw⟩ := IHa
+      have IHb := ihb αs βs hα₁ hb
+      clear ihb
+      split_result IHb <;> grind [Circuit.eval]
+    · clear ihb
+      have := compileAction_mono (O := O) (R := R) (env := env) (resets := resets)
+        (vals := vals) _ _ _ _ _ _ hb
+      grind [HwLog.wf_of_rises]
+  · -- a value call: the argument, then the leaf's call
+    rename_i j m arg ρ ℓ₀ α₀ ok₀ a₁ ℓ₁ α₁ ok₁ ha r ℓj okj hcv ih
+    have hrise : HwLog.Rises leaves hw[ℓ₁] hw[ℓ₁.set j ℓj] := by
       rw [HwLog.eval_set]
       exact HwLog.rises_update _ j _ (Leaf.callValue_rises _ _ _ _ _ _ hcv)
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R hw[Lc] arg (evρ ρc) hw[ℓc] α β with f | ⟨v, ℓs, αs, βs⟩ <;>
-      rw [hse] at IHa <;> dsimp only
-    · rcases IHa with h1 | h1
-      · exact .inl fun h' => h1 ((Circuit.eval_andS_eq_one _ _).mp h').1
-      · exact .inr fun h' => h1 (HwLog.wf_of_rises hrise h')
-    · obtain ⟨hv, hℓ, hα1, hok, hw⟩ := IHa
-      subst hv hℓ
-      simp only [reduceCtorEq, false_and, ↓reduceIte]
-      have hl := Leaf.callValue_correct (R := R) (env := env) (resets := resets) (vals := vals)
-        S[j].1
-        (leaves j) (hO j) (R j) (Lc j) (ℓ1 j) m a1 (.leafValue j m a1) rfl hcv
-      rcases hsv : (Module.invoker .fjfj O S[j].1 (leaves j).toModule).value m ⟪a1⟫ (R j)
-          (ev[leaves j] (Lc j)) (ev[leaves j] (ℓ1 j)) with f | ⟨ℓj', r'⟩
-      · have hsv' : (Module.invoker .fjfj O S[j].1 (leaves j).toModule).value m ⟪a1⟫ (R j)
-            (hw[Lc] j) (hw[ℓ1] j) = .error f := hsv
-        rw [hsv] at hl
-        simp only [hsv']
-        rcases hl with h1 | h1
-        · exact .inl fun h' => h1 ((Circuit.eval_andS_eq_one _ _).mp h').2
-        · right
-          rw [HwLog.eval_set]
-          exact HwLog.not_wf_update _ _ j _ h1
-      · have hsv' : (Module.invoker .fjfj O S[j].1 (leaves j).toModule).value m ⟪a1⟫ (R j)
-            (hw[Lc] j) (hw[ℓ1] j) = .ok (ℓj', r') := hsv
-        rw [hsv] at hl
-        simp only [hsv']
-        obtain ⟨h1, h2, h3, h4⟩ := hl
-        refine ⟨h1, ?_, hα1, ?_, ?_⟩
-        · rw [HwLog.eval_set, h2]
-        · rw [Circuit.eval_andS_eq_one]
-          exact ⟨fun h' => hok.mp h'.1, fun h' => ⟨hok.mpr h', h3⟩⟩
-        · exact (HwLog.wf_update_iff _ _ j _ h4).trans hw
-  | callAction j m arg iha =>
-    intro ρc ℓc αc okc α β retc ℓc' αc' okc' hα h
-    simp only [compileAction] at h
-    rcases he : compileAction leaves Lc arg ρc ℓc αc okc with ⟨a1, ℓ1, α1, ok1⟩
-    rw [he] at h
-    rcases hca : (leaves j).callAction (ℓ1 j) m a1 (.leafReady j m a1) with ⟨ℓj, okj⟩
-    rw [hca] at h
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-    have IHa := iha ρc ℓc αc okc α β hα he
-    have hrise : HwLog.Rises leaves hw[ℓ1] hw[ℓ1.set j ℓj] := by
+    have IHa := ih α β hα ha
+    clear ih
+    split_result IHa
+    · rename_i v ℓs αs βs
+      obtain ⟨rfl, rfl, hα₁, hok, hw⟩ := IHa
+      simp only [HwLog.eval_apply]
+      have hl := Leaf.callValue_correct (env := env) (resets := resets) (vals := vals)
+        S[j].1 (leaves j) (hO j) (R j) (Lc j) (ℓ₁ j) m a₁ (.leafValue j m a₁) rfl hcv
+      split_result hl
+      · grind [HwLog.eval_set, HwLog.eval_apply, HwLog.wf_update_iff, Circuit.eval_andS_eq_one]
+      · grind [HwLog.eval_set, HwLog.eval_apply, HwLog.not_wf_update, Circuit.eval_andS_eq_one]
+    · grind [HwLog.wf_of_rises, Circuit.eval_andS_eq_one]
+  · -- an action call: the argument, then α's check and the leaf's call
+    rename_i j m arg ρ ℓ₀ α₀ ok₀ a₁ ℓ₁ α₁ ok₁ ha ℓj okj hca ih
+    have hrise : HwLog.Rises leaves hw[ℓ₁] hw[ℓ₁.set j ℓj] := by
       rw [HwLog.eval_set]
       exact HwLog.rises_update _ j _ (Leaf.callAction_rises _ _ _ _ _ hca)
-    simp only [Body.cycleEval]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R hw[Lc] arg (evρ ρc) hw[ℓc] α β with f | ⟨v, ℓs, αs, βs⟩ <;>
-      rw [hse] at IHa <;> dsimp only
-    · rcases IHa with h1 | h1
-      · exact .inl fun h' => h1 (by simp only [Circuit.eval_andS_eq_one] at h'; exact h'.1.1)
-      · exact .inr fun h' => h1 (HwLog.wf_of_rises hrise h')
-    · obtain ⟨hv, hℓ, hα1, hok, hw⟩ := IHa
-      subst hv hℓ
+    have IHa := ih α β hα ha
+    clear ih
+    split_result IHa
+    · rename_i v ℓs αs βs
+      obtain ⟨rfl, rfl, hα₁, hok, hw⟩ := IHa
       by_cases hj : j ∈ αs
-      · simp only [hj, ↓reduceIte]
-        refine .inl fun h' => ?_
-        simp only [Circuit.eval_andS_eq_one, Circuit.eval_notS_eq_one] at h'
-        exact h'.1.2 ((hα1 j).mpr hj)
-      · simp only [hj, ↓reduceIte]
-        have hl := Leaf.callAction_correct (R := R) (env := env) (resets := resets) (vals := vals)
-          S[j].1
-          (leaves j) (R j) (Lc j) (ℓ1 j) m a1 (.leafReady j m a1)
-          (Circuit.eval_leafReady_eq_one j m a1) hca
-        rcases hsa : (Module.invoker .fjfj O S[j].1 (leaves j).toModule).action m ⟪a1⟫ (R j)
-            (ev[leaves j] (Lc j)) (ev[leaves j] (ℓ1 j)) with f | ℓj'
-        · have hsa' : (Module.invoker .fjfj O S[j].1 (leaves j).toModule).action m ⟪a1⟫ (R j)
-              (hw[Lc] j) (hw[ℓ1] j) = .error f := hsa
-          rw [hsa] at hl
-          simp only [hsa']
-          rcases hl with h1 | h1
-          · exact .inl fun h' => h1 ((Circuit.eval_andS_eq_one _ _).mp h').2
-          · right
-            rw [HwLog.eval_set]
-            exact HwLog.not_wf_update _ _ j _ h1
-        · have hsa' : (Module.invoker .fjfj O S[j].1 (leaves j).toModule).action m ⟪a1⟫ (R j)
-              (hw[Lc] j) (hw[ℓ1] j) = .ok ℓj' := hsa
-          rw [hsa] at hl
-          simp only [hsa']
-          obtain ⟨h2, h3, h4⟩ := hl
-          refine ⟨rfl, ?_, fun k => ?_, ?_, ?_⟩
-          · rw [HwLog.eval_set, h2]
-          · rw [Table.get_set_const]
-            by_cases hk : k = j
-            · subst hk; simp
-            · simp [hk, hα1 k]
-          · simp only [Circuit.eval_andS_eq_one, Circuit.eval_notS_eq_one]
-            exact ⟨fun h' => hok.mp h'.1.1,
-              fun h' => ⟨⟨hok.mpr h', fun h'' => hj ((hα1 j).mp h'')⟩, h3⟩⟩
-          · exact (HwLog.wf_update_iff _ _ j _ h4).trans hw
+      · -- `j` was called already
+        simp only [hj, ↓reduceIte]
+        grind [Circuit.eval_andS_eq_one, Circuit.eval_notS_eq_one]
+      · simp only [hj, ↓reduceIte, HwLog.eval_apply]
+        have hl := Leaf.callAction_correct (env := env) (resets := resets) (vals := vals)
+          S[j].1 (leaves j) (R j) (Lc j) (ℓ₁ j) m a₁ (.leafReady j m a₁)
+          (Circuit.eval_leafReady_eq_one j m a₁) hca
+        split_result hl
+        · grind [HwLog.eval_set, HwLog.eval_apply, HwLog.wf_update_iff, Circuit.eval_andS_eq_one,
+            Circuit.eval_notS_eq_one, Table.get_set_const, Circuit.eval_one_eq_one]
+        · grind [HwLog.eval_set, HwLog.eval_apply, HwLog.not_wf_update, Circuit.eval_andS_eq_one]
+    · grind [HwLog.wf_of_rises, Circuit.eval_andS_eq_one]
 
 end Rules
 
@@ -2200,13 +1642,6 @@ theorem splitFired_append (fs : List (String × Bool)) (n : String) (b : Bool) :
       if b then ((splitFired fs).1 ++ [n], (splitFired fs).2)
       else ((splitFired fs).1, (splitFired fs).2 ++ [n]) := by
   cases b <;> simp [splitFired]
-
-theorem updateAt_self_eq {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k) (j : Fin n) :
-    updateAt f j (f j) = f := by
-  funext k
-  by_cases h : k = j
-  · subst h; simp
-  · simp [updateAt_ne _ _ h]
 
 theorem fired_append_empty (f : Fired) : f ++ Fired.empty = f := by
   show Fired.append f Fired.empty = f
@@ -2265,6 +1700,7 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
   dsimp only at hL hv ha hf
   cases item with
   | rule i =>
+    -- a rule: it fires when `ok ∧ wf`, exactly when the semantics succeeds
     simp only [compileItem]
     rcases hc : compileAction leaves st.log body.rules[i].body .nil HwLog.empty
         (.ofFn fun _ => .zero) .one with ⟨retc, ℓc, αc, okc⟩
@@ -2280,33 +1716,23 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
     rw [SchedState.run_push, hsv]
     simp only [CompileSchedRel, SchedState.push, Stage.run]
     rw [HwLog.eval_named (fun _ => rfl), List.reverse_cons, splitFired_append]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R L body.rules[i].body .nil Body.ChildLog.empty [] [] with f | ⟨v, ℓ', α', β'⟩ <;>
-      rw [hse] at hcorr <;> dsimp only at hcorr ⊢
-    · have hfire : ¬⟪Circuit.andS okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
-        rw [Circuit.eval_andS_eq_one, hwf]
-        rintro ⟨h1, h2⟩
-        rcases hcorr with h | h
-        · exact h h1
-        · exact h h2
-      refine ⟨?_, hv, ha, ?_⟩
-      · rw [HwLog.eval_mux]; simp only [hfire, ↓reduceIte]; exact hL
-      · rw [hf]
-        simp [hfire, Fired.fail]
+    split_result hcorr
     · obtain ⟨-, hℓ, -, hok, hw⟩ := hcorr
       have hfire : ⟪Circuit.andS okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
         rw [Circuit.eval_andS_eq_one, hwf]
-        exact ⟨hok.mpr rfl, by rw [hℓ]; exact hw.mpr (HwLog.wf_empty _)⟩
-      refine ⟨?_, hv, ha, ?_⟩
-      · rw [HwLog.eval_mux]; simp only [hfire, ↓reduceIte]
-        rw [HwLog.eval_merge, hL, hℓ]
-      · rw [hf]
-        simp [hfire, Fired.fire]
+        exact ⟨hok.mpr rfl, hℓ ▸ hw.mpr (HwLog.wf_empty _)⟩
+      exact ⟨by simp [HwLog.eval_mux, hfire, HwLog.eval_merge, hL, hℓ], hv, ha,
+        by simp [hf, hfire, Fired.fire]⟩
+    · have hfire : ¬⟪Circuit.andS okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
+        rw [Circuit.eval_andS_eq_one, hwf]; grind
+      exact ⟨by simp [HwLog.eval_mux, hfire, hL], hv, ha, by simp [hf, hfire, Fired.fail]⟩
   | inst j =>
-    simp only [compileItem, Body.runItem, hsub, updateAt_self_eq, fired_append_empty]
+    -- a leaf's schedule: nothing
+    simp only [compileItem, Body.runItem, hsub, updateAt_self, fired_append_empty]
     rw [hsv]
     exact ⟨hL, hv, ha, hf⟩
   | value m =>
+    -- an output: it succeeds when `ok ∧ wf` and its body made no action call
     simp only [compileItem]
     rcases hc : compileAction leaves st.log (body.values m) (.cons (.inputArg m) .nil) HwLog.empty
         (.ofFn fun _ => .zero) .one with ⟨retc, ℓc, αc, okc⟩
@@ -2322,24 +1748,9 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
     rw [SchedState.run_push, hsv]
     simp only [CompileSchedRel, SchedState.push, Stage.run]
     rw [HwLog.eval_named (fun _ => rfl)]
-    rcases hse : Body.cycleEval .fjfj (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-        R L (body.values m) (.cons (env.values m) .nil) Body.ChildLog.empty [] [] with
-      f | ⟨v, ℓ', α', β'⟩ <;> rw [hse] at hcorr <;> dsimp only at hcorr ⊢
-    · have hok : ¬⟪Circuit.andS (Circuit.andS okc (HwLog.wf leaves st.log ℓc))
-          (Circuit.allS (List.finRange S.length) fun j => Circuit.notS (αc j))⟫ = 1#1 := by
-        rw [Circuit.eval_andS_eq_one, Circuit.eval_andS_eq_one, hwf]
-        rintro ⟨⟨h1, h2⟩, -⟩
-        rcases hcorr with h | h
-        · exact h h1
-        · exact h h2
-      refine ⟨?_, fun m' => ?_, ha, hf⟩
-      · rw [HwLog.eval_mux]; simp only [hok, ↓reduceIte]; exact hL
-      · by_cases hm : m' = m
-        · subst hm
-          (simp [hok]) <;> rfl
-        · rw [updateAt_ne _ _ hm, updateAt_ne _ _ hm]
-          exact hv m'
-    · obtain ⟨hret, hℓ, hα', hok, hw⟩ := hcorr
+    split_result hcorr
+    · rename_i v ℓ' α' β'
+      obtain ⟨hret, hℓ, hα', hok, hw⟩ := hcorr
       have hα0 : ⟪Circuit.allS (List.finRange S.length) fun j => Circuit.notS (αc j)⟫ = 1#1 ↔
           Body.firstCalled α' = none := by
         rw [Circuit.eval_allS_eq_one, Body.firstCalled_eq_none_iff]
@@ -2348,30 +1759,32 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
       · have hok' : ⟪Circuit.andS (Circuit.andS okc (HwLog.wf leaves st.log ℓc))
             (Circuit.allS (List.finRange S.length) fun j => Circuit.notS (αc j))⟫ = 1#1 := by
           rw [Circuit.eval_andS_eq_one, Circuit.eval_andS_eq_one, hwf, hα0]
-          exact ⟨⟨hok.mpr (by simp), by rw [hℓ]; exact hw.mpr (HwLog.wf_empty _)⟩, hfc⟩
+          exact ⟨⟨hok.mpr (by simp), hℓ ▸ hw.mpr (HwLog.wf_empty _)⟩, hfc⟩
         simp only [hfc]
-        refine ⟨?_, fun m' => ?_, ha, hf⟩
-        · rw [HwLog.eval_mux]; simp only [hok', ↓reduceIte]
-          rw [HwLog.eval_merge, hL, hℓ]
-        · by_cases hm : m' = m
-          · subst hm
-            (simp [hok', hret]) <;> rfl
-          · rw [updateAt_ne _ _ hm, updateAt_ne _ _ hm]
-            exact hv m'
-      · have hok' : ¬⟪Circuit.andS (Circuit.andS okc (HwLog.wf leaves st.log ℓc))
+        refine ⟨by simp [HwLog.eval_mux, hok', HwLog.eval_merge, hL, hℓ], fun m' => ?_, ha, hf⟩
+        by_cases hm : m' = m
+        · subst hm; (simp [hok', hret]) <;> rfl
+        · simp only [updateAt_ne _ _ hm, hv m']
+      · -- the body made an action call
+        have hok' : ¬⟪Circuit.andS (Circuit.andS okc (HwLog.wf leaves st.log ℓc))
             (Circuit.allS (List.finRange S.length) fun j => Circuit.notS (αc j))⟫ = 1#1 := by
           rw [Circuit.eval_andS_eq_one, hα0]
           exact fun h' => hfc h'.2
         obtain ⟨j, hj⟩ := Option.ne_none_iff_exists'.mp hfc
         simp only [hj]
-        refine ⟨?_, fun m' => ?_, ha, hf⟩
-        · rw [HwLog.eval_mux]; simp only [hok', ↓reduceIte]; exact hL
-        · by_cases hm : m' = m
-          · subst hm
-            (simp [hok']) <;> rfl
-          · rw [updateAt_ne _ _ hm, updateAt_ne _ _ hm]
-            exact hv m'
+        refine ⟨by simp [HwLog.eval_mux, hok', hL], fun m' => ?_, ha, hf⟩
+        by_cases hm : m' = m
+        · subst hm; (simp [hok']) <;> rfl
+        · simp only [updateAt_ne _ _ hm, hv m']
+    · have hok : ¬⟪Circuit.andS (Circuit.andS okc (HwLog.wf leaves st.log ℓc))
+          (Circuit.allS (List.finRange S.length) fun j => Circuit.notS (αc j))⟫ = 1#1 := by
+        rw [Circuit.eval_andS_eq_one, Circuit.eval_andS_eq_one, hwf]; grind
+      refine ⟨by simp [HwLog.eval_mux, hok, hL], fun m' => ?_, ha, hf⟩
+      by_cases hm : m' = m
+      · subst hm; (simp [hok]) <;> rfl
+      · simp only [updateAt_ne _ _ hm, hv m']
   | action m =>
+    -- an input: if the environment drives it, it succeeds when `ok ∧ wf`
     simp only [compileItem]
     rcases hc : compileAction leaves st.log (body.actions m) (.cons (.inputActArg m) .nil)
         HwLog.empty (.ofFn fun _ => .zero) .one with ⟨retc, ℓc, αc, okc⟩
@@ -2382,52 +1795,31 @@ theorem compileItem_correct (hO : ∀ j, (leaves j).ValueTotal O) (body : Body S
     rw [SchedState.run_push, hsv]
     simp only [CompileSchedRel, SchedState.push, Stage.run]
     rcases hea : env.actions m with _ | v <;> dsimp only <;> rw [HwLog.eval_named (fun _ => rfl)]
-    · -- Not called: nothing changes, and the output stays unobserved.
-      have hen : ¬⟪(Circuit.inputEn m : Circuit S body.iface .bool)⟫ = 1#1 := by
-        rw [Circuit.eval_inputEn_eq_one, hea]; simp
-      refine ⟨?_, hv, ha, hf⟩
-      rw [HwLog.eval_mux]; simp only [Circuit.eval_andS_eq_one, hen, false_and, ↓reduceIte]
-      exact hL
+    · -- not driven: nothing changes, and the output stays unobserved
+      have hen : ¬⟪(Circuit.inputEn m : Circuit S body.iface .bool)⟫ = 1#1 := by simp [hea]
+      exact ⟨by simp [HwLog.eval_mux, hen, hL], hv, ha, hf⟩
     · have hcorr := compileAction_correct (R := R) (env := env) (resets := resets) (vals := vals) hO
         st.log (body.actions m) (.cons (.inputActArg m) .nil) HwLog.empty
         (.ofFn fun _ => .zero) .one [] [] eval_called_empty hc
       rw [HwLog.eval_empty, hL] at hcorr
       simp only [CEnv.eval, Circuit.eval, hea, Option.getD_some] at hcorr
-      have hen : ⟪(Circuit.inputEn m : Circuit S body.iface .bool)⟫ = 1#1 := by
-        rw [Circuit.eval_inputEn_eq_one, hea]; rfl
+      have hen : ⟪(Circuit.inputEn m : Circuit S body.iface .bool)⟫ = 1#1 := by simp [hea]
       simp only [Body.cycleAction]
-      rcases hse : Body.cycleEval .fjfj
-          (fun j => Module.invoker .fjfj O S[j].1 (leaves j).toModule)
-          R L (body.actions m) (.cons v .nil) Body.ChildLog.empty [] [] with
-        f | ⟨u, ℓ', α', β'⟩ <;> rw [hse] at hcorr <;> dsimp only at hcorr ⊢
-      · have hok : ¬⟪Circuit.andS okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
-          rw [Circuit.eval_andS_eq_one, hwf]
-          rintro ⟨h1, h2⟩
-          rcases hcorr with h | h
-          · exact h h1
-          · exact h h2
-        refine ⟨?_, hv, fun m' => ?_, hf⟩
-        · rw [HwLog.eval_mux]; simp only [Circuit.eval_andS_eq_one] at hok ⊢
-          simp only [hok, and_false, ↓reduceIte]
-          exact hL
-        · by_cases hm : m' = m
-          · subst hm
-            (simp [hok]) <;> rfl
-          · rw [updateAt_ne _ _ hm, updateAt_ne _ _ hm]
-            exact ha m'
+      split_result hcorr
       · obtain ⟨-, hℓ, -, hok, hw⟩ := hcorr
         have hok' : ⟪Circuit.andS okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
           rw [Circuit.eval_andS_eq_one, hwf]
-          exact ⟨hok.mpr (by simp), by rw [hℓ]; exact hw.mpr (HwLog.wf_empty _)⟩
-        refine ⟨?_, hv, fun m' => ?_, hf⟩
-        · rw [HwLog.eval_mux]; simp only [Circuit.eval_andS_eq_one] at hok' ⊢
-          simp only [hen, hok', and_self, ↓reduceIte]
-          rw [HwLog.eval_merge, hL, hℓ]
-        · by_cases hm : m' = m
-          · subst hm
-            (simp [hok']) <;> rfl
-          · rw [updateAt_ne _ _ hm, updateAt_ne _ _ hm]
-            exact ha m'
+          exact ⟨hok.mpr (by simp), hℓ ▸ hw.mpr (HwLog.wf_empty _)⟩
+        refine ⟨by simp [HwLog.eval_mux, hen, hok', HwLog.eval_merge, hL, hℓ], hv, fun m' => ?_, hf⟩
+        by_cases hm : m' = m
+        · subst hm; (simp [hok']) <;> rfl
+        · simp only [updateAt_ne _ _ hm, ha m']
+      · have hok : ¬⟪Circuit.andS okc (HwLog.wf leaves st.log ℓc)⟫ = 1#1 := by
+          rw [Circuit.eval_andS_eq_one, hwf]; grind
+        refine ⟨by simp [HwLog.eval_mux, hok, hL], hv, fun m' => ?_, hf⟩
+        by_cases hm : m' = m
+        · subst hm; (simp [hok]) <;> rfl
+        · simp only [updateAt_ne _ _ hm, ha m']
 
 end Sched
 
@@ -2554,27 +1946,19 @@ theorem Leaf.step_correct (c : String) (rdecls : List ResetDecl) {J : Interface}
     show ⟪(reg r).next c rdecls Lc rd⟫ =
       Module.commitReg r c resets (Lc.regLog O leaves R env resets vals) Rl
     unfold Leaf.next Module.commitReg
-    by_cases hc : r.clock = c
-    · simp only [hc, ↓reduceIte]
-      cases hr : r.reset with
-      | none => exact hlatest
-      | some rs =>
-        refine (Circuit.eval_muxS' _ _ _).trans ?_
-        by_cases hrs : resets rs = true
-        · simp only [Circuit.eval_inputReset_eq_one, hrs, ↓reduceIte]; rfl
-        · simp only [Circuit.eval_inputReset_eq_one, hrs, Bool.false_eq_true, ↓reduceIte]
-          exact hlatest
-    · simp only [hc, ↓reduceIte]; exact hold
+    by_cases hc : r.clock = c <;> simp only [hc, ↓reduceIte]
+    · -- on the tick's clock: its reset's initial value, or its latest write
+      cases r.reset
+      · exact hlatest
+      · refine (Circuit.eval_muxS' _ _ _).trans ?_
+        split <;> simp_all
+    · exact hold
   | mem m =>
     show MemLog.apply ⟨false, false, ((mem m).next c rdecls Lc rd).1.eval (fun x => ⟪x⟫),
         ((mem m).next c rdecls Lc rd).2.eval (fun x => ⟪x⟫)⟩ Rl =
       Module.commitMem m c (Lc.memLog O leaves R env resets vals) Rl
     unfold Leaf.next Module.commitMem
-    by_cases hc : m.clock = c
-    · simp only [hc, ↓reduceIte, Leaf.mem_port0, Leaf.mem_port1]
-      rfl
-    · simp only [hc, ↓reduceIte]
-      rfl
+    by_cases hc : m.clock = c <;> simp only [hc, ↓reduceIte, Leaf.mem_port0, Leaf.mem_port1] <;> rfl
   | extern e J args =>
     exact Leaf.extern_resets (O.denot e J args) c rdecls _
   | childless body hb => funext j; exact j.elim0

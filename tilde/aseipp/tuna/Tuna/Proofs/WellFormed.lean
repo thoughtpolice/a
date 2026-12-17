@@ -25,47 +25,39 @@ namespace CallCounts
 
 variable {S : Scope}
 
+private theorem total_nil : total ([] : CallCounts S) = 0 := rfl
+
+/-- The total of a table with one more entry. -/
+private theorem total_cons (e : (Fin S.length × Nat) × Nat) (t : CallCounts S) :
+    total (e :: t) = e.2 + total t := by
+  simp [total]
+
 theorem total_insertWith_add (k : Fin S.length × Nat) (n : Nat) (t : CallCounts S) :
     total (insertWith (· + ·) k n t) = total t + n := by
-  induction t with
-  | nil => simp [insertWith, total]
-  | cons e t ih =>
-    obtain ⟨k', n'⟩ := e
-    by_cases h : k' = k
-    · simp [insertWith, total, h]; omega
-    · simp only [total] at ih
-      simp [insertWith, total, h, ih]; omega
+  fun_induction insertWith (· + ·) k n t <;> simp_all [total_cons, total_nil] <;> omega
 
 theorem total_insertWith_max_le (k : Fin S.length × Nat) (n : Nat) (t : CallCounts S) :
     total (insertWith max k n t) ≤ total t + n := by
-  induction t with
-  | nil => simp [insertWith, total]
-  | cons e t ih =>
-    obtain ⟨k', n'⟩ := e
-    by_cases h : k' = k
-    · simp [insertWith, total, h]; omega
-    · simp only [total] at ih
-      simp [insertWith, total, h]; omega
+  fun_induction insertWith max k n t <;> simp_all [total_cons, total_nil] <;> omega
 
 theorem total_seq (t u : CallCounts S) : total (seq t u) = total t + total u := by
   induction u generalizing t with
   | nil => simp [seq, total]
   | cons e u ih =>
     obtain ⟨k, n⟩ := e
-    have := ih (insertWith (· + ·) k n t)
-    simp only [seq, List.foldl_cons] at this ⊢
-    rw [this, total_insertWith_add]
-    simp [total]; omega
+    simp only [seq, List.foldl_cons] at ih ⊢
+    rw [ih, total_insertWith_add, total_cons]
+    omega
 
 theorem total_alt_le (t u : CallCounts S) : total (alt t u) ≤ total t + total u := by
   induction u generalizing t with
   | nil => simp [alt, total]
   | cons e u ih =>
     obtain ⟨k, n⟩ := e
-    have := ih (insertWith max k n t)
     have := total_insertWith_max_le k n t
-    simp only [alt, List.foldl_cons] at *
-    simp [total] at *; omega
+    simp only [alt, List.foldl_cons, total_cons] at ih ⊢
+    have := ih (insertWith max k n t)
+    omega
 
 end CallCounts
 
@@ -79,32 +71,14 @@ the tests check. -/
 theorem valueCallCounts_total_le {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) :
     a.valueCallCounts.total ≤ a.valueCalls.length := by
   induction a with
-  | const | var | abort => simp [valueCallCounts, valueCalls, CallCounts.total]
-  | let_ _ _ _ ihe ihb =>
-    simp only [valueCallCounts, valueCalls, CallCounts.total_seq, List.length_append]; omega
-  | seq _ _ iha ihb =>
-    simp only [valueCallCounts, valueCalls, CallCounts.total_seq, List.length_append]; omega
   | ite c t e ihc iht ihe =>
+    -- a choice counts the larger of its branches' counts
     have := CallCounts.total_alt_le t.valueCallCounts e.valueCallCounts
     simp only [valueCallCounts, valueCalls, CallCounts.total_seq, List.length_append]; omega
-  | unop _ _ ih => simpa [valueCallCounts, valueCalls] using ih
-  | binop _ _ _ iha ihb =>
-    simp only [valueCallCounts, valueCalls, CallCounts.total_seq, List.length_append]; omega
-  | callValue _ _ _ ih =>
-    simp only [valueCallCounts, valueCalls, CallCounts.total_seq, List.length_append]
-    simp only [CallCounts.total] at ih ⊢
-    simp; omega
-  | callAction _ _ _ ih => simpa [valueCallCounts, valueCalls] using ih
+  | _ =>
+    simp only [valueCallCounts, valueCalls, CallCounts.total_seq, List.length_append] at * <;>
+      simp [CallCounts.total] at * <;> omega
 
 end Action
-
-/-! ### The checks -/
-
-namespace Design
-
-theorem wf_iff (D : Design) : D.wf = true ↔ D.WF := by
-  simp [wf, WF]
-
-end Design
 
 end Tuna
