@@ -1,0 +1,178 @@
+-- SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+-- SPDX-License-Identifier: Apache-2.0
+
+module
+
+public import Tuna.Driver
+-- Lets `#guard` run the program while this module elaborates.
+meta import Tuna.Driver
+
+/-!
+# The command-line driver
+
+`Driver.exec` is what the `tuna` program prints and its exit code, so the
+program can be run here as a function: each command on an example, with
+its output where it is short enough to read, and every way to call it
+wrongly. The `cli-*` targets run the program itself.
+-/
+
+-- Exposed so that the code generator sees the definitions here as other
+-- modules would, which it insists on for code whose types mention them.
+@[expose] public section
+
+open Tuna Tuna.Examples Tuna.Driver
+
+/-! ## Commands -/
+
+#guard exec ["list"] ==
+  { out := "increment\nswap\naborts\nconditionalAbort\ncollatz\ncollatzEhr\nfwd\nblocked\n" ++
+      "parallel\noraat\npipeline\nfifoPipe\nfjfjViolation\ntwoClocks\nio\nmemSum\nmemFwd\n" ++
+      "memConflict\n" }
+-- Every design of the registry is found by its name, and is the design of
+-- that name.
+#guard all.all fun e => (find e.name).map (·.design.name) == some e.name
+#guard (find "pipeline").isSome && (find "fifo1").isNone
+
+#guard exec ["print", "fifoPipe"] == { out := fifoPipe.design.toString ++ "\n" }
+
+#guard exec ["check", "twoClocks"] ==
+  { out := "twoClocks: well formed, 2 lints\n" ++
+      "  lint: (top): sync1, on clkB, reads a.rd0, on clkA\n" ++
+      "  lint: (top): register s2 is never read\n" }
+#guard exec ["check", "swap"] == { out := "swap: well formed, 0 lints\n" }
+
+-- From 7, both rules fire in every cycle: 7 is odd, so `multiply` gives 22;
+-- 22 is even but not a multiple of 4, so `divide` gives 11 and `multiply`
+-- 34; and 34 likewise gives 52.
+#guard exec ["run", "collatzEhr", "3"] == { out := r#"collatzEhr: 3 cycles of clk, mode fjfj
+initial: { r := 0x07#8 }
+cycle 1 @clk
+  fired: divide, multiply
+  state: { r := 0x16#8 }
+cycle 2 @clk
+  fired: divide, multiply
+  state: { r := 0x22#8 }
+cycle 3 @clk
+  fired: divide, multiply
+  state: { r := 0x34#8 }
+final: { r := 0x34#8 }
+"# }
+
+-- Five cycles unless told otherwise; one tick of each clock per cycle, in
+-- the order the design declares them.
+#guard ((exec ["run", "collatzEhr"]).out.splitOn "\ncycle ").length == 6
+#guard ((exec ["run", "twoClocks", "2"]).out.splitOn "\n").filter (·.startsWith "cycle") ==
+  ["cycle 1 @clkA", "cycle 1 @clkB", "cycle 2 @clkA", "cycle 2 @clkB"]
+
+-- A failed rule is reported with why, and the design's outputs with what
+-- they returned.
+#guard ((exec ["run", "pipeline", "1"]).out.splitOn "\n").take 6 ==
+  ["pipeline: 1 cycle of clk, mode fjfj",
+   "initial: { clock := 0x00#8, input := 0x00#8, r := 0x00#8, empty := 0x1#1,",
+   "  out := 0x00#8, input_stream := (), f1 := (), f2 := () }",
+   "cycle 1 @clk",
+   "  fired: feed_pipeline, do_f1",
+   "  failed: do_f2 (abort)"]
+#guard ((exec ["run", "io", "1"]).out.splitOn "\n").take 6 ==
+  ["io: 1 cycle of clk, mode fjfj", "initial: { v := 0x00#8 }", "cycle 1 @clk",
+   "  fired: bump", "  outputs: get = 0x00#8", "  state: { v := 0x01#8 }"]
+
+-- The kernel: `incr`, `copy`, `decr` one at a time, as the cycle in which
+-- all three fire explains them (Kôika §4).
+#guard exec ["fire", "oraat", "incr", "copy", "decr"] ==
+  { out := r#"oraat: 3 rules one at a time, mode fjfj
+initial: { x := 0x00#8, y := 0x00#8 }
+fire incr
+  state: { x := 0x01#8, y := 0x00#8 }
+fire copy
+  state: { x := 0x01#8, y := 0x01#8 }
+fire decr
+  state: { x := 0x00#8, y := 0x01#8 }
+"# }
+
+-- A rule that fails leaves the state as it was, and the run goes on.
+#guard exec ["fire", "fjfjViolation", "enq_deq"] ==
+  { out := r#"fjfjViolation: 1 rule one at a time, mode fjfj
+initial: { q := { valid := 0x0#1, data := 0x00#8 } }
+fire enq_deq
+  failed: a second action call on q
+  state: { q := { valid := 0x0#1, data := 0x00#8 } }
+"# }
+
+-- A memory's state is its first entries. In a cycle `readSame` sees
+-- `writer`'s write through port 1, and `readOther` the memory.
+#guard exec ["run", "memFwd", "1"] == { out := r#"memFwd: 1 cycle of clk, mode fjfj
+initial: { rf := [0xa0#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x00#8,
+  z := 0x00#8 }
+cycle 1 @clk
+  fired: writer, readSame, readOther
+  state: { rf := [0x2a#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x2a#8,
+    z := 0xa1#8 }
+final: { rf := [0x2a#8, 0xa1#8, 0xa2#8, 0xa3#8], x := 0x2a#8, y := 0x2a#8,
+  z := 0xa1#8 }
+"# }
+
+-- Two writes of one memory conflict in a cycle, whatever the addresses, and
+-- not one at a time.
+#guard ((exec ["run", "memConflict", "1"]).out.splitOn "\n").take 5 ==
+  ["memConflict: 1 cycle of clk, mode fjfj", "initial: { rf := [0x00#8, 0x00#8, 0x00#8, 0x00#8] }",
+   "cycle 1 @clk", "  fired: first",
+   "  failed: second (rf.wr0 after a write or an rd1 in the cycle)"]
+#guard ((exec ["fire", "memConflict", "first", "second"]).out.splitOn "\n").contains
+  "  state: { rf := [0x11#8, 0x22#8, 0x00#8, 0x00#8] }"
+#guard exec ["check", "memSum"] ==
+  { out := "memSum: well formed, 1 lint\n  lint: (top): memory rf is never written\n" }
+
+/-! ## Modes -/
+
+-- `--mode` can come anywhere.
+#guard exec ["--mode", "strict", "run", "collatzEhr", "2"] ==
+  exec ["run", "collatzEhr", "--mode", "strict", "2"]
+#guard ((exec ["run", "collatzEhr", "1", "--mode", "strict"]).out.splitOn "\n").head? ==
+  some "collatzEhr: 1 cycle of clk, mode strict"
+-- A second action call on one instance fails in every mode.
+#guard [Mode.fjfj, .strict].all fun m =>
+  ((exec ["fire", "fjfjViolation", "enq_deq", "--mode", m.name]).out.splitOn "\n").contains
+    "  failed: a second action call on q"
+
+/-! ## A design that is not well formed -/
+
+/-- `increment` without its rule in the schedule. -/
+def unscheduled : Entry :=
+  .of
+    { name := "unscheduled", clocks := ["clk"], resets := [], iface := .empty,
+      top := .node' (.noMethods [increment.increment] fun _ => [])
+        (.cons "r" (.reg increment.r) .nil) }
+
+#guard check unscheduled ==
+  { out := "unscheduled: 1 problem, 0 lints\n" ++
+      "  problem: (top): rule increment is not in the schedule of its clock clk\n",
+    code := 1 }
+
+/-! ## Errors
+
+Everything that is not a command reports itself on standard error and
+exits with 2. -/
+
+#guard exec ["print", "nope"] ==
+  { err := "tuna: no example named nope; `tuna list` lists them\n", code := 2 }
+#guard exec ["fire", "oraat", "incr", "nope"] ==
+  { err := "tuna: oraat has no rule named nope; its rules are incr, copy, decr\n", code := 2 }
+#guard (exec ["run", "collatzEhr", "x"]).code == 2
+#guard (exec ["run", "collatzEhr", "--mode", "fast"]).code == 2
+#guard (exec ["run", "collatzEhr", "--mode"]).code == 2
+#guard (exec ["run", "collatzEhr", "--mode", "fjfj", "--mode", "strict"]).code == 2
+#guard (exec ["run", "collatzEhr", "--mode", "koika"]).code == 2
+#guard (exec ["run", "collatzEhr", "--verbose"]).code == 2
+#guard (exec ["frobnicate"]).code == 2
+#guard (exec ["print"]).code == 2
+#guard (exec ["list", "extra"]).code == 2
+#guard (exec ["frobnicate"]).err.startsWith "tuna: unknown command frobnicate\nusage:"
+#guard (exec ["print"]).err.startsWith "tuna: wrong arguments for print\nusage:"
+-- Errors print nothing on standard output.
+#guard [["print", "nope"], ["run", "collatzEhr", "x"], ["frobnicate"]].all fun a =>
+  (exec a).out.isEmpty
+
+-- Without a command, or asked for help, the program says how to use it.
+#guard exec [] == { out := usage }
+#guard exec ["help"] == { out := usage } && exec ["--help"] == { out := usage }

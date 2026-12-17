@@ -1,0 +1,478 @@
+-- SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+-- SPDX-License-Identifier: Apache-2.0
+
+module
+
+public import Tuna.Cycle
+
+/-!
+# A concrete syntax
+
+A printer for Tuna programs, close to the syntax of the Kôika paper
+(Bourgeat et al., *The Essence of Bluespec*, PLDI 2020): registers with
+`rd0`/`wr0` and `rd1`/`wr1`, `let x = e in body`, `a; b`, `if c then t
+else e`, `abort`, infix operators, method calls written `q.enq(v)`, and
+`rule` and `schedule` declarations. A memory is read as `rf.rd0(a)` and
+written as `rf.wr0(a, d)`: an action call whose argument is a
+concatenation prints its two operands as two arguments, the first the
+high bits. Instances, methods and variables are printed by name: the
+scope names the instances and their methods, and a variable is the name
+its binder gave it (`Var.name`). A binder that would hide a variable of
+the same name is printed with a suffix, `x_1`, so the names always
+resolve to the right binders.
+
+The layout follows the paper's. A rule's or method's body is a block of
+statements, one per line, and a `let` breaks after `in`. A branch of an
+`if` that is a statement itself (a sequence, a `let` or another `if`) is a
+block indented under its `then` or `else`, except that an `else` whose
+branch is an `if` chains as `else if`; an `if` whose branches are
+expressions stays on one line when it fits, and otherwise starts `else` on
+the next line. Indentation therefore shows where a branch ends, as in the
+paper. Expressions are written on one line and break only when they are
+longer than the page; an infix operation that is an operand of another is
+always in parentheses, so precedence never matters, and so is a statement
+where an expression is expected.
+
+A module lists its registers, its memories, its externs and its
+sub-modules, then its rules, its methods and a schedule per clock; a
+sub-module is printed in full where it is instantiated.
+
+Everything is built with `Std.Format`, so the output is deterministic and
+wraps at the width it is rendered at: `Design.toString` renders at 80
+columns.
+
+Also here: `Failure.format`, `Fired.format` and `TickOut.format`, the
+readable forms of what a run reports.
+-/
+
+@[expose] public section
+
+namespace Tuna
+
+open Std (Format)
+
+/-! ## Types and values -/
+
+/-- A type as it is written: `bits 8`, and `unit` for `bits 0`. -/
+def Ty.pretty (τ : Ty) : Format :=
+  if τ.width = 0 then "unit" else s!"bits {τ.width}"
+
+/-- A value as a literal: Lean's `BitVec` notation, `0x2a#8` (as many
+hexadecimal digits as the width needs, then the width), and `tt` for
+unit's one value, which has no digits. -/
+def Ty.prettyValue (τ : Ty) (v : τ.denote) : Format :=
+  if τ.width = 0 then "tt" else repr v
+
+/-! ## Operators -/
+
+/-- The parameters of a unary operator, written between brackets after its
+name: `zext[8]`, `slice[4,4]`. -/
+def Unop.params {σ τ : Ty} : Unop σ τ → List Nat
+  | .not => []
+  | .zext w => [w]
+  | .sext w => [w]
+  | .slice lo len => [lo, len]
+  | .repeat k => [k]
+
+/-- A unary operator applied to an operand already printed: `not(a)`,
+`zext[8](a)`, `slice[4,4](a)`. -/
+def Unop.pretty {σ τ : Ty} (op : Unop σ τ) (a : Format) : Format :=
+  let params :=
+    match op.params with
+    | [] => ""
+    | ps => "[" ++ ",".intercalate (ps.map toString) ++ "]"
+  Format.text (op.name ++ params ++ "(") ++ Format.nest 2 a ++ ")"
+
+/-- A binary operator's infix symbol. Comparisons say whether they are
+unsigned (`<u`) or signed (`<s`); `>>` shifts in zeroes and `>>>` copies of
+the sign bit; `++` concatenates. `sel` is written `a[b]` instead
+(`Binop.isSel`), and its symbol here is only a fallback. -/
+def Binop.symbol {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → String
+  | .and => "&"
+  | .or => "|"
+  | .xor => "^"
+  | .add => "+"
+  | .sub => "-"
+  | .mul => "*"
+  | .shl => "<<"
+  | .lshr => ">>"
+  | .ashr => ">>>"
+  | .concat => "++"
+  | .eq => "=="
+  | .ult => "<u"
+  | .ule => "<=u"
+  | .slt => "<s"
+  | .sle => "<=s"
+  | .sel => "[]"
+
+/-- Whether the operator is `sel`, which is printed as indexing, `a[b]`. -/
+def Binop.isSel {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Bool
+  | .sel => true
+  | _ => false
+
+/-- Whether the operator is `concat`, which an action call's argument
+prints as two arguments, `rf.wr0(a, d)`. -/
+def Binop.isConcat {σ₁ σ₂ τ : Ty} : Binop σ₁ σ₂ τ → Bool
+  | .concat => true
+  | _ => false
+
+/-! ## Variables -/
+
+namespace Var
+
+/-- The variable's de Bruijn index: 0 for the innermost binder. -/
+def index : {Γ : Ctx} → {τ : Ty} → Var Γ τ → Nat
+  | _, _, .here => 0
+  | _, _, .there v => v.index + 1
+
+/-- The name the variable's binder gave it, found by walking the variable
+to its binder in the context. -/
+def name : {Γ : Ctx} → {τ : Ty} → Var Γ τ → String
+  | _, _, @Var.here _ x _ => x
+  | _, _, .there v => v.name
+
+end Var
+
+/-- `x`, or if a variable printed as `x` is in scope, `x_k` for the least
+`k ≥ 1` that is not: the name a new binder is printed with, so that it
+hides nothing. One of the `taken.length + 1` candidates is always free. -/
+def freshName (x : String) (taken : List String) : String :=
+  if taken.contains x then
+    (((List.range (taken.length + 1)).map fun k => s!"{x}_{k + 1}").find? fun y =>
+      !taken.contains y).getD x
+  else x
+
+/-! ## Actions -/
+
+namespace Action
+
+variable {S : Scope}
+
+/-- Where an action is printed, which decides whether it needs parentheses
+and whether it is laid out as statements. -/
+inductive Pos where
+  /-- A statement: a rule's or method's body, a branch of an `if`, an item
+  of a sequence, the body of a `let`. -/
+  | stmt
+  /-- Between delimiters that end it: a value call's argument, a unary
+  operator's operand, the index of `sel`. -/
+  | arg
+  /-- An action call's argument: as `arg`, except that a concatenation is
+  printed as its two operands, separated by a comma. This is how a
+  memory's write reads, `rf.wr0(a, d)` for `rf.wr0(a ++ d)`. -/
+  | args
+  /-- A condition, or the value a `let` binds: statements are put in
+  parentheses, operations are not. -/
+  | inner
+  /-- An operand of an infix operator: statements and infix operations are
+  put in parentheses. -/
+  | operand
+  deriving DecidableEq
+
+/-- Whether the action is a `let_`, a `seq` or an `ite`, the forms laid out
+as statements. -/
+def isStmt {Γ : Ctx} {τ : Ty} : Action S Γ τ → Bool
+  | .let_ .. | .seq .. | .ite .. => true
+  | _ => false
+
+/-- Whether the action is an `ite`, which an `else` can chain to. -/
+def isIte {Γ : Ctx} {τ : Ty} : Action S Γ τ → Bool
+  | .ite .. => true
+  | _ => false
+
+/-- Whether the action is `skip`: a constant of type `unit`. An `if` whose
+`else` is `skip` is printed without it, and a call whose argument is
+`skip` without the argument. -/
+def isSkip : {Γ : Ctx} → {τ : Ty} → Action S Γ τ → Bool
+  | _, τ, .const _ => τ.width == 0
+  | _, _, _ => false
+
+/-- `f` in parentheses if `b`. -/
+def parenIf (b : Bool) (f : Format) : Format :=
+  if b then Format.paren f else f
+
+/-- Prints an action at the position `p`, with `names` the names the
+variables of `Γ` are printed with, innermost first (see `freshName`).
+Statements:
+
+- `let x = e in` and the body on the next line;
+- `a;` and `b` on the next line, so a sequence is one statement per line;
+- `if c then t else e`, on one line if `t` and `e` are not statements and
+  it fits; otherwise `if c then t` and `else e` on lines of their own,
+  with a branch that is a statement indented below them, and `else if`
+  for a chain. The `else` is left out when `e` is `skip`.
+
+Expressions: `skip` for unit's value and other constants as literals,
+variables and instances by name, `abort`, unary operators as functions,
+binary operators infix (`a[b]` for `sel`), value calls as `q.first` when
+the argument is `skip` and `q.read(a)` otherwise, and action calls as
+`q.deq()`, `q.enq(v)`, and `rf.wr0(a, d)` when the argument is `a ++ d`. -/
+def fmt : {Γ : Ctx} → {τ : Ty} → Pos → Action S Γ τ → List String → Format
+  | _, τ, _, .const v, _ => if τ.width = 0 then "skip" else repr v
+  | _, _, _, .var x, names => (names[x.index]?.getD x.name : String)
+  | _, _, _, .abort, _ => "abort"
+  | _, _, p, .let_ x e body, names =>
+    let x' := freshName x names
+    parenIf (p = .inner || p = .operand)
+      (Format.text ("let " ++ x' ++ " = ") ++ Format.nest 2 (fmt .inner e names) ++ " in" ++
+        Format.line ++ fmt .stmt body (x' :: names))
+  | _, _, p, .seq a b, names =>
+    parenIf (p = .inner || p = .operand)
+      (fmt .stmt a names ++ ";" ++ Format.line ++ fmt .stmt b names)
+  | _, _, p, .ite c t e, names =>
+    -- `if c then` and the `then` branch. The break before an expression
+    -- branch is in the same group as the condition: Lean's formatter
+    -- measures a group that follows another as if it were flat, so a group
+    -- of its own would make a condition that fits break whenever the branch
+    -- does not.
+    let thenPart :=
+      let head := Format.text "if " ++ Format.nest 2 (fmt .inner c names) ++ " then"
+      if t.isStmt then head ++ Format.nest 2 (Format.line ++ fmt .stmt t names)
+      else Format.group (head ++ Format.nest 2 (Format.line ++ fmt .stmt t names))
+    let whole :=
+      if e.isSkip then thenPart
+      else
+        let elsePart :=
+          if e.isIte then Format.text "else " ++ fmt .stmt e names
+          else if e.isStmt then
+            Format.text "else" ++ Format.nest 2 (Format.line ++ fmt .stmt e names)
+          else Format.group (Format.text "else" ++ Format.nest 2 (Format.line ++ fmt .stmt e names))
+        if t.isStmt || e.isStmt then thenPart ++ Format.line ++ elsePart
+        else Format.group (thenPart ++ Format.line ++ elsePart)
+    parenIf (p = .inner || p = .operand) whole
+  | _, _, _, .unop op a, names => op.pretty (fmt .arg a names)
+  | _, _, p, .binop op a b, names =>
+    if op.isSel then fmt .operand a names ++ "[" ++ Format.nest 2 (fmt .arg b names) ++ "]"
+    else if p = .args && op.isConcat then
+      Format.group (fmt .arg a names ++ "," ++ Format.line ++ fmt .arg b names)
+    else
+      parenIf (p = .operand)
+        (Format.group (Format.nest 2
+          (fmt .operand a names ++ Format.text (" " ++ op.symbol) ++ Format.line ++
+            fmt .operand b names)))
+  | _, _, _, .callValue i m arg, names =>
+    let callee := Format.text (S[i].1 ++ "." ++ S[i].2.values[m].name)
+    if arg.isSkip then callee else callee ++ "(" ++ Format.nest 2 (fmt .arg arg names) ++ ")"
+  | _, _, _, .callAction i m arg, names =>
+    let callee := Format.text (S[i].1 ++ "." ++ S[i].2.actions[m].name)
+    if arg.isSkip then callee ++ "()"
+    else callee ++ "(" ++ Format.nest 2 (fmt .args arg names) ++ ")"
+
+/-- Prints an action as a statement, its variables named as the context
+names them. -/
+def pretty {Γ : Ctx} {τ : Ty} (a : Action S Γ τ) : Format := fmt .stmt a (Γ.map (·.1))
+
+end Action
+
+/-! ## Modules and designs -/
+
+/-- `rule name @clock =` and the body below it. -/
+def Rule.pretty {S : Scope} (r : Rule S) : Format :=
+  Format.text ("rule " ++ r.name ++ " @" ++ r.clock ++ " =") ++
+    Format.nest 2 (Format.line ++ r.body.pretty)
+
+/-- `value name : arg -> ret @clock`. -/
+def ValueSig.pretty (v : ValueSig) : Format :=
+  Format.text ("value " ++ v.name ++ " : ") ++ v.arg.pretty ++ " -> " ++ v.ret.pretty ++
+    Format.text (" @" ++ v.clock)
+
+/-- `action name : arg @clock`. -/
+def ActionSig.pretty (a : ActionSig) : Format :=
+  Format.text ("action " ++ a.name ++ " : ") ++ a.arg.pretty ++ Format.text (" @" ++ a.clock)
+
+/-- `{ value get : unit -> bits 8 @clk; action put : bits 8 @clk }`, or
+`{}`. An interface longer than the line has one method per line, indented
+twice as deep as a module's contents so that the two do not mix. -/
+def Interface.pretty (I : Interface) : Format :=
+  match I.values.map ValueSig.pretty ++ I.actions.map ActionSig.pretty with
+  | [] => "{}"
+  | sigs =>
+    Format.group
+      ("{" ++ Format.nest 4 (Format.line ++ Format.joinSep sigs (";" ++ Format.line)) ++ " }")
+
+/-- `mem name : [bits 2] bits 8 @clock`: the address type in brackets, then
+the entry type. The initial contents are a function, and are not
+printed. -/
+def Mem.pretty (name : String) (m : Mem) : Format :=
+  Format.text ("mem " ++ name ++ " : [") ++ (Ty.bits m.addr).pretty ++ "] " ++
+    (Ty.bits m.data).pretty ++ Format.text (" @" ++ m.clock)
+
+/-- `reg name : ty @clock = init`, then `reset rs` if the register has a
+reset. -/
+def Reg.pretty (name : String) (r : Reg) : Format :=
+  Format.text ("reg " ++ name ++ " : ") ++ r.ty.pretty ++ Format.text (" @" ++ r.clock ++ " = ") ++
+    r.ty.prettyValue r.init ++
+    (match r.reset with
+     | some rs => Format.text (" reset " ++ rs)
+     | none => Format.nil)
+
+/-- How a schedule names an item: a rule by its name, then `inst q`,
+`value get` and `action put`. -/
+def SchedItem.pretty {S : Scope} (body : Body S) :
+    SchedItem S body.iface body.rules.length → Format
+  | .rule i => body.rules[i].name
+  | .inst j => "inst " ++ S[j].1
+  | .value m => "value " ++ body.iface.values[m].name
+  | .action m => "action " ++ body.iface.actions[m].name
+
+/-- `schedule c = [a; b; inst q]`, or nothing if the body has nothing to do
+on the clock `c`. A long schedule fills its lines. -/
+def Body.prettySchedule {S : Scope} (body : Body S) (c : String) : Option Format :=
+  match body.schedule c with
+  | [] => none
+  | items =>
+    some (Format.text ("schedule " ++ c ++ " = ") ++
+      Format.fill (Format.nest 4
+        ("[" ++ Format.joinSep (items.map (SchedItem.pretty body)) (";" ++ Format.line) ++ "]")))
+
+/-- `method name(arg) =` and the body below it. Value and action methods
+look the same; the interface says which is which. -/
+def Body.prettyMethod (name : String) (body : Format) : Format :=
+  Format.text ("method " ++ name ++ "(arg) =") ++ Format.nest 2 (Format.line ++ body)
+
+namespace Module
+
+/-- Every clock the tree names, in a register, a memory, an extern's or a
+node's interface or a rule, in order of first appearance and without
+repeats:
+the schedules `Module.pretty` prints when it is not told the design's
+clocks. -/
+def clocks {I : Interface} (M : Module I) : List String :=
+  (go M).eraseDups
+where
+  /-- The clocks, with repeats. -/
+  go : {I : Interface} → Module I → List String
+    | _, reg r => [r.clock]
+    | _, mem m => [m.clock]
+    | _, extern _ I => I.values.map (·.clock) ++ I.actions.map (·.clock)
+    | _, @node S body children =>
+      body.iface.values.map (·.clock) ++ body.iface.actions.map (·.clock) ++
+        body.rules.map (·.clock) ++ (List.finRange S.length).flatMap fun j => go (children j)
+
+/-- 0 for a register, 1 for a memory, 2 for an extern and 3 for a node:
+the order in which a node lists its children. -/
+def kind {I : Interface} : Module I → Nat
+  | reg _ => 0
+  | mem _ => 1
+  | extern _ _ => 2
+  | node _ _ => 3
+
+/-- `extern name : iface`, or `extern name = ext : iface` when the extern
+the oracle knows as `ext` is instantiated under another name. -/
+def externLine (inst ext : String) (I : Interface) : Format :=
+  Format.text ("extern " ++ inst ++ (if ext = inst then "" else " = " ++ ext) ++ " : ") ++
+    I.pretty
+
+/-- `Module.pretty`, with the clocks whose schedules are printed. -/
+def prettyWith (clocks : List String) : {I : Interface} → String → Module I → Format
+  | _, name, reg r => r.pretty name
+  | _, name, mem m => m.pretty name
+  | _, name, extern e I => externLine name e I
+  | _, name, @node S body children =>
+    let kids := (List.finRange S.length).map fun j =>
+      let f := prettyWith clocks S[j].1 (children j)
+      ((children j).kind,
+        if (children j).kind = 3 then
+          Format.text ("inst " ++ S[j].1 ++ " =") ++ Format.nest 2 (Format.line ++ f)
+        else f)
+    let items : List Format :=
+      (kids.filter (·.1 == 0)).map (·.2) ++ (kids.filter (·.1 == 1)).map (·.2) ++
+        (kids.filter (·.1 == 2)).map (·.2) ++ (kids.filter (·.1 == 3)).map (·.2) ++
+        body.rules.map Rule.pretty ++
+        (List.finRange body.iface.values.length).map (fun m =>
+          Body.prettyMethod body.iface.values[m].name (body.values m).pretty) ++
+        (List.finRange body.iface.actions.length).map (fun m =>
+          Body.prettyMethod body.iface.actions[m].name (body.actions m).pretty) ++
+        clocks.filterMap body.prettySchedule
+    Format.text ("module " ++ name ++ " : ") ++ body.iface.pretty ++
+      Format.nest 2 (Format.join (items.map (Format.line ++ ·)))
+
+/-- Prints a module tree as the instance `name`. A register, a memory or an
+extern is one line. A node is `module name : iface` followed, indented, by
+its registers, its memories, its externs, its sub-modules (`inst q =` and
+the module below it), its rules, its methods, and its schedule for each of
+`clocks` on which it has one, each kind in scope order. -/
+def pretty (name : String) {I : Interface} (M : Module I) (clocks : List String := M.clocks) :
+    Format :=
+  prettyWith clocks name M
+
+end Module
+
+/-- `sync` or `async`. -/
+def ResetKind.pretty : ResetKind → String
+  | .sync => "sync"
+  | .async => "async"
+
+namespace Design
+
+/-- Prints a design: `design name`, a line `clock c` for each clock, a
+line `reset rs : sync @c` for each reset, then the top module as `top`,
+with a schedule for each of the design's clocks. -/
+def pretty (D : Design) : Format :=
+  let header : List Format :=
+    [Format.text ("design " ++ D.name)] ++ D.clocks.map (fun c => Format.text ("clock " ++ c)) ++
+      D.resets.map fun r =>
+        Format.text ("reset " ++ r.name ++ " : " ++ r.kind.pretty ++ " @" ++ r.clock)
+  Format.joinSep (header ++ [D.top.pretty "top" D.clocks]) Format.line
+
+/-- `Design.pretty` rendered at `width` columns. -/
+def toString (D : Design) (width : Nat := 80) : String := D.pretty.pretty width
+
+end Design
+
+/-! ## Outcomes -/
+
+/-- A mode's name, as the `tuna` program takes it. -/
+def Mode.name : Mode → String
+  | .fjfj => "fjfj"
+  | .strict => "strict"
+
+/-- The mode with the given name, if there is one. -/
+def Mode.ofString? : String → Option Mode
+  | "fjfj" => some .fjfj
+  | "strict" => some .strict
+  | _ => none
+
+/-- What went wrong, as a phrase: `abort`, `in q.first: abort`,
+`r.rd0 after a write earlier in the cycle`. A failure in a method names
+the call and then the method's own failure. -/
+def Failure.format : Failure → Format
+  | .abort => "abort"
+  | .repeatedActionCall inst => s!"a second action call on {inst}"
+  | .repeatedValueCall inst meth => s!"a second call of {inst}.{meth}"
+  | .valueMethodWrites inst meth => s!"value method {meth} calls an action method of {inst}"
+  | .inMethod inst meth why => Format.text s!"in {inst}.{meth}: " ++ why.format
+  | .noSuchRule name => s!"no rule named {name}"
+  | .read0AfterWrite reg => s!"{reg}.rd0 after a write earlier in the cycle"
+  | .read1AfterWrite1 reg => s!"{reg}.rd1 after a wr1 earlier in the cycle"
+  | .write0Conflict reg => s!"{reg}.wr0 after a write or an rd1 in the cycle"
+  | .write1Conflict reg => s!"{reg}.wr1 after another wr1 in the cycle"
+  | .externActionTwice inst meth => s!"{inst}.{meth} called twice in the cycle"
+
+instance : Std.ToFormat Failure := ⟨Failure.format⟩
+
+/-- The rules of a tick on one line, `fired: a, b`, and if any failed, a
+second line `failed: c (why)`. -/
+def Fired.format (r : Fired) : Format :=
+  let fired :=
+    Format.text ("fired: " ++ if r.fired.isEmpty then "nothing" else ", ".intercalate r.fired)
+  match r.failed with
+  | [] => fired
+  | fs =>
+    fired ++ Format.line ++ "failed: " ++
+      Format.joinSep (fs.map fun (n, f) => Format.text (n ++ " (") ++ f.format ++ ")") ", "
+
+/-- What the environment got from a tick, one entry per method called:
+`get = 0x05#8` or `get failed: why` for an output, `put ok` or `put
+failed: why` for an input. -/
+def TickOut.format {I : Interface} (out : TickOut I) : List Format :=
+  (List.finRange I.values.length).filterMap (fun m =>
+    (out.values m).map fun
+      | .ok v => Format.text (I.values[m].name ++ " = ") ++ I.values[m].ret.prettyValue v
+      | .error f => Format.text (I.values[m].name ++ " failed: ") ++ f.format) ++
+  (List.finRange I.actions.length).filterMap (fun m =>
+    (out.actions m).map fun
+      | .ok () => Format.text (I.actions[m].name ++ " ok")
+      | .error f => Format.text (I.actions[m].name ++ " failed: ") ++ f.format)
+
+end Tuna

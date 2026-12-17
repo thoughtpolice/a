@@ -1,0 +1,385 @@
+-- SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
+-- SPDX-License-Identifier: Apache-2.0
+
+module
+
+public import Tuna.Syntax
+
+/-!
+# Denotations and states
+
+What the semantics of later files share: the modes they run in, why a rule
+or a method call fails, the meaning of an instance as a state machine
+(`Denot`, Fjfj's ⟦·⟧), the meanings of a register and of a memory, the
+oracle that gives externs their meaning, and the state types of a module
+tree and a design.
+
+The kernel (`Tuna.Kernel`) builds a `Denot` for every module from these;
+the cycle semantics (`Tuna.Cycle`) reuses `Module.State`, `Module.init`,
+`Module.reset` and `Design.State`, so both semantics talk about the same
+states. See "Semantics 1: the kernel" in `notes/design.md`.
+-/
+
+@[expose] public section
+
+namespace Tuna
+
+/-! ## Modes and failures -/
+
+/-- Which variant of the semantics to run. The default is `fjfj`. Both
+semantics run both modes, and the modes differ only in the β check.
+
+- `fjfj`: Fjfj's semantics with one change: repeated calls of one value
+  method of one instance in one invocation are recorded but allowed, since
+  such a call has no effect and enforcing it dynamically would make
+  `flatten` unsound. Well-formedness rejects them statically instead.
+- `strict`: Fjfj's paper semantics, in which a repeated value call aborts
+  as a repeated action call does. -/
+inductive Mode where
+  | fjfj
+  | strict
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Why a rule or a method call failed. Every failure discards all the
+effects of the rule or method it happened in; the names are there only to
+say what happened, in the scope where it happened. -/
+inductive Failure where
+  /-- The program said `abort`. -/
+  | abort
+  /-- A second action call on the instance `inst` in one invocation of a
+  rule or method (Fjfj's restriction: the α check). -/
+  | repeatedActionCall (inst : String)
+  /-- A second call of value method `meth` of instance `inst` in one
+  invocation (the β check), in `Mode.strict` only. -/
+  | repeatedValueCall (inst meth : String)
+  /-- The body of value method `meth` made an action call on its
+  sub-instance `inst`; a value method may not change state. -/
+  | valueMethodWrites (inst meth : String)
+  /-- Method `meth` of instance `inst` failed with `why`. Failures nest as
+  calls do, so the outermost one names the caller's instance. -/
+  | inMethod (inst meth : String) (why : Failure)
+  /-- An event of a run named a rule the design does not have. -/
+  | noSuchRule (name : String)
+  /-- A port-0 read of the register or memory `reg` after a rule earlier
+  in the cycle wrote it, through either port (Kôika's Read0). A memory
+  counts as written whatever the addresses: it is the unit of conflicts,
+  as a register is. -/
+  | read0AfterWrite (reg : String)
+  /-- A port-1 read of the register or memory `reg` after a rule earlier
+  in the cycle wrote it through port 1 (Kôika's Read1). -/
+  | read1AfterWrite1 (reg : String)
+  /-- A port-0 write of the register or memory `reg` after a write through
+  either port or a port-1 read, earlier in the cycle or in the same rule
+  (Kôika's Write0). -/
+  | write0Conflict (reg : String)
+  /-- A port-1 write of the register or memory `reg` after another port-1
+  write, earlier in the cycle or in the same rule (Kôika's Write1). -/
+  | write1Conflict (reg : String)
+  /-- A second call of action method `meth` of the extern `inst` in one
+  cycle. -/
+  | externActionTwice (inst meth : String)
+  deriving DecidableEq, Repr
+
+/-! ## Denotations -/
+
+/-- The meaning of an instance offering the interface `I`, as a state
+machine (Fjfj's ⟦M⟧): a state type, an initial state, rules that change
+the state, and the interface's methods as functions on the state. A rule
+or method either succeeds or fails with a `Failure`, in which case nothing
+it did takes effect. Registers, externs and module bodies all have one, so
+code using an instance depends only on its meaning, never on its syntax. -/
+structure Denot (I : Interface) where
+  /-- What the instance remembers between rules. -/
+  State : Type
+  /-- The state at the start of simulation. -/
+  init : State
+  /-- The instance's own rules, and those of everything inside it, by name.
+  Each is one atomic transition. -/
+  rules : List (String × (State → Except Failure State))
+  /-- Value method `m` on a state and an argument: a result, or a failure.
+  It changes nothing. -/
+  value : (m : Fin I.values.length) → State → I.values[m].arg.denote →
+    Except Failure I.values[m].ret.denote
+  /-- Action method `m` on a state and an argument: the state after it, or
+  a failure. -/
+  action : (m : Fin I.actions.length) → State → I.actions[m].arg.denote → Except Failure State
+  /-- The effect of the reset signal with the given name: registers with
+  that reset go back to their initial values. -/
+  reset : String → State → State
+  /-- The effect of the end of a cycle of the given clock on the state an
+  extern keeps itself. The kernel has no cycles and never uses it; for a
+  register or a module body it is the identity at registers and pointwise
+  at bodies, since the cycle semantics commits registers itself. -/
+  tick : String → State → State
+  /-- Prints a state. -/
+  format : State → Std.Format
+
+/-- A `Denot` whose state type is fixed in advance: every field of a
+`Denot` but `State`, which is the parameter `σ`. A recursion that has to
+produce the denotation of a module at a state type it already knows (the
+kernel's `Module.denotOn`) produces one of these, so the state type of the
+result is the known one by definition. -/
+structure Denot.On (I : Interface) (σ : Type) where
+  init : σ
+  rules : List (String × (σ → Except Failure σ))
+  value : (m : Fin I.values.length) → σ → I.values[m].arg.denote →
+    Except Failure I.values[m].ret.denote
+  action : (m : Fin I.actions.length) → σ → I.actions[m].arg.denote → Except Failure σ
+  reset : String → σ → σ
+  tick : String → σ → σ
+  format : σ → Std.Format
+
+namespace Denot
+
+variable {I : Interface}
+
+/-- A denotation, its state type moved to the parameter. -/
+def toOn (d : Denot I) : Denot.On I d.State where
+  init := d.init
+  rules := d.rules
+  value := d.value
+  action := d.action
+  reset := d.reset
+  tick := d.tick
+  format := d.format
+
+/-- A denotation at a fixed state type, as a `Denot` with that state type. -/
+def On.toDenot {σ : Type} (d : Denot.On I σ) : Denot I where
+  State := σ
+  init := d.init
+  rules := d.rules
+  value := d.value
+  action := d.action
+  reset := d.reset
+  tick := d.tick
+  format := d.format
+
+@[simp] theorem toOn_toDenot (d : Denot I) : d.toOn.toDenot = d := rfl
+
+@[simp] theorem On.toDenot_State {σ : Type} (d : Denot.On I σ) : d.toDenot.State = σ := rfl
+
+/-- The denotation of an instance none of whose methods ever succeeds: no
+state worth the name (`Unit`), no rules, and every method call fails with
+`.abort`. It is what an extern means when nothing says otherwise. -/
+def stuck (I : Interface) : Denot I where
+  State := Unit
+  init := ()
+  rules := []
+  value _ _ _ := .error .abort
+  action _ _ _ := .error .abort
+  reset _ s := s
+  tick _ s := s
+  format _ := "()"
+
+/-- The denotation of a stateless combinational function `f`, such as the
+externs of the pipeline example: one value method that always succeeds
+with `f` of its argument, and nothing else. -/
+def ofFunction {sig : ValueSig} (f : sig.arg.denote → sig.ret.denote) : Denot ⟨[sig], []⟩ where
+  State := Unit
+  init := ()
+  rules := []
+  value
+    | ⟨0, _⟩, _, a => .ok (f a)
+    | ⟨_ + 1, h⟩, _, _ => absurd h (by simp)
+  action m := m.elim0
+  reset _ s := s
+  tick _ s := s
+  format _ := "()"
+
+end Denot
+
+/-! ## Registers -/
+
+/-- A register's meaning: its state is its value. `rd0` and `rd1` return
+it and `wr0` and `wr1` replace it, so in the kernel, where a rule's reads
+see the state the rule started in and its writes are applied when it
+ends, the two ports differ only in the cycle semantics. A reset puts
+`init` back if it is the register's reset. A register has no rules, and
+its value at the end of a cycle is the cycle semantics' business, so
+`tick` changes nothing. -/
+def Reg.denot (r : Reg) : Denot r.iface where
+  State := r.ty.denote
+  init := r.init
+  rules := []
+  value
+    | ⟨0, _⟩, s, _ => .ok s
+    | ⟨1, _⟩, s, _ => .ok s
+    | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Reg.iface])
+  action
+    | ⟨0, _⟩, _, v => .ok v
+    | ⟨1, _⟩, _, v => .ok v
+    | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Reg.iface])
+  reset rs s := if r.reset = some rs then r.init else s
+  tick _ s := s
+  format s := repr s
+
+/-! ## Memories -/
+
+/-- The contents of the memory `m`: an entry for every address. -/
+abbrev Mem.Contents (m : Mem) : Type := BitVec m.addr → BitVec m.data
+
+/-- The contents `s` with the entry at `a` replaced by `d`. -/
+def Mem.update {m : Mem} (s : m.Contents) (a : BitVec m.addr) (d : BitVec m.data) :
+    m.Contents :=
+  fun a' => if a' = a then d else s a'
+
+/-- The contents `s` after the write whose argument is `v`, the address
+above the data (`Mem.splitWrite`). -/
+def Mem.write {m : Mem} (s : m.Contents) (v : BitVec (m.addr + m.data)) : m.Contents :=
+  Mem.update s (m.splitWrite v).1 (m.splitWrite v).2
+
+@[simp] theorem Mem.update_same {m : Mem} (s : m.Contents) (a : BitVec m.addr)
+    (d : BitVec m.data) : Mem.update s a d a = d := by
+  simp [Mem.update]
+
+theorem Mem.update_ne {m : Mem} (s : m.Contents) {a a' : BitVec m.addr} (d : BitVec m.data)
+    (h : a' ≠ a) : Mem.update s a d a' = s a' := by
+  simp [Mem.update, h]
+
+/-- Writing `a ++ d` writes `d` at `a`. -/
+@[simp] theorem Mem.write_append {m : Mem} (s : m.Contents) (a : BitVec m.addr)
+    (d : BitVec m.data) : Mem.write s (a ++ d) = Mem.update s a d := by
+  simp [Mem.write]
+
+/-- A memory's meaning: its state is its contents. `rd0` and `rd1` return
+the entry at their address; `wr0` and `wr1` replace the entry at the
+address of their argument (`Mem.write`). As for a register, the ports
+differ only in the cycle semantics. A memory has no reset and no rules,
+and its contents at the end of a cycle are the cycle semantics' business,
+so `reset` and `tick` change nothing. -/
+def Mem.denot (m : Mem) : Denot m.iface where
+  State := m.Contents
+  init := m.init
+  rules := []
+  value
+    | ⟨0, _⟩, s, a => .ok (s a)
+    | ⟨1, _⟩, s, a => .ok (s a)
+    | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Mem.iface])
+  action
+    | ⟨0, _⟩, s, v => .ok (Mem.write s v)
+    | ⟨1, _⟩, s, v => .ok (Mem.write s v)
+    | ⟨_ + 2, h⟩, _, _ => absurd h (by simp [Mem.iface])
+  reset _ s := s
+  tick _ s := s
+  format s := Mem.formatEntries s
+
+/-! ## Oracles -/
+
+/-- The meaning of every extern, by its name and interface. An extern is
+an instance whose behaviour the design does not define: a combinational
+function, a vendor RAM, a synchronizer, or a specification. The semantics
+take an oracle as a parameter. -/
+structure Oracle where
+  denot : (name : String) → (I : Interface) → Denot I
+
+namespace Oracle
+
+/-- The oracle under which every extern is `Denot.stuck`: a call to any
+extern fails with `.abort`. Enough for designs without externs. -/
+def empty : Oracle := ⟨fun _ I => Denot.stuck I⟩
+
+/-- The oracle given by a table from extern names to denotations. A
+denotation applies to an extern of that name if its interface is the
+extern's; an extern the table does not cover is `Denot.stuck`. The first
+matching entry wins. -/
+def ofList (table : List (String × (Σ I : Interface, Denot I))) : Oracle :=
+  ⟨fun name I => find name I table⟩
+where
+  /-- The first entry for `name` at interface `I`, cast to `Denot I`. -/
+  find (name : String) (I : Interface) : List (String × (Σ I : Interface, Denot I)) → Denot I
+    | [] => Denot.stuck I
+    | (n, ⟨J, d⟩) :: rest => if h : n = name ∧ J = I then h.2 ▸ d else find name I rest
+
+end Oracle
+
+/-! ## States of module trees -/
+
+/-- Prints named fields as a record, `{ a := x, b := y }`, or `{}` when
+there are none. States of module bodies print this way. A record longer
+than the line fills each line with as many fields as fit, so a design with
+many registers takes a few lines rather than one per register. -/
+def formatRecord (fields : List (String × Std.Format)) : Std.Format :=
+  match fields with
+  | [] => "{}"
+  | _ =>
+    Std.Format.bracketFill "{ "
+      (Std.Format.joinSep (fields.map fun (n, f) => Std.Format.text (n ++ " := ") ++ f)
+        ("," ++ Std.Format.line))
+      " }"
+
+/-- The dependent function `f` with its value at `j` replaced by `v`. It is
+how a step of one sub-instance becomes a step of the product state, and how
+the kernel records an action call. -/
+def updateAt {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k) (j : Fin n) (v : β j) :
+    (k : Fin n) → β k :=
+  fun k => if h : k = j then h ▸ v else f k
+
+@[simp] theorem updateAt_same {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k)
+    (j : Fin n) (v : β j) : updateAt f j v j = v := by
+  simp [updateAt]
+
+theorem updateAt_ne {n : Nat} {β : Fin n → Sort _} (f : (k : Fin n) → β k) {j k : Fin n}
+    (v : β j) (h : k ≠ j) : updateAt f j v k = f k := by
+  simp [updateAt, h]
+
+namespace Module
+
+/-- The state of a module tree under the oracle `O`: a register's value, a
+memory's contents, an extern's state as the oracle has it, and at a node
+one state per child. It does not depend on the mode, and the kernel's
+denotation of `M` has exactly this state type. -/
+def State (O : Oracle) : {I : Interface} → Module I → Type
+  | _, reg r => r.ty.denote
+  | _, mem m => m.Contents
+  | _, extern name I => (O.denot name I).State
+  | _, @node S _ children => (j : Fin S.length) → (children j).State O
+
+/-- The state a module tree starts simulation in: every register and every
+memory at its `init`, every extern at the oracle's initial state. -/
+def init (O : Oracle) : {I : Interface} → (M : Module I) → M.State O
+  | _, reg r => r.init
+  | _, mem m => m.init
+  | _, extern name I => (O.denot name I).init
+  | _, node _ children => fun j => (children j).init O
+
+/-- The effect of the reset `rs` on a module tree: every register with that
+reset goes back to `init`, every extern does what the oracle says, and
+nothing else changes; memories have no reset. -/
+def reset (O : Oracle) : {I : Interface} → (M : Module I) → String → M.State O → M.State O
+  | _, reg r, rs, s => r.denot.reset rs s
+  | _, mem m, rs, s => m.denot.reset rs s
+  | _, extern name I, rs, s => (O.denot name I).reset rs s
+  | _, node _ children, rs, s => fun j => (children j).reset O rs (s j)
+
+/-- Prints a state of a module tree as nested records named by instance,
+`{ r := 0x1#8, q := { valid := 0x0#1, data := 0x0#8 } }`, a memory as its
+first entries, `[0x00#8, 0x03#8]`. -/
+def format (O : Oracle) : {I : Interface} → (M : Module I) → M.State O → Std.Format
+  | _, reg r, s => r.denot.format s
+  | _, mem m, s => m.denot.format s
+  | _, extern name I, s => (O.denot name I).format s
+  | _, @node S _ children, s =>
+    formatRecord ((List.finRange S.length).map fun j => (S[j].1, (children j).format O (s j)))
+
+end Module
+
+/-! ## States of designs -/
+
+namespace Design
+
+/-- The state of a design: its top module's. -/
+def State (O : Oracle) (D : Design) : Type := D.top.State O
+
+/-- The state a design starts simulation in. -/
+def init (O : Oracle) (D : Design) : D.State O := D.top.init O
+
+/-- Applies the reset `rs`. A reset cannot fail. -/
+def reset (O : Oracle) (D : Design) (rs : String) (s : D.State O) : D.State O :=
+  D.top.reset O rs s
+
+/-- Prints a state of the design as nested records named by instance. -/
+def formatState (O : Oracle) (D : Design) (s : D.State O) : Std.Format := D.top.format O s
+
+end Design
+
+end Tuna
