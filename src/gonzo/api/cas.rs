@@ -34,6 +34,20 @@ const MAX_BATCH_DIGESTS: usize = 10_000;
 /// Most bytes the compressed blobs of one BatchUpdateBlobs may expand to.
 const MAX_BATCH_DECOMPRESSED_SIZE: i64 = 64 * 1024 * 1024;
 
+/// More than a digest takes in a request, with the fields around it: 64 hex
+/// digits, a size, and their tags and lengths.
+const MAX_DIGEST_MESSAGE_SIZE: usize = 128;
+
+/// The largest request the service reads: the larger of a full batch and the
+/// longest splice. [`MAX_BATCH_TOTAL_SIZE`], which clients are told, counts
+/// only the blobs' contents, so a batch of many small blobs is a larger
+/// message than that; tonic's default limit of 4 MiB would refuse it.
+const MAX_REQUEST_SIZE: usize = {
+    let batch = MAX_BATCH_TOTAL_SIZE as usize + MAX_BATCH_DIGESTS * MAX_DIGEST_MESSAGE_SIZE;
+    let splice = MAX_MANIFEST_CHUNK_COUNT * MAX_DIGEST_MESSAGE_SIZE;
+    if batch > splice { batch } else { splice }
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone)]
@@ -786,8 +800,9 @@ struct DirectoryLink {
 
 /// The CAS gRPC service, as the generated server serves it but for GetTree,
 /// which this answers itself so that its pages carry stored Directories as
-/// they are ([`RawGetTreeResponse`]). Configured as the generated server is
-/// here: tonic's defaults.
+/// they are ([`RawGetTreeResponse`]). Both are configured with tonic's
+/// defaults, but that the generated server reads requests of up to
+/// [`MAX_REQUEST_SIZE`]; GetTree's are small.
 #[derive(Clone)]
 pub struct CasServer {
     service: ContentAddressableStorageService,
@@ -801,7 +816,8 @@ impl CasServer {
         Self {
             generated: content_addressable_storage_server::ContentAddressableStorageServer::new(
                 service.clone(),
-            ),
+            )
+            .max_decoding_message_size(MAX_REQUEST_SIZE),
             service,
         }
     }

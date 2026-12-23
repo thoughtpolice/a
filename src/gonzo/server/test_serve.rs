@@ -12,6 +12,11 @@ use bytes::Bytes;
 use dial9::Dial9TokioHandle;
 use futures::{StreamExt as _, TryStreamExt as _};
 use prost::Message as _;
+use protos::build::bazel::remote::execution::v2::{
+    BatchUpdateBlobsRequest, Digest, GetCapabilitiesRequest, SpliceBlobRequest,
+    batch_update_blobs_request, capabilities_client::CapabilitiesClient,
+    content_addressable_storage_client::ContentAddressableStorageClient,
+};
 use protos::google::bytestream::{WriteRequest, byte_stream_client::ByteStreamClient};
 use sha2::{Digest as _, Sha256};
 use tonic::transport::{Channel, Endpoint};
@@ -93,6 +98,82 @@ impl Drop for Server {
         }
         self.task.abort();
     }
+}
+
+/// The most blobs in the largest batch the server advertises: with each
+/// blob's digest beside it, a message over tonic's default limit of 4 MiB.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_batch_of_small_blobs_is_stored() {
+    const BLOBS: usize = 10_000;
+    let server = Server::start().await;
+    let channel = server.channel().await;
+    let batch_bytes = CapabilitiesClient::new(channel.clone())
+        .get_capabilities(GetCapabilitiesRequest::default())
+        .await
+        .expect("capabilities")
+        .into_inner()
+        .cache_capabilities
+        .expect("cache capabilities")
+        .max_batch_total_size_bytes as usize;
+
+    let requests = (0..BLOBS)
+        .map(|i| {
+            let mut data = vec![0u8; batch_bytes / BLOBS];
+            data[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            batch_update_blobs_request::Request {
+                digest: Some(Digest {
+                    hash: hex::encode(Sha256::digest(&data)),
+                    size_bytes: data.len() as i64,
+                }),
+                data: data.into(),
+                compressor: 0,
+            }
+        })
+        .collect();
+    let batch = BatchUpdateBlobsRequest {
+        requests,
+        ..Default::default()
+    };
+    assert!(batch.encoded_len() > 4 * 1024 * 1024);
+
+    let stored = ContentAddressableStorageClient::new(channel)
+        .batch_update_blobs(batch)
+        .await
+        .expect("a batch within the advertised limit")
+        .into_inner()
+        .responses;
+    assert_eq!(stored.len(), BLOBS);
+    assert!(
+        stored
+            .iter()
+            .all(|r| r.status.as_ref().is_some_and(|s| s.code == 0))
+    );
+}
+
+/// The longest splice the server takes is over 4 MiB too: it gets as far as
+/// looking for the chunks, which are not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_longest_splice_is_read() {
+    let server = Server::start().await;
+    let chunk = Digest {
+        hash: hex::encode(Sha256::digest(b"chunk")),
+        size_bytes: 5,
+    };
+    let splice = SpliceBlobRequest {
+        blob_digest: Some(Digest {
+            hash: hex::encode(Sha256::digest(b"blob")),
+            size_bytes: 5 * storage::MAX_MANIFEST_CHUNK_COUNT as i64,
+        }),
+        chunk_digests: vec![chunk; storage::MAX_MANIFEST_CHUNK_COUNT],
+        ..Default::default()
+    };
+    assert!(splice.encoded_len() > 4 * 1024 * 1024);
+
+    let missing = ContentAddressableStorageClient::new(server.channel().await)
+        .splice_blob(splice)
+        .await
+        .expect_err("no such chunks");
+    assert_eq!(missing.code(), tonic::Code::NotFound, "{missing}");
 }
 
 /// The messages of a Write of `data`, `step` bytes each.

@@ -53,7 +53,7 @@ impl capabilities_server::Capabilities for CapabilitiesService {
                 update_enabled: true,
             }),
             cache_priority_capabilities: None,
-            max_batch_total_size_bytes: 4000000,
+            max_batch_total_size_bytes: super::helpers::MAX_BATCH_TOTAL_SIZE,
             symlink_absolute_path_strategy: Allowed.into(),
             supported_batch_update_compressors: vec![Zstd.into()],
             supported_compressors: vec![Zstd.into()],
