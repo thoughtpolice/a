@@ -19,7 +19,7 @@ def __download_file(ctx: AnalysisContext) -> list[Provider]:
     hash = ctx.attrs.hash
     if hash == None or hash == "":
         hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        warning("expected a hash for the tarball, this will always fail")
+        print("warning: expected a hash for the tarball, this will always fail")
 
     output = ctx.actions.declare_output(ctx.label.name, has_content_based_path = False)
     ctx.actions.download_file(
