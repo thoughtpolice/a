@@ -15,6 +15,9 @@ fails, and unset keeps upstream's /bin/sh. Make escapes whitespace and quotes
 in that shell's path, so a path containing spaces stays one program name.
 [patches/README.md](patches/README.md) describes both patches.
 
+`:make-tmpdir` is the same program, but `--output-sync` keeps its temporary files
+in TMPDIR. Upstream's always go to `/tmp`, and without one it never exits.
+
 ## Tests
 
 An integration Makefile builds and runs a program with the GCC 4.7.4 stage3

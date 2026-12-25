@@ -269,6 +269,54 @@ c_binary(
     toolchain = CC,
 )
 
+# --output-sync keeps what each job prints in a tmpfile(), and make recurses
+# without end reporting that it could not open one. This make, for the reference
+# build of glibc, opens them in TMPDIR; :make stays as every later stage has it.
+export_file(name = "tmpfile.c")
+
+c_object(
+    name = "tmpfile.o",
+    src = ":tmpfile.c",
+    defines = ["_GNU_SOURCE=1"],
+    flags = [
+        "-O2",
+        "-std=c99",
+        "-Werror",
+    ],
+    object_name = "tmpfile.o",
+    toolchain = CC,
+)
+
+c_object(
+    name = "output-tmpdir.o",
+    src = ":source[output.c]",
+    defines = [
+        "HAVE_CONFIG_H=1",
+        "tmpfile=bootstrap_tmpfile",
+    ],
+    flags = [
+        "-O2",
+        "-Werror",
+    ],
+    logical_includes = [
+        ".",
+        "glob",
+    ],
+    logical_source = "output.c",
+    object_name = "output.o",
+    source_tree = ":source",
+    toolchain = CC,
+)
+
+c_binary(
+    name = "make-tmpdir",
+    libraries = [":libglob.a"],
+    objects = [":{}.o".format("output-tmpdir" if path == "output.c" else path) for path in SOURCES] + [":tmpfile.o"],
+    output = "make",
+    runtime = GCC + ":stage3-link-runtime",
+    toolchain = CC,
+)
+
 command_test(
     name = "version",
     args = ["--version"],
