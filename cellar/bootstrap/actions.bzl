@@ -32,6 +32,9 @@ def _generate_action(ctx):
         if ctx.attrs.directory or ctx.attrs.chdir != None or ctx.attrs.output_flags:
             fail("stdout capture requires a file output without output flags or chdir")
         capture = cmd_args(ctx.attrs.capture[RunInfo])
+        if ctx.attrs.stdin != None or ctx.attrs.working_directory != None:
+            # Either may lie inside an input tree.
+            capture.add(cmd_args(hidden = ctx.attrs.inputs))
         if ctx.attrs.stdin != None:
             capture.add("--stdin", ctx.attrs.stdin)
         if ctx.attrs.working_directory != None:
