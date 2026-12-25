@@ -1,4 +1,39 @@
-<file:../buck/config/common>
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Cellar is a cell of the repository around it and also a project of its own,
+# with no prelude and no other cell: run buck2 from inside this directory. The
+# bootstrap is the same either way, but the two share no outputs.
 
 [cells]
-cellar = .
+depot-cellar = .
+
+[cell_aliases]
+cellar = depot-cellar
+root = depot-cellar
+
+[buildfile]
+name = BUILD
+
+# Everything below matters only to the project of its own; within the
+# repository, Buck reads these from the root's .buckconfig, which has the same.
+
+[parser]
+target_platform_detector_spec = \
+    target:cellar//bootstrap/stage2/aarch64/...->cellar//cfg:arm64-linux \
+    target:cellar//...->cellar//cfg:amd64-linux
+
+[buck2]
+sqlite_materializer_state = true
+sqlite_dep_file_state = true
+defer_write_actions = true
+declare_output_has_content_based_path_default = true
+action_has_content_based_path_default = true
+test_builds_targets = true
+infer_target_names = true
+
+[buck2_re_client]
+grpc_timeout = 900
+
+[test]
+default_exclude_labels = external-data

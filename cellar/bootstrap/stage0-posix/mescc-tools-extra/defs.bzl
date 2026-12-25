@@ -27,7 +27,7 @@ def __cc(ctx: AnalysisContext) -> list[Provider]:
     def libc(path):
         return cmd_args(m2libc, format = "{}/" + path.format(arch = arch))
 
-    preprocessed = ctx.actions.declare_output(name + ".c")
+    preprocessed = ctx.actions.declare_output(name + ".c", has_content_based_path = True)
     ctx.actions.run(
         cmd_args(
             tool("M2-Mesoplanet"),
@@ -47,7 +47,7 @@ def __cc(ctx: AnalysisContext) -> list[Provider]:
     )
 
     # The driver compiles with debug information unless the target is UEFI.
-    m1 = ctx.actions.declare_output(name + ".M1")
+    m1 = ctx.actions.declare_output(name + ".M1", has_content_based_path = True)
     ctx.actions.run(
         cmd_args(
             tool("M2-Planet"),
@@ -63,7 +63,7 @@ def __cc(ctx: AnalysisContext) -> list[Provider]:
         clear_environment = True,
     )
 
-    footer = ctx.actions.declare_output(name + "-footer.M1")
+    footer = ctx.actions.declare_output(name + "-footer.M1", has_content_based_path = True)
     ctx.actions.run(
         cmd_args(
             tool("blood-elf"),
@@ -80,7 +80,7 @@ def __cc(ctx: AnalysisContext) -> list[Provider]:
 
     # Every one of these programs includes <stdio.h>, for which the driver
     # links the full libc rather than the core.
-    hex2 = ctx.actions.declare_output(name + ".hex2")
+    hex2 = ctx.actions.declare_output(name + ".hex2", has_content_based_path = True)
     ctx.actions.run(
         cmd_args(
             tool("M1"),
@@ -102,7 +102,7 @@ def __cc(ctx: AnalysisContext) -> list[Provider]:
         clear_environment = True,
     )
 
-    output = ctx.actions.declare_output(name)
+    output = ctx.actions.declare_output(name, has_content_based_path = True)
     ctx.actions.run(
         cmd_args(
             tool("hex2"),

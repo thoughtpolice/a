@@ -850,9 +850,8 @@ rustc_flags = select({
 Targets are configured with modifiers, not target platforms. The root
 `PACKAGE` sets the host's cpu and os, cgo off, and debug mode, from
 `buck/platforms/modifiers.bzl`. PACKAGE files apply by directory rather than by
-cell, so that reaches every cell under the repository root. A PACKAGE file
-further down overrides it: `cellar//PACKAGE` pins the bootstrap to x86_64
-Linux. On the command line, `-m` overrides both:
+cell, so that reaches every cell under the repository root, except where a
+PACKAGE file further down overrides it. On the command line, `-m` overrides both:
 
 ```bash
 buck2 build -m release //src/app
@@ -870,7 +869,10 @@ dependency in a given mode whatever its users are built in, as a tool that
 tests run and that must be fast, wrap it in `shims.mode_binary(name, actual,
 mode = "release")`, a transition that changes only the build mode.
 
-There is no `parser.target_platform_detector_spec`. Don't reach for
+`parser.target_platform_detector_spec` is for `cellar` alone. The bootstrap has
+its own two platforms, in `cellar//cfg`, and `buck/shims/package.bzl` passes
+them through without adding a modifier, so that no build mode, modifier or
+change to the repository's platforms rebuilds it. For everything else, don't reach for
 `--target-platforms`, `default_target_platform` or `configured_alias` either:
 they only choose the platform the modifiers start from, and the root
 `PACKAGE`'s modifiers then put the host's cpu and os back, so
@@ -898,7 +900,8 @@ buck2 build @mode//buildbuddy cellar//bootstrap/...
 ```
 
 Without remote execution, such a target finds no executor and
-fails to configure. `buck2_re_client.container_image` names the image remote
+fails to configure, except in `cellar`, whose rules make it incompatible so
+that `...` skips it. `buck2_re_client.container_image` names the image remote
 Linux actions run in, and `buck2.local_sandbox_read_paths` and
 `local_sandbox_write_paths` replace the paths a sandboxed local action may
 read and write.

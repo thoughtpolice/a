@@ -269,6 +269,7 @@ def generate_platforms(variants, constraints = []):
     # the current execution platform that buck2 is running on.
     default_alias_prefix = "none//fake:nonexistent"
     foreign_remote = []
+    cellar_executors = []
     for (cpu, os) in variants:
         cpu_configuration = "config//cpu:{}".format(cpu)
         os_configuration = "config//os:{}".format(os)
@@ -322,6 +323,23 @@ def generate_platforms(variants, constraints = []):
                 os = os,
             )
 
+        # The cellar has configurations of its own, so that nothing here can
+        # rebuild its bootstrap, and its actions run on executors that present
+        # them: the client's, configured as :default is, and with remote
+        # execution on, the Linux workers of any cpu.
+        if os == "linux" and (host or re_choice == "full-remote"):
+            remote = re_choice == "full-remote" and not (host and cpu == "arm64")
+            __execution_platform(
+                name = "cellar-{}".format(_RE_ARCH[cpu]),
+                platform = "cellar//cfg:{}-linux".format(_RE_ARCH[cpu]),
+                local_enabled = host,
+                remote_enabled = remote,
+                cache_enabled = re_choice != "none",
+                cpu = cpu,
+                os = os,
+            )
+            cellar_executors.append(":cellar-{}".format(_RE_ARCH[cpu]))
+
     if re_choice == "full-remote":
         suffix = "remote" if host_info().os.is_linux and not host_info().arch.is_aarch64 else "cached"
         shims.alias(
@@ -346,7 +364,7 @@ def generate_platforms(variants, constraints = []):
     # and never on the client. Without it, such a target finds no executor.
     __execution_platforms(
         name = "execution",
-        registrations = [":default"] + (foreign_remote if re_choice == "full-remote" else []),
+        registrations = [":default"] + (foreign_remote if re_choice == "full-remote" else []) + cellar_executors,
     )
 
 # NOTE: keep the list of default platforms here instead of in BUILD. why?

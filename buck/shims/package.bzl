@@ -136,10 +136,32 @@ def _srclint(sources: bool) -> None:
 
 # MARK: Modifiers
 
+# The cellar's targets have the configurations its own cfg package defines and
+# nothing else: any modifier here, or a label the prelude makes up, would
+# change every output path of the bootstrap and rebuild all of it.
+_CELLAR_PLATFORMS = "depot-cellar//cfg:"
+
+_CfgParams = record(
+    # The platform to use as it is, or what the prelude's second stage reads.
+    fixed = field(PlatformInfo | None, default = None),
+    prelude = field(typing.Any, default = None),
+)
+
+def _cfg_constructor_stage0(*, legacy_platform: PlatformInfo | None, **kwargs):
+    if legacy_platform != None and legacy_platform.label.startswith(_CELLAR_PLATFORMS):
+        return [], _CfgParams(fixed = legacy_platform)
+    refs, params = cfg_constructor_pre_constraint_analysis(legacy_platform = legacy_platform, **kwargs)
+    return refs, _CfgParams(prelude = params)
+
+def _cfg_constructor_stage1(*, refs: dict[str, ProviderCollection], params: _CfgParams) -> PlatformInfo:
+    if params.fixed != None:
+        return params.fixed
+    return cfg_constructor_post_constraint_analysis(refs = refs, params = params.prelude)
+
 def set_cfg_constructor(aliases = dict()):
     native.set_cfg_constructor(
-        stage0 = cfg_constructor_pre_constraint_analysis,
-        stage1 = cfg_constructor_post_constraint_analysis,
+        stage0 = _cfg_constructor_stage0,
+        stage1 = _cfg_constructor_stage1,
         key = MODIFIER_METADATA_KEY,
         aliases = struct(**aliases),
         extra_data = struct(),

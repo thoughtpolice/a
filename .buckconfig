@@ -94,6 +94,14 @@ check_starlark_peak_memory = true
 # starlark_memory_limit() by default if no limit is specified.
 default_starlark_peak_memory = 5242880
 
+[parser]
+# The cellar has its own configurations (cellar//cfg), so that nothing outside
+# it can rebuild the bootstrap. cellar/.buckconfig repeats this for the cellar
+# built as a project of its own.
+target_platform_detector_spec = \
+    target:cellar//bootstrap/stage2/aarch64/...->cellar//cfg:arm64-linux \
+    target:cellar//...->cellar//cfg:amd64-linux
+
 [buck2_re_client]
 # for larger blobs: set a larger gRPC timeout window so we can upload them in time
 grpc_timeout = 900

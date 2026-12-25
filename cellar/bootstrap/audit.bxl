@@ -1,6 +1,16 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
+def _implicit_loads():
+    return [
+        include.split("//", 1)[1]
+        for include in read_root_config("buildfile", "includes", "").split(",")
+        if "//" in include
+    ]
+
+# Buck reads configuration while it loads this file, and not while it runs it.
+_IMPLICIT_LOADS = _implicit_loads()
+
 # Graph evidence, not a substitute for uncached process/file tracing. Buck and
 # the kernel remain trusted; a permissive action sandbox does not prove closure.
 def _audit(ctx):
@@ -8,9 +18,9 @@ def _audit(ctx):
     if root == None:
         fail("bootstrap audit target is incompatible")
 
-    # The bootstrap configures on the repository's x86_64 Linux platform, so
-    # the execution platform registry and the constraints are the root's by
-    # design; the closure audited is the target's own.
+    # The bootstrap configures on cellar//cfg's platforms, whichever project
+    # builds it. The execution platforms are that project's; the closure
+    # audited is the target's own.
     nodes = ctx.cquery().deps(root)
     cell = root.label.cell
     errors = []
@@ -22,29 +32,27 @@ def _audit(ctx):
             for setting, value in config.constraints.items()
         }
         targets.append({"label": str(node.label), "rule": node.rule_type, "constraints": constraints})
-        if not node.rule_type.startswith(cell + "//"):
+
+        # Buck gives a target with an incoming-edge transition, amd64_dep's, a
+        # forward node to the same target in its new configuration.
+        if node.rule_type != "forward" and not node.rule_type.startswith(cell + "//"):
             errors.append("rule defined outside cellar: " + node.rule_type)
         if node.label.cell != cell:
             errors.append("dependency outside cellar: " + str(node.label))
         if config != None:
             values = constraints.values()
-            for native in ["//cpu/constraints:cpu[x86_64]", "//os/constraints:os[linux]"]:
-                if not [value for value in values if value.endswith(native)]:
-                    errors.append("non-native target configuration: " + str(node.label))
+            for allowed in [[cell + "//cfg:os[linux]"], [cell + "//cfg:cpu[amd64]", cell + "//cfg:cpu[arm64]"]]:
+                if not [value for value in values if value in allowed]:
+                    errors.append("unsupported bootstrap target configuration: " + str(node.label))
 
-    # Buck loads the prelude, and the root's buildfile includes, into every
-    # BUILD file of the repository; the rule check above keeps their rules out
+    # Built as part of the repository, Buck loads the prelude, and the root's
+    # buildfile includes, into every BUILD file; the rule check above keeps their rules out
     # of the closure, and audit-loads.py checks every explicit load.
-    implicit = [
-        include.split("//", 1)[1]
-        for include in read_root_config("buildfile", "includes", "").split(",")
-        if "//" in include
-    ]
     loads = []
     for file in ctx.cquery().allbuildfiles(nodes):
         path = file.cell + "//" + file.path
         loads.append(path)
-        if file.cell != cell and file.cell != "prelude" and file.path not in implicit:
+        if file.cell != cell and file.cell != "prelude" and file.path not in _IMPLICIT_LOADS:
             errors.append("Starlark/buildfile outside cellar: " + path)
     actions = []
     for node in ctx.aquery().all_actions(nodes):

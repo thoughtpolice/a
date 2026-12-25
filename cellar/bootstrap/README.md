@@ -25,8 +25,14 @@ buck2 build -j8 cellar//bootstrap/...
 buck2 test -j8 cellar//bootstrap/...
 ```
 
-Every target and action is x86_64 Linux, on the repository's own
-`root//buck/platforms:x86_64-linux` platform. An x86_64 Linux client runs the
+Cellar is also a project of its own. From inside `cellar/` the same commands
+build it with no prelude, no other cell and none of the repository's settings,
+into `cellar/buck-out`. Either way every target takes a configuration from
+[cfg](../cfg/defs.bzl), which holds a CPU, an operating system and nothing else.
+No modifier, build mode or dependent changes it, so nothing outside cellar can
+cause the bootstrap to build again, and there is one copy of it whoever asks.
+
+Every target and action is x86_64 Linux. An x86_64 Linux client runs the
 actions itself. Any other client, such as an arm64 Linux one, needs remote
 execution: `@mode//buildbuddy` runs them on BuildBuddy's x86_64 Linux workers,
 in an image with no shell or tools, and `docs/buck2.md` describes how Buck picks
@@ -69,9 +75,9 @@ the build. These scripts check it from outside:
 
 - `audit.bxl` walks a target's configured closure and fails if any rule,
   dependency, load or action owner lies outside cellar, or if any target is not
-  configured for x86_64 Linux. The execution platforms and constraints are the
-  repository's, and Buck loads the prelude and the root's buildfile includes
-  into every BUILD file; the audit allows those and nothing else:
+  configured for x86_64 or arm64 Linux by cellar's own constraints. Built as
+  part of the repository, Buck loads the prelude and the root's buildfile
+  includes into every BUILD file; the audit allows those and nothing else:
 
   ```sh
   buck2 bxl cellar//bootstrap/audit.bxl:closure -- \
@@ -79,7 +85,7 @@ the build. These scripts check it from outside:
   ```
 
 - `audit-loads.py` checks that every explicit load in cellar names a cellar
-  file, but for the configuration modifiers cellar's `PACKAGE` sets.
+  file.
 
 - `audit-trace.py` reads an `strace` of a build and fails if a bootstrap
   process opened or ran anything outside cellar's sources, outputs and scratch

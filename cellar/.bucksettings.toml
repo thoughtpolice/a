@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Buck's settings for cellar as a project of its own; see .buckconfig.
+
+[digest]
+algorithms = "SHA256"
+
+[starlark]
+max_callstack_size = 50
+
+[http]
+connect_timeout_ms = 60000
+read_timeout_ms = 60000
+
+[resource_control]
+status = "if_available"
+enable_suspension = true
+memory_max = "70%"
+memory_high = "60%"
+
+[execution_platforms]
+target = "cellar//cfg:execution"

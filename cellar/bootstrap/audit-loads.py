@@ -15,13 +15,6 @@ import sys
 
 root = Path(__file__).resolve().parent.parent
 
-# cellar's PACKAGE configures every cellar target for x86_64 Linux through the
-# prelude's configuration modifiers; that sets the configuration, and adds no
-# rule or input to any build.
-CONFIGURATION = {
-    Path("PACKAGE"): {"@prelude//cfg/modifier:set_cfg_modifiers.bzl"},
-}
-
 errors = []
 count = 0
 sources = []
@@ -32,9 +25,8 @@ for source in sorted(sources):
     if source.suffix not in (".bzl", ".bxl") and source.name not in ("BUILD", "BUCK", "PACKAGE"):
         continue
     count += 1
-    allowed = CONFIGURATION.get(source.relative_to(root), set())
     for module in re.findall(r'''\bload\(\s*["']([^"']+)["']''', source.read_text()):
-        if not module.startswith((":", "@cellar//")) and module not in allowed:
+        if not module.startswith((":", "@cellar//")):
             errors.append(f"{source.relative_to(root)}: external import {module}")
 if errors:
     print("\n".join(errors), file=sys.stderr)

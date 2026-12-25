@@ -1,21 +1,77 @@
 # SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# Every bootstrap program is a static x86_64 Linux executable, and each stage
-# runs the previous stage's programs, so the rules require x86_64 Linux of both
-# the target and the executor: locally on an x86_64 Linux client, and on
-# remote x86_64 Linux workers from any other.
-NATIVE_CONSTRAINTS = [
-    "config//cpu/constraints:x86_64",
-    "config//os/constraints:linux",
+# The two CPUs of cellar//cfg's platforms.
+_CPUS = [
+    "amd64",
+    "arm64",
 ]
 
-def native_attrs(kwargs):
-    """Require the bootstrap's native ABI for both outputs and action tools."""
+def linux_constraints(cpu):
+    """The constraints of Linux programs for `cpu`, amd64 or arm64."""
+    if cpu not in _CPUS:
+        fail("not a CPU of cellar//cfg: " + cpu)
+    return ["cellar//cfg:cpu[{}]".format(cpu), "cellar//cfg:os[linux]"]
+
+# Every seed and every stage up to the x86_64 toolchains is a static x86_64
+# Linux executable, and each stage runs the previous stage's programs, so
+# those rules require x86_64 Linux of both the target and the executor:
+# locally on an x86_64 Linux client, and on remote x86_64 Linux workers from
+# any other.
+NATIVE_CONSTRAINTS = linux_constraints("amd64")
+
+def _has_linux_executor(cpu):
+    """Whether an executor for `cpu` is registered: the client itself, or with
+    full remote execution any CPU's workers."""
+    host = host_info()
+    if host.os.is_linux and cpu == ("arm64" if host.arch.is_aarch64 else "amd64"):
+        return True
+    return read_root_config("buck2_re_client", "default_mode", "none") == "full-remote"
+
+def native_attrs(kwargs, toolchain = False):
+    """Require the bootstrap's native ABI for both outputs and action tools.
+
+    `target_cpu` builds for that CPU instead, and the target's actions run on
+    the executor of `exec_cpu`, amd64 unless given. An exec dep takes the
+    configuration of its executor, so a tool cannot choose one; a rule whose
+    actions run where its `toolchain_dep` compiler does passes `toolchain` and
+    leaves the choice to the toolchain's own `exec_cpu`.
+
+    A target whose executor this client does not register is incompatible, and
+    so is everything built from it: `...` skips the native AArch64 stages in a
+    local x86_64 build, where configuring them would otherwise fail.
+    """
     result = dict(kwargs)
-    for key in ["target_compatible_with", "exec_compatible_with"]:
-        result[key] = NATIVE_CONSTRAINTS + result.get(key, [])
+    cpu = result.pop("target_cpu", "amd64")
+    exec_cpu = result.pop("exec_cpu", "amd64")
+    result["target_compatible_with"] = linux_constraints(cpu) + result.get("target_compatible_with", [])
+    if not toolchain:
+        result["exec_compatible_with"] = linux_constraints(exec_cpu) + result.get("exec_compatible_with", [])
+        if not _has_linux_executor(exec_cpu):
+            result["target_compatible_with"] = result["target_compatible_with"] + ["cellar//cfg:never"]
     return result
+
+def _to_platform_impl(platform: PlatformInfo, refs: struct) -> PlatformInfo:
+    # Nothing of the configuration that reaches a cellar target survives, so
+    # its caller's modifiers, build mode or executor cannot rebuild it.
+    _ = platform
+    return refs.platform[PlatformInfo]
+
+def _to_cpu(cpu):
+    return transition(impl = _to_platform_impl, refs = {"platform": "cellar//cfg:{}-linux".format(cpu)})
+
+_to_amd64 = _to_cpu("amd64")
+
+def _alias_impl(ctx: AnalysisContext) -> list[Provider]:
+    return ctx.attrs.actual.providers
+
+# `actual` as x86_64 Linux builds it, however the target reaching it is
+# configured: a fixed predecessor keeps its configuration when an AArch64
+# stage consumes its sources or tools, and so does an installation that a
+# target outside the cellar uses.
+amd64_dep = rule(impl = _alias_impl, cfg = _to_amd64, attrs = {
+    "actual": attrs.dep(),
+})
 
 def __export_file_impl(ctx: AnalysisContext) -> list[Provider]:
     return [
@@ -51,7 +107,7 @@ def __filegroup_impl(ctx: AnalysisContext) -> list[Provider]:
             if parent in srcs:
                 fail("{} lies inside {}, which is also a source".format(path, parent))
             projections[parent] = None
-    output = ctx.actions.copied_dir(ctx.label.name, srcs)
+    output = ctx.actions.copied_dir(ctx.label.name, srcs, has_content_based_path = True)
     return [DefaultInfo(default_output = output, sub_targets = {
         path: [DefaultInfo(default_output = output.project(path))]
         for path in projections

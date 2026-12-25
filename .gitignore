@@ -1,6 +1,7 @@
 # Build/tool directories
 /.direnv
 /buck-out
+/cellar/buck-out
 __pycache__
 
 # Your personal configuration files
