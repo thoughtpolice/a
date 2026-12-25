@@ -9,17 +9,29 @@ load("@cellar//bootstrap/stage1/glibc:defs.bzl", "LOADERS", "RELEASES", GLIBC_VE
 load("@cellar//bootstrap/stage1/llvm:defs.bzl", "ALIASES", "LLVM_MAJOR")
 load("@cellar//bootstrap/stage1/llvm:runtimes.bzl", "BUILTINS_FLAGS", "LIBUNWIND_SOURCES", "X86_64", "clang_compilers", "llvm_runtimes", "runtime_headers")
 load("@cellar//bootstrap/stage1/llvm:stages.bzl", "RUNTIME_OUTPUTS")
+load("@cellar//bootstrap/stage2/aarch64/llvm:config.bzl", "AARCH64")
 
 LLVM = "cellar//bootstrap/stage1/llvm"
 
 RESOURCE = "lib/clang/{}/".format(LLVM_MAJOR)
 
-# The CPUs with a glibc, each with its config for musl. `programs` are what each
-# kind of toolchain has in bin, by the prefix of its name, with the target those
-# programs were built for.
+# The CPUs with a glibc, each with its config for musl. x86_64 programs build
+# both toolchains, and `programs` are what each kind of toolchain has in bin, by
+# the prefix of its name, with the target those programs were built for.
 _CPUS = {
+    "aarch64": struct(
+        capture = "cellar//bootstrap/stage2/aarch64/llvm:capture",
+        chdir = "cellar//bootstrap/stage2/aarch64/llvm:chdir",
+        glibc = "cellar//bootstrap/stage2/aarch64/glibc",
+        musl = AARCH64,
+        programs = {
+            "": ("cellar//bootstrap/stage2/aarch64/llvm:toolchain", AARCH64.triple),
+            "cross-": (":llvm", X86_64.triple),
+        },
+    ),
     "x86_64": struct(
         capture = True,
+        chdir = True,
         glibc = "cellar//bootstrap/stage1/glibc",
         musl = X86_64,
         programs = {
@@ -71,7 +83,8 @@ def _driver_configuration(cpu):
 
 def gnu_toolchains(cpu):
     """toolchain, and toolchain-RELEASE for programs that also run with an older
-    glibc."""
+    glibc. For AArch64 those hold AArch64 programs, and cross-toolchain and
+    cross-toolchain-RELEASE are the same for use on x86_64."""
 
     # The runtime macros name their sources in the package that calls them.
     for name in ["compiler-source", "headers.sh", "runtimes-source"]:
@@ -248,8 +261,9 @@ _STATIC = {
 }
 
 def gnu_tests(cpu):
-    """toolchain-test checks what the toolchain builds, and toolchain-PROGRAM-test
-    runs each program. Each older release has the same."""
+    """toolchain-test checks what the toolchain that runs on x86_64 builds, and
+    toolchain-PROGRAM-test runs each program on its own CPU. Each older release
+    has the same. The latter need an executor for that CPU."""
     target = _CPUS[cpu]
     config = target.musl
     tests = "cellar//bootstrap/stage1/llvm-gnu:tests/"
@@ -279,7 +293,7 @@ def gnu_tests(cpu):
                 "--noprofile",
                 "--norc",
                 "$(location {}gnu.sh)".format(tests),
-                "$(location :toolchain{})".format(suffix),
+                "$(location :{}toolchain{})".format("" if cpu == "x86_64" else "cross-", suffix),
                 cpu,
                 release or GLIBC_VERSION,
                 "$(location :acceptance-source)",
@@ -305,6 +319,42 @@ def gnu_tests(cpu):
             target_cpu = config.cpu,
             result = ":{}[passed]".format(programs),
         )
+        if cpu != "x86_64":
+            # The toolchain made of programs for this CPU builds what the one that
+            # gnu.sh checks does.
+            installed_tool(
+                name = "toolchain{}-clang++".format(suffix),
+                target_cpu = config.cpu,
+                installation = ":toolchain" + suffix,
+                path = "bin/clang++",
+            )
+            generate(
+                name = "toolchain{}-native".format(suffix),
+                target_cpu = config.cpu,
+                exec_cpu = config.cpu,
+                args = [
+                    "-std=c++23",
+                    "-O2",
+                    "$(location :tests/runtimes.cc)",
+                    "-o",
+                    "runtimes",
+                ],
+                chdir = target.chdir,
+                directory = True,
+                env = {
+                    "LC_ALL": "C",
+                    "PATH": "/nonexistent-bootstrap-path",
+                    "TMPDIR": ".",
+                },
+                files = ["runtimes"],
+                tool = ":toolchain{}-clang++".format(suffix),
+            )
+            compare_test(
+                name = "toolchain{}-native-test".format(suffix),
+                target_cpu = config.cpu,
+                actual = ":toolchain{}-native[runtimes]".format(suffix),
+                expected = ":{}[runtimes]".format(programs),
+            )
         for name in _STATIC:
             installed_tool(
                 name = "{}-{}".format(programs, name),

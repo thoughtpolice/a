@@ -99,7 +99,7 @@ Each stage builds the next one from source. The
 | [LLVM](stage1/llvm/README.md) | Clang, LLD and the LLVM tools 23.1, then musl and runtimes | GCC 13.5, then Clang | stage 2 and 3 match |
 | [glibc](stage1/glibc/README.md) | [gawk 5.3.2](stage1/gawk53/README.md), glibc 2.44, then [LLVM's runtimes for it](stage1/llvm-gnu/README.md) | LLVM | every installed file matches upstream's own build |
 | [AArch64 LLVM](stage2/aarch64/llvm/README.md) | ARM stage0, then two native self-builds and a static installation | x86 LLVM, then ARM LLVM | native stages and runtimes match; installation build requires the comparison |
-| [AArch64 glibc](stage2/aarch64/glibc/README.md) | glibc 2.44 | x86 LLVM | every installed file matches upstream's own build |
+| [AArch64 glibc](stage2/aarch64/glibc/README.md) | glibc 2.44, then [toolchains for it](stage2/aarch64/llvm-gnu/README.md) that run on x86_64 or ARM | x86 LLVM | every installed file matches upstream's own build |
 
 ## Trust boundary
 

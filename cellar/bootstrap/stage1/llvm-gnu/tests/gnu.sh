@@ -3,7 +3,7 @@
 set -euo pipefail
 trap 'echo "toolchain test failed at line $LINENO" >&2' ERR
 # Builds the test programs and checks the toolchain and what it made, all without
-# running them: actions of their own run them.
+# running them: they may be for another CPU, and actions of their own run them.
 #
 # usage: gnu.sh toolchain cpu release acceptance-source runtimes.cc gnu.c throw.cc plugin.cc grep loader
 tree=$(cd "$1" && pwd -P)
@@ -15,6 +15,7 @@ readelf=$tree/bin/llvm-readelf
 sysroot=$tree/sysroot
 triple=$cpu-unknown-linux-gnu
 case $cpu in
+aarch64) oldest=2.17 copy=R_AARCH64_COPY ;;
 x86_64) oldest=2.2.5 copy=R_X86_64_COPY ;;
 esac
 
@@ -87,6 +88,15 @@ printf '%s\n' '#define _GNU_SOURCE' '#include <stdio.h>' '#include <unistd.h>' '
     '    return one == other && *one != NULL && fputs("copied\n", stdout) >= 0 ? 0 : 1;' '}' > copy.c
 "$clang" -fno-pie -no-pie copy.c -o copy
 [[ $("$readelf" -rW copy) == *$copy* ]]
+
+# AArch64's vector functions keep registers that others do not. A program that
+# binds one lazily must say so, which the linker learns from the library.
+if [[ $cpu == aarch64 ]] && ((${release#2.} >= 38)); then
+    printf '%s\n' '#include <arm_neon.h>' '__attribute__((aarch64_vector_pcs)) float32x4_t _ZGVnN4v_sinf(float32x4_t);' \
+        'int main(void) { return (int)_ZGVnN4v_sinf(vdupq_n_f32(0))[0]; }' > vector.c
+    "$clang" -O2 -Wl,-z,lazy vector.c -lm -o vector
+    [[ $("$readelf" -dW vector) == *'[libmvec.so.1]'* && $("$readelf" -dW vector) == *AARCH64_VARIANT_PCS* ]]
+fi
 
 # Static programs, at a fixed address and position-independent.
 for mode in static static-pie; do

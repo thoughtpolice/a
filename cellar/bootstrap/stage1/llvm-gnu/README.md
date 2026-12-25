@@ -6,7 +6,9 @@
 `:toolchain` is the [LLVM installation](../llvm/README.md) for programs that use
 [glibc](../glibc/README.md): the same `clang`, `ld.lld` and LLVM tools, with a
 glibc sysroot and LLVM's runtimes compiled for it. The programs themselves are
-still static musl ones, so they run on any x86_64 Linux.
+still static musl ones, so they run on any x86_64 Linux. The
+[AArch64 toolchains](../../stage2/aarch64/llvm-gnu/README.md) come from the same
+macros.
 
 ```sh
 buck2 build cellar//bootstrap/stage1/llvm-gnu:toolchain

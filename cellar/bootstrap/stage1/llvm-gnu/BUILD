@@ -4,6 +4,7 @@
 load("@cellar//bootstrap:defs.bzl", "export_file")
 load(":defs.bzl", "gnu_tests", "gnu_toolchains")
 
+# Used for AArch64's toolchains too.
 [export_file(name = name) for name in [
     "libgcc_s.map",
     "tests/gnu.c",
