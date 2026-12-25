@@ -1,0 +1,20 @@
+--- before
++++ after
+@@ -1,3 +1,17 @@
+ } __v_powf_data attribute_hidden;
+ 
++/* Clang gives a function that preserves the vector registers the mark that
++   the dynamic linker looks for, but not the function's other names.  */
++#ifdef __clang__
++# define __variant_pcs(name) __variant_pcs1 (name)
++# define __variant_pcs1(name) __asm__ (".variant_pcs " #name);
++# undef strong_alias
++# define strong_alias(name, aliasname)					\
++  _strong_alias (name, aliasname) __variant_pcs (aliasname)
++# ifdef SHARED
++#  undef libmvec_hidden_def
++#  define libmvec_hidden_def(name) hidden_def (name) __variant_pcs (name)
++# endif
++#endif
++
+ #endif

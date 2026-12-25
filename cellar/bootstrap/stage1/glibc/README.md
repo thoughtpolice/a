@@ -5,7 +5,9 @@
 
 The GNU C library for x86_64 Linux, compiled and linked by the bootstrapped
 [Clang and LLD](../llvm/README.md) with no GCC or binutils.
-[llvm-gnu](../llvm-gnu/README.md) makes a toolchain of it.
+[llvm-gnu](../llvm-gnu/README.md) makes a toolchain of it. The macros, scripts and
+sources here also build [AArch64's glibc](../../stage2/aarch64/glibc/README.md),
+on x86_64.
 
 `:installation` holds what a sysroot needs: the loader, every shared and static
 library, the startup files, the linker scripts and the headers. It leaves out
@@ -17,6 +19,11 @@ UTF-16 and ISO 8859 included, is a file that a program finds in the system it
 runs on.
 Where upstream installs a `.so` link, this has a copy of the library, since Buck
 keeps no links inside an installation; its soname is the same.
+
+The source has one change, [variant-pcs.patch](patches/variant-pcs.patch), which
+touches only AArch64. The dynamic linker must know which functions preserve the
+vector registers, and Clang marks such a function but not its aliases, by which
+`libmvec` exports many of them.
 
 ```sh
 buck2 build cellar//bootstrap/stage1/glibc:installation
@@ -38,7 +45,8 @@ in them.
 - The archives and startup files are 2.44's, since programs hold them.
 
 RHEL 9 and its relatives have 2.34, and Ubuntu 24.04 has 2.39. To add a release,
-extend `RELEASES` in [defs.bzl](defs.bzl), name its archive in `BUILD` and regenerate
+extend `RELEASES` in [defs.bzl](defs.bzl), with `lacks` for a CPU on which it
+has fewer libraries, name its archive in `BUILD` and regenerate
 [release-headers.bzl](release-headers.bzl) as below. Nothing before 2.34 would
 work, because 2.34 moved the symbols that `crt1.o` and `libc_nonshared.a` use.
 
@@ -79,7 +87,7 @@ as far as installing its headers. Nothing but the tests depends on these:
 - `release-headers-VERSION-test` fails unless the headers in
   `:installation-VERSION` are those the release's `make install-headers` wrote. It
   leaves out `gnu/stubs.h` and `gnu/lib-names.h`, which need a finished library and
-  are 2.44's here.
+  are 2.44's here, less the libraries that the release lacks.
 
 To change the version, edit `VERSION` in [defs.bzl](defs.bzl) and the archive's
 hash and size in `BUILD`; the flags are in [reference.sh](reference.sh). Then, as

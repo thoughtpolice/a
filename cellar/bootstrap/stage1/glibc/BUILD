@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
+load("@cellar//bootstrap:actions.bzl", "generate")
 load("@cellar//bootstrap:defs.bzl", "export_file")
-load("@cellar//bootstrap:source.bzl", "download_file", "untar")
-load(":defs.bzl", "VERSION", "glibc", "glibc_reference", "glibc_releases", "glibc_tests", "glibc_tools")
+load("@cellar//bootstrap:source.bzl", "download_file", "exact_patch", "untar")
+load(":defs.bzl", "SCRIPTS", "VERSION", "glibc", "glibc_reference", "glibc_releases", "glibc_tests", "glibc_tools")
 load(":inventory-x86_64.bzl", "INVENTORY")
 load(":release-headers.bzl", "RELEASE_FILES", "RELEASE_HEADERS")
 
@@ -14,23 +15,47 @@ download_file(
     urls = ["https://ftp.gnu.org/gnu/glibc/glibc-{}.tar.xz".format(VERSION)],
 )
 
+# The source with the change below, which upstream's own build here has too.
+_VECMATH_CONFIG = "sysdeps/aarch64/fpu/vecmath_config.h"
+
 untar(
-    name = "glibc-" + VERSION,
+    name = "glibc-{}-release".format(VERSION),
     decompress = "cellar//bootstrap/stage0-posix/mescc-tools-extra:unxz",
+    directory = "glibc-" + VERSION,
+    files = [_VECMATH_CONFIG],
     flags = ["-x"],
     input = ":glibc-{}.tar.xz".format(VERSION),
     untar = "cellar//bootstrap/stage1/pax:untar",
 )
 
-[export_file(name = name) for name in [
-    "as-const.py",
-    "compare.py",
-    "inventory.py",
-    "inventory-x86_64.bzl",
-    "reference.sh",
-    "release-headers.sh",
-    "stub.py",
-]]
+export_file(name = "patches/variant-pcs.patch")
+
+exact_patch(
+    name = "vecmath_config.h",
+    src = ":glibc-{}-release[{}]".format(VERSION, _VECMATH_CONFIG),
+    patch = ":patches/variant-pcs.patch",
+)
+
+export_file(name = "patch-tree.sh")
+
+generate(
+    name = "glibc-" + VERSION,
+    args = [
+        "--noprofile",
+        "--norc",
+        "$(location :patch-tree.sh)",
+        "$(exe cellar//bootstrap/stage1/coreutils-final:cp)",
+        "$(location :glibc-{}-release)".format(VERSION),
+        _VECMATH_CONFIG,
+        "$(location :vecmath_config.h)",
+    ],
+    chdir = True,
+    directory = True,
+    output = "glibc-" + VERSION,
+    tool = "cellar//bootstrap/stage1/bash:bash",
+)
+
+[export_file(name = name) for name in SCRIPTS + ["inventory-x86_64.bzl"]]
 
 glibc_tools("x86_64")
 

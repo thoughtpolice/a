@@ -39,6 +39,16 @@ _PROGRAMS = {
     "userland": USERLAND,
 }
 
+# The scripts every CPU's package shares.
+SCRIPTS = [
+    "as-const.py",
+    "compare.py",
+    "inventory.py",
+    "reference.sh",
+    "release-headers.sh",
+    "stub.py",
+]
+
 # What reference.sh and release-headers.sh take last.
 _REFERENCE_TOOLS = ["$(location :{})".format(name) for name in ["userland", "python", "gawk", "make"]]
 
@@ -61,16 +71,28 @@ _LISTED_LIBRARIES = {
 
 # Each CPU's dynamic linker, in the installation as in the system.
 LOADERS = {
+    "aarch64": "lib/ld-linux-aarch64.so.1",
     "x86_64": "lib64/ld-linux-x86-64.so.2",
 }
 
-# What differs between the CPUs glibc is built for.
+# What differs between the CPUs glibc is built for. x86_64 programs build both.
 # compiler-rt is the musl target's, which uses no C library.
 _CPUS = {
+    "aarch64": struct(
+        abilists = "sysdeps/unix/sysv/linux/aarch64/{}.abilist",
+        linux = "cellar//bootstrap/stage2/aarch64/linux-headers:headers",
+        loader = LOADERS["aarch64"],
+        # libmvec came to AArch64 with 2.38.
+        lacks = {"2.34": ["libmvec.so.1"]},
+        output_format = "elf64-littleaarch64",
+        runtimes = "cellar//bootstrap/stage2/aarch64/llvm:stage0-{}",
+        target_cpu = "arm64",
+    ),
     "x86_64": struct(
         abilists = "sysdeps/unix/sysv/linux/x86_64/64/{}.abilist",
         linux = "cellar//bootstrap/stage1/linux-headers:headers",
         loader = LOADERS["x86_64"],
+        lacks = {},
         output_format = "elf64-x86-64",
         runtimes = LLVM + "[lib/clang/{}/lib/x86_64-unknown-linux-musl/{{}}]".format(LLVM_MAJOR),
         target_cpu = "amd64",
@@ -617,7 +639,7 @@ def _static_files(inventory):
     return _STARTUP_FILES + _installed_archives(inventory).keys() + ["libm-{}.a".format(VERSION), "libm.a", "libmcheck.a"]
 
 def _library_path(cpu, soname):
-    """Where an installation holds a library: the loader can be elsewhere."""
+    """Where an installation holds a library: AArch64's loader is in lib."""
     loader = _CPUS[cpu].loader
     return loader if loader.endswith("/" + soname) else "lib64/" + soname
 
@@ -686,6 +708,7 @@ def _abilists(cpu, version):
         # x86_64's vector functions are not in its x32 and 64-bit directories.
         soname: target.abilists.replace("/64/", "/" if name == "libmvec" else "/64/").format(name)
         for soname, name in (_LISTED_LIBRARIES | {target.loader.split("/")[-1]: "ld"}).items()
+        if soname not in target.lacks.get(version, [])
     }
 
 def _release(version, cpu, inventory, headers, files):
@@ -699,6 +722,7 @@ def _release(version, cpu, inventory, headers, files):
     match on the system.
     """
     abilists = _abilists(cpu, version)
+    lacks = _CPUS[cpu].lacks.get(version, [])
     source = ":glibc-" + version
     sources = {}
     for path, src in (inventory.headers | headers).items():
@@ -729,6 +753,19 @@ def _release(version, cpu, inventory, headers, files):
             target = ":syscall.h-" + version
         elif path in files:
             target = ":printed-{}[{}]".format(version, path)
+        elif path.startswith("gnu/lib-names") and lacks:
+            # This version's, without the libraries the release lacks.
+            target = ":{}-{}".format(path, version)
+            generate(
+                name = "{}-{}".format(path, version),
+                target_cpu = _CPUS[cpu].target_cpu,
+                args = ["/\"{}\"/d".format(soname.replace(".", "[.]")) for soname in lacks] + [
+                    "$(location :installation[usr/include/{}])".format(path),
+                ],
+                capture = True,
+                output = path.split("/")[-1],
+                tool = SED,
+            )
         else:
             # gnu/stubs.h and gnu/lib-names.h are this version's.
             target = ":installation[usr/include/{}]".format(path)
@@ -776,12 +813,23 @@ def _release(version, cpu, inventory, headers, files):
             srcs["usr/lib64/" + link] = ":" + name
     for path in ["libc.so", "libm.so"] + _static_files(inventory):
         srcs["usr/lib64/" + path] = ":installation[usr/lib64/{}]".format(path)
+    if "libmvec.so.1" not in abilists:
+        # libm.so is a linker script that names both.
+        srcs["usr/lib64/libm.so"] = ":libm.so.6-" + version
     for name in _RELEASE_LICENSES:
         srcs["usr/share/licenses/glibc/" + name] = ":source-{}[{}]".format(version, name)
     filegroup(
         name = "installation-" + version,
         srcs = srcs,
     )
+
+def glibc_sources():
+    """The sources and scripts, from the x86_64 package, for another CPU's."""
+    for name in ["glibc-" + version for version in [VERSION] + RELEASES] + SCRIPTS:
+        amd64_dep(
+            name = name,
+            actual = "cellar//bootstrap/stage1/glibc:" + name,
+        )
 
 def glibc_tools(cpu):
     """The programs that build glibc, and resource, a Clang resource directory

@@ -22,6 +22,11 @@ echo "$root" > root
 export LC_ALL=C TZ=UTC0 SOURCE_DATE_EPOCH=0 PYTHONDONTWRITEBYTECODE=1
 export CONFIG_SHELL=$SHELL SHELL BOOTSTRAP_SHELL=$SHELL TMPDIR=$root/tmp
 
+# GCC compiles for x86_64 whatever the CPU, which the headers do not show. AArch64's
+# configure asks it for the vector instructions that libmvec, which this does not
+# build, is made of.
+export libc_cv_aarch64_variant_pcs=yes libc_cv_aarch64_sve_asm=yes libc_cv_aarch64_sve_acle=yes
+
 cd build
 if ! "$SHELL" "$source/configure" \
     --prefix=/usr --build=$cpu-build-linux-gnu --host=$cpu-linux-gnu \

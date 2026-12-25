@@ -33,7 +33,7 @@ def content(root, path):
 
 
 # A tree without these, such as include itself, is compared whole.
-directories = ("lib64", "usr/lib64", "usr/include")
+directories = ("lib", "lib64", "usr/lib64", "usr/include")
 if not os.path.isdir(os.path.join(theirs, "usr")):
     directories = (".",)
 mine, reference = set(files(ours, *directories)), set(files(theirs, *directories))

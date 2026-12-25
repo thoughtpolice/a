@@ -30,7 +30,11 @@ SECTIONS = {
 # A copy is aligned as its section and address are in the library.
 MAX_ALIGNMENT = 64
 
-Symbol = collections.namedtuple("Symbol", "default section address")
+Symbol = collections.namedtuple("Symbol", "default section address variant_pcs")
+
+# How readelf marks an AArch64 function that keeps other registers than usual,
+# as vector functions do. The linker looks for the mark in the library.
+VARIANT_PCS = " [VARIANT_PCS] "
 
 
 def number(version):
@@ -45,14 +49,14 @@ def read_library(readelf, library):
     sections = dict(re.findall(r"^ *\[ *(\d+)\] (\S+)", text, re.MULTILINE))
     symbols = {}
     for line in text.splitlines():
-        fields = line.split()
+        fields = line.replace(VARIANT_PCS, " ").split()
         if len(fields) < 8 or not re.fullmatch(r"\d+:", fields[0]) or fields[6] == "UND":
             continue
         name, at, version = fields[7].partition("@")
         default = version.startswith("@")
         version = version.lstrip("@")
         if VERSION.match(version):
-            symbols[name, version] = Symbol(default, sections.get(fields[6]), int(fields[1], 16))
+            symbols[name, version] = Symbol(default, sections.get(fields[6]), int(fields[1], 16), VARIANT_PCS in line)
     return symbols
 
 
@@ -86,6 +90,8 @@ def main():
     for i, ((name, version), kind) in enumerate(sorted(release.items())):
         label = "stub{}".format(i)
         lines.append(".symver {}, {}{}{}, remove".format(label, name, binding(name, version), version))
+        if symbols[name, version].variant_pcs:
+            lines.append(".variant_pcs " + label)
         if kind == "F":
             lines += [".globl " + label, ".type {}, @function".format(label), label + ":", ".byte 0"]
         elif kind.startswith("D "):
