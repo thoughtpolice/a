@@ -3,16 +3,15 @@
 
 """Compare the installation Buck builds with upstream's own, byte for byte.
 
-    compare.py installation reference/install
+    compare.py installation reference/install [skipped-prefix...]
 """
 
 import os
 import sys
 
 # What BUILD leaves out: the programs' data, and an auditing module.
-SKIPPED = ("usr/lib64/gconv/", "usr/lib64/audit/")
-
-ours, theirs = sys.argv[1:]
+ours, theirs, *skipped = sys.argv[1:]
+SKIPPED = ("usr/lib64/gconv/", "usr/lib64/audit/", *skipped)
 
 
 def files(root, *directories):
@@ -33,7 +32,10 @@ def content(root, path):
         return f.read()
 
 
+# A tree without these, such as include itself, is compared whole.
 directories = ("lib64", "usr/lib64", "usr/include")
+if not os.path.isdir(os.path.join(theirs, "usr")):
+    directories = (".",)
 mine, reference = set(files(ours, *directories)), set(files(theirs, *directories))
 problems = ["only in ours: " + path for path in sorted(mine - reference)]
 problems += ["missing: " + path for path in sorted(reference - mine)]

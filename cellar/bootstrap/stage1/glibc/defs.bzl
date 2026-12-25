@@ -20,6 +20,14 @@ VERSION = "2.44"
 
 SOURCE = ":glibc-" + VERSION
 
+# The older releases programs can link against, to run on systems with these or
+# later. 2.34 is the oldest that works: it moved the threads, dlopen and the
+# startup code's symbols to where 2.44's crt1.o and libc_nonshared.a look.
+RELEASES = [
+    "2.34",
+    "2.39",
+]
+
 # The bootstrap's x86_64 programs that glibc's scripts and upstream's own build
 # find in PATH.
 _PROGRAMS = {
@@ -31,8 +39,25 @@ _PROGRAMS = {
     "userland": USERLAND,
 }
 
-# What reference.sh takes last.
+# What reference.sh and release-headers.sh take last.
 _REFERENCE_TOOLS = ["$(location :{})".format(name) for name in ["userland", "python", "gawk", "make"]]
+
+# The libraries a program can link, and the file that lists each one's symbols.
+_LISTED_LIBRARIES = {
+    "libBrokenLocale.so.1": "libBrokenLocale",
+    "libanl.so.1": "libanl",
+    "libc.so.6": "libc",
+    "libc_malloc_debug.so.0": "libc_malloc_debug",
+    "libdl.so.2": "libdl",
+    "libm.so.6": "libm",
+    "libmvec.so.1": "libmvec",
+    "libnsl.so.1": "libnsl",
+    "libpthread.so.0": "libpthread",
+    "libresolv.so.2": "libresolv",
+    "librt.so.1": "librt",
+    "libthread_db.so.1": "libthread_db",
+    "libutil.so.1": "libutil",
+}
 
 # Each CPU's dynamic linker, in the installation as in the system.
 LOADERS = {
@@ -43,6 +68,7 @@ LOADERS = {
 # compiler-rt is the musl target's, which uses no C library.
 _CPUS = {
     "x86_64": struct(
+        abilists = "sysdeps/unix/sysv/linux/x86_64/64/{}.abilist",
         linux = "cellar//bootstrap/stage1/linux-headers:headers",
         loader = LOADERS["x86_64"],
         output_format = "elf64-x86-64",
@@ -52,6 +78,9 @@ _CPUS = {
 }
 
 _LICENSES = ["COPYING.LESSERv2", "COPYING.LIB", "COPYINGv2", "COPYINGv3", "LICENSES"]
+
+# The older releases' names for them.
+_RELEASE_LICENSES = ["COPYING", "COPYING.LIB", "LICENSES"]
 
 # How every command names the build directory of upstream's Makefiles, which
 # here is a tree of generated files, and in it the current subdirectory.
@@ -583,6 +612,10 @@ def _installed_archives(inventory):
         if not base.endswith("_pic.a") and base not in ["libm.a", "rtld-libc.a"]
     }
 
+def _static_files(inventory):
+    """What usr/lib64 holds for programs to link into themselves."""
+    return _STARTUP_FILES + _installed_archives(inventory).keys() + ["libm-{}.a".format(VERSION), "libm.a", "libmcheck.a"]
+
 def _library_path(cpu, soname):
     """Where an installation holds a library: the loader can be elsewhere."""
     loader = _CPUS[cpu].loader
@@ -646,6 +679,110 @@ def _installation(cpu, inventory, targets):
         srcs = srcs,
     )
 
+def _abilists(cpu, version):
+    """The release's list of symbols of each library it has."""
+    target = _CPUS[cpu]
+    return {
+        # x86_64's vector functions are not in its x32 and 64-bit directories.
+        soname: target.abilists.replace("/64/", "/" if name == "libmvec" else "/64/").format(name)
+        for soname, name in (_LISTED_LIBRARIES | {target.loader.split("/")[-1]: "ld"}).items()
+    }
+
+def _release(version, cpu, inventory, headers, files):
+    """What linking against an older release takes: its headers, and libraries
+    that have its symbols and versions but no code.
+
+    installation-VERSION is a sysroot like installation, though nothing can run
+    in it. headers says how the release's headers differ from the inventory's,
+    and files is the text of those its Makefiles print. The archives and startup
+    files are those of the current version: programs hold them, so they need no
+    match on the system.
+    """
+    abilists = _abilists(cpu, version)
+    source = ":glibc-" + version
+    sources = {}
+    for path, src in (inventory.headers | headers).items():
+        if src != None:
+            sources[path] = src
+    project_files(
+        name = "source-" + version,
+        target_cpu = _CPUS[cpu].target_cpu,
+        files = sorted({
+            path: None
+            for path in sources.values() + abilists.values() + _RELEASE_LICENSES
+            if not path.startswith(_BUILD)
+        }),
+        tree = source,
+    )
+    _script(cpu, "syscall.h-" + version, "sysdeps/unix/sysv/linux/gen-syscall-h.awk", [
+        "$(location {})/sysdeps/unix/sysv/linux/syscall-names.list".format(source),
+    ], source = source)
+    _tree(
+        name = "printed-" + version,
+        contents = files,
+    )
+    srcs = {}
+    for path, src in sources.items():
+        if not src.startswith(_BUILD):
+            target = ":source-{}[{}]".format(version, src)
+        elif path == "bits/syscall.h":
+            target = ":syscall.h-" + version
+        elif path in files:
+            target = ":printed-{}[{}]".format(version, path)
+        else:
+            # gnu/stubs.h and gnu/lib-names.h are this version's.
+            target = ":installation[usr/include/{}]".format(path)
+        srcs[path] = target
+    filegroup(
+        name = "headers-" + version,
+        srcs = srcs,
+    )
+    srcs = {"usr/include/" + path: target for path, target in srcs.items()}
+
+    for soname, abilist in abilists.items():
+        name = "{}-{}".format(soname, version)
+        generate(
+            name = name + "-source",
+            target_cpu = _CPUS[cpu].target_cpu,
+            args = [
+                "$(location :stub.py)",
+                "$(exe :llvm-readelf)",
+                "$(location :installation[{}])".format(_library_path(cpu, soname)),
+                "$(location :source-{}[{}])".format(version, abilist),
+                version,
+            ],
+            chdir = True,
+            directory = True,
+            files = ["stub.map", "stub.s"],
+            tool = PYTHON,
+        )
+        generate(
+            name = name,
+            target_cpu = _CPUS[cpu].target_cpu,
+            args = _driver_flags(cpu) + [
+                "-shared",
+                "-nostdlib",
+                "-Wl,-soname=" + soname,
+                "-Wl,--version-script=$(location :{}-source[stub.map])".format(name),
+                "$(location :{}-source[stub.s])".format(name),
+            ],
+            output = soname,
+            output_flags = ["-o"],
+            tool = ":clang",
+        )
+        srcs[_library_path(cpu, soname)] = ":" + name
+        link = soname.rsplit(".so.", 1)[0] + ".so"
+        if link in [path.split("/")[-1] for path in _LINKED_LIBRARIES]:
+            srcs["usr/lib64/" + link] = ":" + name
+    for path in ["libc.so", "libm.so"] + _static_files(inventory):
+        srcs["usr/lib64/" + path] = ":installation[usr/lib64/{}]".format(path)
+    for name in _RELEASE_LICENSES:
+        srcs["usr/share/licenses/glibc/" + name] = ":source-{}[{}]".format(version, name)
+    filegroup(
+        name = "installation-" + version,
+        srcs = srcs,
+    )
+
 def glibc_tools(cpu):
     """The programs that build glibc, and resource, a Clang resource directory
     for its target."""
@@ -668,7 +805,7 @@ def glibc_tools(cpu):
             for name in ["clang_rt.crtbegin.o", "clang_rt.crtend.o", "libclang_rt.builtins.a"]
         },
     )
-    for name in ["clang", "llvm-ar", "llvm-objcopy"]:
+    for name in ["clang", "llvm-ar", "llvm-objcopy", "llvm-readelf"]:
         installed_tool(
             name = name,
             installation = LLVM,
@@ -725,10 +862,33 @@ def glibc(cpu, inventory):
     _generated(cpu, inventory, driver_flags, preprocess)
     _installation(cpu, inventory, _links(cpu, inventory, driver_flags, _compiles(cpu, inventory, driver_flags, isystem)))
 
+def glibc_releases(cpu, inventory, headers, files):
+    """installation-VERSION and headers-VERSION for each older release, and the
+    headers upstream installs, which only tests and release-headers.py use."""
+    for version in RELEASES:
+        # A release being added has no entry until release-headers.py writes one
+        # from the target below.
+        _release(version, cpu, inventory, headers.get(version, {}), files.get(version, {}))
+        generate(
+            name = "release-headers-" + version,
+            target_cpu = _CPUS[cpu].target_cpu,
+            args = [
+                "--noprofile",
+                "--norc",
+                "$(location :release-headers.sh)",
+                "$(location :glibc-{})".format(version),
+                "$(location {})".format(_CPUS[cpu].linux),
+                cpu,
+            ] + _REFERENCE_TOOLS,
+            chdir = True,
+            directory = True,
+            tool = BASH,
+        )
+
 def glibc_tests(cpu, inventory):
-    """The tests of the port: the inventory is what upstream's build does, and
-    what Buck builds from it is what upstream installs."""
-    for name, args in {
+    """The tests of the port: the inventory is what upstream's build does, what
+    Buck builds from it is what upstream installs, and so are the older headers."""
+    for name, args in ({
         "inventory": [
             "$(location :inventory.py)",
             "--check",
@@ -740,7 +900,16 @@ def glibc_tests(cpu, inventory):
             "$(location :installation)",
             "$(location :reference)/install",
         ],
-    }.items():
+    } | {
+        "release-headers-" + version: [
+            "$(location :compare.py)",
+            "$(location :installation-{})/usr/include".format(version),
+            "$(location :release-headers-{})/install/usr/include".format(version),
+            "gnu/stubs",
+            "gnu/lib-names",
+        ]
+        for version in RELEASES
+    }).items():
         generate(
             name = name + "-result",
             target_cpu = _CPUS[cpu].target_cpu,

@@ -22,6 +22,31 @@ buck2 build cellar//bootstrap/stage1/glibc:installation
 buck2 test cellar//bootstrap/stage1/glibc:
 ```
 
+## Older releases
+
+`:installation-2.34` and `:installation-2.39` are sysroots for programs that must
+also run on systems with those releases. They are only for linking: nothing runs
+in them.
+
+- The headers are the release's own, from its source.
+- Each shared library is a stub that [stub.py](stub.py) derives from this
+  version's. glibc never drops a symbol version, so its current library holds all
+  of an older one's. The release's `.abilist` files say which those are and how
+  large each variable was, and the build fails if one is missing. A function or
+  version that came later does not link.
+- The archives and startup files are 2.44's, since programs hold them.
+
+RHEL 9 and its relatives have 2.34, and Ubuntu 24.04 has 2.39. To add a release,
+extend `RELEASES` in [defs.bzl](defs.bzl), name its archive in `BUILD` and regenerate
+[release-headers.bzl](release-headers.bzl) as below. Nothing before 2.34 would
+work, because 2.34 moved the symbols that `crt1.o` and `libc_nonshared.a` use.
+
+Three obsolete symbols that no header declares, `_dl_mcount_wrapper`,
+`__ivaliduser` and `_res_opcodes`, linked with the older releases and do not here:
+2.44 keeps them for existing programs alone. Nor do the 2.34 sysroots have
+`libcrypt` or `<crypt.h>`, which glibc could still build then and has since
+dropped.
+
 ## How it is built
 
 [defs.bzl](defs.bzl) declares an action for each generated file, object, archive
@@ -44,11 +69,16 @@ from glibc's own awk, Python and shell programs, run as single actions.
 
 `:reference` builds glibc the way upstream does, with its configure script and
 Makefiles, and records every command. [inventory.py](inventory.py) turns the
-record into the inventory. Nothing but the two tests depends on `:reference`:
+record into the inventory. `:release-headers-VERSION` does so for an older release,
+as far as installing its headers. Nothing but the tests depends on these:
 
 - `inventory-test` fails if the record no longer gives the committed inventory.
 - `reference-test` fails unless every library, startup file and header in
   `:installation` is byte for byte what upstream's `make install` wrote.
+- `release-headers-VERSION-test` fails unless the headers in
+  `:installation-VERSION` are those the release's `make install-headers` wrote. It
+  leaves out `gnu/stubs.h` and `gnu/lib-names.h`, which need a finished library and
+  are 2.44's here.
 
 To change the version, edit `VERSION` in [defs.bzl](defs.bzl) and the archive's
 hash and size in `BUILD`; the flags are in [reference.sh](reference.sh). Then, as
@@ -59,4 +89,14 @@ reference=$(buck2 build --show-full-simple-output \
   cellar//bootstrap/stage1/glibc:reference)
 python3 cellar/bootstrap/stage1/glibc/inventory.py "$reference" \
   cellar/bootstrap/stage1/glibc/inventory-x86_64.bzl
+```
+
+To add an older release, or after changing [release-headers.sh](release-headers.sh),
+build each `:release-headers-VERSION` in the same way and name them all:
+
+```sh
+python3 cellar/bootstrap/stage1/glibc/release-headers.py \
+  cellar/bootstrap/stage1/glibc/inventory-x86_64.bzl \
+  cellar/bootstrap/stage1/glibc/release-headers.bzl \
+  2.34="$headers_2_34" 2.39="$headers_2_39"
 ```

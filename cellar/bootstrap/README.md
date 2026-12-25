@@ -14,7 +14,8 @@ It follows the approach of GNU Guix's [full-source bootstrap][guix] and the
 recipes of [live-bootstrap] at `dd8ac27bf959344b9bcf5e876bdd7716879bbc70`.
 BUILD files declare every action: each source, generator, compiler invocation,
 archive and link. No configure script, Makefile or kaem script drives the
-build.
+build. Only test targets in `stage1/glibc` run upstream's, to check glibc and its
+older headers against.
 
 [guix]: https://guix.gnu.org/blog/2023/the-full-source-bootstrap-building-from-source-all-the-way-down/
 [live-bootstrap]: https://github.com/fosslinux/live-bootstrap

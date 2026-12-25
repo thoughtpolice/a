@@ -3,8 +3,9 @@
 
 load("@cellar//bootstrap:defs.bzl", "export_file")
 load("@cellar//bootstrap:source.bzl", "download_file", "untar")
-load(":defs.bzl", "VERSION", "glibc", "glibc_reference", "glibc_tests", "glibc_tools")
+load(":defs.bzl", "VERSION", "glibc", "glibc_reference", "glibc_releases", "glibc_tests", "glibc_tools")
 load(":inventory-x86_64.bzl", "INVENTORY")
+load(":release-headers.bzl", "RELEASE_FILES", "RELEASE_HEADERS")
 
 download_file(
     name = "glibc-{}.tar.xz".format(VERSION),
@@ -27,6 +28,8 @@ untar(
     "inventory.py",
     "inventory-x86_64.bzl",
     "reference.sh",
+    "release-headers.sh",
+    "stub.py",
 ]]
 
 glibc_tools("x86_64")
@@ -34,6 +37,37 @@ glibc_tools("x86_64")
 glibc_reference("x86_64")
 
 glibc("x86_64", INVENTORY)
+
+# --- Older releases ---
+
+[
+    [
+        download_file(
+            name = "glibc-{}.tar.xz".format(version),
+            hash = hash,
+            size_bytes = size_bytes,
+            urls = ["https://ftp.gnu.org/gnu/glibc/glibc-{}.tar.xz".format(version)],
+        ),
+        untar(
+            name = "glibc-" + version,
+            decompress = "cellar//bootstrap/stage0-posix/mescc-tools-extra:unxz",
+            flags = ["-x"],
+            input = ":glibc-{}.tar.xz".format(version),
+            untar = "cellar//bootstrap/stage1/pax:untar",
+        ),
+    ]
+    for version, hash, size_bytes in [
+        ("2.34", "44d26a1fe20b8853a48f470ead01e4279e869ac149b195dda4e44a195d981ab2", 17301232),
+        ("2.39", "f77bd47cf8170c57365ae7bf86696c118adb3b120d3259c64c502d3dc1e2d926", 18520988),
+    ]
+]
+
+glibc_releases(
+    "x86_64",
+    files = RELEASE_FILES,
+    headers = RELEASE_HEADERS,
+    inventory = INVENTORY,
+)
 
 # --- Tests ---
 
