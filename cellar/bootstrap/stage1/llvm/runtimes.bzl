@@ -9,7 +9,8 @@
 # them follow the CMake conditions for this configuration.
 #
 # The macros take a config, such as X86_64, that describes the CPU and C
-# library they build for.
+# library they build for. One whose `glibc` is set builds LLVM's runtimes
+# alone, against the glibc and headers it names.
 
 load("@cellar//bootstrap:actions.bzl", "CHDIRENV", "generate", "installed_tool")
 load("@cellar//bootstrap:defs.bzl", "filegroup")
@@ -193,6 +194,7 @@ X86_64 = struct(
     cpu = "amd64",
     crt_sources = CRT_SOURCES,
     defines = DEFINES,
+    glibc = False,
     include_directories = INCLUDE_DIRECTORIES,
     libc = MUSL,
     libc_headers = MUSL + ":headers",
@@ -221,7 +223,8 @@ def clang_compilers(stage, config, tree, archiver, tool_cpu = "amd64", chdir = C
     chdir is, and everything they compile is compiled there.
 
     stage-cc compiles C against the C library and kernel headers, stage-c++
-    adds libc++, and stage-bare-cc names no headers, for musl itself.
+    adds libc++, and stage-bare-cc names no headers, for musl itself. A config
+    for glibc has no stage-bare-cc.
     """
 
     # As a native /usr/include merges them, in place of the host's.
@@ -249,11 +252,10 @@ def clang_compilers(stage, config, tree, archiver, tool_cpu = "amd64", chdir = C
             path = path,
             target_cpu = tool_cpu,
         )
-    for name, includes in {
-        "bare-cc": [],
+    for name, includes in ({
         "cc": c_includes,
         "c++": cxx_includes + c_includes,
-    }.items():
+    } | ({} if config.glibc else {"bare-cc": []})).items():
         c_toolchain(
             name = "{}-{}".format(stage, name),
             abi = config.abi,
@@ -364,7 +366,7 @@ def runtime_headers(config):
     directory an installation with musl holds."""
     generate(
         name = "libcxx-config-site",
-        args = _cmake_configure(LIBCXX_CONFIG_SITE) + ["$(location {}[libcxx/include/__config_site.in])".format(RUNTIMES_SOURCE)],
+        args = _cmake_configure(LIBCXX_CONFIG_SITE | {"_LIBCPP_HAS_MUSL_LIBC": not config.glibc}) + ["$(location {}[libcxx/include/__config_site.in])".format(RUNTIMES_SOURCE)],
         capture = True,
         output = "__config_site",
         tool = SED,
@@ -424,6 +426,10 @@ def runtime_headers(config):
         name = "libunwind-installed-headers",
         srcs = {path: ":libunwind-headers[{}]".format(path) for path in LIBUNWIND_INSTALLED_HEADERS},
     )
+
+    # llvm-gnu makes glibc's sysroot.
+    if config.glibc:
+        return
 
     # An installation's include directory. musl and the kernel share
     # directories such as scsi, the kernel's files are known only once they
@@ -615,7 +621,8 @@ def _library(stage, config, name, output, sources, toolchain, flags, trees = [RU
         c_object(
             name = target,
             src = "{}[{}]".format(RUNTIMES_SOURCE, path),
-            flags = flags[path.rsplit(".", 1)[1]],
+            # Shared libraries link the static runtimes too.
+            flags = flags[path.rsplit(".", 1)[1]] + (["-fPIC"] if config.glibc else []),
             headers = trees,
             object_name = path.rsplit("/", 1)[1].rsplit(".", 1)[0] + ".o",
             toolchain = toolchain,
@@ -644,7 +651,8 @@ def llvm_runtimes(stage, config):
     """
     cc = ":{}-cc".format(stage)
     cxx = ":{}-c++".format(stage)
-    _musl(stage, config)
+    if not config.glibc:
+        _musl(stage, config)
     builtin_flags = BUILTINS_FLAGS + config.builtins_flags
     builtins = _library(stage, config, "builtins", None, config.builtins_sources, cc, {
         "c": builtin_flags,
@@ -723,6 +731,10 @@ def llvm_runtimes(stage, config):
     _library(stage, config, "libcxx-experimental", "libc++experimental.a", LIBCXX_EXPERIMENTAL_SOURCES, cxx, {"cpp": LIBCXX_FLAGS + [
         "-D_LIBCPP_ENABLE_EXPERIMENTAL",
     ]})
+
+    # What follows only static programs link.
+    if config.glibc:
+        return
 
     mimalloc_object(
         name = stage + "-mimalloc.o",

@@ -5,6 +5,7 @@
 
 The GNU C library for x86_64 Linux, compiled and linked by the bootstrapped
 [Clang and LLD](../llvm/README.md) with no GCC or binutils.
+[llvm-gnu](../llvm-gnu/README.md) makes a toolchain of it.
 
 `:installation` holds what a sysroot needs: the loader, every shared and static
 library, the startup files, the linker scripts and the headers. It leaves out

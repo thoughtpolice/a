@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The versions GCC's libgcc_s.so.1 gives the unwinder's functions
+# and C's personality routine.
+GCC_3.0 {
+  global:
+    __deregister_frame;
+    __register_frame;
+    _Unwind_DeleteException;
+    _Unwind_Find_FDE;
+    _Unwind_ForcedUnwind;
+    _Unwind_GetDataRelBase;
+    _Unwind_GetGR;
+    _Unwind_GetIP;
+    _Unwind_GetLanguageSpecificData;
+    _Unwind_GetRegionStart;
+    _Unwind_GetTextRelBase;
+    _Unwind_RaiseException;
+    _Unwind_Resume;
+    _Unwind_SetGR;
+    _Unwind_SetIP;
+  local:
+    *;
+};
+
+GCC_3.3 {
+  global:
+    _Unwind_Backtrace;
+    _Unwind_FindEnclosingFunction;
+    _Unwind_GetCFA;
+    _Unwind_Resume_or_Rethrow;
+} GCC_3.0;
+
+GCC_3.3.1 {
+  global:
+    __gcc_personality_v0;
+} GCC_3.3;
+
+GCC_4.2.0 {
+  global:
+    _Unwind_GetIPInfo;
+} GCC_3.3.1;

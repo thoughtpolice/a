@@ -97,6 +97,7 @@ Each stage builds the next one from source. The
 | [Installation](stage1/installation/README.md) | relocatable toolchain and userland trees | GCC 13.5 | programs build and run from the installation alone |
 | [CPython](stage1/python/README.md) | [Linux headers](stage1/linux-headers/README.md), [zlib 1.3.2](stage1/zlib/README.md), CPython 3.14.7 | GCC 13.5, musl 1.2.5 | generated sources match the release |
 | [LLVM](stage1/llvm/README.md) | Clang, LLD and the LLVM tools 23.1, then musl and runtimes | GCC 13.5, then Clang | stage 2 and 3 match |
+| [glibc](stage1/glibc/README.md) | [gawk 5.3.2](stage1/gawk53/README.md), glibc 2.44, then [LLVM's runtimes for it](stage1/llvm-gnu/README.md) | LLVM | every installed file matches upstream's own build |
 | [AArch64 LLVM](stage2/aarch64/llvm/README.md) | ARM stage0, then two native self-builds and a static installation | x86 LLVM, then ARM LLVM | native stages and runtimes match; installation build requires the comparison |
 
 ## Trust boundary

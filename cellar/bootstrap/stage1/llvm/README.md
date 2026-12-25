@@ -106,7 +106,8 @@ compilers.
 C library and runtimes that a static program links against. Each follows
 what its upstream build does for static x86_64 Linux with musl, at `-O2` and
 without warning flags. Its macros take a config, here `X86_64`; the
-[AArch64](../../stage2/aarch64/llvm/README.md) package uses them with its own.
+[AArch64](../../stage2/aarch64/llvm/README.md) and [glibc](../llvm-gnu/README.md)
+packages use them with their own.
 
 - musl 1.2.5, from the sources and generated tables of
   [the GCC-built musl](../musl12/README.md), with the flags musl's configure

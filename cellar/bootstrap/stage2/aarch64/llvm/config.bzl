@@ -18,6 +18,7 @@ AARCH64 = struct(
     cpu = "arm64",
     crt_sources = CRT_SOURCES,
     defines = DEFINES,
+    glibc = False,
     include_directories = INCLUDE_DIRECTORIES,
     libc = MUSL,
     libc_headers = MUSL + ":headers",
