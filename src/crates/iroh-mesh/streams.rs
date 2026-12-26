@@ -170,7 +170,11 @@ impl Protocol {
                         return;
                     }
                     tracing::info!(%member, role = protocol.member, "a member joined");
-                    while let Ok((send, recv)) = conn.accept_bi().await {
+                    let reason = loop {
+                        let (send, recv) = match conn.accept_bi().await {
+                            Ok(stream) => stream,
+                            Err(reason) => break reason,
+                        };
                         let stream = Stream {
                             io: tokio::io::join(recv, send),
                             connection: conn.clone(),
@@ -179,8 +183,8 @@ impl Protocol {
                             conn.close(VarInt::from_u32(0), b"the host is stopping");
                             return;
                         }
-                    }
-                    tracing::info!(%member, role = protocol.member, "a member left");
+                    };
+                    tracing::info!(%member, role = protocol.member, "a member left: {reason}");
                 });
             }
         });

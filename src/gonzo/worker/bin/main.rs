@@ -28,7 +28,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use clap::Parser;
@@ -218,11 +218,15 @@ async fn serve(args: Args, runtime_info: runtime_env::RuntimeInfo) -> Result<()>
             }
         };
         for (target, key) in candidates {
+            let started = Instant::now();
             match session(&endpoint, target, &key, &worker, stopping.clone()).await {
                 Ok(Ended::Shutdown) => break 'serving,
                 Ok(Ended::Lost) => {
-                    tracing::warn!("lost the daemon");
-                    backoff = Duration::from_secs(1);
+                    // Reaching it worked, so it is worth trying soon, unless
+                    // it keeps being lost at once.
+                    if started.elapsed() > MAX_BACKOFF {
+                        backoff = Duration::from_secs(1);
+                    }
                     break;
                 }
                 Err(e) => match (e.downcast_ref::<mesh::JoinError>(), &daemon) {
@@ -330,13 +334,21 @@ async fn session(
             stopped(stopping.clone()),
         )
         .await;
+    // What gRPC reports of a lost connection does not say why it was lost.
+    let reason = conn.close_reason();
     conn.close(0u32.into(), b"done");
-    served?;
-    Ok(if *stopping.borrow() {
-        Ended::Shutdown
-    } else {
-        Ended::Lost
-    })
+    if *stopping.borrow() {
+        return Ok(Ended::Shutdown);
+    }
+    let reason = reason.map_or_else(
+        || "the connection was still open".to_string(),
+        |reason| reason.to_string(),
+    );
+    match served {
+        Ok(()) => tracing::warn!("lost the daemon: {reason}"),
+        Err(e) => tracing::warn!("lost the daemon: {reason}: {e:#}"),
+    }
+    Ok(Ended::Lost)
 }
 
 /// Resolves on SIGINT or SIGTERM.
