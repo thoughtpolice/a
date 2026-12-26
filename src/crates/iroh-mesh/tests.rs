@@ -218,6 +218,35 @@ async fn a_stream_carries_its_members_connection_for_datagrams() {
     assert_eq!(&conn.read_datagram().await.expect("read down")[..], b"down");
 }
 
+/// A member slow to read a stream gets all of it: what waits unread, up to
+/// the stream's window, does not cost it the connection.
+#[tokio::test]
+async fn a_slow_reader_keeps_its_connection() {
+    use accept::Accept as _;
+    use tokio::io::AsyncWriteExt as _;
+    const BYTES: usize = 32 * 1024 * 1024;
+    let (host, member) = (endpoint(true).await, endpoint(false).await);
+    let key = JoinKey::generate();
+    let mut streams = PROTOCOL.serve(host.clone(), vec![key.clone()]);
+    let conn = connect_again(&member, &host, &key).await;
+    let (mut send, mut recv) = conn.open_bi().await.expect("open");
+    send.write_all(b"hello").await.expect("write");
+    let mut stream = streams.accept().await.expect("accept").expect("a stream");
+    let sending = tokio::spawn(async move {
+        stream.write_all(&vec![7; BYTES]).await?;
+        stream.shutdown().await?;
+        // Kept until the member has read it all.
+        stream.connection().closed().await;
+        std::io::Result::Ok(())
+    });
+    // Long enough for the window to fill.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let received = recv.read_to_end(BYTES).await.expect("read");
+    assert_eq!(received.len(), BYTES);
+    conn.close(0u32.into(), b"done");
+    sending.await.expect("join").expect("send");
+}
+
 async fn connect_again(member: &Endpoint, host: &Endpoint, key: &JoinKey) -> Connection {
     let conn = member
         .connect(iroh_utils::dialable_addr(host), PROTOCOL.alpn)
