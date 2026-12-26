@@ -201,7 +201,12 @@ pub async fn serve_workers<A: Accept>(
         None,
         frontend.handle.clone(),
         shutdown,
-        dial9_tonic::ConnectionLimits::default(),
+        // A worker's session is one request for the connection's life, and
+        // it sends others only while it has actions: quiet is not idle.
+        dial9_tonic::ConnectionLimits {
+            idle: None,
+            ..Default::default()
+        },
     )
     .await
 }

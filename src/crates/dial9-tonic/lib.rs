@@ -93,8 +93,10 @@ pub struct ConnectionLimits {
     pub first_request: Duration,
     /// A connection with no new request for this long is shut down
     /// gracefully: requests still in flight finish, and the client, told
-    /// with a GOAWAY, reconnects when it next needs to.
-    pub idle: Duration,
+    /// with a GOAWAY, reconnects when it next needs to. A request sent
+    /// before the GOAWAY arrives fails, so `None`, for no limit, suits
+    /// connections that carry one request for as long as they live.
+    pub idle: Option<Duration>,
     /// Notified when a new connection is waiting for room, as an
     /// [`accept::Limited`] source's [`room_wanted`](accept::Limited::room_wanted)
     /// is at its cap. The connection that has gone longest without starting
@@ -109,7 +111,7 @@ impl Default for ConnectionLimits {
     fn default() -> Self {
         Self {
             first_request: Duration::from_secs(30),
-            idle: Duration::from_secs(600),
+            idle: Some(Duration::from_secs(600)),
             make_room: None,
         }
     }
@@ -329,11 +331,13 @@ where
             let mut shutting_down = false;
 
             loop {
-                // The next moment the connection could be over its limit.
-                let deadline = match activity.last_request() {
-                    None => activity.accepted + first_request,
-                    Some(last) => last + idle,
+                // The next moment the connection could be over its limit, if
+                // it has one.
+                let deadline = || match activity.last_request() {
+                    None => Some(activity.accepted + first_request),
+                    Some(last) => idle.map(|idle| last + idle),
                 };
+                let wake = deadline();
                 tokio::select! {
                     result = conn.as_mut() => {
                         if let Err(_err) = result {
@@ -345,12 +349,13 @@ where
                         shutting_down = true;
                         conn.as_mut().graceful_shutdown();
                     }
-                    _ = tokio::time::sleep_until(deadline), if !shutting_down => {
-                        let due = match activity.last_request() {
-                            None => activity.accepted + first_request,
-                            Some(last) => last + idle,
-                        };
-                        if tokio::time::Instant::now() < due {
+                    _ = async {
+                        match wake {
+                            Some(wake) => tokio::time::sleep_until(wake).await,
+                            None => std::future::pending().await,
+                        }
+                    }, if !shutting_down => {
+                        if deadline().is_none_or(|due| tokio::time::Instant::now() < due) {
                             // A request came in meanwhile.
                             continue;
                         }
@@ -509,7 +514,7 @@ mod tests {
     fn short_limits() -> ConnectionLimits {
         ConnectionLimits {
             first_request: Duration::from_millis(300),
-            idle: Duration::from_millis(600),
+            idle: Some(Duration::from_millis(600)),
             make_room: None,
         }
     }
@@ -610,6 +615,54 @@ mod tests {
                 .expect("a clean GOAWAY, not an error");
 
             drop(busy);
+            shutdown_tx.send(()).expect("server running");
+            server.await.expect("join").expect("serve");
+        });
+    }
+
+    /// Without an idle limit, a connection that served a request and then
+    /// went quiet still serves the next one.
+    #[test]
+    fn connections_without_an_idle_limit_stay() {
+        block_on_traced(|handle| async move {
+            let (conn_tx, conn_rx) = tokio::sync::mpsc::channel(1);
+            let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+            let server = tokio::spawn(serve_traced_with(
+                ChannelAcceptor(conn_rx),
+                tower::service_fn(hello),
+                handle,
+                async move {
+                    let _ = shutdown_rx.await;
+                },
+                ConnectionLimits {
+                    idle: None,
+                    ..short_limits()
+                },
+            ));
+            let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+            conn_tx.send(server_io).await.expect("acceptor gone");
+            let (mut send, conn) = hyper::client::conn::http2::handshake(
+                hyper_util::rt::TokioExecutor::new(),
+                TokioIo::new(client_io),
+            )
+            .await
+            .expect("handshake");
+            let conn = tokio::spawn(conn);
+            for _ in 0..2 {
+                send.send_request(
+                    hyper::Request::builder()
+                        .uri("http://test/")
+                        .body(http_body_util::Full::new(bytes::Bytes::new()))
+                        .expect("request"),
+                )
+                .await
+                .expect("a request on the same connection");
+                // Past both limits.
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+            }
+            assert!(!conn.is_finished(), "the quiet connection was closed");
+
+            drop(send);
             shutdown_tx.send(()).expect("server running");
             server.await.expect("join").expect("serve");
         });
