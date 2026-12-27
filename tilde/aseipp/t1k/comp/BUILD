@@ -3,7 +3,7 @@
 
 load("@root//buck/shims:shims.bzl", depot = "shims")
 
-# comp1, the self-hosted T1K compiler: t1kc, a T1K program that comp0
+# comp, the self-hosted T1K compiler: t1kc, a T1K program that spec
 # compiles to C. Not written yet; see README.md.
 
 # t1kc's sources, interpreted in this order after the kernel: the modules,
@@ -20,7 +20,7 @@ SRCS = [
     "t1kc.t1",
 ]
 
-# Stage 0: comp0's t1k compiles t1kc to one C file. Stage 1, t1kc compiling
+# Stage 0: spec's t1k compiles t1kc to one C file. Stage 1, t1kc compiling
 # the same sources, must write the same file (docs/selfhost.md,
 # "Bootstrapping").
 depot.genrule(
@@ -42,7 +42,7 @@ depot.cxx_binary(
 depot.command_test(
     name = "stage0",
     script = """
-        diff -u <(echo "t1kc: not written yet; comp0's t1k is the T1K compiler") \\
+        diff -u <(echo "t1kc: not written yet; spec's t1k is the T1K compiler") \\
             <("$(exe :t1kc)" </dev/null)
     """,
 )

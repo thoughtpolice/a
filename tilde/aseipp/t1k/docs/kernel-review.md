@@ -4,12 +4,12 @@
 # Kernel review
 
 Can T1K's kernel, the natives of [kernel-abi.md](kernel-abi.md) and what
-[`kern.t1`](../core/kern.t1) builds on them, be simpler without losing
+the kernel's T1K ([`kernel/`](../kernel)) builds on them, be simpler without losing
 expressiveness or performance? Reviewed on 2026-10-30, after the memory
 model was complete. The user approved A, B, D1 and D3, which are applied;
 D2 waits for the self-hosted compiler. The question matters most for the self-hosted
-compiler (comp1), which must implement every native again; what
-`kern.t1` holds, it gets for free.
+compiler (comp), which must implement every native again; what the
+kernel holds, it gets for free.
 
 ## What there is
 
@@ -24,7 +24,7 @@ compiler (comp1), which must implement every native again; what
   included), strings and output (6), the ports (4), `readonly` and
   `freeze`; and per array type 11 accessors, per structure 4 or 5 per
   element and `copy`.
-- **`kern.t1`**: the syntax (control structures, locals, quoting,
+- **The kernel**: the syntax (control structures, locals, quoting,
   `case`, type references, `struct`, `local`, `extern`, `start`,
   namespaces), stack words, counted loops, strings, lists and arena lists,
   buffers, formatting, hashing, hash and sorted maps, sorting.
@@ -34,7 +34,7 @@ state that T1K cannot express, or a run-time operation that compiled code
 needs as one instruction. The proposals below remove the natives that are
 neither.
 
-## A. Natives that can move into `kern.t1`
+## A. Natives that can move into the kernel
 
 These run only while a script is interpreted, so moving them costs nothing
 at run time; the kernel's exported names do not change.
@@ -83,7 +83,7 @@ Together: 48 interpreter natives become 35.
 
 ## D. Additions that would make the kernel simpler
 
-Not removals, but each would let `kern.t1` do with less:
+Not removals, but each would let the kernel do with less:
 
 1. **`copy` on arrays** (the elements of one view over another's, of the
    same type and length, as `memmove`). List growth, map growth and string
@@ -92,7 +92,7 @@ Not removals, but each would let `kern.t1` do with less:
 2. **Inlining small kernel words** in the code generator. `<>`, `-rot`,
    `println`, `nip` and the like could then be kernel words at no cost,
    and C's list would shrink. This is compiler work, which may move to T1
-   with comp1 rather than be done in comp0.
+   with comp rather than be done in spec.
 3. **Counted loops reusing a name.** Two `do i` loops in one function
    collide (`local name collision on i`); `do` could reuse an `int` local
    of the same name.

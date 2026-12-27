@@ -358,7 +358,7 @@ def arrayOf (ts : Types) (elem : TypeId) (embedded : Bool) :
 
 /-- The arena type of `cap` bytes, created if needed; the flag says it is
 new. The capacity is a positive multiple of 8, the granule that arenas
-allocate by (`core/heap.c`). -/
+allocate by (`rt/heap.c`). -/
 def arenaOf (ts : Types) (cap : Int) : Except String (Types × TypeId × Bool) := do
   unless 0 < cap && cap % 8 == 0 do
     throw s!"arena capacity {cap} is not a positive multiple of 8"

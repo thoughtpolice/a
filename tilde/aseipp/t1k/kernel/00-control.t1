@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: MIT AND Apache-2.0
+
+# The T1K kernel: control flow: the control-flow stack and the structures
+# built on it. See README.md.
+
+"std" std::set-namespace
+
+# ----------------------------------------------------------------------------
+# Control flow
+#
+# Each building context keeps a control-flow stack of *origins* (forward
+# jumps waiting for their target) and *destinations* (targets waiting for a
+# backward jump). The native cs-forward adds a forward jump and pushes it as
+# an origin; cs-resolve pops an origin and points it at the next opcode;
+# cs-mark pushes the next opcode as a destination; cs-backward pops a
+# destination and jumps back to it; cs-roll and cs-pick rearrange the
+# control-flow stack like roll and pick. A jump's kind is 0 to jump always,
+# 1 if the boolean on top of the stack is true, 2 if it is false.
+#
+# Control structures work at the top level too: a top-level statement runs
+# once its structures are all closed.
+
+# The jumps by name: cs-ahead, cs-ahead-if and cs-ahead-ifnot add a forward
+# jump, cs-again, cs-again-if and cs-again-ifnot one back.
+: cs-ahead () 0 cs-forward ;
+: cs-ahead-if () 1 cs-forward ;
+: cs-ahead-ifnot () 2 cs-forward ;
+: cs-again () 0 cs-backward ;
+: cs-again-if () 1 cs-backward ;
+: cs-again-ifnot () 2 cs-backward ;
+
+# if ... then, if ... else ... then: run the first part if the boolean on top
+# of the stack (consumed) is true, the else part otherwise.
+: if <export> <immediate> () cs-ahead-ifnot ;
+: ifnot <export> <immediate> () cs-ahead-if ;
+: else <export> <immediate> () cs-ahead 1 cs-roll cs-resolve ;
+: then <export> <immediate> () cs-resolve ;
+
+# begin ... again             loops forever (leave with ret)
+# begin ... cond until        loops until cond is true
+# begin ... cond while ... repeat
+#                             loops while cond is true; the part after while
+#                             runs only when it is
+: begin <export> <immediate> () cs-mark ;
+: again <export> <immediate> () cs-again ;
+: until <export> <immediate> () cs-again-ifnot ;
+: while <export> <immediate> () cs-ahead-ifnot 1 cs-roll ;
+: repeat <export> <immediate> () cs-again cs-resolve ;
+
+# ret: returns from the current function.
+: ret <export> <immediate> () compile-ret ;

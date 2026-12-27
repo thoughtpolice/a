@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: MIT AND Apache-2.0
+
+# The T1K kernel: stack words, counted loops, integers, strings and types.
+# See README.md.
+
+"std" std::set-namespace
+
+# ----------------------------------------------------------------------------
+# Stack words
+#
+# Beyond the native dup, drop, swap, over, rot, -rot, pick and roll. (Names
+# cannot start with a digit, so Forth's 2dup is dup2 here.)
+
+# ( a b -- b )
+: nip <export> (object object) swap drop ;
+# ( a b -- b a b )
+: tuck <export> (object object) swap over ;
+# ( a b -- a b a b )
+: dup2 <export> (object object) over over ;
+# ( a b -- )
+: drop2 <export> (object object) drop drop ;
+# ( a b c d -- c d a b )
+: swap2 <export> (object object object object) 3 roll 3 roll ;
+# ( a b c d -- a b c d a b )
+: over2 <export> (object object object object) 3 pick 3 pick ;
+
+# ----------------------------------------------------------------------------
+# Counted loops
+#
+#   limit start do i ... loop
+#
+# runs the body with the local i (an int) taking the values start,
+# start + 1, ..., limit - 1; not at all if start >= limit. The name after do
+# is declared as a local of the function: loops one after another may count
+# with the same name, which they share, but a loop nested in another may
+# not. ret leaves the loop (and the function).
+
+# The counters of the loops being built, innermost last.
+struct loop-stack loop-names 32 string loop-depth int end
+: open-loops () ( loop-stack new ) ;
+
+: do <export> <immediate> ()
+    next-token ->{ name }
+    open-loops ->{ ol }
+    0 begin dup ol loop-depth < while
+        dup ol loop-names@ name = if
+            "do: a loop in another cannot count with the same name: " name + fail
+        then
+        1 +
+    repeat drop
+    name ol loop-depth ol ->loop-names@
+    ol loop-depth 1 + ol ->loop-depth
+    "limit>" name + ->{ lim }
+    name int define-local
+    lim int define-local
+    "->" name + do-local drop
+    "->" lim + do-local drop
+    cs-mark
+    name do-local drop lim do-local drop "std::<" compile-call
+    cs-ahead-ifnot 1 cs-roll
+    name ;
+
+: loop <export> <immediate> ()
+    ->{ name }
+    open-loops ->{ ol }  ol loop-depth 1 - ol ->loop-depth
+    name do-local drop 1 literal "std::+" compile-call "->" name + do-local drop
+    cs-again cs-resolve ;
+
+# ----------------------------------------------------------------------------
+# Integers
+
+# ( n -- |n| ) aborts on the minimum value, whose opposite does not fit
+: abs <export> (int) dup 0 < if neg then ;
+# ( n -- bool )
+: even? <export> (int) 2 % 0 = ;
+: odd? <export> (int) 2 % 0 <> ;
+# ( x lo hi -- bool ) lo <= x <= hi
+: between <export> (int int int) ->{ x lo hi } x lo >= x hi <= and ;
+
+# ----------------------------------------------------------------------------
+# Strings
+#
+# Strings are arrays of bytes, compared element-wise by = (above). Their
+# contents are UTF-8 by convention, not enforced. to-string renders any
+# value as print would.
+
+# ( s -- n true | false ) A decimal integer with an optional minus sign;
+# false for anything else. Aborts if the value does not fit an int.
+: parse-int <export> (string)
+    ->{ s }
+    s length 0 = if false ret then
+    0 0 false ->{ i acc neg }
+    0 s @ `- = if true ->neg 1 ->i then
+    i s length = if false ret then
+    begin i s length < while
+        i s @ ->{ c }
+        c `0 < c `9 > or if false ret then
+        acc 10 * c `0 - ^int neg if - else + then ->acc
+        i 1 + ->i
+    repeat
+    acc true ;
+
+# ( a b -- n ) Negative, zero or positive as a sorts before, with or after
+# b: byte by byte, then the shorter first.
+: compare <export> (string string)
+    ->{ a b }
+    a length b length min 0 do i
+        i a @ ^int i b @ ^int - ->{ d }
+        d 0 <> if d ret then
+    loop
+    a length b length - ;
+
+: < <export> (string string) compare 0 < ;
+: <= <export> (string string) compare 0 <= ;
+: > <export> (string string) compare 0 > ;
+: >= <export> (string string) compare 0 >= ;
+
+# ( -- ) newline and space
+: nl <export> () "" println ;
+: space <export> () " " print ;
+
+# ----------------------------------------------------------------------------
+# Types
+
+# ( v type -- bool ) whether v's type is type or a sub-type of it
+: instance? <export> (object type) swap type-of swap subtype? ;

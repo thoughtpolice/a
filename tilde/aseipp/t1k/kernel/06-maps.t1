@@ -1,0 +1,239 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: MIT AND Apache-2.0
+
+# The T1K kernel: hashing, hash maps and sorted maps. See README.md.
+
+"std" std::set-namespace
+
+# ----------------------------------------------------------------------------
+# Hashing
+#
+# hash ( k -- h ) gives the std::u32 that hash maps place a key by. It is
+# defined on booleans, integers and strings; define it on your own types to
+# use them as keys (with =, which must agree with it).
+
+# ( x -- y ) Mixes the bits of a u32 (a known 32-bit integer hash).
+: mix32 (u32)
+    ->{ x }
+    x x 16 >> xor 73244475u32 * ->x
+    x x 16 >> xor 73244475u32 * ->x
+    x x 16 >> xor ;
+
+: hash <export> (bool) if 1u32 else 0u32 then ;
+: hash <export> (int) ^u32 mix32 ;
+: hash <export> (u8) ^u32 mix32 ;
+: hash <export> (u16) ^u32 mix32 ;
+: hash <export> (u32) mix32 ;
+: hash <export> (i8) ^u32 mix32 ;
+: hash <export> (i16) ^u32 mix32 ;
+: hash <export> (i32) ^u32 mix32 ;
+: hash <export> (u64) ->{ x } x x 32 >> xor ^u32 mix32 ;
+: hash <export> (i64) ^u64 hash ;
+
+# FNV-1a over the bytes.
+: hash <export> (string)
+    ->{ s }
+    2166136261u32 ->{ h }
+    s length 0 do i  h i s @ ^u32 xor 16777619u32 * ->h  loop
+    h ;
+
+# ----------------------------------------------------------------------------
+# Hash maps
+#
+#   (string int map) new ->{ m }
+#   1 "one" m ->@  2 "two" m ->@
+#   "two" m @               # 2; aborts if the key is absent
+#   "six" m @?              # false
+#   0 "six" m get-or        # 0, the default
+#   "one" m Z->@            # removes the key
+#   m length                # 1
+#
+# (K V map) is the type of maps from K to V, created by map the first time
+# it is asked for (in parentheses, so that compiled code gets the type as
+# a constant), a sub-type of any-map, on which the operations are
+# written once. Open addressing with linear probing, in tables whose size
+# is a power of two, at most three quarters full; removal moves back the
+# entries after the removed one, so that lookups never meet a hole. Keys
+# need hash and =.
+#
+# To visit the entries, in no particular order:
+#
+#   m capacity 0 do i  i m slot? if  i m key-at  i m value-at ...  then  loop
+
+struct any-map <export> end
+
+# ( key-type value-type -- map-type )
+: map <export> (type type)
+    ->{ k v }
+    "(" k to-string + " " + v to-string + " std::map)" + ->{ n }
+    n find-type if ret then
+    n start-struct any-map subtype
+    "std::keys" true k array singleton add-struct-element
+    "std::vals" true v array singleton add-struct-element
+    "std::used" true bool array singleton add-struct-element
+    "std::count" false int singleton add-struct-element
+    false end-struct
+    n find-type drop ;
+
+# ( cap m -- ) Gives the map empty tables of cap slots.
+: map-tables (int any-map)
+    ->{ cap m }
+    cap m keys& make drop  cap m vals& make drop  cap m used& make drop ;
+
+# ( m -- ) Gives a new map its tables, which the words that write a map
+# call first. Those that only read it take a map without tables for an
+# empty one, so that they work through a read-only reference.
+: map-ready (any-map) ->{ m } m used& init? ifnot 8 m map-tables then ;
+
+# ( m -- n ) The number of slots.
+: capacity <export> (any-map)
+    dup used& init? if used& length else drop 0 then ;
+
+: length <export> (any-map) count ;
+
+# ( k m -- i ) The slot holding k, or the empty slot where it would go, in a
+# map with tables.
+: map-slot (object any-map)
+    ->{ k m }
+    m capacity 1 - ->{ mask }
+    k hash mask ^u32 and ^int ->{ i }
+    begin i m used& @ if i m keys& @ k = not else false then while
+        i 1 + mask and ->i
+    repeat
+    i ;
+
+# ( k m -- bool ) Whether the map holds k.
+: @? <export> (object any-map)
+    ->{ k m }
+    m used& init? ifnot false ret then
+    k m map-slot m used& @ ;
+
+# ( k m -- v ) The value of k; aborts if the map does not hold it.
+: @ <export> (object any-map)
+    ->{ k m }
+    k m @? ifnot "key not in map: " k to-string + fail then
+    k m map-slot m vals& @ ;
+
+# ( d k m -- v ) The value of k, or d if the map does not hold it.
+: get-or <export> (object object any-map)
+    ->{ d k m }
+    k m @? if k m map-slot m vals& @ else d then ;
+
+# ( v k m -- ) Sets the value of k, without growing the tables.
+: map-insert (object object any-map)
+    ->{ v k m }
+    k m map-slot ->{ i }
+    i m used& @ ifnot
+        true i m used& ->@  k i m keys& ->@  m count 1 + m ->count
+    then
+    v i m vals& ->@ ;
+
+# ( m -- ) Doubles the tables and inserts every entry again.
+: map-grow (any-map)
+    ->{ m }
+    m capacity ->{ cap }
+    m keys& type-of new ->{ ks }  0 cap m keys& ks sub
+    m vals& type-of new ->{ vs }  0 cap m vals& vs sub
+    m used& type-of new ->{ us }  0 cap m used& us sub
+    cap 2 * m map-tables
+    0 m ->count
+    cap 0 do i  i us @ if  i vs @ i ks @ m map-insert  then  loop ;
+
+# ( v k m -- ) Sets the value of k.
+: ->@ <export> (object object any-map)
+    ->{ v k m }
+    m map-ready
+    m count 1 + 4 * m capacity 3 * > if m map-grow then
+    v k m map-insert ;
+
+# ( k m -- ) Removes k, if the map holds it.
+: Z->@ <export> (object any-map)
+    ->{ k m }
+    k m @? ifnot ret then
+    k m map-slot ->{ i }
+    m capacity 1 - ->{ mask }
+    i ->{ j }
+    begin j 1 + mask and ->j  j m used& @ while
+        # The entry at j moves to i unless its home slot is cyclically in
+        # (i, j], where a lookup reaches it without passing i.
+        j m keys& @ hash mask ^u32 and ^int ->{ h }
+        j i > if h i <= h j > or else h i <= h j > and then if
+            j m keys& @ i m keys& ->@  j m vals& @ i m vals& ->@  j ->i
+        then
+    repeat
+    false i m used& ->@  i m keys& Z->@  i m vals& Z->@
+    m count 1 - m ->count ;
+
+# ( m -- ) Removes every entry.
+: clear <export> (any-map) ->{ m } 8 m map-tables 0 m ->count ;
+
+# ( i m -- bool ) Whether slot i holds an entry, whose key and value
+# key-at and value-at give.
+: slot? <export> (int any-map) used& @ ;
+: key-at <export> (int any-map) keys& @ ;
+: value-at <export> (int any-map) vals& @ ;
+
+# ----------------------------------------------------------------------------
+# Sorted maps
+#
+#   (string int sorted-map) new ->{ m }
+#
+# (K V sorted-map) has the operations of maps (->@, @, @?, get-or, Z->@,
+# length, clear) and keeps its keys in the order of <, which they need:
+# key-at and value-at give the entries by rank, 0 to length - 1. Two lists
+# kept in order, searched by bisection: lookups take O(log n) steps,
+# insertions and removals O(n).
+
+struct any-sorted-map <export> end
+
+# ( key-type value-type -- sorted-map-type )
+: sorted-map <export> (type type)
+    ->{ k v }
+    "(" k to-string + " " + v to-string + " std::sorted-map)" + ->{ n }
+    n find-type if ret then
+    n start-struct any-sorted-map subtype
+    "std::skeys" true k list singleton add-struct-element
+    "std::svals" true v list singleton add-struct-element
+    false end-struct
+    n find-type drop ;
+
+# ( k m -- i found ) The rank of k, or the rank it would have, and whether
+# the map holds it.
+: sorted-find (object any-sorted-map)
+    ->{ k m }
+    0 m skeys& length ->{ lo hi }
+    begin lo hi < while
+        lo hi + 2 / ->{ mid }
+        mid m skeys& @ k < if mid 1 + ->lo else mid ->hi then
+    repeat
+    lo  lo m skeys& length < if lo m skeys& @ k = else false then ;
+
+: @? <export> (object any-sorted-map) sorted-find nip ;
+
+: @ <export> (object any-sorted-map)
+    ->{ k m }
+    k m sorted-find ifnot "key not in map: " k to-string + fail then
+    m svals& @ ;
+
+: get-or <export> (object object any-sorted-map)
+    ->{ d k m }
+    k m sorted-find if m svals& @ else drop d then ;
+
+: ->@ <export> (object object any-sorted-map)
+    ->{ v k m }
+    k m sorted-find if
+        v swap m svals& ->@
+    else
+        ->{ i }  k i m skeys& insert  v i m svals& insert
+    then ;
+
+: Z->@ <export> (object any-sorted-map)
+    ->{ k m }
+    k m sorted-find if
+        ->{ i }  i m skeys& remove-at drop  i m svals& remove-at drop
+    else drop then ;
+
+: length <export> (any-sorted-map) skeys& length ;
+: clear <export> (any-sorted-map) dup skeys& clear svals& clear ;
+: key-at <export> (int any-sorted-map) skeys& @ ;
+: value-at <export> (int any-sorted-map) svals& @ ;

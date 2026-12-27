@@ -1,0 +1,199 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: MIT AND Apache-2.0
+
+# The T1K kernel: growable lists, on the heap or in an arena. See
+# README.md.
+
+"std" std::set-namespace
+
+# ----------------------------------------------------------------------------
+# Growable lists
+#
+# (T list) is the type of growable lists of T, created by list the first
+# time it is asked for. A list holds its storage, an array view of a buffer
+# that it replaces by one twice as large when it is full, and a view of the
+# part of the storage its elements fill, through which they are read and
+# written, so that an index is checked against the list's length:
+#
+#   (int list) new ->{ l }
+#   1 l push 2 l push       # [1 2]
+#   0 l @                   # 1
+#   l pop                   # 2, l is [1]
+#   l items                 # an (int array) view of the elements
+#
+# Every list type is a sub-type of any-list, on which the operations below
+# are written once. A list is not an array: items gives an array view of
+# its elements (valid until the list grows), for code that wants one.
+# Elements keep their type: pushing a value of the wrong type fails when it
+# is stored in the buffer.
+#
+# A list allocates its buffers on the heap, and an arena list (below) in an
+# arena: the operations allocate through new-for and fill, the only words
+# written for each.
+
+struct any-list <export> end
+
+# ( name base elem-type -- list-type ) The list type of that name, created
+# if new: a sub-type of base, or an extension of it if extend.
+: list-type (string type bool type)
+    ->{ n base extend t }
+    n find-type if ret then
+    n start-struct ->{ lt }
+    extend if base add-struct-extend else lt base subtype then
+    "std::store" true t array singleton add-struct-element
+    "std::elems" true t array singleton add-struct-element
+    false end-struct
+    n find-type drop ;
+
+# ( elem-type -- list-type )
+: list <export> (type)
+    ->{ t } "(" t to-string + " std::list)" + any-list false t list-type ;
+
+# ( type l -- obj ) A new instance for the list, where it allocates.
+: new-for (type any-list) drop new ;
+
+# ( n arr l -- arr ) make, where the list allocates.
+: fill (int object any-list) drop make ;
+
+# ( l -- ) Gives a new list its empty storage, which the words that write
+# a list call first. Those that only read it take a list without storage
+# for an empty one, so that they work through a read-only reference.
+: ready (any-list)
+    ->{ l }
+    l store& init? ifnot  0 l store& l fill drop  0 0 l store& l elems& sub  then ;
+
+# ( l -- n )
+: length <export> (any-list)
+    dup elems& init? if elems& length else drop 0 then ;
+
+# ( l -- n ) The number of elements the buffer holds before it must grow.
+: capacity <export> (any-list)
+    dup store& init? if store& length else drop 0 then ;
+
+# ( i l -- x ) Without storage, the index is checked against an empty
+# array, which rejects it (and the analysis sees that nothing comes back).
+: @ <export> (int any-list)
+    dup elems& init? if elems& @ else drop ( 0 (object array) new make ) @ then ;
+
+# ( x i l -- )
+: ->@ <export> (object int any-list) dup ready elems& ->@ ;
+
+# ( l -- ) Doubles the buffer (at least 4 elements), copying the elements.
+# The new buffer is made on the list's own storage view, so that the
+# analysis finds it where the list is (freeze tells lists apart by that).
+: grow (any-list)
+    ->{ l }
+    l length ->{ n }
+    l elems& type-of l new-for ->{ old }
+    0 n l elems& old sub
+    n 2 * 4 max l store& l fill drop
+    old l store& copy
+    0 n l store& l elems& sub ;
+
+# ( x l -- ) Appends x.
+: push <export> (object any-list)
+    ->{ x l }
+    l ready
+    l length ->{ n }
+    n l capacity = if l grow then
+    0 n 1 + l store& l elems& sub
+    x n l elems& ->@ ;
+
+# ( l -- x ) Removes and returns the last element.
+: pop <export> (any-list)
+    ->{ l }
+    l ready
+    l length ->{ n }
+    n 0 = if "pop from an empty list" fail then
+    n 1 - l elems& @
+    n 1 - l elems& Z->@
+    0 n 1 - l store& l elems& sub ;
+
+# ( l -- ) Removes every element.
+: clear <export> (any-list)
+    ->{ l }
+    l ready
+    l length 0 do i i l elems& Z->@ loop
+    0 0 l store& l elems& sub ;
+
+# ( l -- array ) An array view of the elements, sharing the list's buffer
+# until the list grows.
+: items <export> (any-list)
+    ->{ l }
+    l elems& type-of l new-for ->{ v }
+    l elems& init? if 0 l length l elems& v sub else 0 v l fill drop then
+    v ;
+
+# ( x i l -- ) Inserts x at position i (0 to length), moving the elements
+# from i on up by one.
+: insert <export> (object int any-list)
+    ->{ x i l }
+    l length ->{ n }
+    # Out of bounds, i is too as an index of the elements, which says so.
+    i 0 < i n > or if i l @ drop then
+    x l push
+    n i - 0 do j  n j - 1 - l @  n j - l ->@  loop
+    x i l ->@ ;
+
+# ( i l -- x ) Removes and returns the element at position i, moving the
+# elements after it down by one.
+: remove-at <export> (int any-list)
+    ->{ i l }
+    i l @ ->{ x }
+    l length 1 - i do j  j 1 + l @ j l ->@  loop
+    l pop drop
+    x ;
+
+# ( a b l -- ) Exchanges two elements.
+: swap-items <export> (int int any-list) ->{ a b l } a l @ b l @ a l ->@ b l ->@ ;
+
+# ( root end l -- ) Moves the element at root down the max-heap made of
+# the first end elements.
+: sift-down (int int any-list)
+    ->{ r e l }
+    begin r 2 * 1 + e < while
+        r 2 * 1 + ->{ c }
+        c 1 + e < if c l @ c 1 + l @ < if c 1 + ->c then then
+        r l @ c l @ < if r c l swap-items c ->r else e ->r then
+    repeat ;
+
+# ( l -- ) Sorts the elements in place, in the order of <, which must be
+# defined on them (it is on integers and strings; define it on your own
+# types). A heap sort: O(n log n), in place, without recursion, so that
+# compiled code may use it.
+: sort <export> (any-list)
+    ->{ l }
+    l length ->{ n }
+    n 2 / ->{ s }
+    begin s 0 > while s 1 - ->s  s n l sift-down repeat
+    n ->{ e }
+    begin e 1 > while e 1 - ->e  0 e l swap-items  0 e l sift-down repeat ;
+
+# ----------------------------------------------------------------------------
+# Lists in arenas
+#
+#   local a && (4096 arena) end
+#   (int arena-list) a& new-list-in ->{ l }
+#   1 l push 2 l push
+#
+# (T arena-list) is a list that allocates in an arena, given when it is
+# made, rather than on the heap: it has every operation of lists, and needs
+# no heap. It dies with the arena, and the buffers it outgrows stay in the
+# arena until then.
+
+struct any-arena-list <export> <sub> any-list
+    list-arena any-arena
+end
+
+# ( elem-type -- arena-list-type )
+: arena-list <export> (type)
+    ->{ t } "(" t to-string + " std::arena-list)" + any-arena-list true t list-type ;
+
+# ( list-type arena -- l ) A new list of the type in the arena, where its
+# buffers go too.
+: new-list-in <export> (type any-arena)
+    ->{ t a }
+    t a new-in ->{ l }  a l ->list-arena  l ;
+
+: new-for (type any-arena-list) list-arena new-in ;
+: fill (int object any-arena-list) list-arena make-in ;

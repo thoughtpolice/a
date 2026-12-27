@@ -2,4 +2,4 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Code generation: layouts, static data, threaded code, the C file
-# (comp0's T1k.Gen.*). Not written yet.
+# (spec's T1k.Gen.*). Not written yet.

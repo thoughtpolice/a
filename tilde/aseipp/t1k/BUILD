@@ -4,26 +4,29 @@
 load("@root//buck/shims:shims.bzl", depot = "shims")
 
 # What is shared by T1K's implementations: the kernel, the C runtime, and
-# the tests. comp0/ is the Lean implementation, which the tests below run;
-# comp1/ is the self-hosted compiler, to come. See README.md.
+# the tests. spec/ is the Lean implementation, which the tests below run;
+# comp/ is the self-hosted compiler, to come. See README.md.
 
-# The core both implementations share: the kernel, kern.t1, and the VM's
-# runtime, which t1k makes part of every C file it writes.
+# What both implementations share: the kernel, whose files they interpret
+# in the order of their names before every program, and the VM's runtime,
+# which t1k makes part of every C file it writes.
 depot.filegroup(
-    name = "core",
-    srcs = glob(["core/*"]),
+    name = "kernel",
+    srcs = glob(["kernel/*.t1"]),
     visibility = ["PUBLIC"],
 )
 
-# t1k, comp0's command, with the kernel and runtime from this package, for
-# `buck2 run :t1k -- ARGS`; --kernel and --runtime still win.
-depot.command_alias(
+depot.filegroup(
+    name = "rt",
+    srcs = glob(["rt/*"]),
+    visibility = ["PUBLIC"],
+)
+
+# t1k, for `buck2 run :t1k -- ARGS`: the specification's command, with
+# this package's kernel and runtime (spec:spec).
+depot.alias(
     name = "t1k",
-    exe = "//aseipp/t1k/comp0:t1k-bin",
-    env = {
-        "T1K_KERNEL": "$(location :core)/core/kern.t1",
-        "T1K_RUNTIME": "$(location :core)/core",
-    },
+    actual = "//aseipp/t1k/spec:spec",
     visibility = ["PUBLIC"],
 )
 
@@ -37,10 +40,10 @@ depot.cxx_genrule(
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 
 # The implementations the shared tests run with, by name: each name is a
-# feature for REQUIRES: and UNSUPPORTED:, and its t1k takes comp0's
-# arguments. comp1 joins when t1kc can run them.
+# feature for REQUIRES: and UNSUPPORTED:, and its t1k takes spec's
+# arguments. comp joins when t1kc can run them.
 IMPLEMENTATIONS = {
-    "comp0": ":t1k",
+    "spec": ":t1k",
 }
 
 # The shared tests, examples and benchmarks among them: each file in tests/

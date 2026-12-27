@@ -11,13 +11,13 @@ details where the specification is silent, wrong, or dated. Read
 
 There are, and will stay, two implementations that agree exactly:
 
-1. **The Lean implementation** ([`comp0/`](../comp0)), which is also the
+1. **The Lean implementation** ([`spec/`](../spec)), which is also the
    language's formal semantics.
-2. **The self-hosted implementation** ([`comp1/`](../comp1)), written in
+2. **The self-hosted implementation** ([`comp/`](../comp)), written in
    T1K and compiled by the first one ([selfhost.md](selfhost.md),
    planned).
 
-Both run the same kernel, [`kern.t1`](../core/kern.t1), and pass the same
+Both run the same kernel, [`kernel/`](../kernel), and pass the same
 tests ([`tests/`](../tests)). Whatever can be written in T1K belongs in
 the kernel, so that the native part each implementation must provide (the
 *kernel ABI*) stays small.
@@ -92,7 +92,7 @@ Consequences:
 The bootstrap implemented `:`, `{`, `->`, `'`, `if`, `else`, `then`,
 `begin`, `again`, `while`, `repeat`, `namespace` and `import` natively,
 and only `case`, `(`, `struct` and `local` in T1. T1K moves everything
-above the builder into `kern.t1`. The natives that remain are
+above the builder into the kernel. The natives that remain are
 the operations on interpreter state that T1 code cannot express:
 
 - tokens: `next-token`, `pushback-token`, `complete-name`;
@@ -485,9 +485,9 @@ host may start it again.
 ### 6.3 Embedding
 
 The compiler writes one standalone C file per program, which holds the
-runtime: `core/t1k.h` (types and host interface), `core/heap.c` (the
-heap) and `core/vm.c` (the VM loop), shared by both implementations like
-`core/kern.t1`, all static, so that the file needs
+runtime: `rt/t1k.h` (types and host interface), `rt/heap.c` (the
+heap) and `rt/vm.c` (the VM loop), shared by both implementations like
+the kernel, all static, so that the file needs
 nothing else and links with anything, two programs included. The file is
 meant to be read: names come from the program, strings are literals,
 tables use designated initializers, and the bytecode is a commented
@@ -530,15 +530,15 @@ runs unchanged in both.
 A program that allocates on the heap (`new`, `make`, string
 concatenation in compiled code) gets its heap region from the host when
 it starts. A precise, non-moving mark-and-sweep collector in
-`core/heap.c` reclaims it: the two data stacks and per-function frame
+`rt/heap.c` reclaims it: the two data stacks and per-function frame
 maps give exact roots, descriptors give exact object maps, and nothing
 moves because compiled code holds pointers into objects (`docs/vm.md`,
 "The heap").
 
 ### 6.4 Direct C
 
-Later, and not in comp0 (decided with the user on 2026-10-30, since the
-compiler may move into T1K with comp1): one C function per merged node,
+Later, and not in spec (decided with the user on 2026-10-30, since the
+compiler may move into T1K with comp): one C function per merged node,
 with stack slots as C locals.
 Faster and larger; coroutines need a state-machine transform, so this back
 end is for code that does not suspend. It shares everything above but the
@@ -556,9 +556,9 @@ Each step is a series of small commits with tests.
 | --- | --- |
 | 1. Documents (this one, the review, the kernel ABI, the self-hosting plan) | done |
 | 2. Lean core: names, lexer, literals, values, arithmetic, types, heap, dispatch, code, machine, natives, interpreter loop, driver | done |
-| 3. `kern.t1`: the bootstrap kernel, the syntax moved out of the natives, stack words, counted loops, strings, lists, byte buffers, hash and sorted maps, sorting, formatting | done |
+| 3. The kernel (`kernel/`): the bootstrap kernel, the syntax moved out of the natives, stack words, counted loops, strings, lists, byte buffers, hash and sorted maps, sorting, formatting | done |
 | 4. Examples and a conformance suite run by Buck | done (`tests/`) |
 | 5. Flow analysis with regions, then exclusivity (`t1k --analyze`), read-only references, `copy`, arenas, `freeze` | done |
-| 6. Threaded VM back end and C runtime, then direct C | VM done, with the heap, its collector and arenas (`docs/vm.md`); direct C left for comp1 |
+| 6. Threaded VM back end and C runtime, then direct C | VM done, with the heap, its collector and arenas (`docs/vm.md`); direct C left for comp |
 | 7. Semantics: first lemmas (`T1k.Semantics.Basic`), then denotation, adequacy, the rest of section 5, soundness | first lemmas, the runner's agreement with `Steps`, the denotation and its adequacy done; the lattice, dispatch and termination lemmas and the analysis's soundness to come |
 | 8. The self-hosted compiler ([selfhost.md](selfhost.md)) | planned |

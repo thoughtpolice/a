@@ -6,18 +6,19 @@ import T1k
 /-!
 # t1k
 
-    t1k [--kernel FILE] [--target NAME] [--int-bits N] [--no-heap]
+    t1k [--kernel PATH] [--target NAME] [--int-bits N] [--no-heap]
         [--analyze NAME]...
         [-o FILE] [-c] [--compile NAME]... [--header FILE] [--prefix P]
         [--heap N] [--cc CC] [--runtime DIR]
         FILE...
 
 Interprets the kernel, then each file in turn. The kernel is `--kernel`,
-else `$T1K_KERNEL`, else `kern.t1` beside the executable or in
-`../share/t1k/` from it. Then, for each `--analyze NAME`, runs the flow
-analysis from the function NAME (qualified with `def` if it has no
-namespace), as compiling it would, for a target with a heap unless
-`--no-heap`.
+else `$T1K_KERNEL`, else `kernel/` beside the executable or in
+`../share/t1k/` from it: a directory, whose `.t1` files are interpreted in
+the order of their names, or a single file. Then, for each `--analyze
+NAME`, runs the flow analysis from the function NAME (qualified with `def`
+if it has no namespace), as compiling it would, for a target with a heap
+unless `--no-heap`.
 
 `-o FILE` compiles the program, as a C compiler would: to a single,
 standalone C source if FILE ends in `.c` (`docs/design.md`, section 6.3;
@@ -34,8 +35,8 @@ writes the declarations such a host includes, standalone as well.
 Objects and executables are built by the C compiler `--cc`, else `$CC`,
 else `cc` (a command line that may carry flags), from the C source. Every
 compilation reads the runtime's sources: `--runtime`, else
-`$T1K_RUNTIME`, else the kernel's directory or `../share/t1k/` from the
-executable (`core/` holds both).
+`$T1K_RUNTIME`, else `rt/` beside the kernel's directory, else the kernel's
+directory itself, else `../share/t1k/rt/` from the executable.
 
 The target (`host`, the default: this machine; `p32`: 32-bit pointers;
 `p64`; `i386`: 32-bit pointers and 64-bit integers aligned to 4 bytes)
@@ -67,7 +68,7 @@ structure Options where
   files : List System.FilePath := []
 
 def usage : IO UInt32 := do
-  IO.eprintln "usage: t1k [--kernel FILE] [--target host|p32|p64|i386] [--int-bits N] [--no-heap]"
+  IO.eprintln "usage: t1k [--kernel PATH] [--target host|p32|p64|i386] [--int-bits N] [--no-heap]"
   IO.eprintln "           [--analyze NAME]... [-o FILE.c|FILE.o|FILE] [-c] [--compile NAME]..."
   IO.eprintln "           [--header FILE] [--prefix P] [--heap N] [--cc CC] [--runtime DIR]"
   IO.eprintln "           FILE..."
@@ -115,21 +116,31 @@ def findKernel (o : Options) : IO System.FilePath := do
   if let some k := o.kernel then return k
   if let some k ← IO.getEnv "T1K_KERNEL" then return k
   let exe ← IO.appPath
-  for c in [exe.parent.map (· / "kern.t1"), exe.parent.map (· / ".." / "share" / "t1k" / "kern.t1")] do
+  for c in [exe.parent.map (· / "kernel"), exe.parent.map (· / ".." / "share" / "t1k" / "kernel")] do
     if let some p := c then
       if ← p.pathExists then return p
-  throw <| IO.userError "cannot find kern.t1: pass --kernel FILE or set T1K_KERNEL"
+  throw <| IO.userError "cannot find the kernel: pass --kernel PATH or set T1K_KERNEL"
+
+/-- The kernel's sources, in the order they are interpreted: the `.t1` files
+of a directory, by name, or a single file. -/
+def kernelFiles (k : System.FilePath) : IO (List System.FilePath) := do
+  unless ← k.isDir do return [k]
+  let fs := ((← k.readDir).filter (·.path.extension == some "t1")).qsort (·.fileName < ·.fileName)
+  if fs.isEmpty then throw <| IO.userError s!"the kernel directory {k} holds no .t1 files"
+  return (fs.map (·.path)).toList
 
 /-- The directory holding the runtime: `t1k.h`, `heap.c`, `vm.c`. -/
 def findRuntime (o : Options) (kernel : System.FilePath) : IO System.FilePath := do
   if let some d := o.runtime then return d
   if let some d ← IO.getEnv "T1K_RUNTIME" then return d
   let exe ← IO.appPath
-  -- A kernel given as a bare file name is in the current directory.
-  let kdir : System.FilePath := match kernel.parent with
-    | some d => if d.toString.isEmpty then "." else d
-    | none => "."
-  for c in [some kdir, exe.parent.map (· / ".." / "share" / "t1k")] do
+  -- The directory of the kernel's files; a bare file name is in the
+  -- current directory.
+  let kdir : System.FilePath ← if ← kernel.isDir then pure kernel else
+    pure <| match kernel.parent with
+      | some d => if d.toString.isEmpty then "." else d
+      | none => "."
+  for c in [some (kdir / ".." / "rt"), some kdir, exe.parent.map (· / ".." / "share" / "t1k" / "rt")] do
     if let some d := c then
       if ← (d / "t1k.h").pathExists then return d
   throw <| IO.userError "cannot find the runtime (t1k.h, heap.c, vm.c): pass --runtime DIR or set T1K_RUNTIME"
@@ -200,6 +211,8 @@ def main (args : List String) : IO UInt32 := do
   | .ok o =>
     if o.files.isEmpty then return ← usage
     let kernel ← findKernel o
+    let kfiles ← try kernelFiles kernel
+      catch e => IO.eprintln s!"error: {e}"; return 2
     let compiling := !o.compile.isEmpty || o.output.isSome || o.noMain
     let target := o.target.getD hostTarget
     let some m := (Machine.boot { target with intBits := o.intBits, heap := o.heap }).toOption
@@ -207,7 +220,7 @@ def main (args : List String) : IO UInt32 := do
     -- A script interpreted to be compiled reads no input: it would wait for
     -- input meant for the compiled program.
     let mut m := if compiling then { m.endInput with compiling := true } else m
-    for f in kernel :: o.files do
+    for f in kfiles ++ o.files do
       match ← runFile m f with
       | .ok m' => m := m'
       | .error e => IO.eprintln s!"error: {e}"; return 1

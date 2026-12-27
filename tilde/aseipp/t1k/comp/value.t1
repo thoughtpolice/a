@@ -2,5 +2,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Values, as a structure with a kind tag and a payload, and the arithmetic
-# of every integer kind through the kernel's natives: comp0's T1k.Value and
+# of every integer kind through the kernel's natives: spec's T1k.Value and
 # T1k.Arith. Not written yet.

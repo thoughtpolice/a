@@ -1,0 +1,184 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: MIT AND Apache-2.0
+
+# The T1K kernel: byte buffers and formatting. See README.md.
+
+"std" std::set-namespace
+
+# ----------------------------------------------------------------------------
+# Byte buffers
+#
+#   buffer new ->{ b }
+#   "count: " b append  42 b append  `! b push
+#   b println               # count: 42!
+#   b to-string             # a new string of the contents
+#
+# A buffer is a growable list of bytes: it extends (u8 list), so the list
+# words (length, @, ->@, push, pop, clear, items, insert, remove-at) work on
+# it. append adds a string's bytes, or what print would write for any
+# other value.
+
+struct buffer <export> && (u8 list) end
+
+# ( s b -- ) Appends the bytes of a string.
+: append <export> (string buffer)
+    ->{ s b }
+    s length 0 do i  i s @ b push  loop ;
+
+# ( v b -- ) Appends what print would write for v.
+: append <export> (object buffer) swap to-string swap append ;
+
+: to-string <export> (buffer) items to-string ;
+: print <export> (buffer) items print ;
+: println <export> (buffer) items println ;
+
+# ----------------------------------------------------------------------------
+# Formatting
+#
+#   255u8 hex                       # "ff": the digits of the type's width
+#   -1i16 hex                       # "ffff"
+#   -26 hex                         # "-1a": an int takes as few as it needs
+#   "ab" 5 pad-left                 # "   ab"
+#   "ab" 5 pad-right                # "ab   "
+#   x y format "x = {}, y = {5}"    # a new string
+#
+# format reads a literal string when the code is built and leaves a new
+# string, each {} replaced by what print would write for one value from the
+# stack, the first {} by the deepest. In the braces, a width right-aligns
+# ({5}) or, negative, left-aligns ({-5}), and x writes in hexadecimal ({x},
+# {8x}); {{ and }} stand for braces. format takes as many values as there
+# are {}, which is known when the code is built: compiled code accepts it,
+# where a printf deciding at run time how much to take could not be.
+
+# ( d -- byte ) A hexadecimal digit, 0 to 15.
+: hex-digit (int) dup 10 < if 48 + else 87 + then ^u8 ;
+
+# ( x n -- string ) The n low hexadecimal digits of x.
+: hex-digits (u64 int)
+    ->{ x n }
+    buffer new ->{ b }
+    n 0 do i  x n i - 1 - 4 * >> 15u64 and ^int hex-digit b push  loop
+    b to-string ;
+
+: hex <export> (u8) ^u64 2 hex-digits ;
+: hex <export> (i8) ^u64 2 hex-digits ;
+: hex <export> (u16) ^u64 4 hex-digits ;
+: hex <export> (i16) ^u64 4 hex-digits ;
+: hex <export> (u32) ^u64 8 hex-digits ;
+: hex <export> (i32) ^u64 8 hex-digits ;
+: hex <export> (u64) 16 hex-digits ;
+: hex <export> (i64) ^u64 16 hex-digits ;
+
+: hex <export> (int)
+    ->{ n }
+    n ^u64 ->{ x }
+    n 0 < if x neg ->x then
+    1 ->{ k }
+    begin k 16 < if x k 4 * >> 0u64 <> else false then while k 1 + ->k repeat
+    x k hex-digits ->{ s }
+    n 0 < if "-" s + else s then ;
+
+# ( s w -- s' ) s with spaces before it, or after it, to make w bytes at
+# least.
+: pad-left <export> (string int)
+    ->{ s w }
+    buffer new ->{ b }
+    w s length - 0 do i 32u8 b push loop
+    s b append  b to-string ;
+
+: pad-right <export> (string int)
+    ->{ s w }
+    buffer new ->{ b }
+    s b append
+    w s length - 0 do i 32u8 b push loop
+    b to-string ;
+
+# What format makes of a placeholder.
+struct fmt-hole fmt-left bool fmt-width int fmt-hex bool end
+
+# Fresh names for the locals format hides in the code it builds.
+struct fmt-names fmt-next int end
+: fmt-counter () ( fmt-names new ) ;
+: fmt-name ()
+    fmt-counter fmt-next 1 + fmt-counter ->fmt-next
+    "fmt#" fmt-counter fmt-next to-string + ;
+
+# ( spec -- hole ) A placeholder, from what is between its braces.
+: fmt-spec (string)
+    ->{ s }
+    fmt-hole new ->{ h }
+    0 0 ->{ i w }
+    s length 0 > if 0 s @ `- = if true h ->fmt-left 1 ->i then then
+    begin i s length < if i s @ `0 >= i s @ `9 <= and else false then while
+        w 10 * i s @ `0 - ^int + ->w  i 1 + ->i
+    repeat
+    w h ->fmt-width
+    i s length < if i s @ `x = if true h ->fmt-hex i 1 + ->i then then
+    i s length <> if "format: bad placeholder {" s + "}" + fail then
+    h ;
+
+# ( s -- pieces ) A format string cut into strings and placeholders.
+: fmt-parse (string)
+    ->{ s }
+    (object list) new ->{ pieces }
+    buffer new ->{ text }
+    buffer new ->{ spec }
+    0 ->{ i }
+    begin i s length < while
+        i s @ ->{ c }
+        i 1 + s length < if i 1 + s @ else 0u8 then ->{ next }
+        c 123u8 = next 123u8 = and c 125u8 = next 125u8 = and or if
+            c text push  i 2 + ->i
+        else c 125u8 = if
+            "format: lone } in " s + fail
+        else c 123u8 = if
+            text length 0 > if text to-string pieces push  text clear then
+            spec clear
+            i 1 + ->i
+            begin i s length < if i s @ 125u8 <> else false then while
+                i s @ spec push  i 1 + ->i
+            repeat
+            i s length = if "format: unclosed { in " s + fail then
+            spec to-string fmt-spec pieces push
+            i 1 + ->i
+        else
+            c text push  i 1 + ->i
+        then then then
+    repeat
+    text length 0 > if text to-string pieces push then
+    pieces ;
+
+: format <export> <immediate> ()
+    next-token ->{ tok }
+    tok length 0 = if "format: expected a literal string" fail then
+    0 tok @ 34u8 <> if "format: expected a literal string, got " tok + fail then
+    tok complete-name fmt-parse ->{ pieces }
+    # A hidden local per placeholder; the values go in, the top one into
+    # the last placeholder's.
+    (string list) new ->{ names }
+    pieces length 0 do i  i pieces @ fmt-hole instance? if fmt-name names push then  loop
+    names length 0 do j
+        names length 1 - j - names @ ->{ n }
+        n object define-local  "->" n + do-local drop
+    loop
+    # A buffer, appended to piece by piece.
+    fmt-name ->{ b }
+    b object define-local
+    buffer literal "std::new" compile-call  "->" b + do-local drop
+    0 ->{ k }
+    pieces length 0 do m
+        m pieces @ ->{ p }
+        p fmt-hole instance? if
+            k names @ do-local drop  k 1 + ->k
+            p fmt-hex if "std::hex" compile-call then
+            p fmt-width 0 > if
+                "std::to-string" compile-call
+                p fmt-width literal
+                p fmt-left if "std::pad-right" else "std::pad-left" then compile-call
+            then
+        else
+            p literal
+        then
+        b do-local drop  "std::append" compile-call
+    loop
+    b do-local drop  "std::to-string" compile-call ;

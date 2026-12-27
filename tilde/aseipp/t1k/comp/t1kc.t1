@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# t1kc, the self-hosted T1K compiler: its entry point, the port of comp0's
+# t1kc, the self-hosted T1K compiler: its entry point, the port of spec's
 # Main.lean. The modules before this file in BUILD's list are interpreted
 # first.
 #
@@ -10,6 +10,6 @@
 # says so.
 
 : main ()
-    "t1kc: not written yet; comp0's t1k is the T1K compiler" println ;
+    "t1kc: not written yet; spec's t1k is the T1K compiler" println ;
 
 start main

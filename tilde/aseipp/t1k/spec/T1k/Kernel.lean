@@ -6,11 +6,11 @@ import T1k.Interp
 /-!
 # The native kernel
 
-Registers every native function under its `std::` name, before `kern.t1`
+Registers every native function under its `std::` name, before the kernel
 runs: the type functions of the basic types, the arrays of basic types,
 the run-time natives (exported, so every namespace sees them through the
-aliases of `std`), and the interpreter natives that `kern.t1` builds the
-syntax with (not exported; `kern.t1` is in namespace `std` and decides
+aliases of `std`), and the interpreter natives that the kernel builds the
+syntax with (not exported; the kernel is in namespace `std` and decides
 what to export). `docs/kernel-abi.md` lists them all with their stack
 effects.
 
@@ -176,7 +176,7 @@ end Kernel
 
 namespace Machine
 
-/-- A machine with every native registered, ready to run `kern.t1`. -/
+/-- A machine with every native registered, ready to run the kernel. -/
 def boot (target : Target := {}) : Except String Machine :=
   let init : M Unit := do
     Kernel.basicTypes

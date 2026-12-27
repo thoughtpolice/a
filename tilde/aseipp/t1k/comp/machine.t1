@@ -2,5 +2,5 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The interpreter: opcodes and function builders, the machine state, and
-# step as a case on opcodes and natives (comp0's T1k.Code, T1k.Machine,
+# step as a case on opcodes and natives (spec's T1k.Code, T1k.Machine,
 # T1k.Kernel and T1k.Interp). Not written yet.

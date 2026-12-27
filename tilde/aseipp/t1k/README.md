@@ -41,24 +41,26 @@ input or output and resumes where it stopped.
 - [docs/kernel-abi.md](docs/kernel-abi.md): the natives the kernel is built
   on, the contract between the implementations.
 - [docs/kernel-review.md](docs/kernel-review.md): whether the kernel can be
-  simpler, natives and `kern.t1` both.
+  simpler, natives and kernel both.
 - [docs/vm.md](docs/vm.md): the threaded VM's instructions and its host
   interface.
 - [docs/selfhost.md](docs/selfhost.md): the plan for the self-hosted
-  compiler, in [comp1](comp1).
-- [core/kern.t1](core/kern.t1): the kernel, in T1K: every word a program
+  compiler, in [comp](comp).
+- [kernel/](kernel): the kernel, in T1K: every word a program
   sees, with its documentation.
 
 ## Using it
 
 ```
-buck2 run depot-tilde//aseipp/t1k:t1k -- program.t1
+buck2 run depot-tilde//aseipp/t1k/spec -- program.t1
 ```
 
-Through Buck the kernel and runtime come with it. Built on its own
-(`comp0:t1k-bin`), `t1k` finds the kernel through `--kernel`, `$T1K_KERNEL`, or
-beside the executable, and the runtime through `--runtime`, `$T1K_RUNTIME`,
-or beside the kernel. `--int-bits N` sets the width of `std::int` (default 32).
+`spec`, the spec package's default target (`:t1k` at the top is an alias of
+it), runs the specification, with the kernel and runtime. Built on its own
+(`spec:t1k-bin`), `t1k` finds the kernel through `--kernel`, `$T1K_KERNEL`, or
+beside the executable (a directory, whose `.t1` files it interprets in the
+order of their names), and the runtime through `--runtime`, `$T1K_RUNTIME`,
+or in `rt/` beside the kernel. `--int-bits N` sets the width of `std::int` (default 32).
 `--analyze NAME` runs the compiler's flow analysis from the function NAME
 after interpretation, and `--no-heap` analyses for a target without a
 heap. The examples start with [tests/basics/hello.t1](tests/basics/hello.t1).
@@ -79,7 +81,7 @@ cc host.c sensor.o -o host                  # a C program that drives it
 
 The entry point is the one the script names (it ends with `start main`,
 which runs `main` when the script is only interpreted), or `--compile`'s.
-Every C file holds the runtime (`core/t1k.h`, `heap.c`, `vm.c`), all of
+Every C file holds the runtime (`rt/t1k.h`, `heap.c`, `vm.c`), all of
 it static, so it needs nothing else and links with anything; objects and
 executables come from it through the C compiler (`--cc`, else `$CC`, else
 `cc`). Without `-c`, the program has a `main` that runs it on standard
@@ -114,14 +116,14 @@ Tests:
 buck2 test depot-tilde//aseipp/t1k/...
 ```
 
-runs the shared tests with comp0 (`:comp0-tests`): the programs in
+runs the shared tests with spec (`:spec-tests`): the programs in
 [tests/](tests/README.md), the examples and benchmarks among them, each a
 lit test whose `RUN:` lines run it with `t1k`, interpreted and, where it can
 be, compiled to an executable by `t1k -o` (also with AddressSanitizer,
 which traps on any use of what the collector freed, for those that
 allocate), and whose FileCheck directives give its output. It also runs
-comp0's Lean unit tests (`comp0/Tests/`, checked while elaborating), for
-what no program can observe, and comp1's stage 0.
+spec's Lean unit tests (`spec/Tests/`, checked while elaborating), for
+what no program can observe, and comp's stage 0.
 
 ## Status
 
@@ -131,24 +133,25 @@ what no program can observe, and comp1's stage 0.
 | Values and arithmetic (`int` checked at the target's width, modular types as bit vectors) | done |
 | Types: structures, embedding, extension, arrays as views, sub-typing | done |
 | Multiple dispatch | done |
-| Interpreter (a pure transition system), native kernel, `kern.t1` with lists, byte buffers, hash and sorted maps, sorting, formatting | done |
+| Interpreter (a pure transition system), native kernel, the kernel's T1K with lists, byte buffers, hash and sorted maps, sorting, formatting | done |
 | Flow analysis: dispatch, initialization, regions and escapes, read-only constants, exclusivity (`t1k --analyze main`) | done |
 | Threaded VM: C runtime, run-time dispatch, static data, ports, `extern`, the heap and a precise collector | done |
 | Direct C back end | next |
-| Formal semantics: first theorems (`comp0/T1k/Semantics/`); denotation and adequacy | started |
-| Self-hosted compiler (`comp1/`: the modules' files and stage 0's build, nothing in them yet) | planned |
+| Formal semantics: first theorems (`spec/T1k/Semantics/`); denotation and adequacy | started |
+| Self-hosted compiler (`comp/`: the modules' files and stage 0's build, nothing in them yet) | planned |
 
 ## Layout
 
 T1K has two implementations, which run the same kernel and runtime and
-must agree on every program: comp0, in Lean, and comp1, the self-hosted
+must agree on every program: spec, in Lean, and comp, the self-hosted
 compiler. Everything else here is shared by both.
 
 | Path | Contents |
 | --- | --- |
-| `comp0/` | the Lean implementation: `T1k/`, one module per concern (see design.md, section 2.2); `Main.lean`, the `t1k` command; `Tests/`, its unit tests |
-| `comp1/` | the self-hosted compiler, `t1kc`, compiled by comp0 (not written yet; see its README) |
-| `core/` | what both implementations run: `kern.t1`, the kernel; and the C runtime, which t1k makes part of every C file it writes: `t1k.h` (types and host interface), `heap.c` (the heap and its collector), `vm.c` (the VM loop) |
+| `spec/` | the Lean implementation: `T1k/`, one module per concern (see design.md, section 2.2); `Main.lean`, the `t1k` command; `Tests/`, its unit tests |
+| `comp/` | the self-hosted compiler, `t1kc`, compiled by spec (not written yet; see its README) |
+| `kernel/` | the kernel, which both implementations run before every program, in T1K: its files are interpreted in the order of their names (see its README) |
+| `rt/` | the C runtime, which t1k makes part of every C file it writes: `t1k.h` (types and host interface), `heap.c` (the heap and its collector), `vm.c` (the VM loop); it moves under `comp/` once comp compiles itself |
 | `tests/` | the tests both implementations must pass, T1K programs with their expected output; among them `basics/`, the commented examples, and `bench/`, programs that measure the implementation |
 | `docs/` | design documents |
 

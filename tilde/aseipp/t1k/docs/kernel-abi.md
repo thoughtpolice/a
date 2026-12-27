@@ -3,10 +3,10 @@
 
 # The kernel ABI
 
-`kern.t1` is written in T1K on top of the natives listed here. Every
+The kernel ([`kernel/`](../kernel)) is written in T1K on top of the natives listed here. Every
 implementation of T1K provides exactly these, with these names, parameter
 types and stack effects; everything else is the kernel's. The Lean
-implementation registers them in `comp0/T1k/Kernel.lean`.
+implementation registers them in `spec/T1k/Kernel.lean`.
 
 Stack effects read `( before -- after )`, top of the stack last. *Exported*
 natives are in the export list of `std`, so every namespace sees them

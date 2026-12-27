@@ -1,0 +1,334 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: MIT AND Apache-2.0
+
+# The T1K kernel: the syntax: locals, quoting, case, type references,
+# structures, typed locals, C functions and entry points, with the
+# equality of arrays they need. See README.md.
+
+"std" std::set-namespace
+
+# ----------------------------------------------------------------------------
+# Equality of arrays
+#
+# = and <> on std::object compare references (and basic values). On arrays
+# of references, including strings, they compare lengths and then elements,
+# with =, so that "abc" "abc" = holds. Every array-of-references type is a
+# sub-type of std::any-array, so this one definition covers them all.
+
+# ( a b -- bool )
+: = <export> (any-array any-array)
+    over length over length <> if drop drop false ret then
+    0 begin
+        dup 3 pick length < while
+        dup 3 pick @ over 3 pick @ = ifnot drop drop drop false ret then
+        1 +
+    repeat
+    drop drop drop true ;
+
+# ( a b -- bool )
+: <> <export> (any-array any-array)
+    = not ;
+
+# ----------------------------------------------------------------------------
+# Local variables
+#
+# Locals live for the whole function. Their names are recognised by the
+# interpreter before aliases and namespaces: x reads local x, ->x writes it.
+# The native declare-local ( name embedded elements -- ) declares a local on
+# the function being built, from a type reference as structure elements
+# have (a type, or a count and a type, below); declaring a local again,
+# identically, reuses it. do-local compiles the accessor of a local name, if
+# there is one.
+
+# ( x -- array ) and ( x y -- array ) Arrays of one and two objects,
+# written with the natives alone, since the syntax below needs them.
+: singleton (object) object array new 1 swap make swap over 0 swap ->@ ;
+: pair (object object)
+    object array new 2 swap make swap over 1 swap ->@ swap over 0 swap ->@ ;
+
+# ( name type -- ) A local variable: accessors name and ->name.
+: define-local (string type) singleton false swap declare-local ;
+# ( name n type -- ) A local array: name@, ->name@ and name*.
+: define-local-array (string int type) pair false swap declare-local ;
+# ( name type -- ) A local instance: name&.
+: define-local-embed (string type) singleton true swap declare-local ;
+# ( name n type -- ) A local array of instances: name@& and name*.
+: define-local-embed-array (string int type) pair true swap declare-local ;
+
+# { a b c } declares untyped locals a, b and c (immediate).
+: { <export> <immediate> ()
+    begin
+        next-token
+        dup "}" = if drop ret then
+        object define-local
+    again ;
+
+# Reads names up to }, declares each, then compiles writes to them, the last
+# name first, so that ->{ a b } stores the top of the stack in b.
+: to-declared ()
+    next-token
+    dup "}" = if drop ret then
+    dup object define-local
+    to-declared
+    "->" swap + do-local drop ;
+
+# Reads names up to ], then compiles writes to those existing locals, the
+# last name first.
+: to-existing ()
+    next-token
+    dup "]" = if drop ret then
+    to-existing
+    dup "->" swap + do-local ifnot "no such local variable: " swap + fail then
+    drop ;
+
+# -> x        writes the top of the stack into local x (also written ->x)
+# ->{ a b }   declares a and b, then pops b, then a (immediate)
+# ->[ a b ]   pops into existing locals b, then a
+: -> <export> <immediate> ()
+    next-token
+    dup "{" = if drop to-declared ret then
+    dup "[" = if drop to-existing ret then
+    dup "->" swap + do-local if drop ret then
+    "no such local variable: " swap + fail ;
+
+# ----------------------------------------------------------------------------
+# Quoting and literals
+
+# 'x compiles what the interpreter would do on reading x, so that an
+# immediate function can produce code as if x appeared in the source: a
+# constant becomes a const, an immediate function runs, any other name is
+# called (immediate).
+: ' <export> <immediate> ()
+    next-token
+    dup parse-constant if
+        swap drop literal "std::literal" compile-call
+    else
+        complete-name literal "std::interpret-name" compile-call
+    then ;
+
+# ( ... ) runs a nested interpreter up to the matching ), with a stack of its
+# own, and compiles what it leaves as constants (immediate). (u8 array), for
+# instance, is the constant type of byte arrays, computed once, while the
+# function is being built.
+: ( <export> <immediate> ()
+    ")" run-interpreter
+    ->{ a }
+    0 begin dup a length < while
+        dup a @ literal
+        1 +
+    repeat
+    drop ;
+
+# ----------------------------------------------------------------------------
+# case
+#
+#   case
+#       val1 of do-something-1 endof
+#       val2 of do-something-2 endof
+#       do-something-else
+#   endcase
+#
+# On entry the value x is on top of the stack. Each of compares a copy of x
+# with its value using =; on a match, x is dropped and the clause runs, then
+# execution continues after endcase. Clauses are tried in order. If none
+# matches, the default code runs with x still on the stack, and endcase
+# drops whatever is on top then: the default code must leave something for
+# it (push a dummy value if needed).
+#
+# case and of count the clauses on the interpreter's stack while the code is
+# being built.
+
+: case <export> <immediate> ()
+    0 ;
+: of <export> <immediate> ()
+    1 + 'over '= 'if 'drop ;
+: endof <export> <immediate> ()
+    'else ;
+: endcase <export> <immediate> ()
+    'drop
+    begin dup 0 <> while 1 - 'then repeat
+    drop ;
+
+# ----------------------------------------------------------------------------
+# Type references
+#
+# Structure elements and typed locals are declared with a type reference:
+# a type name, or an element count then a type name, or a parenthesized
+# expression that leaves such a sequence ((u8 array), 4 (int list), ...).
+
+# ( a b -- a++b ) A new array of the objects of both.
+: concat ((object array) (object array))
+    ->{ a b }
+    a length b length + (object array) new make ->{ c }
+    0 begin dup a length < while  dup a @ over c ->@  1 + repeat drop
+    0 begin dup b length < while  dup b @ over a length + c ->@  1 + repeat drop
+    c ;
+
+# ( tok -- int-or-type ) A constant, or the type a name stands for (created
+# if new), or a literal string names.
+: to-type-element (string)
+    dup 0 swap @ 34u8 = if complete-name type-named ret then
+    dup parse-constant if swap drop ret then
+    complete-name type-named ;
+
+# ( elements -- bool ) true when a type reference is complete (a type, or an
+# integer then a type), false while more is to come (nothing, or an integer
+# alone); aborts on anything else.
+: check-type-elements ((object array))
+    ->{ e }
+    e length 0 = if false ret then
+    0 e @ type-of ->{ t0 }
+    e length 1 = if
+        t0 int = if false ret then
+        t0 type = if true ret then
+    then
+    e length 2 = if
+        t0 int = 1 e @ type-of type = and if true ret then
+    then
+    "invalid type reference" fail ;
+
+# ( first-token -- elements ) Parses a type reference whose first token is
+# already read.
+: parse-type-next (string)
+    0 (object array) new make
+    swap
+    begin
+        dup "(" = if
+            drop ")" run-interpreter concat
+        else
+            to-type-element
+            1 (object array) new make ->{ a }
+            0 a ->@
+            a concat
+        then
+        dup check-type-elements if ret then
+        next-token
+    again ;
+
+# ( -- embedded elements ) Parses a type reference that may start with &&
+# (an embedded instance rather than a reference).
+: parse-type ()
+    false next-token
+    dup "&&" = if drop drop true next-token then
+    parse-type-next ;
+
+# ( -- type ) Parses a single type, no count.
+: parse-single-type ()
+    next-token parse-type-next
+    dup length 1 <> if "expected a single type" fail then
+    0 swap @ ;
+
+# ----------------------------------------------------------------------------
+# Structures
+#
+#   struct foo <export> <sub> bar
+#       x   int             # field holding an int
+#       vx  12 u8           # embedded array of 12 u8 fields
+#       p   baz             # field holding a baz (or a sub-type)
+#       q   && baz          # embedded baz instance
+#           && qux          # extends qux: embeds one, and foo becomes a
+#                           # sub-type of qux
+#       b   && 5 baz        # embedded array of 5 baz instances
+#   end
+#
+# <export> exports the type's name; <sub> T makes it a sub-type of T. end
+# does not close the structure: it closes when first instantiated, when a
+# structure embedding it closes, or with close.
+
+# Parses the elements of the structure being defined, starting with the
+# already read token tok, up to end. ( exported tok -- )
+: struct-elements (bool string)
+    begin
+        case
+            "end" of end-struct ret endof
+            "&&" of parse-single-type add-struct-extend endof
+            parse-type add-struct-element
+            0
+        endcase
+        next-token
+    again ;
+
+: struct <export> <immediate> ()
+    next-token complete-name start-struct ->{ st }
+    false next-token
+    begin
+        dup "<export>" = if
+            drop drop true next-token
+        else
+            dup "<sub>" = if
+                drop st parse-single-type subtype next-token
+            else
+                struct-elements ret
+            then
+        then
+    again ;
+
+# ----------------------------------------------------------------------------
+# Typed locals
+#
+#   local
+#       x   int             # local variable holding an int
+#       vx  12 u8           # local array of 12 u8
+#       q   && baz          # local baz instance (x& gives it)
+#       b   && 5 baz        # local array of 5 baz instances (b@& gives one)
+#   end
+#
+# The accessors are those of structure elements, without a namespace: x and
+# ->x, x@ and ->x@ (by index), x& and x@& (references), x* (an array view
+# of a local array). Writes to a typed local check the type of the value.
+
+: local <export> <immediate> ()
+    begin
+        next-token
+        dup "end" = if drop ret then
+        parse-type declare-local
+    again ;
+
+# ----------------------------------------------------------------------------
+# C functions
+#
+#   extern NAME ( T ... -- R ... ) "c_name"
+#
+# declares NAME, taking values of types T (the last on top) and leaving
+# results of types R, as the C function c_name, which compiled code calls
+# (design.md, section 6.3). Results are booleans or integers. The C
+# function gets the host's user pointer first, then the parameters (a
+# reference as a pointer to the object, whose layout the generated C
+# describes), and returns the result, or void without one, or stores
+# several through pointers after the parameters. It must not block, and
+# must not keep a reference past the call. NAME exists only in compiled
+# code: calling it while interpreting aborts.
+
+# ( stop -- types ) Parses types up to the token stop.
+: extern-types (string)
+    ->{ stop }
+    0 (object array) new make
+    begin next-token dup stop <> while
+        parse-type-next concat
+    repeat
+    drop ;
+
+: extern <export> ()
+    next-token complete-name ->{ name }
+    next-token "(" <> if "extern: expected ( after the name" fail then
+    "--" extern-types ->{ params }
+    ")" extern-types ->{ results }
+    next-token complete-name ->{ cname }
+    name params results cname add-extern ;
+
+# ----------------------------------------------------------------------------
+# Programs
+#
+#   : main () ... ;
+#   start main
+#
+# start NAME makes NAME an entry point of the compiled program, so that
+# t1k --exe needs no --compile, and runs it, unless the script is being
+# interpreted only to be compiled (compiling?, below, tells which). A
+# script that ends with start main therefore runs when interpreted, and
+# compiles to a program that runs main.
+
+: start <export> <immediate> ()
+    next-token complete-name ->{ n }
+    n add-entry
+    compiling? ifnot n interpret-name then ;

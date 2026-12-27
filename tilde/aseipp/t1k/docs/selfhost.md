@@ -5,7 +5,7 @@
 
 T1 was meant to be compiled, in the end, by a compiler written in T1. This
 is the plan for T1K's. The Lean implementation is not replaced by it: both
-are maintained, run the same `kern.t1`, and must agree on every program
+are maintained, run the same kernel, and must agree on every program
 (design.md, section 1).
 
 ## What has to be written
@@ -13,21 +13,21 @@ are maintained, run the same `kern.t1`, and must agree on every program
 A T1K compiler *interprets* its input before compiling it, so the
 self-hosted compiler contains a T1K interpreter as well as the analysis and
 the code generators. Concretely, it is a T1K program, `t1kc`, in
-[`comp1/`](../comp1), whose entry point (`t1kc.t1`) reads source files and
+[`comp/`](../comp), whose entry point (`t1kc.t1`) reads source files and
 writes C, structured module for module like the Lean implementation
-(comp0):
+(spec):
 
 | Lean module | T1K source | Notes |
 | --- | --- | --- |
-| `T1k.Name`, `T1k.Lexer`, `T1k.Literal` | `comp1/lex.t1` | pure byte processing; the most direct port |
-| `T1k.Value`, `T1k.Arith` | `comp1/value.t1` | values as a tagged structure; arithmetic through the kernel's natives |
-| `T1k.Types`, `T1k.Heap`, `T1k.Dispatch` | `comp1/types.t1`, `comp1/heap.t1`, `comp1/dispatch.t1` | registries as growable lists and hash maps |
-| `T1k.Code`, `T1k.Machine`, `T1k.Kernel`, `T1k.Interp` | `comp1/machine.t1` | the transition system: `step` as a `case` on opcodes and primitives |
-| `T1k.Analysis.*` | `comp1/analysis.t1` | worklist over the call tree |
-| `T1k.Gen.*` | `comp1/gen.t1` | layouts, static data, threaded code, C |
-| `Main` | `comp1/t1kc.t1` | the entry point |
+| `T1k.Name`, `T1k.Lexer`, `T1k.Literal` | `comp/lex.t1` | pure byte processing; the most direct port |
+| `T1k.Value`, `T1k.Arith` | `comp/value.t1` | values as a tagged structure; arithmetic through the kernel's natives |
+| `T1k.Types`, `T1k.Heap`, `T1k.Dispatch` | `comp/types.t1`, `comp/heap.t1`, `comp/dispatch.t1` | registries as growable lists and hash maps |
+| `T1k.Code`, `T1k.Machine`, `T1k.Kernel`, `T1k.Interp` | `comp/machine.t1` | the transition system: `step` as a `case` on opcodes and primitives |
+| `T1k.Analysis.*` | `comp/analysis.t1` | worklist over the call tree |
+| `T1k.Gen.*` | `comp/gen.t1` | layouts, static data, threaded code, C |
+| `Main` | `comp/t1kc.t1` | the entry point |
 
-Those files exist, each saying what it will hold, and `comp1/BUILD`
+Those files exist, each saying what it will hold, and `comp/BUILD`
 already builds stage 0 (below) from them.
 
 The Lean side was written with this port in mind, which is why it has no
@@ -69,7 +69,7 @@ The compiler needs library support that does not exist yet:
 3. natives for files and processes: read a file, write a file, the command
    line arguments, exit status;
 4. the compile-time natives that let a program read files while it is
-   interpreted, so that `t1kc` can embed `kern.t1` as a static string when
+   interpreted, so that `t1kc` can embed the kernel's sources as static strings when
    it is compiled: compile-time execution makes self-containment free.
 
 Items 1 and 2 are kernel code, written in T1K and shared by both
@@ -77,8 +77,8 @@ implementations. Items 3 and 4 are natives, added to the kernel ABI.
 
 ## Bootstrapping
 
-1. **Stage 0**: comp0's `t1k` interprets t1kc's sources and compiles them
-   to C (`comp1:stage0-c`), giving the `t1kc` binary (`comp1:t1kc`).
+1. **Stage 0**: spec's `t1k` interprets t1kc's sources and compiles them
+   to C (`comp:stage0-c`), giving the `t1kc` binary (`comp:t1kc`).
 2. **Stage 1**: `t1kc` compiles its own sources again.
 3. The C of stage 0 and stage 1 must be identical (both implementations
    generate the same code for the same program). A difference is a bug in
@@ -90,13 +90,13 @@ cached by Buck like any other build step.
 
 ## Keeping the two in step
 
-- **One kernel.** `kern.t1` is shared; the natives it uses are the kernel
+- **One kernel.** `kernel/` is shared; the natives it uses are the kernel
   ABI, which both implement, and which grows only through
   `docs/kernel-abi.md`.
 - **One test suite.** Every test in `tests/`, and every example and
   benchmark, runs on both with the same expected output: a Buck test per
-  implementation (BUILD's `IMPLEMENTATIONS`, `comp0-tests` and then
-  `comp1-tests`), plus a differential test that runs both on every
+  implementation (BUILD's `IMPLEMENTATIONS`, `spec-tests` and then
+  `comp-tests`), plus a differential test that runs both on every
   example and compares.
 - **Golden output for the compiler.** For the compiler proper, both must
   emit identical C for the tests' programs and for t1kc itself.
@@ -107,7 +107,7 @@ cached by Buck like any other build step.
 ## Moving the compiler into T1K
 
 The compiler, the analysis and the code generators (`T1k.Analysis.*`,
-`T1k.Gen.*`), is not verified, and may leave Lean altogether once comp1
+`T1k.Gen.*`), is not verified, and may leave Lean altogether once comp
 can do its job, as T1 intended: a T1 program compiled by a compiler
 written in T1. What stays in Lean is what the proofs are about: the
 machine, which is the operational semantics, the denotation and its
@@ -120,19 +120,19 @@ will be stated against (design.md, section 5).
   generator, and the requirement that they emit identical C would hold by
   construction rather than by testing.
 - **The analysis** is what the soundness theorem is about. If it moves,
-  the Lean version stays as its specification, and comp1's must agree with
+  the Lean version stays as its specification, and comp's must agree with
   it, which the tests check as they do for the interpreter.
-- **Stage 0 needs a compiler.** If comp0 had none, it would have to
+- **Stage 0 needs a compiler.** If spec had none, it would have to
   interpret t1kc compiling itself, inside the Lean machine; the analysis
   of `tests/bench/search.t1` takes six seconds compiled from Lean, and
-  interpreting the same work would be orders of magnitude slower. So comp0
+  interpreting the same work would be orders of magnitude slower. So spec
   keeps its compiler until a compiled t1kc exists, and drops it after, the
   stage-0 C then checked in or built from a previous t1kc.
 - **Reflection.** A compiler written in T1K and run at compile time (T1's
   original model) would need natives that expose the interpreted program to
   it: functions and their opcodes, the type registry, the static objects.
   A separate t1kc, which interprets its input itself, needs none of that,
-  which is why comp1 is planned as a whole interpreter and compiler.
+  which is why comp is planned as a whole interpreter and compiler.
 
 ## Order of work
 

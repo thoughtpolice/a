@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: MIT AND Apache-2.0
+
+# The T1K kernel: names and namespaces, and the metaprogramming words
+# exported for programs. See README.md.
+
+"std" std::set-namespace
+
+# ----------------------------------------------------------------------------
+# Names
+#
+# A name containing :: is qualified: the part before the first :: is its
+# namespace, and the rest, further :: included, its raw name.
+
+# ( name -- i ) Where the first :: of the name is, or -1.
+: name-sep (string)
+    ->{ s }
+    0 begin dup 1 + s length < while
+        dup s @ `: = if dup 1 + s @ `: = if ret then then
+        1 +
+    repeat
+    drop -1 ;
+
+# ( name -- bool )
+: qualified? (string) name-sep 0 >= ;
+
+# ( name -- raw ) The name without its namespace.
+: raw-name (string)
+    ->{ s }
+    s name-sep ->{ i }
+    i 0 < if s ret then
+    string new ->{ r }  i 2 +  s length i - 2 -  s r sub  r ;
+
+# ( name -- ns true | false ) The namespace of a qualified name.
+: namespace-of (string)
+    ->{ s }
+    s name-sep ->{ i }
+    i 0 < if false ret then
+    string new ->{ r }  0 i s r sub  r true ;
+
+# ----------------------------------------------------------------------------
+# Namespaces
+#
+# namespace foo     makes foo the current namespace (and resets the aliases
+#                   to the export list of std)
+# import foo        adds the export list of foo to the aliases
+# alias foo::bar    makes bar stand for foo::bar
+# alias b foo::bar  makes b stand for foo::bar
+# export x          adds x (qualified with the current namespace) to its
+#                   namespace's export list
+
+: namespace <export> <immediate> ()
+    next-token set-namespace ;
+: import <export> <immediate> ()
+    next-token import-namespace ;
+: alias <export> <immediate> ()
+    next-token
+    dup qualified? if dup raw-name swap else next-token then
+    add-alias ;
+: export <export> <immediate> ()
+    next-token export-name ;
+
+# ----------------------------------------------------------------------------
+# Metaprogramming
+#
+# The natives that immediate functions build code with, exported so that
+# programs can define their own syntax (see tests/basics/syntax.t1):
+# reading tokens, compiling constants and calls, the control-flow stack,
+# locals, and the depth of the stack.
+
+export next-token
+export pushback-token
+export complete-name
+export parse-constant
+export literal
+export compile-call
+export interpret-name
+export run-interpreter
+export define-local
+export define-local-array
+export define-local-embed
+export define-local-embed-array
+export do-local
+export cs-ahead
+export cs-ahead-if
+export cs-ahead-ifnot
+export cs-resolve
+export cs-mark
+export cs-again
+export cs-again-if
+export cs-again-ifnot
+export cs-roll
+export cs-pick
+export cs-drop
+export compile-ret
+export depth
+
+# ( -- bool ) Whether the script is interpreted to be compiled.
+export compiling?

@@ -7,8 +7,8 @@ import T1k.Gen.Select
 # Writing a compiled program as C
 
 A compiled program becomes one standalone C file (`docs/design.md`,
-section 6.3), which holds the runtime (`core/t1k.h`, `core/heap.c` and
-`core/vm.c`, whose text the caller supplies), all of it static, so
+section 6.3), which holds the runtime (`rt/t1k.h`, `rt/heap.c` and
+`rt/vm.c`, whose text the caller supplies), all of it static, so
 that it needs nothing else and links with anything. In order:
 
 1. a banner, then the runtime's types and host interface, and its heap;
@@ -711,7 +711,7 @@ def emitHeader (p : Program) (opts : EmitOptions) (rt : Runtime) : String :=
   tidy <| "\n\n".intercalate [
     s!"/*\n * The interface of {pre}, a program compiled by t1k from {entryList p}.\n * Do not edit.\n */",
     s!"#ifndef {guard}\n#define {guard}",
-    runtimeNote rt "The T1K runtime's types and host interface (core/t1k.h).",
+    runtimeNote rt "The T1K runtime's types and host interface (rt/t1k.h).",
     rt.types,
     heading "The program.",
     w.ctxType pre,
@@ -747,7 +747,7 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
     /* What of the runtime a program does not use is not worth a warning. */\n\
     #pragma GCC diagnostic ignored \"-Wunused-function\"\n#endif"
   -- The runtime's types and heap.
-  out := out.push (runtimeNote rt "The T1K runtime (core/t1k.h, core/heap.c, core/vm.c).")
+  out := out.push (runtimeNote rt "The T1K runtime (rt/t1k.h, rt/heap.c, rt/vm.c).")
   out := out.push rt.types
   out := out.push rt.heap
   -- The program.

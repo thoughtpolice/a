@@ -11,20 +11,20 @@ and benchmarks are among them. BUILD runs them all with each
 implementation it lists:
 
 ```
-buck2 test depot-tilde//aseipp/t1k:comp0-tests
+buck2 test depot-tilde//aseipp/t1k:spec-tests
 ```
 
 ## Substitutions
 
 | Name | Meaning |
 | --- | --- |
-| `%t1k` | the implementation, with the kernel and runtime; it takes comp0's `t1k` arguments |
+| `%t1k` | the implementation, with the kernel and runtime; it takes spec's `t1k` arguments |
 | `%{exe}` | `%t1k` compiling to the executable `%t` with the C++ toolchain's C compiler, its warnings errors: `%{exe} --compile main %s && %t` |
 | `%{exe-san}` | the same with AddressSanitizer and UndefinedBehaviorSanitizer |
 | `%{cc}` | that C compiler, with the same warnings, for a C host |
 | `%s` `%S` `%t` `%T` | lit's: the test, its directory, a temporary file, a temporary directory |
 
-Each implementation is also a feature (`comp0`), for `REQUIRES:`,
+Each implementation is also a feature (`spec`), for `REQUIRES:`,
 `UNSUPPORTED:` and `XFAIL:`.
 
 ## Writing a test

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# The interpreter's heap: instances, array views, chunks (comp0's
+# The interpreter's heap: instances, array views, chunks (spec's
 # T1k.Heap). Not written yet.

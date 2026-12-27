@@ -3,10 +3,10 @@
 
 load("@root//buck/shims:shims.bzl", depot = "shims")
 
-# comp0, the Lean implementation of T1K: the interpreter, which is also the
+# spec, the Lean implementation of T1K: the interpreter, which is also the
 # formal semantics, the flow analysis and the code generators. See
 # ../README.md. The kernel, the runtime and the tests it must pass are the
-# parent package's, shared with comp1.
+# parent package's, shared with comp.
 depot.lean.library(
     name = "t1k-lib",
     srcs = [
@@ -39,8 +39,8 @@ depot.lean.library(
     warnings_as_errors = True,
 )
 
-# The t1k command, which needs the kernel and the runtime: the parent
-# package's :t1k runs it with both.
+# The t1k command, which needs the kernel and the runtime: :spec runs it
+# with both.
 depot.lean.binary(
     name = "t1k-bin",
     srcs = ["Main.lean"],
@@ -48,6 +48,19 @@ depot.lean.binary(
     visibility = ["PUBLIC"],
     warnings_as_errors = True,
     deps = [":t1k-lib"],
+)
+
+# The specification, runnable: t1k with the parent package's kernel and
+# runtime, the package's default target (`buck2 run
+# depot-tilde//aseipp/t1k/spec -- ARGS`); --kernel and --runtime still win.
+depot.command_alias(
+    name = "spec",
+    exe = ":t1k-bin",
+    env = {
+        "T1K_KERNEL": "$(location //aseipp/t1k:kernel)/kernel",
+        "T1K_RUNTIME": "$(location //aseipp/t1k:rt)/rt",
+    },
+    visibility = ["PUBLIC"],
 )
 
 # Unit tests, `#guard`s checked while the modules elaborate, for what no
