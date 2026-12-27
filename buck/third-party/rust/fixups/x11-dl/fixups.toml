@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# buildscript writes OUT_DIR/config.rs, which the crate include!s: each X11
-# library's pkg-config libdir. Those are only a fallback after loading the
-# library by its soname, and without the .pc files (no -devel packages) they
-# are all None; safe to run
-buildscript.run = true
+# The build script asks the build machine's pkg-config where each X11 library
+# is, and writes that to OUT_DIR/config.rs, which the crate include!s. The
+# directories are only a fallback after loading a library by its soname, so
+# fixups/x11-dl/BUILD writes a config.rs that names none.
+buildscript.run = false
+env = { "OUT_DIR" = "$(location third-party//rust/fixups/x11-dl:out_dir)" }

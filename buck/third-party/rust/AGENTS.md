@@ -10,3 +10,8 @@
 - Our TLS library is BoringSSL, and is already provided by 'openssl' and 'tokio-openssl' properly
   - Always turn off crates like ring, aws-lc-rs, etc
   - Use custom providers in application code or enable other features if necessary
+- Run a build script (`buildscript.run = true`) only if it describes the target and not the build machine:
+  - Fine: reading `TARGET`, `CARGO_CFG_*` and `CARGO_FEATURE_*`; checking the version of `RUSTC`, or compiling a test with it and `--target`; writing files from the crate's own sources.
+  - Not fine: `pkg-config`, `cfg!(target_os)` and the like (the script is compiled for the build machine), or running programs to see what is installed.
+  - For those, set `buildscript.run = false` and supply what the script would have: `cfgs`, or a checked-in `OUT_DIR` as in fixups/x11-dl.
+- Give bindgen its target: `rust.bindgen_target` from buck/shims/rust.bzl. Without it, bindings are for the build machine.

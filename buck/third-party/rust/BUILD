@@ -27191,30 +27191,6 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "pkg-config-0.3.34.crate",
-    sha256 = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548",
-    strip_prefix = "pkg-config-0.3.34",
-    urls = ["https://static.crates.io/crates/pkg-config/0.3.34/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "pkg-config-0.3",
-    srcs = [":pkg-config-0.3.34.crate"],
-    crate = "pkg_config",
-    crate_root = "pkg-config-0.3.34.crate/src/lib.rs",
-    edition = "2021",
-    metadata = {
-        "third-party.metadata": {
-            "name": "pkg-config",
-            "version": "0.3.34",
-            "licenses": ["MIT OR Apache-2.0"],
-        },
-    },
-    visibility = [],
-)
-
-shims.http_archive(
     name = "plist-1.10.3.crate",
     sha256 = "327a4cb2ad49dc48adfdc9da89e22c64d488b508c67a044d71ba729e4521a285",
     strip_prefix = "plist-1.10.3",
@@ -41750,29 +41726,8 @@ third_party_rust.rust_library(
     crate_root = "x11-dl-2.21.0.crate/src/lib.rs",
     edition = "2021",
     env = {
-        "OUT_DIR": "$(location :x11-dl-2-build-script-run[out_dir])",
+        "OUT_DIR": "$(location third-party//rust/fixups/x11-dl:out_dir)",
     },
-    metadata = {
-        "third-party.metadata": {
-            "name": "x11-dl",
-            "version": "2.21.0",
-            "licenses": ["MIT"],
-        },
-    },
-    rustc_flags = ["@$(location :x11-dl-2-build-script-run[rustc_flags])"],
-    visibility = [],
-    deps = [
-        ":libc-0.2",
-        ":once_cell-1",
-    ],
-)
-
-third_party_rust.rust_binary(
-    name = "x11-dl-2-build-script-build",
-    srcs = [":x11-dl-2.21.0.crate"],
-    crate = "build_script_build",
-    crate_root = "x11-dl-2.21.0.crate/build.rs",
-    edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "x11-dl",
@@ -41781,14 +41736,10 @@ third_party_rust.rust_binary(
         },
     },
     visibility = [],
-    deps = [":pkg-config-0.3"],
-)
-
-third_party_rust.buildscript_run(
-    name = "x11-dl-2-build-script-run",
-    package_name = "x11-dl",
-    buildscript_rule = ":x11-dl-2-build-script-build",
-    version = "2.21.0",
+    deps = [
+        ":libc-0.2",
+        ":once_cell-1",
+    ],
 )
 
 shims.http_archive(
