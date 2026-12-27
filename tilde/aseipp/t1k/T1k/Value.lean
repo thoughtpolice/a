@@ -1,0 +1,182 @@
+-- SPDX-FileCopyrightText: © 2026 Austin Seipp
+-- SPDX-License-Identifier: MIT AND Apache-2.0
+
+/-!
+# Values
+
+Every T1 value is formally a reference to an instance. Booleans and
+integers are references to virtual, immutable instances and are carried
+unboxed:
+
+* `std::bool`;
+* `std::int`, a signed integer whose range is set by the target (`Target.intBits`);
+  every operation that leaves the range aborts;
+* the eight modular integer types `std::u8` ... `std::i64`, which wrap
+  around. They are bit vectors; the signedness only changes how operations
+  read them;
+* `std::type` instances, which name a type;
+* references to heap objects (structures and arrays).
+
+There is no null value. A *slot* (a field, an array element, a local
+variable) may be uninitialized, which is `Slot = Option Value`; values on
+the stack are always initialized.
+
+Ported from `XValue.cs` of the T1 bootstrap (© 2019 Thomas Pornin, MIT;
+see `LICENSE-T1.md`).
+-/
+
+namespace T1k
+
+/-- The eight modular integer types. -/
+inductive IntKind
+  | u8 | u16 | u32 | u64 | i8 | i16 | i32 | i64
+  deriving DecidableEq, Repr, Inhabited, Hashable
+
+namespace IntKind
+
+def all : List IntKind := [.u8, .u16, .u32, .u64, .i8, .i16, .i32, .i64]
+
+def width : IntKind → Nat
+  | .u8 | .i8 => 8
+  | .u16 | .i16 => 16
+  | .u32 | .i32 => 32
+  | .u64 | .i64 => 64
+
+def signed : IntKind → Bool
+  | .i8 | .i16 | .i32 | .i64 => true
+  | _ => false
+
+/-- The name of the type without its namespace, which is also the suffix of
+its number constants. -/
+def name : IntKind → String
+  | .u8 => "u8" | .u16 => "u16" | .u32 => "u32" | .u64 => "u64"
+  | .i8 => "i8" | .i16 => "i16" | .i32 => "i32" | .i64 => "i64"
+
+def ofName? (s : String) : Option IntKind :=
+  all.find? (·.name == s)
+
+def min (k : IntKind) : Int :=
+  if k.signed then -(2 ^ (k.width - 1) : Int) else 0
+
+def max (k : IntKind) : Int :=
+  if k.signed then 2 ^ (k.width - 1) - 1 else 2 ^ k.width - 1
+
+/-- The kind of twice the width and the same signedness (the result of `*x`). -/
+def wide? : IntKind → Option IntKind
+  | .u8 => some .u16 | .u16 => some .u32 | .u32 => some .u64
+  | .i8 => some .i16 | .i16 => some .i32 | .i32 => some .i64
+  | .u64 | .i64 => none
+
+/-- The unsigned kind of the same width. -/
+def unsigned : IntKind → IntKind
+  | .i8 => .u8 | .i16 => .u16 | .i32 => .u32 | .i64 => .u64
+  | k => k
+
+end IntKind
+
+/-- What the semantics depends on about the machine the compiled code will
+run on. Interpretation uses the same parameters, so that what is computed
+at compile time is what the target would compute. -/
+structure Target where
+  /-- Width of `std::int`, sign included. -/
+  intBits : Nat := 32
+  /-- Size and alignment of a reference, in bytes. -/
+  ptrBytes : Nat := 4
+  ptrAlign : Nat := 4
+  /-- Alignment of 32-bit and 64-bit integers. -/
+  align32 : Nat := 4
+  align64 : Nat := 8
+  /-- Whether compiled code may allocate on a garbage-collected heap. -/
+  heap : Bool := true
+  deriving Repr, Inhabited, DecidableEq
+
+namespace Target
+
+def intMin (t : Target) : Int := -(2 ^ (t.intBits - 1) : Int)
+def intMax (t : Target) : Int := 2 ^ (t.intBits - 1) - 1
+
+/-- Whether `n` is a value of `std::int` on this target. -/
+def intFits (t : Target) (n : Int) : Bool :=
+  t.intMin ≤ n && n ≤ t.intMax
+
+end Target
+
+/-- The address of an object in the heap. -/
+abbrev Addr := Nat
+
+/-- A type, as an index into the type registry. -/
+abbrev TypeId := Nat
+
+/-! The fixed indices of the basic types, which every registry starts with. -/
+namespace TypeId
+
+def object : TypeId := 0
+def bool : TypeId := 1
+def int : TypeId := 2
+def type : TypeId := 3
+
+/-- `std::u8` to `std::i64` follow, in `IntKind.all` order. -/
+def ofKind : IntKind → TypeId
+  | .u8 => 4 | .u16 => 5 | .u32 => 6 | .u64 => 7
+  | .i8 => 8 | .i16 => 9 | .i32 => 10 | .i64 => 11
+
+/-- The number of basic types. -/
+def basicCount : Nat := 12
+
+def kind? (t : TypeId) : Option IntKind :=
+  IntKind.all.find? (ofKind · == t)
+
+end TypeId
+
+/-- A value. -/
+inductive Value
+  | bool (b : Bool)
+  | int (n : Int)
+  | word (k : IntKind) (x : BitVec k.width)
+  | ref (a : Addr)
+  | type (t : TypeId)
+  deriving DecidableEq, Repr
+
+instance : Inhabited Value := ⟨.bool false⟩
+
+namespace Value
+
+/-- A modular integer from any integer, reduced modulo 2^width. -/
+def ofInt (k : IntKind) (n : Int) : Value :=
+  .word k (BitVec.ofInt k.width n)
+
+/-- The type of a value that is not a reference; references need the heap. -/
+def basicType? : Value → Option TypeId
+  | .bool _ => some TypeId.bool
+  | .int _ => some TypeId.int
+  | .word k _ => some (TypeId.ofKind k)
+  | .type _ => some TypeId.type
+  | .ref _ => none
+
+/-- The integer a modular value stands for, by the signedness of its kind. -/
+def wordInt (k : IntKind) (x : BitVec k.width) : Int :=
+  if k.signed then x.toInt else x.toNat
+
+/-- Rendering of a value that is not a reference. -/
+def basicToString : Value → String
+  | .bool b => if b then "true" else "false"
+  | .int n => toString n
+  | .word k x => toString (wordInt k x)
+  | .type t => s!"<type {t}>"
+  | .ref a => s!"<object {a}>"
+
+end Value
+
+/-- A field, array element or local variable: `none` when uninitialized. -/
+abbrev Slot := Option Value
+
+/-- The initial content of a slot declared with type `t`: booleans start
+false and modular integers zero; everything else, `std::int` included,
+starts uninitialized. -/
+def Slot.init (t : TypeId) : Slot :=
+  if t == TypeId.bool then some (.bool false)
+  else match TypeId.kind? t with
+    | some k => some (Value.ofInt k 0)
+    | none => none
+
+end T1k

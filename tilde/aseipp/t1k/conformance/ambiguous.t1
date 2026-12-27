@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Two imports of the same raw name make it ambiguous, an error only when it
+# is used (bootstrap defect 7).
+namespace a
+: f <export> () ;
+namespace b
+: f <export> () ;
+namespace c
+import a
+import b
+f

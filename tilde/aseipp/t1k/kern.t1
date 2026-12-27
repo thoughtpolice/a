@@ -1,0 +1,533 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: MIT AND Apache-2.0
+
+# The T1K kernel.
+#
+# Everything a T1K program sees beyond the lexer is defined here, in T1K,
+# on top of a small set of natives (docs/kernel-abi.md): the control
+# structures, local variables, quoting, nested interpreters, structure and
+# local declarations, namespaces. Both implementations of T1K (the Lean one
+# and, later, the self-hosted one) run this same file, so whatever can be
+# written here instead of natively, is.
+#
+# Derived from kern.t1 of the T1 bootstrap (© 2019 Thomas Pornin, MIT; see
+# LICENSE-T1.md), which defined `case`, `(`, `struct` and `local` this way
+# and implemented the rest in C#.
+#
+# Conventions. A comment of the form ( a b -- c ) gives a word's stack
+# effect: what it takes (top of the stack last) and what it leaves. Words
+# marked "immediate" run when the interpreter reads them, while a function
+# is being built; their stack effect is what they do at that moment, and the
+# comment then says what the code they build does when it runs. An unmarked
+# word is an ordinary function.
+
+"std" std::set-namespace
+
+# ----------------------------------------------------------------------------
+# Control flow
+#
+# Each building context keeps a control-flow stack of *origins* (forward
+# jumps waiting for their target) and *destinations* (targets waiting for a
+# backward jump). The natives cs-ahead, cs-ahead-if and cs-ahead-ifnot add a
+# forward jump and push it as an origin; cs-resolve pops an origin and points
+# it at the next opcode; cs-mark pushes the next opcode as a destination;
+# cs-again, cs-again-if and cs-again-ifnot pop a destination and jump back to
+# it; cs-roll and cs-pick rearrange the control-flow stack like roll and pick.
+#
+# Control structures work at the top level too: a top-level statement runs
+# once its structures are all closed.
+
+# if ... then, if ... else ... then: run the first part if the boolean on top
+# of the stack (consumed) is true, the else part otherwise.
+: if <export> <immediate> () cs-ahead-ifnot ;
+: ifnot <export> <immediate> () cs-ahead-if ;
+: else <export> <immediate> () cs-ahead 1 cs-roll cs-resolve ;
+: then <export> <immediate> () cs-resolve ;
+
+# begin ... again             loops forever (leave with ret)
+# begin ... cond until        loops until cond is true
+# begin ... cond while ... repeat
+#                             loops while cond is true; the part after while
+#                             runs only when it is
+: begin <export> <immediate> () cs-mark ;
+: again <export> <immediate> () cs-again ;
+: until <export> <immediate> () cs-again-ifnot ;
+: while <export> <immediate> () cs-ahead-ifnot 1 cs-roll ;
+: repeat <export> <immediate> () cs-again cs-resolve ;
+
+# ret: returns from the current function.
+: ret <export> <immediate> () compile-ret ;
+
+# ----------------------------------------------------------------------------
+# Equality of arrays
+#
+# = and <> on std::object compare references (and basic values). On arrays
+# of references, including strings, they compare lengths and then elements,
+# with =, so that "abc" "abc" = holds. Every array-of-references type is a
+# sub-type of std::any-array, so this one definition covers them all.
+
+# ( a b -- bool )
+: = <export> (any-array any-array)
+    over length over length <> if drop drop false ret then
+    0 begin
+        dup 3 pick length < while
+        dup 3 pick @ over 3 pick @ = ifnot drop drop drop false ret then
+        1 +
+    repeat
+    drop drop drop true ;
+
+# ( a b -- bool )
+: <> <export> (any-array any-array)
+    = not ;
+
+# ----------------------------------------------------------------------------
+# Local variables
+#
+# Locals live for the whole function. Their names are recognised by the
+# interpreter before aliases and namespaces: x reads local x, ->x writes it.
+# The natives define-local, define-local-array, define-local-embed and
+# define-local-embed-array declare locals on the function being built;
+# do-local compiles the accessor of a local name, if there is one.
+
+# { a b c } declares untyped locals a, b and c (immediate).
+: { <export> <immediate> ()
+    begin
+        next-token
+        dup "}" = if drop ret then
+        object define-local
+    again ;
+
+# Reads names up to }, declares each, then compiles writes to them, the last
+# name first, so that ->{ a b } stores the top of the stack in b.
+: to-declared ()
+    next-token
+    dup "}" = if drop ret then
+    dup object define-local
+    to-declared
+    "->" swap + do-local drop ;
+
+# Reads names up to ], then compiles writes to those existing locals, the
+# last name first.
+: to-existing ()
+    next-token
+    dup "]" = if drop ret then
+    to-existing
+    dup "->" swap + do-local ifnot "no such local variable: " swap + fail then
+    drop ;
+
+# -> x        writes the top of the stack into local x (also written ->x)
+# ->{ a b }   declares a and b, then pops b, then a (immediate)
+# ->[ a b ]   pops into existing locals b, then a
+: -> <export> <immediate> ()
+    next-token
+    dup "{" = if drop to-declared ret then
+    dup "[" = if drop to-existing ret then
+    dup "->" swap + do-local if drop ret then
+    "no such local variable: " swap + fail ;
+
+# ----------------------------------------------------------------------------
+# Quoting and literals
+
+# 'x compiles what the interpreter would do on reading x, so that an
+# immediate function can produce code as if x appeared in the source: a
+# constant becomes a const, an immediate function runs, any other name is
+# called (immediate).
+: ' <export> <immediate> ()
+    next-token
+    dup parse-constant if
+        swap drop literal "std::literal" compile-call
+    else
+        complete-name literal "std::interpret-name" compile-call
+    then ;
+
+# ( ... ) runs a nested interpreter up to the matching ), with a stack of its
+# own, and compiles what it leaves as constants (immediate). (u8 array), for
+# instance, is the constant type of byte arrays, computed once, while the
+# function is being built.
+: ( <export> <immediate> ()
+    ")" run-interpreter
+    ->{ a }
+    0 begin dup a length < while
+        dup a @ literal
+        1 +
+    repeat
+    drop ;
+
+# ----------------------------------------------------------------------------
+# case
+#
+#   case
+#       val1 of do-something-1 endof
+#       val2 of do-something-2 endof
+#       do-something-else
+#   endcase
+#
+# On entry the value x is on top of the stack. Each of compares a copy of x
+# with its value using =; on a match, x is dropped and the clause runs, then
+# execution continues after endcase. Clauses are tried in order. If none
+# matches, the default code runs with x still on the stack, and endcase
+# drops whatever is on top then: the default code must leave something for
+# it (push a dummy value if needed).
+#
+# case and of count the clauses on the interpreter's stack while the code is
+# being built.
+
+: case <export> <immediate> ()
+    0 ;
+: of <export> <immediate> ()
+    1 + 'over '= 'if 'drop ;
+: endof <export> <immediate> ()
+    'else ;
+: endcase <export> <immediate> ()
+    'drop
+    begin dup 0 <> while 1 - 'then repeat
+    drop ;
+
+# ----------------------------------------------------------------------------
+# Type references
+#
+# Structure elements and typed locals are declared with a type reference:
+# a type name, or an element count then a type name, or a parenthesized
+# expression that leaves such a sequence ((u8 array), 4 (int list), ...).
+# The native to-type-element turns a token into an integer or a type (a type
+# name creates the type if it is new); check-type-elements says whether a
+# sequence is complete; concat joins two arrays of objects.
+
+# ( first-token -- elements ) Parses a type reference whose first token is
+# already read.
+: parse-type-next (string)
+    0 (object array) new make
+    swap
+    begin
+        dup "(" = if
+            drop ")" run-interpreter concat
+        else
+            to-type-element
+            1 (object array) new make ->{ a }
+            0 a ->@
+            a concat
+        then
+        dup check-type-elements if ret then
+        next-token
+    again ;
+
+# ( -- embedded elements ) Parses a type reference that may start with &&
+# (an embedded instance rather than a reference).
+: parse-type ()
+    false next-token
+    dup "&&" = if drop drop true next-token then
+    parse-type-next ;
+
+# ( -- type ) Parses a single type, no count.
+: parse-single-type ()
+    next-token parse-type-next
+    dup length 1 <> if "expected a single type" fail then
+    0 swap @ ;
+
+# ----------------------------------------------------------------------------
+# Structures
+#
+#   struct foo <export> <sub> bar
+#       x   int             # field holding an int
+#       vx  12 u8           # embedded array of 12 u8 fields
+#       p   baz             # field holding a baz (or a sub-type)
+#       q   && baz          # embedded baz instance
+#           && qux          # extends qux: embeds one, and foo becomes a
+#                           # sub-type of qux
+#       b   && 5 baz        # embedded array of 5 baz instances
+#   end
+#
+# <export> exports the type's name; <sub> T makes it a sub-type of T. end
+# does not close the structure: it closes when first instantiated, when a
+# structure embedding it closes, or with close.
+
+# Parses the elements of the structure being defined, starting with the
+# already read token tok, up to end. ( exported tok -- )
+: struct-elements (bool string)
+    begin
+        case
+            "end" of end-struct ret endof
+            "&&" of parse-single-type add-struct-extend endof
+            complete-name parse-type add-struct-element
+            0
+        endcase
+        next-token
+    again ;
+
+: struct <export> <immediate> ()
+    next-token complete-name start-struct
+    false next-token
+    begin
+        dup "<export>" = if
+            drop drop true next-token
+        else
+            dup "<sub>" = if
+                drop parse-single-type add-struct-super next-token
+            else
+                struct-elements ret
+            then
+        then
+    again ;
+
+# ----------------------------------------------------------------------------
+# Typed locals
+#
+#   local
+#       x   int             # local variable holding an int
+#       vx  12 u8           # local array of 12 u8
+#       q   && baz          # local baz instance (x& gives it)
+#       b   && 5 baz        # local array of 5 baz instances (b@& gives one)
+#   end
+#
+# The accessors are those of structure elements, without a namespace: x and
+# ->x, x@ and ->x@ (by index), x& and x@& (references), x* (an array view
+# of a local array). Writes to a typed local check the type of the value.
+
+# ( name embedded elements -- )
+: define-typed-local ()
+    ->{ name embedded elems }
+    elems length 1 = if
+        0 elems @ ->{ t }
+        embedded if name t define-local-embed else name t define-local then
+        ret
+    then
+    elems length 2 = if
+        0 elems @ 1 elems @ ->{ n t2 }
+        embedded if name n t2 define-local-embed-array else name n t2 define-local-array then
+        ret
+    then
+    "invalid local type" fail ;
+
+: local <export> <immediate> ()
+    begin
+        next-token
+        dup "end" = if drop ret then
+        parse-type define-typed-local
+    again ;
+
+# ----------------------------------------------------------------------------
+# Namespaces
+#
+# namespace foo     makes foo the current namespace (and resets the aliases
+#                   to the export list of std)
+# import foo        adds the export list of foo to the aliases
+# alias foo::bar    makes bar stand for foo::bar
+# alias b foo::bar  makes b stand for foo::bar
+# export x          adds x (qualified with the current namespace) to its
+#                   namespace's export list
+
+: namespace <export> <immediate> ()
+    next-token set-namespace ;
+: import <export> <immediate> ()
+    next-token import-namespace ;
+: alias <export> <immediate> ()
+    next-token
+    dup qualified? if dup raw-name swap else next-token then
+    add-alias ;
+: export <export> <immediate> ()
+    next-token export-name ;
+
+# ----------------------------------------------------------------------------
+# Stack words
+#
+# Beyond the native dup, drop, swap, over, rot, -rot, pick and roll. (Names
+# cannot start with a digit, so Forth's 2dup is dup2 here.)
+
+# ( a b -- b )
+: nip <export> (object object) swap drop ;
+# ( a b -- b a b )
+: tuck <export> (object object) swap over ;
+# ( a b -- a b a b )
+: dup2 <export> (object object) over over ;
+# ( a b -- )
+: drop2 <export> (object object) drop drop ;
+# ( a b c d -- c d a b )
+: swap2 <export> (object object object object) 3 roll 3 roll ;
+# ( a b c d -- a b c d a b )
+: over2 <export> (object object object object) 3 pick 3 pick ;
+
+# ----------------------------------------------------------------------------
+# Counted loops
+#
+#   limit start do i ... loop
+#
+# runs the body with the local i (an int) taking the values start,
+# start + 1, ..., limit - 1; not at all if start >= limit. The name after do
+# is declared as a local of the function, so two loops in one function need
+# two names. ret leaves the loop (and the function).
+
+: do <export> <immediate> ()
+    next-token ->{ name }
+    "limit>" name + ->{ lim }
+    name int define-local
+    lim int define-local
+    "->" name + do-local drop
+    "->" lim + do-local drop
+    cs-mark
+    name do-local drop lim do-local drop "std::<" compile-call
+    cs-ahead-ifnot 1 cs-roll
+    name ;
+
+: loop <export> <immediate> ()
+    ->{ name }
+    name do-local drop 1 literal "std::+" compile-call "->" name + do-local drop
+    cs-again cs-resolve ;
+
+# ----------------------------------------------------------------------------
+# Integers
+
+# ( n -- |n| ) aborts on the minimum value, whose opposite does not fit
+: abs <export> (int) dup 0 < if neg then ;
+# ( n -- bool )
+: even? <export> (int) 2 % 0 = ;
+: odd? <export> (int) 2 % 0 <> ;
+# ( x lo hi -- bool ) lo <= x <= hi
+: between <export> (int int int) ->{ x lo hi } x lo >= x hi <= and ;
+
+# ----------------------------------------------------------------------------
+# Strings
+#
+# Strings are arrays of bytes, compared element-wise by = (above). Their
+# contents are UTF-8 by convention, not enforced. to-string renders any
+# value as print would.
+
+# ( s -- n true | false ) A decimal integer with an optional minus sign;
+# false for anything else. Aborts if the value does not fit an int.
+: parse-int <export> (string)
+    ->{ s }
+    s length 0 = if false ret then
+    0 0 false ->{ i acc neg }
+    0 s @ `- = if true ->neg 1 ->i then
+    i s length = if false ret then
+    begin i s length < while
+        i s @ ->{ c }
+        c `0 < c `9 > or if false ret then
+        acc 10 * c `0 - ^int neg if - else + then ->acc
+        i 1 + ->i
+    repeat
+    acc true ;
+
+# ( -- ) newline and space
+: nl <export> () "" println ;
+: space <export> () " " print ;
+
+# ----------------------------------------------------------------------------
+# Types
+
+# ( v type -- bool ) whether v's type is type or a sub-type of it
+: instance? <export> (object type) swap type-of swap subtype? ;
+
+# ----------------------------------------------------------------------------
+# Growable lists
+#
+# (T list) is the type of growable lists of T, created by list the first
+# time it is asked for. A list holds an array view of a buffer, which it
+# replaces by one twice as large when it is full, and its length:
+#
+#   (int list) new ->{ l }
+#   1 l push 2 l push       # [1 2]
+#   0 l @                   # 1
+#   l pop                   # 2, l is [1]
+#   l items                 # an (int array) view of the elements
+#
+# Every list type is a sub-type of any-list, on which the operations below
+# are written once. A list is not an array: items gives an array view of
+# its elements (valid until the list grows), for code that wants one.
+# Elements keep their type: pushing a value of the wrong type fails when it
+# is stored in the buffer.
+
+struct any-list <export> end
+
+# ( x -- array ) A one-element array of objects.
+: singleton (object)
+    ->{ x } 1 (object array) new make ->{ a } x 0 a ->@ a ;
+
+# ( elem-type -- list-type )
+: list <export> (type)
+    ->{ t }
+    "(" t name + " std::list)" + ->{ n }
+    n find-type if ret then
+    n start-struct
+    any-list add-struct-super
+    "std::buf" true t array singleton add-struct-element
+    "std::len" false int singleton add-struct-element
+    false end-struct
+    n find-type drop ;
+
+# ( l -- ) Gives a new list its empty buffer and zero length.
+: ready (any-list)
+    ->{ l }
+    l buf& init? ifnot 0 l buf& make drop then
+    l len? ifnot 0 l ->len then ;
+
+# ( l -- n )
+: length <export> (any-list) dup ready len ;
+
+# ( l -- n ) The number of elements the buffer holds before it must grow.
+: capacity <export> (any-list) dup ready buf& length ;
+
+# ( i l -- ) Aborts unless 0 <= i < length.
+: check-index (int any-list)
+    length ->{ n } ->{ i }
+    i 0 < i n >= or if "list index " i to-string + " out of bounds (length " + n to-string + ")" + fail then ;
+
+# ( i l -- x )
+: @ <export> (int any-list) dup2 check-index buf& @ ;
+
+# ( x i l -- )
+: ->@ <export> (object int any-list) dup2 check-index buf& ->@ ;
+
+# ( l -- ) Doubles the buffer (at least 4 elements), copying the elements.
+: grow (any-list)
+    ->{ l }
+    l length ->{ n }
+    l buf& type-of new ->{ b }
+    n 2 * 4 max b make drop
+    n 0 do i i l buf& @ i b ->@ loop
+    0 b length b l buf& sub ;
+
+# ( x l -- ) Appends x.
+: push <export> (object any-list)
+    ->{ x l }
+    l length ->{ n }
+    n l capacity = if l grow then
+    x n l buf& ->@
+    n 1 + l ->len ;
+
+# ( l -- x ) Removes and returns the last element.
+: pop <export> (any-list)
+    ->{ l }
+    l length ->{ n }
+    n 0 = if "pop from an empty list" fail then
+    n 1 - l buf& @
+    n 1 - l buf& Z->@
+    n 1 - l ->len ;
+
+# ( l -- ) Removes every element.
+: clear <export> (any-list)
+    ->{ l }
+    l length 0 do i i l buf& Z->@ loop
+    0 l ->len ;
+
+# ( l -- array ) An array view of the elements, sharing the list's buffer
+# until the list grows.
+: items <export> (any-list)
+    ->{ l }
+    l buf& type-of new ->{ v }
+    0 l length l buf& v sub
+    v ;
+
+# ----------------------------------------------------------------------------
+# Metaprogramming
+#
+# The natives that immediate functions build code with, exported so that
+# programs can define their own syntax.
+
+export next-token
+export pushback-token
+export complete-name
+export parse-constant
+export literal
+export compile-call
+export interpret-name
+export run-interpreter

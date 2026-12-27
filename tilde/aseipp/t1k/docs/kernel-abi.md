@@ -1,0 +1,156 @@
+<!-- SPDX-FileCopyrightText: © 2026 Austin Seipp -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# The kernel ABI
+
+`kern.t1` is written in T1K on top of the natives listed here. Every
+implementation of T1K provides exactly these, with these names, parameter
+types and stack effects; everything else is the kernel's. The Lean
+implementation registers them in `T1k/Kernel.lean`.
+
+Stack effects read `( before -- after )`, top of the stack last. *Exported*
+natives are in the export list of `std`, so every namespace sees them
+unqualified; the others are reached as `std::name`, or unqualified from
+the kernel itself, which is in namespace `std`.
+
+## Types
+
+| Name | Params | Effect | Exported |
+| --- | --- | --- | --- |
+| `object` `bool` `int` `type` `u8` ... `i64` `any-array` `any-array&` `string` | | `( -- type )` | yes |
+| any type's name `T` | | `( -- type )` the type function, registered when `T` is first named | if `T` is |
+| `new` | type | `( type -- obj )` closes a structure type and instantiates it; for an array type, an uninitialized view | yes |
+| `name` | type | `( type -- string )` | yes |
+| `array` `array&` | type | `( elem -- array-type )` creates the array type and its accessors on first use | yes |
+| `subtype` | type type | `( sub super -- )` | yes |
+| `close` | type | `( type -- )` closes a structure, registering its accessors | yes |
+| `type-of` | object | `( v -- type )` the run-time type of a value | yes |
+| `subtype?` | type type | `( sub super -- bool )` | yes |
+
+`std::string` is another name for `(std::u8 std::array)`. Every
+`(T std::array)` is a sub-type of `std::any-array`, every `(T std::array&)`
+of `std::any-array&`.
+
+## Stack and equality
+
+| Name | Params | Effect |
+| --- | --- | --- |
+| `dup` | object | `( a -- a a )` |
+| `drop` | object | `( a -- )` |
+| `swap` | object object | `( a b -- b a )` |
+| `over` | object object | `( a b -- a b a )` |
+| `rot` | object object object | `( a b c -- b c a )` |
+| `-rot` | object object object | `( a b c -- c a b )` |
+| `pick` | int | `( x_n ... x_0 n -- x_n ... x_0 x_n )` |
+| `roll` | int | `( x_n ... x_0 n -- x_n-1 ... x_0 x_n )` |
+| `=` `<>` | object object | `( a b -- bool )` same reference, or same basic value of the same type |
+
+All exported.
+
+## Booleans and integers
+
+All exported. For `std::bool`: `not` `( a -- b )`; `and` `or` `xor` `eqv`
+`( a b -- c )`.
+
+For `std::int` (checked; every result outside the target's range aborts)
+and each modular type `T` (wrapping), with operands of the same type:
+
+| Name | Effect | Notes |
+| --- | --- | --- |
+| `+` `-` `*` `/` `%` `min` `max` | `( a b -- c )` | `/` and `%` truncate; division by zero aborts |
+| `and` `or` `xor` `eqv` | `( a b -- c )` | bitwise; on `int`, of its two's-complement form |
+| `neg` `++` `--` `not` | `( a -- b )` | `not` is bitwise |
+| `<` `<=` `>` `>=` | `( a b -- bool )` | signed or unsigned by type |
+| `<<` `>>` | `( a n -- b )` | `n` is an `int`; negative aborts; `>>` is arithmetic on signed types; on `int`, `<<` aborts on overflow |
+| `rotl` `rotr` | `( a n -- b )` | modular types only; `n` modulo the width |
+| `popcount` `clz` `ctz` | `( a -- n )` | modular types only; result is an `int` |
+| `/%` | `( a b -- q r )` | |
+| `*x` | `( a b -- c )` | product in the type of twice the width; not on 64-bit types |
+| `*h` | `( a b -- c )` | high half of the product |
+| `*hl` | `( a b -- hi lo )` | `lo` is unsigned (`u8` for `i8`) |
+| `^int` `^u8` ... `^i64` | `( a -- b )` | conversion; reduces modulo 2^width, sign-extending a signed source; `^int` aborts if out of range |
+
+## Accessors
+
+Registered when a structure closes, for each element named `ns::x` of
+structure `S`:
+
+| Element | Accessors |
+| --- | --- |
+| field of type `F` | `ns::x ( s -- v )`, `ns::->x ( v s -- )` (registered with `(F S)`, so only `F` values dispatch), `ns::Z->x ( s -- )` (back to uninitialized, or zero/false), `ns::x? ( s -- bool )` |
+| embedded instance | `ns::x& ( s -- e )` |
+| array of `F` fields | `ns::x@ ( i s -- v )`, `ns::->x@ ( v i s -- )`, `ns::Z->x@ ( i s -- )`, `ns::x@? ( i s -- bool )`, `ns::x* ( arr s -- )` makes the `(F std::array)` instance `arr` a view of the elements |
+| array of instances | `ns::x@& ( i s -- e )`, `ns::x* ( arr s -- )` with a `(T std::array&)` |
+
+An extension `&& T` is an embedded instance named after `T`: `T& ( s -- t
+)`. Accessors of `T` also work on `S`, through the extension.
+
+Registered when an array type `A` of element type `E` is created:
+
+| Name | Params | Effect |
+| --- | --- | --- |
+| `make` | int A | `( n arr -- arr )` points `arr` to `n` new elements (zero, false, uninitialized, or new instances) |
+| `sub` | int int A A | `( off len src dst -- )` points `dst` to part of `src` |
+| `subself` | int int A | `( off len arr -- )` |
+| `init?` | A | `( arr -- bool )` |
+| `length` | A | `( arr -- n )` |
+| `@` `->@` `Z->@` `@?` | int A (`->@`: E int A) | arrays of references: read, write, clear, is initialized |
+| `@&` | int A | arrays of instances: `( i arr -- e )` |
+
+## Strings, errors, output
+
+| Name | Params | Effect | Exported |
+| --- | --- | --- | --- |
+| `+` | string string | `( a b -- a++b )` a new string | yes |
+| `fail` | string | `( msg -- )` aborts with `msg` | yes |
+| `print` `println` | object | `( v -- )` writes `v` (a string as its bytes), `println` then a newline | yes |
+| `to-string` | object | `( v -- string )` what `print` would write | yes |
+| `DEBUG` | | `( -- )` prints the stack | yes |
+
+## The interpreter
+
+These are what the kernel builds the syntax with. Tokens are strings: a
+word or punctuation is itself, a literal string is `"` followed by its
+contents, a character constant is `` ` `` followed by the character.
+
+| Name | Params | Effect |
+| --- | --- | --- |
+| `:` | (immediate) | reads `name <qualifiers> ( params )` and starts building a function |
+| `;` | (immediate) | finishes the function being built and registers it |
+| `next-token` | | `( -- tok )`; aborts at the end of the source |
+| `pushback-token` | string | `( tok -- )` |
+| `complete-name` | string | `( tok -- name )` qualifies a name token (aliases, then the current namespace); a literal string token gives its contents |
+| `parse-constant` | string | `( tok -- v true \| tok false )` |
+| `literal` | object | `( v -- )` compiles `const v` |
+| `compile-call` | string | `( name -- )` compiles a call |
+| `interpret-name` | string | `( name -- )` runs the immediate function `name`, or compiles a call to it |
+| `run-interpreter` | string | `( stop -- array )` runs a nested interpreter, with a stack of its own, up to the token `stop`, and returns what it left |
+| `cs-ahead` `cs-ahead-if` `cs-ahead-ifnot` | | compile a forward jump (always, if true, if false) and push it as an origin |
+| `cs-resolve` | | pop an origin and point it at the next opcode |
+| `cs-mark` | | push the next opcode as a destination |
+| `cs-again` `cs-again-if` `cs-again-ifnot` | | pop a destination and compile a jump back to it |
+| `cs-roll` `cs-pick` | int | rearrange the control-flow stack |
+| `cs-drop` | | drop its top entry |
+| `compile-ret` | | compile `ret` |
+| `define-local` | string type | `( name type -- )` a local variable: accessors `name`, `->name` |
+| `define-local-array` | string int type | `( name n type -- )`: `name@`, `->name@`, `name*` |
+| `define-local-embed` | string type | `( name type -- )`: `name&` |
+| `define-local-embed-array` | string int type | `( name n type -- )`: `name@&`, `name*` |
+| `do-local` | string | `( name -- bool )` compiles the accessor `name` if it exists |
+| `start-struct` | string | `( name -- )` opens a structure and makes it current |
+| `end-struct` | bool | `( exported -- )` |
+| `add-struct-element` | string bool (object array) | `( name embedded elements -- )` elements: a type, or a count and a type |
+| `add-struct-extend` | type | `( base -- )` |
+| `add-struct-super` | type | `( super -- )` |
+| `set-namespace` | string | `( ns -- )` |
+| `import-namespace` | string | `( ns -- )` |
+| `add-alias` | string string | `( raw dest -- )` |
+| `export-name` | string | `( name -- )` qualifies the name and adds it to its namespace's export list |
+| `qualified?` | string | `( name -- bool )` |
+| `raw-name` | string | `( name -- raw )` |
+| `namespace-of` | string | `( name -- ns true \| false )` |
+| `find-type` | string | `( name -- type true \| false )` an existing type by its full name |
+| `concat` | (object array) (object array) | `( a b -- a++b )` |
+| `check-type-elements` | (object array) | `( elements -- bool )` true when a type reference is complete |
+| `to-type-element` | string | `( tok -- int-or-type )` |
+| `depth` | | `( -- n )` |

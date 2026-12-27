@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# A typed local only accepts values of its type.
+: f () local n int end "text" ->n ;
+f

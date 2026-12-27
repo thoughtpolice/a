@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Fields, embedding, extension and accessors.
+struct point
+    x int
+    y int
+end
+
+struct named
+    label string
+    && point
+    tag u8
+end
+
+named new ->{ n }
+3 n ->x 4 n ->y "origin" n ->label
+n x println n y println n label println
+n tag println          # modular fields start at zero
+n x? println
+n Z->x n x? println    # cleared
+n point& y println     # the embedded point holds the fields
