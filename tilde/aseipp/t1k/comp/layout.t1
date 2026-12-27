@@ -1,0 +1,318 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Layouts (spec's T1k.Gen.Layout): how compiled code stores values
+# (docs/design.md, section 6.1).
+#
+# Every slot has a storage class: one of the restricted types, stored as a
+# machine integer, or a reference, stored as a pointer. A class is the
+# number the VM knows it by (spec's Sto.code): the modular types in the
+# order of their integer kinds (u8 u16 u32 u64 i8 i16 i32 i64: 0 to 7, the
+# kinds themselves), then bool, int and references. A structure instance
+# is a header then its elements, each at its natural alignment, with the C
+# rules; an array instance is a view (header, data pointer, length).
+
+# Every collection the code generator makes is allocated through one of
+# these, one per type. The analysis tells heap objects apart by
+# allocation site, and makes a node of a function for each set of sites
+# its arguments come from, and of everything it calls in turn: a
+# collection made at a site of its own would give a node to every
+# function it goes through (docs/design.md, section 4.2). The rest of
+# the code generator allocates through the same kind of helpers, each
+# after the structure it holds.
+: make-aval-array-array (int) ((aval array) array) new make ;
+: make-bool-array (int) (bool array) new make ;
+: make-bool-array-array (int) ((bool array) array) new make ;
+: make-int-array (int) (int array) new make ;
+: make-int-list-array (int) ((int list) array) new make ;
+: make-u64-array (int) (u64 array) new make ;
+: make-u64-array-array (int) ((u64 array) array) new make ;
+: new-buffer () buffer new ;
+: new-hobj-list () (hobj list) new ;
+: new-hobj-list-list () ((hobj list) list) new ;
+: new-int-bool-map () (int bool map) new ;
+: new-int-int-map () (int int map) new ;
+: new-int-list () (int list) new ;
+: new-int-list-list () ((int list) list) new ;
+: new-int-string-list-map () (int (string list) map) new ;
+: new-int-string-map () (int string map) new ;
+: new-string-hobj-map () (string hobj map) new ;
+: new-string-int-map () (string int map) new ;
+: new-string-list () (string list) new ;
+
+: sto-bool <immediate> () 8 literal ;
+: sto-int <immediate> () 9 literal ;
+: sto-ref <immediate> () 10 literal ;
+
+# ( t -- s ) The class of a slot declared with type t.
+: sto-of-type (int)
+    ->{ t }
+    t t-bool = if sto-bool ret then
+    t t-int = if sto-int ret then
+    t type-ik ->{ k }
+    k 0 >= if k ret then
+    sto-ref ;
+
+# ( tg -- msg ) Whether a target describes a machine the VM supports.
+: check-target (target)
+    ->{ tg }
+    tg ptr-bytes ->{ p }
+    p 2 = p 4 = or p 8 = or ifnot
+        "pointers of " p to-string str+ " bytes are not supported (2, 4 or 8)" str+ ret
+    then
+    tg ptr-align ->{ a }
+    a 1 = a 2 = or a 4 = or a 8 = or a p <= and ifnot
+        "invalid pointer alignment " a to-string str+ ret
+    then
+    tg align32 ->a
+    a 1 = a 2 = or a 4 = or ifnot "invalid 32-bit alignment " a to-string str+ ret then
+    tg align64 ->a
+    a 1 = a 2 = or a 4 = or a 8 = or ifnot "invalid 64-bit alignment " a to-string str+ ret then
+    tg int-bits ->{ b }
+    b 2 >= b 64 <= and ifnot "std::int of " b to-string str+ " bits is not supported (2 to 64)" str+ ret then
+    "" ;
+
+# ( tg -- k ) The integer kind that holds a std::int.
+: int-kind (target)
+    int-bits ->{ b }
+    b 8 <= if 4 else b 16 <= if 5 else b 32 <= if 6 else 7 then then then ;
+
+: kind-align (target int)
+    ->{ tg k }
+    k ik-width ->{ w }
+    w 8 = if 1 else w 16 = if 2 else w 32 = if tg align32 else tg align64 then then then ;
+
+# ( tg s -- k ) The integer kind a restricted class is stored as, or -1.
+: sto-ik (target int)
+    ->{ tg s }
+    s sto-bool = if 0 ret then
+    s sto-int = if tg int-kind ret then
+    s sto-ref = if -1 ret then
+    s ;
+
+: sto-size (target int)
+    ->{ tg s }
+    tg s sto-ik ->{ k }
+    k 0 >= if k ik-width 8 / else tg ptr-bytes then ;
+
+: sto-align (target int)
+    ->{ tg s }
+    tg s sto-ik ->{ k }
+    k 0 >= if tg k kind-align else tg ptr-align then ;
+
+# Where the elements of a structure are, or the slots of a frame.
+struct layout
+    lsize int
+    lalign int
+    # Byte offset of each item, in the order given.
+    loffs (int array)
+end
+
+: make-layout-array (int) (layout array) new make ;
+
+# ( start align0 sizes aligns -- l ) Places items in order after start
+# bytes, with the C rules; align0 is the alignment of what is at start.
+: place (int int (int list) (int list))
+    ->{ start al0 sizes aligns }
+    sizes length make-int-array ->{ offs }
+    start ->{ at }  al0 ->{ al }
+    sizes length 0 do j
+        at j aligns @ round-up ->{ o }
+        o j offs ->@
+        o j sizes @ + ->at
+        al j aligns @ max ->al
+    loop
+    layout new ->{ l }
+    at al round-up l ->lsize  al l ->lalign  offs l ->loffs
+    l ;
+
+# ( sizes aligns -- l ) Places items in decreasing order of alignment, and
+# in their order where alignments are equal, which leaves no padding
+# between them when sizes are multiples of alignments; the offsets are
+# still given in the order of the items. For frames, which C never sees.
+: pack ((int list) (int list))
+    ->{ sizes aligns }
+    sizes length ->{ n }
+    # The order: an insertion sort, stable.
+    new-int-list ->{ order }
+    n 0 do i
+        order length ->{ at }
+        order length 0 do k
+            i aligns @ k order @ aligns @ > if  k ->at  order length ->k  then
+        loop
+        i at order insert
+    loop
+    new-int-list ->{ ss }  new-int-list ->{ as }
+    n 0 do k  k order @ sizes @ ss push  k order @ aligns @ as push  loop
+    0 1 ss as place ->{ l }
+    n make-int-array ->{ offs }
+    n 0 do k  k l loffs @ k order @ offs ->@  loop
+    offs l ->loffs
+    l ;
+
+# ( tg -- l ) Every array instance: header, data pointer, length.
+: array-layout (target)
+    ->{ tg }
+    new-int-list ->{ ss }  new-int-list ->{ as }
+    3 0 do j  tg ptr-bytes ss push  tg ptr-align as push  loop
+    0 1 ss as place ;
+
+# The layouts of a program's types on a target.
+struct layouts
+    ltarget target
+    ltypes types
+    # By type: the layout of a closed structure, with one offset per
+    # element; uninitialized for every other type.
+    lstructs (layout array)
+    larray layout
+end
+
+# ( t lay -- l? ) The layout of an instance embedded as an element: an
+# array instance's, or a structure's if known.
+: inst-layout? (int layouts)
+    ->{ t lay }
+    t lay ltypes array? if lay larray true ret then
+    t lay lstructs @? if t lay lstructs @ true else lay larray false then ;
+
+# ( tg ts -- lay ) The layouts of every closed structure. A structure is
+# laid out once the types it embeds are, which takes at most one pass per
+# type, as embedding is acyclic.
+: layouts-make (target types)
+    ->{ tg ts }
+    layouts new ->{ lay }
+    tg lay ->ltarget  ts lay ->ltypes  tg array-layout lay ->larray
+    ts tcount ->{ n }
+    n make-layout-array lay ->lstructs
+    n 1 + 0 do pass
+        false ->{ changed }
+        n 0 do t
+            t ts tget ->{ i }
+            t lay lstructs @? not i tkind tk-struct = and i state ts-closed = and if
+                new-int-list ->{ ss }  new-int-list ->{ as }
+                true ->{ known }
+                i elts length 0 do j
+                    j i elts @ ->{ e }
+                    e ekind ek-field = if
+                        tg e ty sto-of-type sto-size ss push  tg e ty sto-of-type sto-align as push
+                    then
+                    e ekind ek-fields = if
+                        tg e ty sto-of-type sto-size e len * ss push  tg e ty sto-of-type sto-align as push
+                    then
+                    e ekind ek-embed = e ekind ek-embeds = or if
+                        e ty lay inst-layout? ->{ el ok }
+                        ok if
+                            e ekind ek-embed = if el lsize else el lsize e len * then ss push
+                            el lalign as push
+                        else
+                            false ->known
+                        then
+                    then
+                loop
+                known if
+                    tg ptr-bytes tg ptr-align ss as place t lay lstructs ->@
+                    true ->changed
+                then
+            then
+        loop
+        changed ifnot n 1 + ->pass then
+    loop
+    lay ;
+
+: struct-layout? (int layouts) ->{ t lay } t lay lstructs length < if t lay lstructs @? else false then ;
+
+# ( t lay -- l ) A closed structure's layout; it must have one.
+: struct-layout (int layouts)
+    ->{ t lay }
+    t lay struct-layout? ifnot
+        "type " t lay ltypes tname str+ " has no layout (it is not a closed structure)" str+ gen-fail
+    then
+    t lay lstructs @ ;
+
+# ( t lay -- size align ) Of an instance of a structure, array or arena type.
+: instance-size (int layouts)
+    ->{ t lay }
+    t lay ltypes tget ->{ i }
+    i tkind tk-array = if lay larray lsize lay larray lalign ret then
+    i tkind tk-arena = if lay ltarget arena-data i cap + 8 ret then
+    t lay struct-layout ->{ l }
+    l lsize l lalign ;
+
+# ( t lay -- size align ) Of one element of an array type.
+: element-size (int layouts)
+    ->{ t lay }
+    t lay ltypes tget ->{ i }
+    i tkind tk-array <> if t lay ltypes tname " is not an array type" str+ gen-fail then
+    i embedded if i elem lay instance-size ret then
+    lay ltarget i elem sto-of-type sto-size  lay ltarget i elem sto-of-type sto-align ;
+
+# ( t kind idx lay -- off ) The byte offset of an element of a structure,
+# by its kind (ek-field, ek-embed, or ek-fields for an embedded array of
+# either sort) and the index the registry gave it among its fellows.
+: offset-of (int int int layouts)
+    ->{ t k idx lay }
+    t lay struct-layout ->{ l }
+    t lay ltypes tget elts ->{ es }
+    es length 0 do j
+        j es @ ->{ e }
+        e ekind ->{ ek }
+        k ek-fields = if ek ek-fields = ek ek-embeds = or else ek k = then e off idx = and if
+            j l loffs @ ret
+        then
+    loop
+    "type " t lay ltypes tname str+ " has no such element" str+ gen-fail 0 ;
+
+: field-offset (int int layouts) ->{ t i lay } t ek-field i lay offset-of ;
+: embed-offset (int int layouts) ->{ t i lay } t ek-embed i lay offset-of ;
+: array-offset (int int layouts) ->{ t i lay } t ek-fields i lay offset-of ;
+
+# ( t target lay -- off ) The byte offset of the part of type target of an
+# instance of t: zero for t itself, else the sum along the extension path.
+: ext-offset (int int layouts)
+    ->{ t target lay }
+    t target lay ltypes ext-path-of ->{ pth msg }
+    msg length 0 > if msg gen-fail then
+    t ->{ cur }  0 ->{ o }
+    pth length 0 do k
+        k pth @ ->{ x }
+        o cur x lay embed-offset + ->o
+        -1 ->{ next }
+        cur lay ltypes tget elts ->{ es }
+        es length 0 do j
+            j es @ ->{ e }
+            e ekind ek-embed = e off x = and if  e ty ->next  es length ->j  then
+        loop
+        next 0 < if "invalid extension path" gen-fail then
+        next ->cur
+    loop
+    o ;
+
+# What a structure embeds directly: offset, type, count and the distance
+# between consecutive ones.
+struct embedded
+    eoff int
+    ety int
+    ecount int
+    estride int
+end
+
+: new-embedded-list () (embedded list) new ;
+
+: embedded-of (int layouts)
+    ->{ t lay }
+    t lay struct-layout ->{ l }
+    t lay ltypes tget elts ->{ es }
+    new-embedded-list ->{ out }
+    es length 0 do j
+        j es @ ->{ e }
+        e ekind ek-embed = e ekind ek-embeds = or if
+            embedded new ->{ x }
+            j l loffs @ x ->eoff  e ty x ->ety
+            e ekind ek-embed = if 1 x ->ecount  0 x ->estride
+            else e len x ->ecount  e ty lay instance-size drop x ->estride then
+            x out push
+        then
+    loop
+    out ;
+
+# ( msg -- ) A failure of the code generator: spec's error, and the end.
+: gen-fail (string) "error: compiling: " swap str+ error-line  1 exit ;

@@ -1,0 +1,1216 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Instruction selection (spec's T1k.Gen.Select): the analysed call graph
+# becomes compiled functions for the register VM (docs/design.md, section
+# 6.2). The analysis gives, for every opcode of every node, the abstract
+# stack and locals it runs with, hence the storage class of each slot;
+# selection picks the instructions for that shape, as stack code, which
+# lowering (lower.t1) turns into register code, and opt.t1 cleans up.
+# Nodes are compiled in the analysis's order, reversed, callees first; a
+# node whose compiled function is identical to an earlier one's reuses it.
+
+# What a CONST pushes: a static object, or a type's descriptor (cobj
+# unset).
+struct const
+    cobj hobj
+    cdesc int
+end
+
+: new-const-list () (const list) new ;
+
+# The bounds a call graph needs: cells of the object and word stacks,
+# return-stack entries, frame-stack bytes.
+struct bounds
+    bos int
+    bws int
+    brs int
+    bfs int
+end
+
+: bounds-new () bounds new ->{ b } 0 b ->bos  0 b ->bws  0 b ->brs  0 b ->bfs  b ;
+
+: bounds-max (bounds bounds)
+    ->{ a b }
+    bounds new ->{ c }
+    a bos b bos max c ->bos  a bws b bws max c ->bws  a brs b brs max c ->brs  a bfs b bfs max c ->bfs
+    c ;
+
+# The state of selection (spec's GenState).
+struct gstate
+    gw world
+    glay layouts
+    consts (const list)
+    # The descriptor table; std::type comes first, as descriptors are
+    # objects of that type.
+    gtypes (int list)
+    gtype-idx (int int map)
+    gfns (cfn list)
+    gfn-index (string int map)
+    # The next fresh label of the function being compiled.
+    glabel int
+    # Where selection is, for its errors: the node's function, and the
+    # opcode and its index, if gwpc is not -1.
+    gwfn string
+    gwpc int
+    gwop op
+end
+
+: gtarget (gstate) gw wtarget ;
+
+: type-index (int gstate)
+    ->{ t g }
+    t g gtype-idx @? if t g gtype-idx @ ret then
+    g gtypes length ->{ i }
+    t g gtypes push  i t g gtype-idx ->@
+    i ;
+
+# ( h i -- k x r ) Element i of a chunk, as a slot.
+: chunk-slot (hobj int)
+    ->{ c i }
+    c tag h-bytes = if i c fk @ ^i64 k-u8 swap c ret then
+    i c fk @ i c fw @ i c fr @ ;
+
+# ( a b -- bool ) Whether two static objects are arrays of the same type
+# and contents (of bytes or references): their identity cannot be seen, as
+# = compares arrays element by element, so a constant serves for both.
+: same-array? (hobj hobj world)
+    ->{ a b w }
+    a tag h-array = b tag h-array = and ifnot false ret then
+    a chunk? b chunk? and ifnot false ret then
+    a ty b ty = ifnot false ret then
+    a ty w wtypes tget ->{ i }
+    i tkind tk-array = if i embedded not else false then ifnot false ret then
+    a len b len = ifnot false ret then
+    a len 0 do j
+        a chunk a off j + chunk-slot ->{ k1 x1 r1 }
+        b chunk b off j + chunk-slot ->{ k2 x2 r2 }
+        k1 k2 <> if false ret then
+        k1 ref-kind? if r1 id r2 id <> if false ret then
+        else k1 k-none <> if x1 x2 <> if false ret then then then
+    loop
+    true ;
+
+# ( c g -- i ) The index of a constant; a type it denotes gets a
+# descriptor.
+: const-index (const gstate)
+    ->{ c g }
+    c cdesc 0 >= if c cdesc g type-index drop then
+    g consts length 0 do i
+        i g consts @ ->{ d }
+        c cdesc 0 >= if
+            d cdesc c cdesc = if i ret then
+        else
+            d cdesc 0 < if
+                c cobj id d cobj id = if i ret then
+                c cobj d cobj g gw same-array? if i ret then
+            then
+        then
+    loop
+    g consts length ->{ n }
+    c g consts push
+    n ;
+
+: obj-const (hobj) ->{ o } const new ->{ c } o c ->cobj  -1 c ->cdesc  c ;
+: desc-const (int) ->{ t } const new ->{ c } t c ->cdesc  c ;
+
+: fresh-label (gstate) ->{ g } g glabel ->{ l }  l 1 + g ->glabel  l ;
+
+# ( msg g -- ) A failure of selection, with where it is: spec names the
+# opcode with Lean's repr, t1kc as the code dump writes it.
+: sel-fail (string gstate)
+    ->{ msg g }
+    g gwpc 0 >= if
+        g gw dumper-new ->{ d }  true d ->anon
+        "in " g gwfn str+ ", at opcode " str+ g gwpc to-string str+ " (" str+ g gwop d dump-op str+ "): " str+ msg str+ ->msg
+    then
+    msg gen-fail ;
+
+# ( s -- c ) The storage class of a slot.
+: class-of ((aval array)) as-restricted ->{ t } t 0 >= if t sto-of-type else sto-ref then ;
+
+: stack-class (((aval array) array) int)
+    ->{ st i }
+    i st length < if i st @ class-of else sto-ref then ;
+
+# ( tg -- a ) The alignment of frames, which is that of anything they hold.
+: frame-align (target) ->{ tg } tg ptr-align tg align32 max tg align64 max 1 max ;
+
+# ( tg s v -- x ) The instruction that pushes the integer v of class s: its
+# 64 bits in a word slot, wrapped to the class and extended.
+: lit-of (int i64) canonical i-lit ;
+
+# ( inputs out tg g -- code ) A stack word: it takes the slots inputs
+# (classes, deepest first) and leaves the inputs numbered out (deepest
+# first). On each physical stack, that is a permutation of the cells,
+# unless it leaves them as they are.
+: perm ((int list) (int list) gstate)
+    ->{ inputs out g }
+    new-int-list ->{ po }  new-int-list ->{ pw }
+    0 ->{ no }  0 ->{ nw }
+    inputs length 0 do i
+        i inputs @ sto-ref = if  no po push  -1 pw push  no 1 + ->no
+        else  -1 po push  nw pw push  nw 1 + ->nw  then
+    loop
+    new-int-list ->{ os }  new-int-list ->{ ws }
+    out length 0 do i
+        i out @ ->{ j }
+        j po @ 0 >= if j po @ os push then
+        j pw @ 0 >= if j pw @ ws push then
+    loop
+    no 32 > nw 32 > or if "a stack word reaches deeper than the VM's 32 cells" g sel-fail then
+    new-instr-list ->{ code }
+    false ->{ ident }  os length no = ->ident
+    ident if os length 0 do i  i os @ i <> if false ->ident then  loop then
+    ident ifnot
+        new-int-list ->{ as }  no as push  os length as push
+        os length 0 do i  i os @ as push  loop
+        oc-operm as i-op code push
+    then
+    ws length nw = ->ident
+    ident if ws length 0 do i  i ws @ i <> if false ->ident then  loop then
+    ident ifnot
+        new-int-list ->as  nw as push  ws length as push
+        ws length 0 do i  i ws @ as push  loop
+        oc-wperm as i-op code push
+    then
+    code ;
+
+# ( st k -- inputs ) The classes of the top k slots, deepest first.
+: inputs-of (((aval array) array) int)
+    ->{ st k }
+    new-int-list ->{ out }
+    k 0 do i  st k 1 - i - stack-class out push  loop
+    out ;
+
+: word-perm (((aval array) array) int (int list) gstate) ->{ st k out g } st k inputs-of out g perm ;
+
+: range-list (int int) ->{ from n } new-int-list ->{ l }  n 0 do i  from i + l push  loop  l ;
+
+# ( st g -- d ) The constant depth of pick or roll, on top of the stack.
+: depth-const (((aval array) array) gstate)
+    ->{ st g }
+    st length 0 > if 0 st @ length 1 = else false then ifnot
+        "pick and roll need a constant depth" g sel-fail
+    then
+    0 0 st @ @ ->{ v }
+    v haslit ifnot "pick and roll need a constant depth" g sel-fail then
+    v lit 0i64 < if "negative depth" g sel-fail then
+    v lit ^int ;
+
+# ( st depth -- n ) The position on the object stack of the slot at depth on
+# the abstract stack: the references above it.
+: os-depth (((aval array) array) int)
+    ->{ st d }
+    0 ->{ n }
+    d st length min 0 do i  st i stack-class sto-ref = if n 1 + ->n then  loop
+    n ;
+
+# ( l x -- ) Appends the instructions of l to x.
+: append-code ((instr list) (instr list)) ->{ l x } l length 0 do i  i l @ x push  loop ;
+
+# ( st depth tys keys bodies g -- code ) Dispatch on the run-time type of
+# the reference at depth: the cases (type tys[i] leads to key keys[i]),
+# grouped by the code they run, each followed by a jump to the end; bodies
+# by distinct key, in the order keys first appear.
+: type-case (((aval array) array) int (int list) (int list) ((instr list) list) gstate)
+    ->{ st dep tys keys bodies g }
+    new-int-list ->{ ks }
+    keys length 0 do i  ks i keys @ ints-has? ifnot i keys @ ks push then  loop
+    ks length 1 = if 0 bodies @ ret then
+    g fresh-label ->{ join }
+    new-int-list ->{ labs }
+    ks length 0 do i  g fresh-label labs push  loop
+    new-int-list ->{ etys }  new-int-list ->{ elabs }
+    tys length 0 do i
+        i tys @ g type-index etys push
+        ks length 0 do j  j ks @ i keys @ = if j labs @ elabs push  ks length ->j  then  loop
+    loop
+    new-instr-list ->{ code }
+    st dep os-depth etys elabs i-tcase code push
+    ks length 0 do i
+        i labs @ i-label code push
+        i bodies @ code append-code
+        oc-jmp join i-jump code push
+    loop
+    join i-label code push
+    code ;
+
+# ( st owner g -- tys offs ) The cases of an accessor of owner's elements on
+# the object on top of the stack: each type it may have, and the offset of
+# owner's part in it (extension).
+: part-cases (((aval array) array) int gstate)
+    ->{ st owner g }
+    new-int-list ->{ tys }  new-int-list ->{ offs }
+    st length 0 > if
+        0 st @ as-types ->{ ts }
+        ts length 0 do i  i ts @ tys push  i ts @ owner g glay ext-offset offs push  loop
+    then
+    tys offs ;
+
+: distinct ((int list)) ->{ l } new-int-list ->{ out }  l length 0 do i  out i l @ ints-has? ifnot i l @ out push then  loop  out ;
+
+: field-type (int int types)
+    ->{ owner i ts }
+    owner ts tget elts ->{ es }
+    es length 0 do j  j es @ ->{ e }  e ekind ek-field = e off i = and if e ty ret then  loop
+    -1 ;
+
+# ( owner i ts -- n elem inst ) An embedded array of a structure.
+: array-elt (int int types)
+    ->{ owner i ts }
+    owner ts tget elts ->{ es }
+    es length 0 do j
+        j es @ ->{ e }
+        e ekind ek-fields = e ekind ek-embeds = or e off i = and if e len e ty e ekind ek-embeds = ret then
+    loop
+    0 -1 false ;
+
+: check-store (int int gstate)
+    ->{ slot value g }
+    slot value <> if
+        "a value of storage class " value to-string str+ " cannot be stored in a slot of class " str+
+        slot to-string str+ " in compiled code" str+ g sel-fail
+    then ;
+
+: elt-size (int bool gstate)
+    ->{ el emb g }
+    emb if el g glay instance-size drop else g gtarget el sto-of-type sto-size then ;
+
+: one-code (instr) ->{ x } new-instr-list ->{ l }  x l push  l ;
+
+# ( p st g -- code ) The instructions of a primitive applied to stack st.
+: sel-prim (op ((aval array) array) gstate)
+    ->{ p st g }
+    g gtarget ->{ tg }
+    p opc ->{ c }
+    new-instr-list ->{ code }
+    c p-dup = if new-int-list ->{ o0 }  0 o0 push  0 o0 push  st 1 o0 g word-perm ret then
+    c p-drop = if st 1 new-int-list g word-perm ret then
+    c p-swap = if new-int-list ->{ o }  1 o push  0 o push  st 2 o g word-perm ret then
+    c p-over = if new-int-list ->o  0 o push  1 o push  0 o push  st 2 o g word-perm ret then
+    c p-rot = if new-int-list ->o  1 o push  2 o push  0 o push  st 3 o g word-perm ret then
+    c p-nrot = if new-int-list ->o  2 o push  0 o push  1 o push  st 3 o g word-perm ret then
+    c p-pick = if
+        st g depth-const ->{ d }
+        0 d 1 + range-list ->o  0 o push
+        st d 2 + o g word-perm ret
+    then
+    c p-roll = if
+        st g depth-const ->d
+        1 d range-list ->o  0 o push
+        st d 2 + o g word-perm ret
+    then
+    c p-eq = c p-ne = or if
+        st 1 stack-class ->{ a }  st 0 stack-class ->{ b }
+        # Values of different classes are of different types: never equal.
+        a b = if oc-eq a i-op1 code push else
+            st 2 new-int-list g word-perm ->code
+            sto-bool 0i64 lit-of code push
+        then
+        c p-ne = if oc-bool 0 i-op1 code push then
+        code ret
+    then
+    c p-bnot = if oc-bool 0 i-op1 one-code ret then
+    c p-band = if oc-bool 1 i-op1 one-code ret then
+    c p-bor = if oc-bool 2 i-op1 one-code ret then
+    c p-bxor = if oc-bool 3 i-op1 one-code ret then
+    c p-beqv = if oc-bool 4 i-op1 one-code ret then
+    c p-int-bin = if oc-ibin p oa i-op1 one-code ret then
+    c p-int-un = if oc-iun p oa i-op1 one-code ret then
+    c p-int-cmp = if oc-icmp p oa i-op1 one-code ret then
+    c p-int-shift = if oc-ishift p oa i-op1 one-code ret then
+    c p-int-divmod = if oc-idivmod i-op0 one-code ret then
+    c p-word-bin = if oc-wbin p oa p ob i-op2 one-code ret then
+    c p-word-un = if oc-wun p oa p ob i-op2 one-code ret then
+    c p-word-cmp = if oc-wcmp p oa p ob i-op2 one-code ret then
+    c p-word-shift = if oc-wshift p oa p ob i-op2 one-code ret then
+    c p-word-count = if oc-wcount p oa p ob i-op2 one-code ret then
+    c p-word-divmod = if oc-wdivmod p oa i-op1 one-code ret then
+    c p-mulx = if oc-mulx p oa i-op1 one-code ret then
+    c p-mulhl = if oc-mulhl p oa i-op1 one-code ret then
+    c p-conv = if
+        p oa p ob = if code ret then
+        p oa 0 >= if p oa else sto-int then ->{ sc }
+        p ob 0 >= if p ob else sto-int then ->{ dst }
+        oc-conv sc dst i-op2 one-code ret
+    then
+    c p-push-type = if oc-const p oa desc-const g const-index i-op1 one-code ret then
+    c p-print = c p-println = or if
+        c p-print = if oc-print else oc-println then st 0 stack-class i-op1 one-code ret
+    then
+    c p-fail = if oc-fail i-op0 one-code ret then
+    c p-type-of = if
+        # A slot of one type (every restricted one) has a known type.
+        st length 0 > if 0 st @ as-types else new-int-list then ->{ ts }
+        ts length 1 = if
+            st 1 new-int-list g word-perm ->code
+            oc-const 0 ts @ desc-const g const-index i-op1 code push
+            code ret
+        then
+        ts length 0 do i  i ts @ g type-index drop  loop
+        oc-typeof i-op0 one-code ret
+    then
+    c p-is-subtype = if oc-subtype i-op0 one-code ret then
+    c p-new = if oc-new i-op0 one-code ret then
+    c p-arr-make = if oc-amake i-op0 one-code ret then
+    c p-new-in = if oc-newin i-op0 one-code ret then
+    c p-arr-make-in = if oc-makein i-op0 one-code ret then
+    c p-str-concat = if oc-scat i-op0 one-code ret then
+    c p-to-string = if oc-tostr st 0 stack-class i-op1 one-code ret then
+    c p-read-byte = if oc-readb i-op0 one-code ret then
+    c p-at-eof = if oc-eof i-op0 one-code ret then
+    c p-write-byte = if oc-writeb i-op0 one-code ret then
+    c p-write-error-byte = if oc-writeeb i-op0 one-code ret then
+    c p-exit = if oc-exit i-op0 one-code ret then
+    c p-yield = if oc-yield i-op0 one-code ret then
+    c p-call-extern = if oc-extern p oa i-op1 one-code ret then
+    # Capabilities are the analysis's: compiled code does not represent
+    # them.
+    c p-readonly = c p-freeze = or if code ret then
+    c p-copy = if
+        # Each instance's part of type t, then the bytes after its header.
+        p oa g glay instance-size drop ->{ size }
+        st p oa g part-cases ->{ dtys doffs }
+        doffs distinct ->{ dks }
+        new-instr-list-list ->{ dbodies }
+        dks length 0 do i
+            new-instr-list ->{ bd }  i dks @ 0 <> if oc-eref i dks @ i-op1 bd push then  bd dbodies push
+        loop
+        dks length 0 = if new-instr-list else st 0 dtys doffs dbodies g type-case then ->{ dst-code }
+        # The source's part: the stack with its two top slots exchanged.
+        st length 2 >= if
+            st length make-aval-array-array ->{ st2 }
+            st st2 copy  1 st @ 0 st2 ->@  0 st @ 1 st2 ->@
+            st2
+        else st then ->{ sst }
+        sst p oa g part-cases ->{ stys soffs }
+        soffs distinct ->{ sks }
+        new-instr-list-list ->{ sbodies }
+        sks length 0 do i
+            new-instr-list ->bd  i sks @ 0 <> if oc-eref i sks @ i-op1 bd push then  bd sbodies push
+        loop
+        sks length 0 = if new-instr-list else sst 0 stys soffs sbodies g type-case then ->{ src-code }
+        new-int-list ->o  1 o push  0 o push
+        dst-code code append-code
+        st 2 o g word-perm code append-code
+        src-code code append-code
+        oc-copy size i-op1 code push
+        code ret
+    then
+    c p-field-get = c p-field-put = or c p-field-clear = or c p-field-test = or if
+        g glay ->{ lay }
+        p oa p ob lay ltypes field-type ->{ ft }
+        ft 0 < if "type " p oa lay ltypes tname str+ " has no field " str+ p ob to-string str+ g sel-fail then
+        ft sto-of-type ->{ s }
+        p oa p ob lay field-offset ->{ fo }
+        st p oa g part-cases ->{ tys offs }
+        offs distinct ->{ ks }
+        ks length 0 = if 0 ks push then
+        c p-field-put = if s st 1 stack-class g check-store then
+        new-instr-list-list ->{ bodies }
+        ks length 0 do i
+            i ks @ fo + ->{ foff }
+            new-instr-list ->{ bd }
+            c p-field-get = if
+                # A reference may be missing: the VM names the field.
+                s sto-ref = if "field " p oa p ob false lay ltypes elt-name str+ i-note bd push then
+                oc-fget s foff i-op2 bd push
+            then
+            c p-field-put = if oc-fput s foff i-op2 bd push then
+            c p-field-clear = if oc-fclr s foff i-op2 bd push then
+            c p-field-test = if
+                # Restricted fields are always initialized.
+                s sto-ref = if oc-ftest foff i-op1 bd push else
+                    st 1 new-int-list g word-perm ->bd
+                    sto-bool 1i64 lit-of bd push
+                then
+            then
+            bd bodies push
+        loop
+        tys length 0 = if 0 bodies @ ret then
+        st 0 tys offs bodies g type-case ret
+    then
+    c p-embed-ref = if
+        p oa p ob g glay embed-offset ->{ eo }
+        st p oa g part-cases ->{ etys eoffs }
+        eoffs distinct ->ks
+        new-instr-list-list ->bodies
+        ks length 0 = if  oc-eref eo i-op1 one-code ret  then
+        ks length 0 do i  oc-eref i ks @ eo + i-op1 one-code bodies push  loop
+        st 0 etys eoffs bodies g type-case ret
+    then
+    c p-fields-get = c p-fields-put = or c p-fields-clear = or c p-fields-test = or
+    c p-embeds-ref = or c p-array-view = or if
+        g glay ->lay
+        p oa p ob lay ltypes array-elt ->{ n et emb }
+        et 0 < if "type " p oa lay ltypes tname str+ " has no array " str+ p ob to-string str+ g sel-fail then
+        et sto-of-type ->s
+        p oa p ob lay array-offset ->{ ao }
+        st p oa g part-cases ->{ atys aoffs }
+        aoffs distinct ->ks
+        ks length 0 = if 0 ks push then
+        c p-fields-put = if s st 2 stack-class g check-store then
+        new-instr-list-list ->bodies
+        ks length 0 do i
+            i ks @ ao + ->foff
+            new-instr-list ->bd
+            c p-fields-get = if
+                s sto-ref = if "field " p oa p ob true lay ltypes elt-name str+ i-note bd push then
+                oc-xget s foff n i-op3 bd push
+            then
+            c p-fields-put = if oc-xput s foff n i-op3 bd push then
+            c p-fields-clear = if oc-xclr s foff n i-op3 bd push then
+            c p-fields-test = if oc-xtest s foff n i-op3 bd push then
+            c p-embeds-ref = if oc-xref et true g elt-size foff n i-op3 bd push then
+            c p-array-view = if oc-xview et emb g elt-size foff n i-op3 bd push then
+            bd bodies push
+        loop
+        atys length 0 = if 0 bodies @ ret then
+        st 0 atys aoffs bodies g type-case ret
+    then
+    c p-arr-get = c p-arr-put = or c p-arr-clear = or c p-arr-is-elt-init = or c p-arr-ref = or
+    c p-arr-length = or c p-arr-is-init = or c p-arr-sub = or c p-arr-copy = or if
+        p oa g glay ltypes tget ->{ ai }
+        ai tkind tk-array <> if "array accessor on a non-array type" g sel-fail then
+        ai elem ->{ e }  ai embedded ->{ aemb }
+        e sto-of-type ->s
+        c p-arr-get = if oc-aget s i-op1 one-code ret then
+        c p-arr-put = if s st 2 stack-class g check-store  oc-aput s i-op1 one-code ret then
+        c p-arr-clear = if oc-aclr s i-op1 one-code ret then
+        c p-arr-is-elt-init = if oc-atest s i-op1 one-code ret then
+        c p-arr-ref = if oc-aref e true g elt-size i-op1 one-code ret then
+        c p-arr-length = if oc-alen i-op0 one-code ret then
+        c p-arr-is-init = if oc-ainit i-op0 one-code ret then
+        c p-arr-sub = if oc-asub e aemb g elt-size i-op1 one-code ret then
+        oc-acopy e aemb g elt-size i-op1 one-code ret
+    then
+    g gw dumper-new ->{ d }  true d ->anon
+    p d dump-prim " is not supported by the VM yet" str+ g sel-fail
+    code ;
+
+# Where a node keeps its locals (spec's Frame): the slots of each local
+# variable (-1 where none), its locals of each window, and the offsets of
+# its local instances and arrays in its frame of bytes.
+struct gframe
+    lslot-r (int array)
+    lslot-w (int array)
+    gnlr int
+    gnlw int
+    gembeds (int array)
+    garrays (int array)
+    gsize int
+    ginits (init list)
+    gspans (span list)
+end
+
+: local-slot (gframe int int gstate)
+    ->{ gf i s g }
+    s sto-ref = if gf lslot-r else gf lslot-w then ->{ a }
+    i a length < if i a @ 0 >= if i a @ ret then then
+    "local " i to-string str+ " has no slot for " str+ s sto-ref = if "references" else "words" then str+ g sel-fail
+    0 ;
+
+# ( x g -- fr ) The frame of a node. A local has a slot in each window
+# whose class some value it holds, at some point of the node, has.
+: frame-of (anode gstate)
+    ->{ x g }
+    g gtarget ->{ tg }
+    x acode ->{ c }
+    c local-types length ->{ n }
+    n make-bool-array ->{ refs }
+    n make-bool-array ->{ words }
+    x states length 0 do pc
+        pc x states @? if
+            pc x states @ flocals ->{ ls }
+            ls length n min 0 do i
+                i ls @ ->{ s }
+                s length 0 > if s class-of sto-ref = if true i refs ->@ else true i words ->@ then then
+            loop
+        then
+    loop
+    g glay ->{ lay }
+    gframe new ->{ gf }
+    n make-int-array ->{ slr }  n make-int-array ->{ slw }
+    0 ->{ cnr }  0 ->{ cnw }
+    n 0 do i
+        -1 i slr ->@  -1 i slw ->@
+        i refs @ if  cnr i slr ->@  cnr 1 + ->cnr  then
+        i words @ if  cnw i slw ->@  cnw 1 + ->cnw  then
+    loop
+    slr gf ->lslot-r  slw gf ->lslot-w  cnr gf ->gnlr  cnw gf ->gnlw
+    new-int-list ->{ isz }  new-int-list ->{ ial }
+    c embed-types length 0 do i  i c embed-types @ lay instance-size ial push isz push  loop
+    new-int-list ->{ strides }
+    c arrays length 0 do i
+        i c arrays @ ->{ la }
+        la la-embedded if la la-elem lay instance-size nip else tg la la-elem sto-of-type sto-align then ->{ al }
+        la la-elem la la-embedded g elt-size ->{ sz }
+        sz strides push
+        la la-len sz * isz push  al ial push
+    loop
+    isz ial pack ->{ l }
+    c embed-types length ->{ ne }
+    ne make-int-array ->{ em }
+    ne 0 do i  i l loffs @ i em ->@  loop
+    c arrays length make-int-array ->{ arr }
+    c arrays length 0 do a  ne a + l loffs @ a arr ->@  loop
+    em gf ->gembeds  arr gf ->garrays
+    # Headers to write: local instances, and the elements of arrays of them.
+    new-init-list ->{ inits }
+    ne 0 do i
+        i c embed-types @ ->{ t }
+        t g type-index drop
+        init new ->{ ini }  i em @ ini ->inoff  t ini ->inty  1 ini ->incount  0 ini ->instride
+        ini inits push
+    loop
+    c arrays length 0 do a
+        a c arrays @ ->la
+        la la-embedded if
+            la la-elem g type-index drop
+            init new ->ini  a arr @ ini ->inoff  la la-elem ini ->inty  la la-len ini ->incount
+            a strides @ ini ->instride
+            ini inits push
+        then
+    loop
+    inits gf ->ginits
+    new-span-list ->{ spans }
+    c arrays length 0 do a
+        a c arrays @ ->la
+        la la-embedded not la la-elem sto-of-type sto-ref = and if
+            span new ->{ spn }  a arr @ spn ->spoff  la la-len spn ->spcount  tg ptr-bytes spn ->spstride
+            spn spans push
+        then
+    loop
+    spans gf ->gspans
+    l lsize tg frame-align round-up gf ->gsize
+    gf ;
+
+# ( n1 q1 n2 q2 -- n q ) The composition of two permutations of one stack:
+# each takes n cells and leaves those of its list, numbered from the
+# deepest it took. The second may take more cells than the first left.
+: compose-perm (int (int list) int (int list))
+    ->{ n1 q1 n2 q2 }
+    new-int-list ->{ q }
+    n2 q1 length <= if
+        q1 length n2 - 0 do i  i q1 @ q push  loop
+        q2 length 0 do i
+            i q2 @ ->{ k }
+            q1 length n2 - k + ->{ at }
+            k n2 < at q1 length < and if at q1 @ else 0 then q push
+        loop
+        n1 q ret
+    then
+    n2 q1 length - ->{ extra }
+    new-int-list ->{ inputs }
+    extra 0 do i  i inputs push  loop
+    q1 length 0 do i  i q1 @ extra + inputs push  loop
+    q2 length 0 do i  i q2 @ ->k  k inputs length < if k inputs @ else 0 then q push  loop
+    n1 extra + q ;
+
+: jump-targets ((instr list))
+    ->{ code }
+    new-int-bool-map ->{ t }
+    code length 0 do i
+        i code @ ->{ x }
+        x itag in-jump = if true x itarget t ->@ then
+        x itag in-tcase = if  x ilabs length 0 do k  true k x ilabs @ t ->@  loop  then
+    loop
+    t ;
+
+: perm-op? (instr) ->{ x } x itag in-op = if x iopc oc-operm = x iopc oc-wperm = or else false then ;
+
+# ( code -- code' ) Merges adjacent permutations of the same stack into
+# one, and drops those that leave the stack as it was. Labels no jump names
+# go first, as they would keep instructions apart.
+: merge-perms ((instr list))
+    ->{ code }
+    code jump-targets ->{ targets }
+    new-instr-list ->{ out }
+    code length 0 do i
+        i code @ ->{ x }
+        x itag in-label = x itarget targets @? not and ifnot
+            false ->{ merged }
+            x perm-op? out length 0 > and if
+                out length 1 - out @ ->{ y }
+                y perm-op? y iopc x iopc = and if
+                    new-int-list ->{ q1 }  y iargs length 2 do k  k y iargs @ q1 push  loop
+                    new-int-list ->{ q2 }  x iargs length 2 do k  k x iargs @ q2 push  loop
+                    0 y iargs @ q1 0 x iargs @ q2 compose-perm ->{ n q }
+                    n 32 <= if
+                        out pop drop
+                        true ->{ ident }
+                        q length n = ifnot false ->ident then
+                        ident if q length 0 do k  k q @ k <> if false ->ident then  loop then
+                        ident ifnot
+                            new-int-list ->{ as }  n as push  q length as push
+                            q length 0 do k  k q @ as push  loop
+                            x iopc as i-op out push
+                        then
+                        true ->merged
+                    then
+                then
+            then
+            merged ifnot x out push then
+        then
+    loop
+    out ;
+
+# ( f g -- i ) Compiles a function, or finds an identical one.
+: cfn-key (cfn)
+    ->{ f }
+    new-buffer ->{ b }
+    f cfname length to-string b append  ":" b append  f cfname b append
+    " " b append f cfnr to-string b append  " " b append f cfnw to-string b append
+    " " b append f cfnpr to-string b append  " " b append f cfnpw to-string b append
+    " " b append f cfnrr to-string b append  " " b append f cfnrw to-string b append
+    " " b append f cfframe to-string b append
+    f cfinits length 0 do i
+        i f cfinits @ ->{ x }
+        " i" b append x inoff to-string b append "," b append x inty to-string b append
+        "," b append x incount to-string b append "," b append x instride to-string b append
+    loop
+    f cfspans length 0 do i
+        i f cfspans @ ->{ s }
+        " s" b append s spoff to-string b append "," b append s spcount to-string b append
+        "," b append s spstride to-string b append
+    loop
+    f cfcode length 0 do i
+        i f cfcode @ ->{ x }
+        " |" b append x rtag to-string b append
+        x rtag ri-i = if
+            "," b append x ro to-string b append "," b append x rdst to-string b append
+            x rfs length 0 do k  "," b append k x rfs @ fk to-string b append ":" b append k x rfs @ fv to-string b append  loop
+        then
+        x rtag ri-tcase = if
+            "," b append x rslot to-string b append
+            x rtys length 0 do k  "," b append k x rtys @ to-string b append ":" b append k x rlabs @ to-string b append  loop
+        then
+        x rtag ri-label = if "," b append x rlab to-string b append then
+        x rtag ri-note = if "," b append x rnote length to-string b append ":" b append x rnote b append then
+        x rtag ri-inl = if "," b append x rfn to-string b append then
+    loop
+    b to-string ;
+
+: add-fn (cfn gstate)
+    ->{ f g }
+    f cfn-key ->{ k }
+    k g gfn-index @? if k g gfn-index @ ret then
+    g gfns length ->{ i }
+    f g gfns push  i k g gfn-index ->@
+    i ;
+
+# ( ops n -- at ) The locals every path to each opcode has written
+# (uninitialized where no path reaches): a forward dataflow over the code,
+# meeting by intersection.
+: definitely-assigned ((op array) int)
+    ->{ opl n }
+    opl length make-bool-array-array ->{ at }
+    opl length 0 = if at ret then
+    n make-bool-array 0 at ->@
+    new-int-list ->{ work }  0 work push
+    opl length n 2 + * 2 + ->{ bound }
+    0 ->{ nsteps }
+    begin work length 0 > nsteps bound < and while
+        nsteps 1 + ->nsteps
+        work pop ->{ pc }
+        pc at @? if
+            pc at @ ->{ set }
+            pc opl @ ->{ o }
+            set ->{ out }
+            o opc op-putlocal = o oa n < and if
+                n make-bool-array ->out  set out copy  true o oa out ->@
+            then
+            new-int-list ->{ succs }
+            o opc op-jump = o opc op-jumpif = or o opc op-jumpifnot = or if o oa succs push then
+            o pc op-falls-through? if pc 1 + succs push then
+            succs length 0 do k
+                k succs @ ->{ t }
+                t opl length < if
+                    out ->{ merged }
+                    t at @? if
+                        n make-bool-array ->merged
+                        n 0 do i  i t at @ @ i out @ and i merged ->@  loop
+                    then
+                    t at @? if t at @ merged bools= not else true then if
+                        merged t at ->@
+                        t work push
+                    then
+                then
+            loop
+        then
+    repeat
+    at ;
+
+# ( o pc -- bool ) Whether execution may continue with the next opcode
+# (spec's Op.mayFallThrough).
+: op-falls-through? (op int)
+    ->{ o pc }
+    o opc op-ret = if false ret then
+    o opc op-jump = if o oa pc 1 + = ret then
+    true ;
+
+# ( st -- r w ) The objects and words of an abstract stack.
+: class-counts (((aval array) array))
+    ->{ st }
+    0 ->{ r }  0 ->{ w }
+    st length 0 do i  i st @ class-of sto-ref = if r 1 + ->r else w 1 + ->w then  loop
+    r w ;
+
+# What selection knows of the node it compiles (spec's NodeCtx).
+struct nctx
+    cx anode
+    cframe gframe
+    # The compiled function of each node compiled so far, -1 where none.
+    node-fn (int array)
+end
+
+# ( ctx pc f stack g -- code ) The instructions of a call of f, given the
+# stack it receives.
+: call-one (nctx int int ((aval array) array) gstate)
+    ->{ ctx pc f stack g }
+    f g gw wfns @ ->{ fc }
+    fc fbody? if
+        ctx cx ->{ x }
+        x ch-pc length 0 do i
+            i x ch-pc @ pc = i x ch-fn @ f = and if
+                i x ch-node @ ->{ k }
+                k ctx node-fn length < if k ctx node-fn @ else -1 then ->{ fi }
+                fi 0 < if "callee not compiled" g sel-fail then
+                oc-call fi i-op1 one-code ret
+            then
+        loop
+        "call without a node" g sel-fail
+        new-instr-list ret
+    then
+    fc fprim stack g sel-prim ;
+
+# ( ctx pc st g -- code ) The instructions of a call by name the analysis
+# resolved for every combination of the types on the stack: a call of the
+# one target, or a decision tree over the run-time types of the arguments,
+# one slot at a time from the top (spec's dispatchTree, with a work list).
+: dispatch-tree (nctx int ((aval array) array) fname gstate)
+    ->{ ctx pc st fnr g }
+    g gw ->{ w }
+    fnr arity st length min ->{ k }
+    # Every combination of the types of the top k slots, the deepest
+    # varying slowest; each kept top first, with its function.
+    new-int-list-list ->{ tys }
+    k 0 do i  k 1 - i - st @ as-types tys push  loop
+    new-int-list-list ->{ combos }
+    new-int-list ->{ cfns }
+    true ->{ any }
+    k 0 do i  i tys @ length 0 = if false ->any then  loop
+    any if
+        k make-int-array ->{ digits }
+        begin
+            k make-int-array ->{ combo }
+            k 0 do i  i digits @ i tys @ @ i combo ->@  loop
+            fnr combo w wtypes resolve-call ->{ f msg }
+            msg length 0 > if msg g sel-fail then
+            new-int-list ->{ top }
+            k 0 do i  k 1 - i - combo @ top push  loop
+            top combos push  f cfns push
+            k ->{ p }  false ->{ done }
+            begin p 0 > done not and while
+                p 1 - ->p
+                p digits @ 1 + ->{ dv }
+                dv p tys @ length < if dv p digits ->@  true ->done else 0 p digits ->@ then
+            repeat
+            done not
+        until
+    then
+    new-instr-list ->{ out }
+    # The work list: tasks, the next at its end. A task is a subtree to
+    # select (depth d, the combinations by index) or instructions to write.
+    new-int-list ->{ tdepth }
+    new-int-list-list ->{ tsel }
+    new-instr-list-list ->{ tcode }
+    new-int-list ->{ all }
+    combos length 0 do i  i all push  loop
+    0 tdepth push  all tsel push  new-instr-list tcode push
+    begin tdepth length 0 > while
+        tdepth pop ->{ d }  tsel pop ->{ sel }  tcode pop ->{ wcode }
+        d 0 < if
+            wcode out append-code
+        else
+            d st length > if "dispatch deeper than its arguments" g sel-fail then
+            new-int-list ->{ fs }
+            sel length 0 do i  fs i sel @ cfns @ ints-has? ifnot i sel @ cfns @ fs push then  loop
+            fs length 1 = if
+                # The stack this target sees: each slot narrowed to its types
+                # here.
+                st length make-aval-array-array ->{ nar }
+                st length 0 do i
+                    i st @ ->{ s }
+                    true ->{ deep }
+                    sel length 0 do j  j sel @ combos @ length i > ifnot false ->deep then  loop
+                    deep if
+                        new-int-list ->{ ts }
+                        sel length 0 do j  i j sel @ combos @ @ ts push  loop
+                        s ts as-only i nar ->@
+                    else s i nar ->@ then
+                loop
+                ctx pc 0 fs @ nar g call-one out append-code
+            else
+                # The cases at depth d, by the type there.
+                new-int-list ->{ ks }
+                sel length 0 do i  d i sel @ combos @ @ ->{ t }  ks t ints-has? ifnot t ks push then  loop
+                ks length 1 = if
+                    d 1 + tdepth push  sel tsel push  new-instr-list tcode push
+                else
+                    g fresh-label ->{ join }
+                    new-int-list ->{ labs }
+                    ks length 0 do i  g fresh-label labs push  loop
+                    new-int-list ->{ etys }  new-int-list ->{ elabs }
+                    sel length 0 do i
+                        d i sel @ combos @ @ ->t
+                        t g type-index etys push
+                        ks length 0 do j  j ks @ t = if j labs @ elabs push  ks length ->j  then  loop
+                    loop
+                    st d os-depth etys elabs i-tcase out push
+                    # The cases' tasks, the first last on the list.
+                    -1 tdepth push  new-int-list tsel push  join i-label one-code tcode push
+                    ks length 0 do q
+                        ks length 1 - q - ->{ kj }
+                        -1 tdepth push  new-int-list tsel push  oc-jmp join i-jump one-code tcode push
+                        new-int-list ->{ sub }
+                        sel length 0 do i  d i sel @ combos @ @ kj ks @ = if i sel @ sub push then  loop
+                        d 1 + tdepth push  sub tsel push  new-instr-list tcode push
+                        -1 tdepth push  new-int-list tsel push  kj labs @ i-label one-code tcode push
+                    loop
+                then
+            then
+        then
+    repeat
+    out ;
+
+# ( ctx pc o st g -- code ) The instructions of a call.
+: sel-call (nctx int op ((aval array) array) gstate)
+    ->{ ctx pc op1 st g }
+    op1 opc op-callfn = if ctx pc op1 oa st g call-one ret then
+    op1 ofn st g gw resolve-targets ->{ tg msg }
+    msg length 0 > if msg g sel-fail then
+    tg tfn length 1 = if ctx pc 0 tg tfn @ 0 tg tstack @ g call-one ret then
+    ctx pc st op1 ofn g dispatch-tree ;
+
+# ( ctx pc st o g -- code ) The instructions of an opcode.
+: sel-op (nctx int fstate op gstate)
+    ->{ ctx pc st o g }
+    g gtarget ->{ tg }
+    o opc ->{ c }
+    c op-const = if
+        o ob ^u8 ->{ k }
+        k k-type = if oc-const o oa desc-const g const-index i-op1 one-code ret then
+        k ref-kind? if oc-const o oobj obj-const g const-index i-op1 one-code ret then
+        k kind-type sto-of-type o oa ^i64 lit-of one-code ret
+    then
+    c op-getlocal = if
+        o oa st flocals length < if o oa st flocals @ class-of else sto-ref then ->{ s }
+        oc-lget s ctx cframe o oa s g local-slot i-op2 one-code ret
+    then
+    c op-putlocal = if
+        st fstack 0 stack-class ->s
+        oc-lput s ctx cframe o oa s g local-slot i-op2 one-code ret
+    then
+    c op-reflocal = if oc-lref o oa ctx cframe gembeds @ i-op1 one-code ret then
+    c op-getlocalidx = c op-putlocalidx = or c op-reflocalidx = or c op-viewlocal = or if
+        o oa ctx cx acode arrays @ ->{ la }
+        la la-elem sto-of-type ->s
+        oc-lref o oa ctx cframe garrays @ i-op1 ->{ base }
+        la la-elem la la-embedded g elt-size ->{ size }
+        base one-code ->{ code }
+        c op-getlocalidx = if
+            s sto-ref = if "local array " la la-name str+ i-note code push then
+            oc-xget s 0 la la-len i-op3 code push  code ret
+        then
+        c op-putlocalidx = if
+            s st fstack 1 stack-class g check-store
+            oc-xput s 0 la la-len i-op3 code push  code ret
+        then
+        c op-reflocalidx = if oc-xref size 0 la la-len i-op3 code push  code ret then
+        oc-xview size 0 la la-len i-op3 code push  code ret
+    then
+    c op-jump = if oc-jmp o oa i-jump one-code ret then
+    c op-jumpif = if oc-jnz o oa i-jump one-code ret then
+    c op-jumpifnot = if oc-jz o oa i-jump one-code ret then
+    c op-ret = if oc-ret i-op0 one-code ret then
+    c op-call = c op-callfn = or if ctx pc o st fstack g sel-call ret then
+    o st fstack g sel-prim ;
+
+# ( nodes order g -- f b ) Compiles the nodes of one call graph, those order
+# lists, each before those it calls; gives the compiled function of its
+# entry point and the bounds it needs.
+: gen-tree ((anode list) (int list) gstate)
+    ->{ nds order g }
+    g gtarget ->{ tg }
+    nds length make-int-array ->{ nfn }
+    nds length 0 do i  -1 i nfn ->@  loop
+    # The nds a node calls first, so that its calls know their functions.
+    order length 0 do oi
+        order length 1 - oi - order @ ->{ ni }
+        ni nds @ ->{ x }
+        x acode ->{ c }
+        x g frame-of ->{ gf }
+        c ops length g ->glabel
+        nctx new ->{ ctx }  x ctx ->cx  gf ctx ->cframe  nfn ctx ->node-fn
+        new-instr-list ->{ code }
+        c ops length 0 do pc
+            pc x states @? if
+                pc x states @ ->{ st }
+                pc c ops @ ->{ o }
+                c bname g ->gwfn  pc g ->gwpc  o g ->gwop
+                ctx pc st o g sel-op ->{ ins }
+                pc i-label code push
+                ins code append-code
+                # Where the analysis found no way on, the VM would run into
+                # whatever follows: a trap stops it instead.
+                o pc op-falls-through? if pc 1 + x states length < if pc 1 + x states @? not else true then if oc-trap i-op0 code push then then
+            then
+        loop
+        -1 g ->gwpc
+        code merge-perms ->{ stack-code }
+        # A word local some path reads before writing reads zero: such
+        # locals start at zero, as fbytes of bytes do.
+        c ops gf lslot-w length definitely-assigned ->{ assigned }
+        new-instr-list ->{ zeroing }
+        gf lslot-w length 0 do i
+            i gf lslot-w @ ->{ slot }
+            slot 0 >= if
+                false ->{ reads }
+                c ops length 0 do pc
+                    pc c ops @ ->{ o }
+                    o opc op-getlocal = o oa i = and pc assigned @? and if
+                        i pc assigned @ length < if i pc assigned @ @ else false then ifnot true ->reads then
+                    then
+                loop
+                reads if  0i64 i-lit zeroing push  oc-lput sto-int slot i-op2 zeroing push  then
+            then
+        loop
+        stack-code zeroing append-code
+        # Its parameters are the stack it starts with; its results, what the
+        # lowering finds at its returns.
+        0 x states @? if 0 x states @ fstack else x akey then class-counts ->{ npr npw }
+        lowerer new ->{ low }
+        tg low ->ltg  c bname low ->lname  gf gnlr low ->s0r  gf gnlw low ->s0w  npr low ->lnpr  npw low ->lnpw
+        g gfns low ->lfns  g gw externs low ->lexterns  gf gsize 0 <> low ->lframed
+        zeroing jump-targets low ->ltargets
+        c ops length make-int-array ->{ er }  c ops length make-int-array ->{ ew }
+        c ops length 0 do l
+            l x states @? if
+                l x states @ fstack class-counts ->{ qcr qcw }  qcr l er ->@  qcw l ew ->@
+            else -1 l er ->@  -1 l ew ->@ then
+        loop
+        er low ->lexp-r  ew low ->lexp-w
+        x ret? if x aret class-counts else -1 -1 then low ->lrets-w low ->lrets-r
+        zeroing low lower ->{ rf }
+        # The code of small callees instead of their calls, then what that
+        # and lowering leave cleaned up.
+        g gfns rf rfcode rf rfnr rf rfnw inline-calls ->{ inl nr nw }
+        sigs new ->{ sg }  g gfns sg ->sgfns  g gw externs sg ->sgext  rf rfnrr sg ->sgrr  rf rfnrw sg ->sgrw
+        sg inl nr nw optimize ->{ rcode }
+        sg rcode npr npw windows ->{ nr2 nw2 }
+        cfn new ->{ f }
+        c bname f ->cfname  rcode f ->cfcode  nr2 f ->cfnr  nw2 f ->cfnw  npr f ->cfnpr  npw f ->cfnpw
+        rf rfnrr f ->cfnrr  rf rfnrw f ->cfnrw  gf gsize f ->cfframe  gf ginits f ->cfinits  gf gspans f ->cfspans
+        f g add-fn ni nfn ->@
+    loop
+    # Bounds, along the call chains from the entry point, callers first: where
+    # each function's windows start at most, how deep it is called, and the
+    # bytes of the fbytes under it.
+    g gfns ->{ fns }
+    fns length ->{ n }
+    order length 0 > if 0 order @ nfn @ else -1 then ->{ root }
+    root 0 < if 0 ->root then
+    n make-int-array ->{ baser }  n make-int-array ->{ basew }
+    n make-int-array ->{ dep }  n make-int-array ->{ fbytes }
+    n make-bool-array ->{ live }
+    bounds-new ->{ b }
+    root n < if
+        true root live ->@  1 root dep ->@  root fns @ cfframe root fbytes ->@
+    then
+    root 1 + n min 0 do q
+        root n min q - ->{ j }
+        j 0 >= j n < and if
+            j live @ if
+                j fns @ ->{ f }
+                bounds new ->{ fb }
+                j baser @ f cfnr + fb ->bos  j basew @ f cfnw + fb ->bws  j dep @ fb ->brs  j fbytes @ fb ->bfs
+                b fb bounds-max ->b
+                f cfcode length 0 do k
+                    k f cfcode @ ->{ y }
+                    y rtag ri-i = y rfs length 4 = and if
+                        y ro ro-call = y ro ro-callf = or 0 y rfs @ fk f-r = and 1 y rfs @ fk f-w = and
+                        3 y rfs @ fk f-fnat = and if
+                            3 y rfs @ fv ->{ h }
+                            h n < if
+                                true h live ->@
+                                h baser @ j baser @ 0 y rfs @ fv + max h baser ->@
+                                h basew @ j basew @ 1 y rfs @ fv + max h basew ->@
+                                h dep @ j dep @ 1 + max h dep ->@
+                                h fbytes @ j fbytes @ h fns @ cfframe + max h fbytes ->@
+                            then
+                        then
+                    then
+                loop
+            then
+        then
+    loop
+    root b ;
+
+# A compiled program, ready to be written as C (spec's Program).
+struct program
+    pw world
+    play layouts
+    # Each entry point, by name, and its compiled function.
+    pentries (string list)
+    pentry-fns (int list)
+    pfns (cfn list)
+    # The opcodes the program uses, in the order that numbers them.
+    pused (int list)
+    # The register code, in 32-bit words; where each function starts.
+    pcode (int list)
+    poffsets (int array)
+    # Where code inlined from another function starts, and where the code
+    # around it goes on, by offset, with the function the code is from.
+    porigin-pc (int list)
+    porigin-fn (int list)
+    pconsts (const list)
+    ptypes (int list)
+    pimage image
+    pbounds bounds
+end
+
+# ( o -- ts ) The types that values inside a static object denote.
+: type-values (hobj)
+    ->{ o }
+    new-int-list ->{ out }
+    o tag h-bytes = if out ret then
+    o fk length 0 do i  i o fk @ k-type = if i o fw @ ^int out push then  loop
+    out ;
+
+# ( img g -- ) Adds to the descriptor table the types of the static objects,
+# the string type (print needs it), and the types embedded in the types
+# already there, until nothing is added.
+: close-types (image gstate)
+    ->{ img g }
+    g gw ->{ w }
+    img iobjs length 0 do i
+        i img iobjs @ ->{ a }
+        a tag h-struct = if
+            a ty g type-index drop
+            a type-values ->{ tv }
+            tv length 0 do k  k tv @ g type-index drop  loop
+        then
+        a tag h-array = a tag h-arena = or if a ty g type-index drop then
+        a tag h-chunk = if
+            a type-values ->tv
+            tv length 0 do k  k tv @ g type-index drop  loop
+        then
+    loop
+    w str-type g type-index drop
+    g glay ->{ lay }
+    0 ->{ ti0 }
+    w wtypes tcount 1 + 0 do round
+        ti0 g gtypes length < if
+            ti0 g gtypes @ ->{ t }
+            t lay struct-layout? if
+                t lay embedded-of ->{ es }
+                es length 0 do k  k es @ ety g type-index drop  loop
+            then
+            t w wtypes tget ->{ ti }
+            ti tkind tk-array = ti embedded and if ti elem g type-index drop then
+            ti0 1 + ->ti0
+        else
+            w wtypes tcount 1 + ->round
+        then
+    loop ;
+
+# ( names results w -- p ) Compiles the analysed call graphs of a program's
+# entry points.
+: generate ((string list) (analysis list) world)
+    ->{ enames results w }
+    enames length 0 = if "no entry point to compile" gen-fail then
+    w wtarget check-target ->{ msg }
+    msg length 0 > if msg gen-fail then
+    gstate new ->{ g }
+    w g ->gw  w wtarget w wtypes layouts-make g ->glay
+    new-const-list g ->consts  new-int-list g ->gtypes  new-int-int-map g ->gtype-idx
+    t-type g type-index drop
+    new-cfn-list g ->gfns  new-string-int-map g ->gfn-index  0 g ->glabel  "" g ->gwfn  -1 g ->gwpc
+    new-int-list ->{ roots }
+    bounds-new ->{ b }
+    results length 0 do i
+        i results @ ->{ r }
+        r ana nodes r aorder g gen-tree ->{ f bt }
+        f roots push
+        b bt bounds-max ->b
+    loop
+    new-hobj-list ->{ objs }
+    g consts length 0 do i  i g consts @ ->{ c }  c cdesc 0 < if c cobj objs push then  loop
+    objs w image-collect ->{ img }
+    img g close-types
+    # Jumps take their long forms where they must, then the opcodes left are
+    # numbered, in the order of the register VM's.
+    g gfns ->{ fns }
+    fns length 0 do i
+        i fns @ ->{ fnc }
+        fnc cfcode assemble ->{ a }
+        a acode fnc ->cfcode
+    loop
+    ro-count make-bool-array ->{ seen }
+    fns length 0 do i
+        i fns @ cfcode ->{ cc }
+        cc length 0 do k  k cc @ ri-op? ->{ o }  o 0 >= if true o seen ->@ then  loop
+    loop
+    new-int-list ->{ uops }
+    ro-count make-int-array ->{ num }
+    ro-count 0 do q  q seen @ if  uops length q num ->@  q uops push  then  loop
+    uops length 256 > if "the program uses " uops length to-string str+ " opcodes: the VM numbers 256" str+ gen-fail then
+    # Where each function starts, then its words, calls knowing where.
+    fns length make-int-array ->{ offsets }
+    0 ->{ at }
+    fns length 0 do i
+        at i offsets ->@
+        i fns @ cfcode ->cc
+        cc length 0 do k  at k cc @ ri-length + ->at  loop
+    loop
+    new-int-list ->{ words }
+    new-int-list ->{ ppc }  new-int-list ->{ pfn }
+    fns length 0 do fi
+        fi offsets @ ->{ base }
+        fi fns @ cfcode assemble ->{ a }
+        base a asize + ->{ fend }
+        # The functions whose code is inlined around the instruction, inner
+        # first. A point at the function's end is the next one's start.
+        new-int-list ->{ inside }
+        a acode length 0 do k
+            k a acode @ ->{ x }
+            k a astarts @ ->{ foff }
+            x rtag ri-inl = if
+                x rfn inside push
+                base foff + fend < if base foff + ppc push  x rfn pfn push then
+            then
+            x rtag ri-inlend = if
+                inside length 0 > if inside pop drop then
+                base foff + fend < if
+                    base foff + ppc push
+                    inside length 0 > if inside length 1 - inside @ else fi then pfn push
+                then
+            then
+            x num a alabels offsets foff x ri-length ri-encode ->{ ws }
+            ws length 0 do q  q ws @ words push  loop
+        loop
+    loop
+    # Of the points at one offset, the last says what follows.
+    program new ->{ p }
+    new-int-list ->{ orpc }  new-int-list ->{ orfn }
+    ppc length 0 do i
+        i 1 + ppc length < if i 1 + ppc @ i ppc @ = else false then ifnot
+            i ppc @ orpc push  i pfn @ orfn push
+        then
+    loop
+    w p ->pw  g glay p ->play  enames p ->pentries  roots p ->pentry-fns  fns p ->pfns
+    uops p ->pused  words p ->pcode  offsets p ->poffsets  orpc p ->porigin-pc  orfn p ->porigin-fn
+    g consts p ->pconsts  g gtypes p ->ptypes  img p ->pimage  b p ->pbounds
+    p ;

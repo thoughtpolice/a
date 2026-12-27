@@ -34,18 +34,18 @@ end
         n o id d nums ->@
         o d pending push
     then
-    "@" n to-string + ;
+    "@" n to-string str+ ;
 
 : dump-tname (int dumper) dw wtname ;
 
 # ( k x r d -- s )
 : dump-value (u8 i64 hobj dumper)
     ->{ k x r d }
-    k ref-kind? if r d obj-name k k-ref-ro = if " readonly" + then ret then
-    k k-type = if "type " x ^int d dump-tname + ret then
-    k k-bool = if "bool " k x basic-string + ret then
-    k k-int = if "int " x to-string + ret then
-    k kind-ik ik-name " " + k x basic-string + ;
+    k ref-kind? if r d obj-name k k-ref-ro = if " readonly" str+ then ret then
+    k k-type = if "type " x ^int d dump-tname str+ ret then
+    k k-bool = if "bool " k x basic-string str+ ret then
+    k k-int = if "int " x to-string str+ ret then
+    k kind-ik ik-name " " str+ k x basic-string str+ ;
 
 : dump-slot (u8 i64 hobj dumper)
     ->{ k x r d }
@@ -53,7 +53,7 @@ end
     k x r d dump-value ;
 
 # ( i -- s ) An optional integer kind, as Lean writes it.
-: some-kind (int) ->{ i } i 0 < if "none" else "(some " i ik-name + ")" + then ;
+: some-kind (int) ->{ i } i 0 < if "none" else "(some " i ik-name str+ ")" str+ then ;
 
 # The names of the accessor primitives, in spec's Prim.
 : access-name (int)
@@ -80,49 +80,49 @@ end
     ->{ o d }
     o opc ->{ c }
     o oa ->{ a }  o ob ->{ b }
-    c p-push-type = if "pushType " a d dump-tname + ret then
+    c p-push-type = if "pushType " a d dump-tname str+ ret then
     c p-field-get >= c p-array-view <= and if
         c access-name
-        " " + a d dump-tname + " " + b to-string +
+        " " str+ a d dump-tname str+ " " str+ b to-string str+
         c p-field-clear = c p-fields-clear = or if
-            " " + o oc ^u8 0i64 d dw nil-of d dump-slot +
+            " " str+ o oc ^u8 0i64 d dw nil-of d dump-slot str+
         then
-        c p-array-view = if " " + o oc d dump-tname + then
+        c p-array-view = if " " str+ o oc d dump-tname str+ then
         ret
     then
     c p-arr-make >= c p-arr-ref <= and c p-copy = or c p-arr-make-in = or if
         c array-prim-name
-        " " + a d dump-tname + ret
+        " " str+ a d dump-tname str+ ret
     then
-    c p-slot-get = if "slotGet " o oobj d obj-name + " " + o ostr + ret then
-    c p-slot-put = if "slotPut " o oobj d obj-name + " " + a d dump-tname + ret then
-    c p-chunk-get = if "chunkGet " o oobj d obj-name + " " + o ostr + ret then
-    c p-chunk-put = if "chunkPut " o oobj d obj-name + " " + a d dump-tname + ret then
-    c p-chunk-view = if "chunkView " o oobj d obj-name + " " + a d dump-tname + ret then
-    c p-int-bin = if "intBin " 0 a arith-name + ret then
-    c p-int-un = if "intUn " 1 a arith-name + ret then
-    c p-int-cmp = if "intCmp " 2 a arith-name + ret then
-    c p-int-shift = if "intShift " 3 a arith-name + ret then
-    c p-word-bin = if "wordBin " a ik-name + " " + 0 b arith-name + ret then
-    c p-word-un = if "wordUn " a ik-name + " " + 1 b arith-name + ret then
-    c p-word-cmp = if "wordCmp " a ik-name + " " + 2 b arith-name + ret then
-    c p-word-shift = if "wordShift " a ik-name + " " + 3 b arith-name + ret then
-    c p-word-count = if "wordCount " a ik-name + " " + 4 b arith-name + ret then
-    c p-word-divmod = if "wordDivMod " a ik-name + ret then
-    c p-mulx = if "mulX " a ik-name + ret then
-    c p-mulhl = if "mulHL " a ik-name + ret then
-    c p-conv = if "conv " a some-kind + " " + b some-kind + ret then
-    c p-array-type = if "arrayType " a 1 = if "true" else "false" then + ret then
-    c p-call-extern = if "callExtern " a to-string + " " + b to-string + ret then
+    c p-slot-get = if "slotGet " o oobj d obj-name str+ " " str+ o ostr str+ ret then
+    c p-slot-put = if "slotPut " o oobj d obj-name str+ " " str+ a d dump-tname str+ ret then
+    c p-chunk-get = if "chunkGet " o oobj d obj-name str+ " " str+ o ostr str+ ret then
+    c p-chunk-put = if "chunkPut " o oobj d obj-name str+ " " str+ a d dump-tname str+ ret then
+    c p-chunk-view = if "chunkView " o oobj d obj-name str+ " " str+ a d dump-tname str+ ret then
+    c p-int-bin = if "intBin " 0 a arith-name str+ ret then
+    c p-int-un = if "intUn " 1 a arith-name str+ ret then
+    c p-int-cmp = if "intCmp " 2 a arith-name str+ ret then
+    c p-int-shift = if "intShift " 3 a arith-name str+ ret then
+    c p-word-bin = if "wordBin " a ik-name str+ " " str+ 0 b arith-name str+ ret then
+    c p-word-un = if "wordUn " a ik-name str+ " " str+ 1 b arith-name str+ ret then
+    c p-word-cmp = if "wordCmp " a ik-name str+ " " str+ 2 b arith-name str+ ret then
+    c p-word-shift = if "wordShift " a ik-name str+ " " str+ 3 b arith-name str+ ret then
+    c p-word-count = if "wordCount " a ik-name str+ " " str+ 4 b arith-name str+ ret then
+    c p-word-divmod = if "wordDivMod " a ik-name str+ ret then
+    c p-mulx = if "mulX " a ik-name str+ ret then
+    c p-mulhl = if "mulHL " a ik-name str+ ret then
+    c p-conv = if "conv " a some-kind str+ " " str+ b some-kind str+ ret then
+    c p-array-type = if "arrayType " a 1 = if "true" else "false" then str+ ret then
+    c p-call-extern = if "callExtern " a to-string str+ " " str+ b to-string str+ ret then
     c p-interp-step = if
-        "interpStep " a to-string + " " +
-        b 1 = if "(some \"" o ostr + "\")" + else "none" then + ret
+        "interpStep " a to-string str+ " " str+
+        b 1 = if "(some \"" o ostr str+ "\")" str+ else "none" then str+ ret
     then
     c p-start-function = if
-        "startFunction \"" o ostr + "\" " + a 1 = if "true" else "false" then + " " +
-        b 1 = if "true" else "false" then + ret
+        "startFunction \"" o ostr str+ "\" " str+ a 1 = if "true" else "false" then str+ " " str+
+        b 1 = if "true" else "false" then str+ ret
     then
-    c p-native >= if "native " c p-native - native-name + ret then
+    c p-native >= if "native " c p-native - native-name str+ ret then
     c p-dup = if "dup" ret then  c p-drop = if "drop" ret then
     c p-swap = if "swap" ret then  c p-over = if "over" ret then
     c p-rot = if "rot" ret then  c p-nrot = if "nrot" ret then
@@ -147,50 +147,50 @@ end
 : fn-head (int dumper)
     ->{ f d }
     f d dw wfns @ ->{ fc }
-    fc fnm " (" + fc fparams d dw wtypes describe-types + ")" +
-    fc fimm if " immediate" + then ;
+    fc fnm " (" str+ fc fparams d dw wtypes describe-types str+ ")" str+
+    fc fimm if " immediate" str+ then ;
 
 : dump-op (op dumper)
     ->{ o d }
     o opc ->{ c }
-    c 16 >= if "prim " o d dump-prim + ret then
-    c op-call = if "call " o ofn name + ret then
+    c 16 >= if "prim " o d dump-prim str+ ret then
+    c op-call = if "call " o ofn name str+ ret then
     c op-callfn = if
-        d anon if "callfn " o oa d dw wfns @ fnm + ret then
-        "callfn " o oa d fn-head + ret
+        d anon if "callfn " o oa d dw wfns @ fnm str+ ret then
+        "callfn " o oa d fn-head str+ ret
     then
-    c op-const = if "const " o ob ^u8 o oa ^i64 o oobj d dump-value + ret then
-    c op-getlocal = if "getlocal " o oa to-string + ret then
-    c op-putlocal = if "putlocal " o oa to-string + " " + o ob d dump-tname + ret then
-    c op-getlocalidx = if "getlocalidx " o oa to-string + ret then
-    c op-putlocalidx = if "putlocalidx " o oa to-string + " " + o ob d dump-tname + ret then
-    c op-reflocal = if "reflocal " o oa to-string + ret then
-    c op-reflocalidx = if "reflocalidx " o oa to-string + ret then
-    c op-viewlocal = if "viewlocal " o oa to-string + " " + o ob d dump-tname + ret then
-    c op-jump = if "jump " o oa to-string + ret then
-    c op-jumpif = if "jumpif " o oa to-string + ret then
-    c op-jumpifnot = if "jumpifnot " o oa to-string + ret then
+    c op-const = if "const " o ob ^u8 o oa ^i64 o oobj d dump-value str+ ret then
+    c op-getlocal = if "getlocal " o oa to-string str+ ret then
+    c op-putlocal = if "putlocal " o oa to-string str+ " " str+ o ob d dump-tname str+ ret then
+    c op-getlocalidx = if "getlocalidx " o oa to-string str+ ret then
+    c op-putlocalidx = if "putlocalidx " o oa to-string str+ " " str+ o ob d dump-tname str+ ret then
+    c op-reflocal = if "reflocal " o oa to-string str+ ret then
+    c op-reflocalidx = if "reflocalidx " o oa to-string str+ ret then
+    c op-viewlocal = if "viewlocal " o oa to-string str+ " " str+ o ob d dump-tname str+ ret then
+    c op-jump = if "jump " o oa to-string str+ ret then
+    c op-jumpif = if "jumpif " o oa to-string str+ ret then
+    c op-jumpifnot = if "jumpifnot " o oa to-string str+ ret then
     "ret" ;
 
 : dump-fn (int dumper)
     ->{ f d }
     f d dw wfns @ ->{ fc }
-    fc fbody? ifnot "fn " f d fn-head + " = " + fc fprim d dump-prim + "\n" + d emit ret then
-    "fn " f d fn-head + "\n" + d emit
+    fc fbody? ifnot "fn " f d fn-head str+ " = " str+ fc fprim d dump-prim str+ "\n" str+ d emit ret then
+    "fn " f d fn-head str+ "\n" str+ d emit
     fc fbody ->{ b }
     b local-types length 0 > if
         "  locals" d emit
-        b local-types length 0 do i  " " i b local-types @ d dump-tname + d emit  loop
+        b local-types length 0 do i  " " i b local-types @ d dump-tname str+ d emit  loop
         "\n" d emit
     then
     b arrays length 0 do i
         i b arrays @ ->{ la }
-        "  array " la la-name + " " + la la-len to-string + " " + la la-elem d dump-tname +
-        la la-embedded if " embedded" + then "\n" + d emit
+        "  array " la la-name str+ " " str+ la la-len to-string str+ " " str+ la la-elem d dump-tname str+
+        la la-embedded if " embedded" str+ then "\n" str+ d emit
     loop
-    b embed-types length 0 do i  "  instance " i b embed-types @ d dump-tname + "\n" + d emit  loop
+    b embed-types length 0 do i  "  instance " i b embed-types @ d dump-tname str+ "\n" str+ d emit  loop
     b ops length 0 do i
-        "  " i to-string + " " + i b ops @ d dump-op + "\n" + d emit
+        "  " i to-string str+ " " str+ i b ops @ d dump-op str+ "\n" str+ d emit
     loop ;
 
 # ( b -- s ) Bytes, quoted as docs/dumps.md says.
@@ -200,29 +200,29 @@ end
 : dump-contents (hobj dumper)
     ->{ o d }
     o tag ->{ g }
-    g h-bytes = if "bytes " o fk dump-quote + "\n" + d emit ret then
+    g h-bytes = if "bytes " o fk dump-quote str+ "\n" str+ d emit ret then
     g h-chunk = if
-        "chunk " o fk length to-string + "\n" + d emit
+        "chunk " o fk length to-string str+ "\n" str+ d emit
         o fk length 0 do i
-            "  " i o fk @ i o fw @ i o fr @ d dump-slot + "\n" + d emit
+            "  " i o fk @ i o fw @ i o fr @ d dump-slot str+ "\n" str+ d emit
         loop
         ret
     then
     g h-struct = if
-        "struct " o ty d dump-tname + "\n" + d emit
+        "struct " o ty d dump-tname str+ "\n" str+ d emit
         o fk length 0 do i
-            "  field " i o fk @ i o fw @ i o fr @ d dump-slot + "\n" + d emit
+            "  field " i o fk @ i o fw @ i o fr @ d dump-slot str+ "\n" str+ d emit
         loop
-        o fe length 0 do i  "  instance " i o fe @ d obj-name + "\n" + d emit  loop
-        o fa length 0 do i  "  array " i o fa @ d obj-name + "\n" + d emit  loop
+        o fe length 0 do i  "  instance " i o fe @ d obj-name str+ "\n" str+ d emit  loop
+        o fa length 0 do i  "  array " i o fa @ d obj-name str+ "\n" str+ d emit  loop
         ret
     then
     g h-array = if
-        o chunk? ifnot "array " o ty d dump-tname + " uninitialized\n" + d emit ret then
-        "array " o ty d dump-tname + " " + o chunk d obj-name + " " + o off to-string + " " +
-        o len to-string + o ro if " readonly" + then "\n" + d emit ret
+        o chunk? ifnot "array " o ty d dump-tname str+ " uninitialized\n" str+ d emit ret then
+        "array " o ty d dump-tname str+ " " str+ o chunk d obj-name str+ " " str+ o off to-string str+ " " str+
+        o len to-string str+ o ro if " readonly" str+ then "\n" str+ d emit ret
     then
-    "arena " o ty d dump-tname + " " + o used to-string + "\n" + d emit ;
+    "arena " o ty d dump-tname str+ " " str+ o used to-string str+ "\n" str+ d emit ;
 
 # ( first w -- s ) The functions registered from first on, then every
 # object they refer to, directly or not, in the order first mentioned.
@@ -232,7 +232,7 @@ end
     w wfns length first do f  f d dump-fn  loop
     0 ->{ done }
     begin done d pending length < while
-        "object @" done to-string + " " + d emit
+        "object @" done to-string str+ " " str+ d emit
         done d pending @ d dump-contents
         done 1 + ->done
     repeat

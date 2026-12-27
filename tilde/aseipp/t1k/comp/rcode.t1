@@ -1,0 +1,707 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Stack code and register code (spec's T1k.Gen.Asm and the first part of
+# T1k.Gen.Reg): the instructions selection writes, those of a stack machine
+# with an object stack and a word stack, and the register code the VM runs
+# (docs/vm.md), with its encoding in 32-bit words and its assembly.
+#
+# Instructions are values, as they are in spec: once made, an instruction
+# or an operand is never changed, only replaced.
+
+# ----------------------------------------------------------------------------
+# Stack code
+
+# Stack opcodes, numbered as spec's Opc.all orders them.
+: oc-operm <immediate> () 0 literal ;
+: oc-wperm <immediate> () 1 literal ;
+: oc-const <immediate> () 2 literal ;
+: oc-lit <immediate> () 3 literal ;
+: oc-lget <immediate> () 4 literal ;
+: oc-lput <immediate> () 5 literal ;
+: oc-lref <immediate> () 6 literal ;
+: oc-fget <immediate> () 7 literal ;
+: oc-fput <immediate> () 8 literal ;
+: oc-fclr <immediate> () 9 literal ;
+: oc-ftest <immediate> () 10 literal ;
+: oc-eref <immediate> () 11 literal ;
+: oc-copy <immediate> () 12 literal ;
+: oc-xget <immediate> () 13 literal ;
+: oc-xput <immediate> () 14 literal ;
+: oc-xclr <immediate> () 15 literal ;
+: oc-xtest <immediate> () 16 literal ;
+: oc-xref <immediate> () 17 literal ;
+: oc-xview <immediate> () 18 literal ;
+: oc-aget <immediate> () 19 literal ;
+: oc-aput <immediate> () 20 literal ;
+: oc-aclr <immediate> () 21 literal ;
+: oc-atest <immediate> () 22 literal ;
+: oc-aref <immediate> () 23 literal ;
+: oc-alen <immediate> () 24 literal ;
+: oc-ainit <immediate> () 25 literal ;
+: oc-asub <immediate> () 26 literal ;
+: oc-acopy <immediate> () 27 literal ;
+: oc-new <immediate> () 28 literal ;
+: oc-amake <immediate> () 29 literal ;
+: oc-newin <immediate> () 30 literal ;
+: oc-makein <immediate> () 31 literal ;
+: oc-scat <immediate> () 32 literal ;
+: oc-tostr <immediate> () 33 literal ;
+: oc-ibin <immediate> () 34 literal ;
+: oc-iun <immediate> () 35 literal ;
+: oc-icmp <immediate> () 36 literal ;
+: oc-ishift <immediate> () 37 literal ;
+: oc-idivmod <immediate> () 38 literal ;
+: oc-wbin <immediate> () 39 literal ;
+: oc-wun <immediate> () 40 literal ;
+: oc-wcmp <immediate> () 41 literal ;
+: oc-wshift <immediate> () 42 literal ;
+: oc-wcount <immediate> () 43 literal ;
+: oc-wdivmod <immediate> () 44 literal ;
+: oc-mulx <immediate> () 45 literal ;
+: oc-mulhl <immediate> () 46 literal ;
+: oc-conv <immediate> () 47 literal ;
+: oc-eq <immediate> () 48 literal ;
+: oc-bool <immediate> () 49 literal ;
+: oc-jmp <immediate> () 50 literal ;
+: oc-jz <immediate> () 51 literal ;
+: oc-jnz <immediate> () 52 literal ;
+: oc-call <immediate> () 53 literal ;
+: oc-ret <immediate> () 54 literal ;
+: oc-tcase <immediate> () 55 literal ;
+: oc-typeof <immediate> () 56 literal ;
+: oc-subtype <immediate> () 57 literal ;
+: oc-print <immediate> () 58 literal ;
+: oc-println <immediate> () 59 literal ;
+: oc-fail <immediate> () 60 literal ;
+: oc-trap <immediate> () 61 literal ;
+: oc-readb <immediate> () 62 literal ;
+: oc-eof <immediate> () 63 literal ;
+: oc-writeb <immediate> () 64 literal ;
+: oc-yield <immediate> () 65 literal ;
+: oc-extern <immediate> () 66 literal ;
+: oc-writeeb <immediate> () 67 literal ;
+: oc-exit <immediate> () 68 literal ;
+
+: in-op <immediate> () 0 literal ;
+: in-jump <immediate> () 1 literal ;
+: in-tcase <immediate> () 2 literal ;
+: in-label <immediate> () 3 literal ;
+: in-note <immediate> () 4 literal ;
+
+# A stack instruction: an opcode with unsigned operands (in-op; a literal's
+# value is ilit, signed, where spec zigzags it into its operand), a jump to
+# a label (in-jump), a type case on the object at depth idepth (in-tcase:
+# by type index, to labels), a label, or a note naming what the next
+# instruction reads.
+struct instr
+    itag int
+    iopc int
+    iargs (int list)
+    ilit i64
+    itarget int
+    idepth int
+    ityps (int list)
+    ilabs (int list)
+    inote string
+end
+
+: new-instr-list () (instr list) new ;
+: new-instr-list-list () ((instr list) list) new ;
+
+: instr-tag (int) instr new ->{ x } x ->itag  new-int-list x ->iargs  x ;
+
+# ( opc args -- x )
+: i-op (int (int list)) ->{ o as } in-op instr-tag ->{ x } o x ->iopc  as x ->iargs  x ;
+: i-op0 (int) new-int-list i-op ;
+: i-op1 (int int) ->{ o a } new-int-list ->{ as } a as push  o as i-op ;
+: i-op2 (int int int) ->{ o a b } new-int-list ->{ as } a as push  b as push  o as i-op ;
+: i-op3 (int int int int) ->{ o a b c } new-int-list ->{ as } a as push  b as push  c as push  o as i-op ;
+: i-lit (i64) ->{ v } in-op instr-tag ->{ x } oc-lit x ->iopc  v x ->ilit  x ;
+: i-jump (int int) ->{ o t } in-jump instr-tag ->{ x } o x ->iopc  t x ->itarget  x ;
+: i-tcase (int (int list) (int list))
+    ->{ d tys labs } in-tcase instr-tag ->{ x } d x ->idepth  tys x ->ityps  labs x ->ilabs  x ;
+# A label keeps its number in itarget.
+: i-label (int) ->{ l } in-label instr-tag ->{ x } l x ->itarget  x ;
+: i-note (string) ->{ s } in-note instr-tag ->{ x } s x ->inote  x ;
+
+# ( i x -- n ) Operand i of an in-op instruction, 0 if it has none.
+: iarg (int instr) ->{ i x } i x iargs length < if i x iargs @ else 0 then ;
+
+# ----------------------------------------------------------------------------
+# Register code
+#
+# The VM's opcodes are numbered by their position in spec's RO.all; the
+# families (a load per width, an operation per kind) take ranges.
+
+: ro-movr <immediate> () 0 literal ;
+: ro-movw <immediate> () 1 literal ;
+: ro-kr <immediate> () 2 literal ;
+: ro-kw <immediate> () 3 literal ;
+: ro-kw32 <immediate> () 4 literal ;
+: ro-kw64 <immediate> () 5 literal ;
+: ro-lref <immediate> () 6 literal ;
+: ro-fget (int) 7 + ;
+: ro-fput (int) 15 + ;
+: ro-fclr <immediate> () 20 literal ;
+: ro-ftest <immediate> () 21 literal ;
+: ro-eref <immediate> () 22 literal ;
+: ro-erefl <immediate> () 23 literal ;
+: ro-copy <immediate> () 24 literal ;
+: ro-xget (int) 25 + ;
+: ro-xput (int) 33 + ;
+: ro-xclr <immediate> () 38 literal ;
+: ro-xtest <immediate> () 39 literal ;
+: ro-xref <immediate> () 40 literal ;
+: ro-xview <immediate> () 41 literal ;
+: ro-aget (int) 42 + ;
+: ro-aput (int) 50 + ;
+: ro-aclr <immediate> () 55 literal ;
+: ro-atest <immediate> () 56 literal ;
+: ro-aref <immediate> () 57 literal ;
+: ro-alen <immediate> () 58 literal ;
+: ro-ainit <immediate> () 59 literal ;
+: ro-asub <immediate> () 60 literal ;
+: ro-acopy <immediate> () 61 literal ;
+: ro-new <immediate> () 62 literal ;
+: ro-newk <immediate> () 63 literal ;
+: ro-amake <immediate> () 64 literal ;
+: ro-newin <immediate> () 65 literal ;
+: ro-makein <immediate> () 66 literal ;
+: ro-scat <immediate> () 67 literal ;
+: ro-tostr <immediate> () 68 literal ;
+: ro-ibin (int) 69 + ;
+: ro-ibini (int) 80 + ;
+: ro-iun (int) 91 + ;
+: ro-icmp (int) 95 + ;
+: ro-icmpi (int) 99 + ;
+: ro-ishift (int) 103 + ;
+: ro-idivmod <immediate> () 105 literal ;
+: ro-idivp <immediate> () 106 literal ;
+: ro-imodp <immediate> () 107 literal ;
+: ro-wbin (int int) swap 11 * + 108 + ;
+: ro-wun (int int) swap 4 * + 196 + ;
+: ro-wcmp (int int) swap 4 * + 228 + ;
+: ro-wshift (int int) swap 4 * + 260 + ;
+: ro-wcount <immediate> () 292 literal ;
+: ro-wdivmod <immediate> () 293 literal ;
+: ro-mulx <immediate> () 294 literal ;
+: ro-mulhl <immediate> () 295 literal ;
+: ro-conv <immediate> () 296 literal ;
+: ro-eqr <immediate> () 297 literal ;
+: ro-eqw <immediate> () 298 literal ;
+: ro-eqwi <immediate> () 299 literal ;
+: ro-bnot <immediate> () 300 literal ;
+# The boolean operations 1 to 4 (and, or, xor, eqv); 0, not, is BNOT.
+: ro-bbin (int) 300 + ;
+: ro-jmp <immediate> () 305 literal ;
+: ro-jz <immediate> () 306 literal ;
+: ro-jnz <immediate> () 307 literal ;
+: ro-jmpl <immediate> () 308 literal ;
+: ro-jzl <immediate> () 309 literal ;
+: ro-jnzl <immediate> () 310 literal ;
+: ro-jcmp (int) 311 + ;
+# Conditions on words only (0 to 9).
+: ro-jcmpi (int) 323 + ;
+: ro-tcase <immediate> () 333 literal ;
+: ro-call <immediate> () 334 literal ;
+: ro-callf <immediate> () 335 literal ;
+: ro-ret <immediate> () 336 literal ;
+: ro-retf <immediate> () 337 literal ;
+: ro-typeof <immediate> () 338 literal ;
+: ro-subtype <immediate> () 339 literal ;
+: ro-print <immediate> () 340 literal ;
+: ro-println <immediate> () 341 literal ;
+: ro-fail <immediate> () 342 literal ;
+: ro-trap <immediate> () 343 literal ;
+: ro-readb <immediate> () 344 literal ;
+: ro-eof <immediate> () 345 literal ;
+: ro-writeb <immediate> () 346 literal ;
+: ro-writeeb <immediate> () 347 literal ;
+: ro-yield <immediate> () 348 literal ;
+: ro-extern <immediate> () 349 literal ;
+: ro-exit <immediate> () 350 literal ;
+: ro-count <immediate> () 351 literal ;
+
+# Loads by width (spec's Ld): u8 u16 u32 i8 i16 i32 x64 ref.
+: ld-ref <immediate> () 7 literal ;
+: ld-of-sto (target int)
+    ->{ tg s }
+    tg s sto-ik ->{ k }
+    k 0 < if ld-ref ret then
+    k 3 < if k ret then
+    k 4 >= k 7 < and if k 1 - ret then
+    6 ;
+
+# Stores by width (spec's Sw): b8 b16 b32 b64 ref.
+: sw-ref <immediate> () 4 literal ;
+: sw-of-sto (target int)
+    ->{ tg s }
+    tg s sto-ik ->{ k }
+    k 0 < if sw-ref ret then
+    k ik-width ->{ w }
+    w 8 = if 0 else w 16 = if 1 else w 32 = if 2 else 3 then then then ;
+
+# Conditions of compare-and-branch (spec's Cond): eq ne lt le gt ge, then
+# unsigned ltu leu gtu geu, then on references req rne.
+: cd-eq <immediate> () 0 literal ;
+: cd-req <immediate> () 10 literal ;
+
+# ( c -- c' ) The condition that holds when c does not.
+: cd-negate (int)
+    ->{ c }
+    c 0 = if 1 ret then  c 1 = if 0 ret then
+    c 2 = if 5 ret then  c 5 = if 2 ret then  c 3 = if 4 ret then  c 4 = if 3 ret then
+    c 6 = if 9 ret then  c 9 = if 6 ret then  c 7 = if 8 ret then  c 8 = if 7 ret then
+    c 10 = if 11 ret then
+    10 ;
+
+: cd-of-cmp (int bool)
+    ->{ op signed }
+    op 3 min ->{ o }
+    signed if o 2 + else o 6 + then ;
+
+: cd-on-words? (int) 10 < ;
+
+: cd-swap (int)
+    ->{ c }
+    c 2 = if 4 ret then  c 4 = if 2 ret then  c 3 = if 5 ret then  c 5 = if 3 ret then
+    c 6 = if 8 ret then  c 8 = if 6 ret then  c 7 = if 9 ret then  c 9 = if 7 ret then
+    c ;
+
+: name-at ((string list) int) ->{ l i } i 0 >= i l length < and if i l @ else i to-string then ;
+
+: words-list (string)
+    ->{ s }
+    new-string-list ->{ out }
+    0 ->{ from }
+    s length 1 + 0 do i
+        i s length = if true else i s @ 32u8 = then if
+            i from > if  from i from - s string new ->{ v } v sub  v out push  then
+            i 1 + ->from
+        then
+    loop
+    out ;
+
+: ld-names () "U8 U16 U32 I8 I16 I32 X64 REF" words-list ;
+: sw-names () "B8 B16 B32 B64 REF" words-list ;
+: bin-names () "ADD SUB MUL DIV MOD AND OR XOR EQV MIN MAX" words-list ;
+: un-names () "NEG INC DEC NOT" words-list ;
+: cmp-names () "LT LE GT GE" words-list ;
+: shift-names () "SHL SHR ROTL ROTR" words-list ;
+: bool-names () "NOT AND OR XOR EQV" words-list ;
+: kind-names () "U8 U16 U32 U64 I8 I16 I32 I64" words-list ;
+: cond-names () "EQ NE LT LE GT GE LTU LEU GTU GEU REQ RNE" words-list ;
+
+# ( o -- s ) The suffix of an opcode's T1K_OP_ macro (spec's RO.name).
+: ro-name (int)
+    ->{ o }
+    o 7 < if "MOVR MOVW KR KW KW32 KW64 LREF" words-list o name-at ret then
+    o 15 < if "FGET_" ld-names o 7 - name-at str+ ret then
+    o 20 < if "FPUT_" sw-names o 15 - name-at str+ ret then
+    o 25 < if "FCLR FTEST EREF EREFL COPY" words-list o 20 - name-at ret then
+    o 33 < if "XGET_" ld-names o 25 - name-at str+ ret then
+    o 38 < if "XPUT_" sw-names o 33 - name-at str+ ret then
+    o 42 < if "XCLR XTEST XREF XVIEW" words-list o 38 - name-at ret then
+    o 50 < if "AGET_" ld-names o 42 - name-at str+ ret then
+    o 55 < if "APUT_" sw-names o 50 - name-at str+ ret then
+    o 69 < if "ACLR ATEST AREF ALEN AINIT ASUB ACOPY NEW NEWK AMAKE NEWIN MAKEIN SCAT TOSTR" words-list o 55 - name-at ret then
+    o 80 < if "I" bin-names o 69 - name-at str+ ret then
+    o 91 < if "I" bin-names o 80 - name-at str+ "I" str+ ret then
+    o 95 < if "I" un-names o 91 - name-at str+ ret then
+    o 99 < if "I" cmp-names o 95 - name-at str+ ret then
+    o 103 < if "I" cmp-names o 99 - name-at str+ "I" str+ ret then
+    o 105 < if "I" shift-names o 103 - name-at str+ ret then
+    o 108 < if "IDIVMOD IDIVP IMODP" words-list o 105 - name-at ret then
+    o 196 < if o 108 - ->{ x } "W" bin-names x 11 % name-at str+ "_" str+ kind-names x 11 / name-at str+ ret then
+    o 228 < if o 196 - ->x "W" un-names x 4 % name-at str+ "_" str+ kind-names x 4 / name-at str+ ret then
+    o 260 < if o 228 - ->x "W" cmp-names x 4 % name-at str+ "_" str+ kind-names x 4 / name-at str+ ret then
+    o 292 < if o 260 - ->x "W" shift-names x 4 % name-at str+ "_" str+ kind-names x 4 / name-at str+ ret then
+    o 301 < if "WCOUNT WDIVMOD MULX MULHL CONV EQR EQW EQWI BNOT" words-list o 292 - name-at ret then
+    o 305 < if "B" bool-names o 300 - name-at str+ ret then
+    o 311 < if "JMP JZ JNZ JMPL JZL JNZL" words-list o 305 - name-at ret then
+    o 323 < if "J" cond-names o 311 - name-at str+ ret then
+    o 333 < if "J" cond-names o 323 - name-at str+ "I" str+ ret then
+    "TCASE CALL CALLF RET RETF TYPEOF SUBTYPE PRINT PRINTLN FAIL TRAP READB EOF WRITEB WRITEEB YIELD EXTERN EXIT"
+    words-list o 333 - name-at ;
+
+: lower-name (string)
+    ->{ s }
+    s length string new make ->{ out }
+    s length 0 do i
+        i s @ ->{ c }
+        c 65u8 >= c 90u8 <= and if c 32u8 + ->c then
+        c i out ->@
+    loop
+    out ;
+
+# ( o -- line ) For an opcode of a family whose functions the runtime
+# defines with a macro (vm.c), the line that defines its function, or
+# empty (spec's RO.family?).
+: ro-family (int)
+    ->{ o }
+    o 7 >= o 14 < and if "T1K_DEF_FGET(" ld-names o 7 - name-at lower-name str+ ")" str+ ret then
+    o 15 >= o 19 < and if "T1K_DEF_FPUT(" sw-names o 15 - name-at lower-name str+ ")" str+ ret then
+    o 25 >= o 32 < and if "T1K_DEF_XGET(" ld-names o 25 - name-at lower-name str+ ")" str+ ret then
+    o 33 >= o 37 < and if "T1K_DEF_XPUT(" sw-names o 33 - name-at lower-name str+ ")" str+ ret then
+    o 42 >= o 49 < and if "T1K_DEF_AGET(" ld-names o 42 - name-at lower-name str+ ")" str+ ret then
+    o 50 >= o 54 < and if "T1K_DEF_APUT(" sw-names o 50 - name-at lower-name str+ ")" str+ ret then
+    o 69 >= o 80 < and if "T1K_DEF_IBIN(" bin-names o 69 - name-at lower-name str+ ")" str+ ret then
+    o 80 >= o 91 < and if "T1K_DEF_IBINI(" bin-names o 80 - name-at lower-name str+ ")" str+ ret then
+    o 91 >= o 95 < and if "T1K_DEF_IUN(" un-names o 91 - name-at lower-name str+ ")" str+ ret then
+    o 95 >= o 99 < and if "T1K_DEF_ICMP(" cmp-names o 95 - name-at lower-name str+ ")" str+ ret then
+    o 99 >= o 103 < and if "T1K_DEF_ICMPI(" cmp-names o 99 - name-at lower-name str+ ")" str+ ret then
+    o 103 >= o 105 < and if "T1K_DEF_ISHIFT(" shift-names o 103 - name-at lower-name str+ ")" str+ ret then
+    o 108 >= o 196 < and if
+        o 108 - ->{ x }
+        "T1K_DEF_WBIN(" bin-names x 11 % name-at lower-name str+ ", " str+ kind-names x 11 / name-at lower-name str+ ")" str+ ret
+    then
+    o 196 >= o 228 < and if
+        o 196 - ->x
+        "T1K_DEF_WUN(" un-names x 4 % name-at lower-name str+ ", " str+ kind-names x 4 / name-at lower-name str+ ")" str+ ret
+    then
+    o 228 >= o 260 < and if
+        o 228 - ->x
+        "T1K_DEF_WCMP(" cmp-names x 4 % name-at lower-name str+ ", " str+ kind-names x 4 / name-at lower-name str+ ")" str+ ret
+    then
+    o 260 >= o 292 < and if
+        o 260 - ->x
+        "T1K_DEF_WSHIFT(" shift-names x 4 % name-at lower-name str+ ", " str+ kind-names x 4 / name-at lower-name str+ ")" str+ ret
+    then
+    o 301 >= o 305 < and if "T1K_DEF_BBIN(" bool-names o 300 - name-at lower-name str+ ")" str+ ret then
+    o 311 >= o 321 < and if "T1K_DEF_JCMP(" cond-names o 311 - name-at lower-name str+ ")" str+ ret then
+    o 323 >= o 333 < and if "T1K_DEF_JCMPI(" cond-names o 323 - name-at lower-name str+ ")" str+ ret then
+    "" ;
+
+# ( o -- o' ) A jump's long form, with a 32-bit displacement, or -1.
+: ro-long (int)
+    ->{ o }
+    o ro-jmp = if ro-jmpl ret then  o ro-jz = if ro-jzl ret then  o ro-jnz = if ro-jnzl ret then
+    -1 ;
+
+# Operand kinds (spec's Fld): a slot of the object window (r) or the word
+# window (w), a scratch slot (rs, ws), an immediate, a jump displacement to
+# a label, or where a function's code starts.
+: f-r <immediate> () 0 literal ;
+: f-w <immediate> () 1 literal ;
+: f-rs <immediate> () 2 literal ;
+: f-ws <immediate> () 3 literal ;
+: f-u8 <immediate> () 4 literal ;
+: f-s8 <immediate> () 5 literal ;
+: f-u16 <immediate> () 6 literal ;
+: f-s16 <immediate> () 7 literal ;
+: f-u32 <immediate> () 8 literal ;
+: f-s32 <immediate> () 9 literal ;
+: f-lab16 <immediate> () 10 literal ;
+: f-lab32 <immediate> () 11 literal ;
+: f-fnat <immediate> () 12 literal ;
+
+struct fld
+    fk int
+    fv int
+end
+
+: make-fld-array (int) (fld array) new make ;
+: new-fld-list () (fld list) new ;
+
+: fld-new (int int) ->{ k v } fld new ->{ f } k f ->fk  v f ->fv  f ;
+: fr (int) f-r swap fld-new ;
+: fw (int) f-w swap fld-new ;
+
+: fld= (fld fld) ->{ a b } a fk b fk = a fv b fv = and ;
+
+: fld-width (fld)
+    fk ->{ k }
+    k f-s8 <= if 8 ret then
+    k f-s16 <= k f-lab16 = or if 16 ret then
+    32 ;
+
+# ( bits v -- u ) The low bits of v, as an unsigned number.
+: bits-of (int int) ->{ b v } v 1 b << 1 - and ;
+
+: fits? (int int) ->{ b v } 1 b 1 - << ->{ h } v h neg >= v h < and ;
+
+# ( f -- slot ) A slot operand as one number, objects 0 to 255 and words
+# 1000 and up; -1 for any other operand.
+: fld-slot (fld)
+    ->{ f }
+    f fk f-r = if f fv ret then
+    f fk f-w = if f fv 1000 + ret then
+    -1 ;
+
+: fld-label (fld) ->{ f } f fk f-lab16 = f fk f-lab32 = or if f fv else -1 then ;
+
+# Register instructions.
+: ri-i <immediate> () 0 literal ;
+: ri-tcase <immediate> () 1 literal ;
+: ri-label <immediate> () 2 literal ;
+: ri-note <immediate> () 3 literal ;
+: ri-inl <immediate> () 4 literal ;
+: ri-inlend <immediate> () 5 literal ;
+
+# An instruction of register code, jump targets still labels (spec's
+# RInstr): an opcode, its operands, and which of them is the slot it writes
+# (rdst, -1 for none); a type case on a slot, by type index, to labels; a
+# label; a note; where code inlined from function rfn starts, and ends.
+struct ri
+    rtag int
+    ro int
+    rfs (fld array)
+    rdst int
+    rslot int
+    rtys (int array)
+    rlabs (int array)
+    rlab int
+    rnote string
+    rfn int
+end
+
+: make-ri-array (int) (ri array) new make ;
+: new-ri-list () (ri list) new ;
+
+: ri-tag (int) ri new ->{ x } x ->rtag  0 make-fld-array x ->rfs  -1 x ->rdst  x ;
+
+# ( o fs dst -- x )
+: ri-op (int (fld list) int)
+    ->{ o fs d }
+    ri-i ri-tag ->{ x }  o x ->ro  d x ->rdst
+    fs length make-fld-array ->{ a }
+    fs length 0 do i  i fs @ i a ->@  loop
+    a x ->rfs  x ;
+
+: ri-opa (int (fld array) int) ->{ o fs d } ri-i ri-tag ->{ x }  o x ->ro  d x ->rdst  fs x ->rfs  x ;
+
+: ri-tcase-new (int (int array) (int array))
+    ->{ s tys labs } ri-tcase ri-tag ->{ x } s x ->rslot  tys x ->rtys  labs x ->rlabs  x ;
+: ri-label-new (int) ->{ l } ri-label ri-tag ->{ x } l x ->rlab  x ;
+: ri-note-new (string) ->{ s } ri-note ri-tag ->{ x } s x ->rnote  x ;
+: ri-inl-new (int) ->{ f } ri-inl ri-tag ->{ x } f x ->rfn  x ;
+: ri-inlend-new () ri-inlend ri-tag ;
+
+: flds0 () new-fld-list ;
+: flds1 (fld) ->{ a } flds0 ->{ l } a l push  l ;
+: flds2 (fld fld) ->{ a b } flds0 ->{ l } a l push  b l push  l ;
+: flds3 (fld fld fld) ->{ a b c } flds0 ->{ l } a l push  b l push  c l push  l ;
+: flds4 (fld fld fld fld) ->{ a b c d } a b c flds3 ->{ l } d l push  l ;
+: flds5 (fld fld fld fld fld) ->{ a b c d e } a b c d flds4 ->{ l } e l push  l ;
+: flds6 (fld fld fld fld fld fld) ->{ a b c d e f } a b c d e flds5 ->{ l } f l push  l ;
+
+# ( x -- o ) The opcode an instruction runs, or -1 (spec's op?).
+: ri-op? (ri) ->{ x } x rtag ri-i = if x ro else x rtag ri-tcase = if ro-tcase else -1 then then ;
+
+: ri-runs? (ri) rtag ri-tcase <= ;
+
+: ints= ((int array) (int array))
+    ->{ a b }
+    a length b length <> if false ret then
+    a length 0 do i  i a @ i b @ <> if false ret then  loop
+    true ;
+
+: flds= ((fld array) (fld array))
+    ->{ a b }
+    a length b length <> if false ret then
+    a length 0 do i  i a @ i b @ fld= ifnot false ret then  loop
+    true ;
+
+: ri= (ri ri)
+    ->{ a b }
+    a rtag b rtag <> if false ret then
+    a rtag ri-i = if a ro b ro = a rdst b rdst = and a rfs b rfs flds= and ret then
+    a rtag ri-tcase = if a rslot b rslot = a rtys b rtys ints= and a rlabs b rlabs ints= and ret then
+    a rtag ri-label = if a rlab b rlab = ret then
+    a rtag ri-note = if a rnote b rnote = ret then
+    a rtag ri-inl = if a rfn b rfn = ret then
+    true ;
+
+: code= ((ri array) (ri array))
+    ->{ a b }
+    a length b length <> if false ret then
+    a length 0 do i  i a @ i b @ ri= ifnot false ret then  loop
+    true ;
+
+# ----------------------------------------------------------------------------
+# Encoding
+
+# ( widths -- n ) How many words operands of these widths take after an
+# opcode byte: each at the next offset aligned to its size (8-bit ones
+# bytes 1 to 3, a 16-bit one bytes 2 and 3), in the word if it fits, else at
+# the start of the next.
+: pack-len ((int list))
+    ->{ ws }
+    1 ->{ words }  1 ->{ bpos }
+    ws length 0 do i
+        i ws @ 8 / ->{ nbytes }
+        nbytes 2 = bpos 2 % 1 = and if bpos 1 + ->bpos then
+        bpos nbytes + 4 > if  words 1 + ->words  0 ->bpos  then
+        bpos nbytes + ->bpos
+    loop
+    words ;
+
+# ( op vals widths -- words ) The words of an instruction.
+: pack-words (int (int list) (int list))
+    ->{ op vals ws }
+    new-int-list ->{ out }
+    op 255 and ->{ cur }  1 ->{ bpos }
+    ws length 0 do i
+        i ws @ ->{ wd }  wd 8 / ->{ nbytes }
+        nbytes 2 = bpos 2 % 1 = and if bpos 1 + ->bpos then
+        bpos nbytes + 4 > if  cur out push  0 ->cur  0 ->bpos  then
+        cur  wd i vals @ bits-of  8 bpos * <<  + ->cur
+        bpos nbytes + ->bpos
+    loop
+    cur out push
+    out ;
+
+: ri-widths (ri)
+    ->{ x }
+    new-int-list ->{ ws }
+    x rtag ri-i = if  x rfs length 0 do i  i x rfs @ fld-width ws push  loop  then
+    x rtag ri-tcase = if
+        8 ws push  16 ws push
+        x rtys length 0 do i  32 ws push  32 ws push  loop
+    then
+    ws ;
+
+# ( x -- n ) How many words an instruction takes: fixed by its opcode and
+# operands; labels, notes and markers take none.
+: ri-length (ri)
+    ->{ x }
+    x ri-runs? ifnot 0 ret then
+    x ri-widths pack-len ;
+
+# ( f labels fnoffs end -- v ) An operand's value, given where labels and
+# functions are, and where the instruction ends.
+: fld-val (fld (int int map) (int array) int)
+    ->{ f labels fnoffs e }
+    f fk ->{ k }
+    k f-s8 = if 8 f fv bits-of ret then
+    k f-s16 = if 16 f fv bits-of ret then
+    k f-s32 = if 32 f fv bits-of ret then
+    k f-lab16 = if 16  0 f fv labels get-or e -  bits-of ret then
+    k f-lab32 = if 32  0 f fv labels get-or e -  bits-of ret then
+    k f-fnat = if f fv fnoffs length < if f fv fnoffs @ else 0 then ret then
+    f fv ;
+
+# ( x num labels fnoffs at len -- words ) The words of an instruction that
+# starts at at and is len words long; num gives the opcodes' numbers.
+: ri-encode (ri (int array) (int int map) (int array) int int)
+    ->{ x num labels fnoffs at ilen }
+    x ri-runs? ifnot new-int-list ret then
+    at ilen + ->{ e }
+    new-int-list ->{ vals }
+    x rtag ri-i = if
+        x rfs length 0 do i  i x rfs @ labels fnoffs e fld-val vals push  loop
+        x ro num @  vals  x ri-widths pack-words ret
+    then
+    x rslot vals push  x rtys length vals push
+    x rtys length 0 do i
+        i x rtys @ vals push
+        32  0 i x rlabs @ labels get-or e -  bits-of vals push
+    loop
+    ro-tcase num @  vals  x ri-widths pack-words ;
+
+# The result of assembling a function: its code, with jumps in their long
+# forms where they must be, each instruction's offset in words, and where
+# each label is.
+struct asm
+    acode (ri array)
+    astarts (int array)
+    alabels (int int map)
+    asize int
+end
+
+# ( code -- a ) Assembles a function: jumps start short (a 16-bit
+# displacement) and become long where theirs does not fit, until none does;
+# lengths only grow, so the loop ends.
+: assemble ((ri array))
+    ->{ code0 }
+    code0 ->{ code }
+    code0 length 2 + 0 do round
+        code length ->{ n }
+        n make-int-array ->{ lens }
+        n make-int-array ->{ starts }
+        0 ->{ at }
+        n 0 do i  i code @ ri-length ->{ l }  l i lens ->@  at i starts ->@  at l + ->at  loop
+        new-int-int-map ->{ labels }
+        n 0 do i
+            i code @ ->{ x }
+            x rtag ri-label = if x rlab labels @? ifnot i starts @ x rlab labels ->@ then then
+        loop
+        false ->{ grew }
+        code ->{ next }
+        n 0 do i
+            i code @ ->x
+            x rtag ri-i = if
+                x ro ro-long ->{ lo }
+                lo 0 >= if
+                    x rfs length ->{ nfl }
+                    nfl 2 = if 0 x rfs @ fk f-w = 1 x rfs @ fk f-lab16 = and else false then
+                    nfl 1 = if 0 x rfs @ fk f-lab16 = else false then or if
+                        nfl 1 - x rfs @ fv ->{ l }
+                        16  0 l labels get-or  i starts @ i lens @ + -  fits? ifnot
+                            grew ifnot  n make-ri-array ->next  code next copy  then
+                            nfl make-fld-array ->{ fs }
+                            x rfs fs copy
+                            f-lab32 l fld-new nfl 1 - fs ->@
+                            lo fs x rdst ri-opa i next ->@
+                            true ->grew
+                        then
+                    then
+                then
+            then
+        loop
+        grew ifnot
+            asm new ->{ a }  code a ->acode  starts a ->astarts  labels a ->alabels  at a ->asize
+            a ret
+        then
+        next ->code
+    loop
+    "assembly did not converge" gen-fail
+    asm new ;
+
+# ( x -- o' ) An operation's code (spec's Bin.code and the like) is the
+# operation number comp's primitives carry already.
+
+# ----------------------------------------------------------------------------
+# Compiled functions
+
+# Instances whose headers a function's prologue writes: count of type ty at
+# offset inoff of the frame, instride bytes apart.
+struct init
+    inoff int
+    inty int
+    incount int
+    instride int
+end
+
+: new-init-list () (init list) new ;
+
+# References at offset spoff of a frame or an instance: spcount of them,
+# spstride bytes apart; the collector's map.
+struct span
+    spoff int
+    spcount int
+    spstride int
+end
+
+: new-span-list () (span list) new ;
+
+# A compiled function (spec's CFn): its register code, the sizes of its
+# windows of object and word slots, its parameters and results of each
+# kind, its frame of bytes for local instances and arrays, with the headers
+# its prologue writes and its references.
+struct cfn
+    cfname string
+    cfcode (ri array)
+    cfnr int
+    cfnw int
+    cfnpr int
+    cfnpw int
+    cfnrr int
+    cfnrw int
+    cfframe int
+    cfinits (init list)
+    cfspans (span list)
+end
+
+: new-cfn-list () (cfn list) new ;

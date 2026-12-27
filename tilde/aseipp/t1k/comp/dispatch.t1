@@ -136,14 +136,14 @@ end
 # tys.
 : resolve-call (fname (int array) types)
     ->{ f tys ts }
-    f regs length 0 = if -1 "no such function: " f name + ret then
+    f regs length 0 = if -1 "no such function: " f name str+ ret then
     f regs tys ts maximal ->{ ms }
     ms length 1 = if 0 ms @ fn "" ret then
     ms length 0 = if
-        -1 "no matching function for call " f name + " on: " + tys ts describe-types + ret
+        -1 "no matching function for call " f name str+ " on: " str+ tys ts describe-types str+ ret
     then
-    "ambiguous call " f name + " on: " + tys ts describe-types + "; candidates:" + ->{ msg }
-    ms length 0 do i  msg "\n   " + i ms @ params ts describe-types + ->msg  loop
+    "ambiguous call " f name str+ " on: " str+ tys ts describe-types str+ "; candidates:" str+ ->{ msg }
+    ms length 0 do i  msg "\n   " str+ i ms @ params ts describe-types str+ ->msg  loop
     -1 msg ;
 
 # ( n g r ts -- msg ) Registers a function under a name. The same name with
@@ -153,7 +153,7 @@ end
     n r fname-of ->{ f }
     f regs length 0 do i
         i f regs @ params g params ts precision p-same = if
-            "duplicate registration of " n + " with types: " + g params ts describe-types + ret
+            "duplicate registration of " n str+ " with types: " str+ g params ts describe-types str+ ret
         then
     loop
     g f regs push

@@ -1,0 +1,953 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Lowering stack code to register code (the second part of spec's
+# T1k.Gen.Reg). Selection writes stack code, whose shape the analysis knows
+# at every instruction; lowering runs it on a virtual stack of locations:
+# an entry is a slot (a local, a parameter, the entry's own canonical
+# slot), or a constant. Locals and literals are pushed as locations,
+# permutations permute locations, and an instruction reads its operands
+# where they are and writes its result to the canonical slot of the
+# position it leaves it at, s0 + depth, above the locals. Wherever control
+# flow meets (jumps, labels) and before a call, every entry is moved to its
+# canonical slot first.
+#
+# Spec's op takes the function that makes the instruction; here an
+# operation is op-prep, which settles the operands and gives where they
+# are and the slots of the results, the instruction made from those, and
+# op-finish, which writes it and pushes the results.
+
+# Locations (spec's Loc): a slot of the class's window, a scratch slot, a
+# word constant (lval), an object constant by index.
+: lc-slot <immediate> () 0 literal ;
+: lc-scr <immediate> () 1 literal ;
+: lc-kw <immediate> () 2 literal ;
+: lc-kr <immediate> () 3 literal ;
+
+struct loc
+    lk int
+    ln int
+    lval i64
+end
+
+: new-loc-list () (loc list) new ;
+
+: loc-new (int int i64) ->{ k n w } loc new ->{ l } k l ->lk  n l ->ln  w l ->lval  l ;
+: loc-slot (int) lc-slot swap 0i64 loc-new ;
+: loc-scr (int) lc-scr swap 0i64 loc-new ;
+: loc-kw (i64) ->{ v } lc-kw 0 v loc-new ;
+: loc-kr (int) lc-kr swap 0i64 loc-new ;
+: loc= (loc loc) ->{ a b } a lk b lk = a ln b ln = and a lval b lval = and ;
+: const-loc? (loc) lk lc-kw >= ;
+
+# What lowering knows of the function and the program (spec's LowerIn),
+# and its state (LState).
+struct lowerer
+    ltg target
+    lname string
+    # The first canonical slot of each class: the locals' below.
+    s0r int
+    s0w int
+    # Parameters of each class, in the first slots.
+    lnpr int
+    lnpw int
+    # The functions compiled so far, for their signatures and frames; the
+    # externs; whether this function has a frame of bytes.
+    lfns (cfn list)
+    lexterns (extern-fn list)
+    lframed bool
+    # The labels jumps name; the depths the analysis found at each label
+    # that is an opcode (-1 where none); the results the function returns,
+    # if the analysis found it returns (-1 otherwise).
+    ltargets (int bool map)
+    lexp-r (int array)
+    lexp-w (int array)
+    lrets-r int
+    lrets-w int
+    # The state.
+    sr (loc list)
+    sw (loc list)
+    lout (ri list)
+    maxr int
+    maxw int
+    scrr int
+    scrw int
+    # The depths of each class that the first jump to a label left.
+    dep-l (int list)
+    dep-r (int list)
+    dep-w (int list)
+    ldead bool
+    has-res bool
+    lres-r int
+    lres-w int
+    lnote string
+    has-note bool
+end
+
+: lower-fail (string lowerer) ->{ msg low } "in " low lname str+ ": " str+ msg str+ gen-fail ;
+
+: canon (bool int lowerer) ->{ isr i low } isr if low s0r else low s0w then i + ;
+
+: lstack (bool lowerer) ->{ isr low } isr if low sr else low sw then ;
+
+# ( l isr low -- ) A copy of the list as the stack of a class.
+: set-stack ((loc list) bool lowerer)
+    ->{ a isr low }
+    new-loc-list ->{ b }
+    a length 0 do i  i a @ b push  loop
+    isr if  b low ->sr  low maxr b length max low ->maxr
+    else  b low ->sw  low maxw b length max low ->maxw  then ;
+
+: lpush (loc bool lowerer)
+    ->{ l isr low }
+    isr low lstack ->{ a }
+    l a push
+    isr if low maxr a length max low ->maxr else low maxw a length max low ->maxw then ;
+
+: lpop (bool lowerer)
+    ->{ isr low }
+    isr low lstack ->{ a }
+    a length 0 = if "the virtual stack ran dry" low lower-fail then
+    a pop ;
+
+: lemit (ri lowerer) lout push ;
+
+# ( x low -- ) The instruction an operation lowers to, after its note.
+: emit-main (ri lowerer)
+    ->{ x low }
+    low has-note if  low lnote ri-note-new low lemit  false low ->has-note  then
+    x low lemit ;
+
+: use-scratch (bool int lowerer)
+    ->{ isr k low }
+    isr if low scrr k 1 + max low ->scrr else low scrw k 1 + max low ->scrw then ;
+
+# ( isr l low -- f ) The operand that reads a location: a slot or scratch slot.
+: lfld (bool loc lowerer)
+    ->{ isr l low }
+    l lk lc-slot = if isr if f-r else f-w then l ln fld-new ret then
+    l lk lc-scr = if  isr l ln low use-scratch  isr if f-rs else f-ws then l ln fld-new ret  then
+    "a constant where a slot was needed" low lower-fail
+    0 fr ;
+
+: ri1 (int fld int) ->{ o a d } o a flds1 d ri-op ;
+: ri2 (int fld fld int) ->{ o a b d } o a b flds2 d ri-op ;
+: ri3 (int fld fld fld int) ->{ o a b c d } o a b c flds3 d ri-op ;
+: ri4 (int fld fld fld fld int) ->{ o a b c e d } o a b c e flds4 d ri-op ;
+: ri5 (int fld fld fld fld fld int) ->{ o a b c e f d } o a b c e f flds5 d ri-op ;
+: ri6 (int fld fld fld fld fld fld int) ->{ o a b c e f g d } o a b c e f g flds6 d ri-op ;
+
+# ( isr dst src low -- ) A move of a location into a slot.
+: emit-move (bool loc loc lowerer)
+    ->{ isr dst sloc low }
+    dst sloc loc= if ret then
+    isr dst low lfld ->{ d }
+    sloc lk lc-kw = if
+        sloc lval ^int ->{ v }
+        16 v fits? if ro-kw d f-s16 v fld-new 0 ri2 low lemit ret then
+        32 v fits? if ro-kw32 d f-s32 v fld-new 0 ri2 low lemit ret then
+        ro-kw64 d f-u32 32 v bits-of fld-new f-u32 v 32 >> 32 swap bits-of fld-new 0 ri3 low lemit ret
+    then
+    sloc lk lc-kr = if
+        sloc ln 65536 < ifnot "more than 65536 constants" low lower-fail then
+        ro-kr d f-u16 sloc ln fld-new 0 ri2 low lemit ret
+    then
+    isr if ro-movr else ro-movw then d isr sloc low lfld 0 ri2 low lemit ;
+
+# ( isr dsts srcs low -- ) Moves locations into slots all at once: no move
+# reads a slot an earlier one wrote; moves that go round in a circle set one
+# source aside in the first scratch slot.
+: pmove (bool (int list) (loc list) lowerer)
+    ->{ isr dsts srcs low }
+    new-int-list ->{ pd }  new-loc-list ->{ ps }
+    dsts length 0 do i
+        i srcs @ i dsts @ loc-slot loc= ifnot  i dsts @ pd push  i srcs @ ps push  then
+    loop
+    begin pd length 0 > while
+        -1 ->{ free }
+        pd length 0 do m
+            false ->{ issrc }
+            ps length 0 do k  k ps @ m pd @ loc-slot loc= if  true ->issrc  ps length ->k  then  loop
+            issrc ifnot  m ->free  pd length ->m  then
+        loop
+        free 0 >= if
+            isr free pd @ loc-slot free ps @ low emit-move
+            free pd remove-at drop  free ps remove-at drop
+        else
+            # Every destination is still a source: a cycle of slot moves.
+            0 ps @ ->{ s }
+            isr 0 loc-scr s low emit-move
+            ps length 0 do k  k ps @ s loc= if 0 loc-scr k ps ->@ then  loop
+        then
+    repeat ;
+
+# ( low -- ) Moves every entry of both stacks to its canonical slot.
+: flush-all (lowerer)
+    ->{ low }
+    2 0 do c
+        c 0 = ->{ isr }
+        isr low lstack ->{ a }
+        new-int-list ->{ ds }  new-loc-list ->{ ss }
+        a length 0 do i  isr i low canon ds push  i a @ ss push  loop
+        isr ds ss low pmove
+        new-loc-list ->{ b }
+        a length 0 do i  isr i low canon loc-slot b push  loop
+        b isr low set-stack
+    loop ;
+
+: in-slots? (loc (int list))
+    ->{ l slots }
+    l lk lc-scr = if true ret then
+    l lk lc-slot <> if false ret then
+    slots length 0 do i  i slots @ l ln = if true ret then  loop
+    false ;
+
+# ( isr below slots low -- bool ) Whether an entry below position below of
+# a stack is at one of the slots.
+: occupied? (bool int (int list) lowerer)
+    ->{ isr below slots low }
+    isr low lstack ->{ a }
+    below a length min 0 do i  i a @ slots in-slots? if true ret then  loop
+    false ;
+
+# Immediates an operation allows for a constant operand (spec's imm): none;
+# an object constant below 65536 (new); for word operand 1, a constant that
+# fits a signed byte (comparisons, =), and only for + and - (ibin).
+: imm-none <immediate> () 0 literal ;
+: imm-kr16 <immediate> () 1 literal ;
+: imm-s8 <immediate> () 2 literal ;
+: imm-add <immediate> () 3 literal ;
+
+: imm-ok? (int int bool int loc)
+    ->{ mode k isr j l }
+    mode imm-kr16 = if l lk lc-kr = l ln 65536 < and ret then
+    l lk lc-kw <> if false ret then
+    mode imm-s8 = if j 1 = 8 l lval ^int fits? and ret then
+    mode imm-add = if j 1 = k 0 = k 1 = or and 8 l lval ^int fits? and ret then
+    false ;
+
+# What op-prep gives: the operands' locations and the results' slots.
+struct opnds
+    ar (loc list)
+    aw (loc list)
+    rr (int list)
+    rw (int list)
+end
+
+# ( kr kw mr mw mode k low -- o ) An operation that takes kr objects and kw
+# words (deepest first) and leaves mr objects and mw words, at canonical
+# slots: a constant operand stays one where the mode allows it, any other
+# is first moved to its position's canonical slot; if an entry below the
+# operands lives in a slot the operation writes, every entry moves to its
+# canonical slot first.
+: op-prep (int int int int int int lowerer)
+    ->{ kr kw mr mw mode k low }
+    low sr length ->{ dpr }  low sw length ->{ dpw }
+    kr dpr <= kw dpw <= and ifnot "an instruction takes more than the stack holds" low lower-fail then
+    dpr kr - ->{ p0r }  dpw kw - ->{ p0w }
+    new-int-list ->{ resr }  new-int-list ->{ resw }
+    mr 0 do j  true p0r j + low canon resr push  loop
+    mw 0 do j  false p0w j + low canon resw push  loop
+    # The canonical slots of constants that must go there.
+    new-int-list ->{ mcr }  new-int-list ->{ mcw }
+    kr 0 do j
+        p0r j + low sr @ ->{ l }
+        l const-loc? if  mode k true j l imm-ok? ifnot true p0r j + low canon mcr push then  then
+    loop
+    kw 0 do j
+        p0w j + low sw @ ->l
+        l const-loc? if  mode k false j l imm-ok? ifnot false p0w j + low canon mcw push then  then
+    loop
+    # A constant goes to its canonical slot only if no other entry, an
+    # operand included, is there.
+    false ->{ isheld }
+    low sr length 0 do i  i low sr @ mcr in-slots? if true ->isheld then  loop
+    low sw length 0 do i  i low sw @ mcw in-slots? if true ->isheld then  loop
+    true p0r resr low occupied? false p0w resw low occupied? or isheld or if low flush-all then
+    2 0 do c
+        c 0 = ->{ isr }
+        isr if p0r kr else p0w kw then ->{ p0 kk }
+        isr low lstack ->{ a }
+        kk 0 do j
+            p0 j + a @ ->l
+            l const-loc? if
+                mode k isr j l imm-ok? ifnot
+                    isr p0 j + low canon ->{ cs }
+                    isr cs loc-slot l low emit-move
+                    cs loc-slot p0 j + a ->@
+                then
+            then
+        loop
+    loop
+    opnds new ->{ o }
+    new-loc-list ->{ opr }  new-loc-list ->{ opw }
+    kr 0 do j  p0r j + low sr @ opr push  loop
+    kw 0 do j  p0w j + low sw @ opw push  loop
+    kr 0 do j  low sr pop drop  loop
+    kw 0 do j  low sw pop drop  loop
+    opr o ->ar  opw o ->aw  resr o ->rr  resw o ->rw
+    o ;
+
+: op-finish (ri opnds lowerer)
+    ->{ x o low }
+    x low emit-main
+    o rr length 0 do i  i o rr @ loc-slot true low lpush  loop
+    o rw length 0 do i  i o rw @ loc-slot false low lpush  loop ;
+
+: opr (opnds int lowerer) ->{ o i low } true i o ar @ low lfld ;
+: opw (opnds int lowerer) ->{ o i low } false i o aw @ low lfld ;
+: resr (opnds) 0 swap rr @ fr ;
+: resw (opnds) 0 swap rw @ fw ;
+# The result slot: the object's if the operation leaves one, else the word's.
+: resd (opnds) ->{ o } o rr length 0 > if o resr else o resw then ;
+# Operand i of its class, an object if isr.
+: opv (opnds bool int int lowerer) ->{ o isr ir iw low } isr if o ir low opr else o iw low opw then ;
+
+# ( isr slot low -- ) Assigns the top entry to a local's slot.
+: assign (bool int lowerer)
+    ->{ isr slot low }
+    isr low lstack ->{ a }
+    a length 0 = if "the virtual stack ran dry" low lower-fail then
+    a length 1 - a @ ->{ top }
+    top slot loc-slot loc= if  isr low lpop drop ret  then
+    # Entries below that are the local's old value move out of its way.
+    new-int-list ->{ one }  slot one push
+    isr a length 1 - one low occupied? if low flush-all then
+    isr low lstack ->a
+    a length 1 - a @ ->top
+    a pop drop
+    # The instruction that just computed the value writes the local
+    # instead, if nothing else reads its slot.
+    isr if low s0r else low s0w then ->{ s0 }
+    low lout length 0 > top lk lc-slot = and if
+        low lout length 1 - low lout @ ->{ x }
+        x rtag ri-i = x rdst 0 >= and if
+            top ln ->{ t }
+            false ->{ mine }
+            x rdst x rfs length < if
+                x rdst x rfs @ ->{ f }
+                isr if f fk f-r = else f fk f-w = then f fv t = and ->mine
+            then
+            false ->{ aliased }
+            a length 0 do i  i a @ t loc-slot loc= if true ->aliased then  loop
+            mine t s0 >= and aliased not and if
+                x rfs length make-fld-array ->{ fs }
+                x rfs fs copy
+                isr if f-r else f-w then slot fld-new x rdst fs ->@
+                low lout pop drop
+                x ro fs x rdst ri-opa low lemit
+                ret
+            then
+        then
+    then
+    isr slot loc-slot top low emit-move ;
+
+# ( l low -- dr dw known ) The depths a label's paths meet with: the
+# analysis's, or what the first jump to it left.
+: label-depths (int lowerer)
+    ->{ l low }
+    l low lexp-r length < if
+        l low lexp-r @ 0 >= if l low lexp-r @ l low lexp-w @ true ret then
+    then
+    low dep-l length 0 do i
+        i low dep-l @ l = if i low dep-r @ i low dep-w @ true ret then
+    loop
+    0 0 false ;
+
+# ( l low -- ) Records the depths at a jump's target, or checks them.
+: note-depths (int lowerer)
+    ->{ l low }
+    l low label-depths ->{ dpr dpw known }
+    known if
+        dpr low sr length = dpw low sw length = and ifnot
+            "paths into label " l to-string str+ " disagree on the stacks' depths" str+ low lower-fail
+        then
+        ret
+    then
+    l low dep-l push  low sr length low dep-r push  low sw length low dep-w push ;
+
+# ( o -- cond imm? ok ) The compare-and-branch a comparison becomes.
+: cmp-cond (int)
+    ->{ o }
+    o 95 >= o 99 < and if o 95 - true cd-of-cmp false true ret then
+    o 99 >= o 103 < and if o 99 - true cd-of-cmp true true ret then
+    o 228 >= o 260 < and if o 228 - ->{ x } x 4 % x 4 / 4 >= cd-of-cmp false true ret then
+    o ro-eqw = if cd-eq false true ret then
+    o ro-eqwi = if cd-eq true true ret then
+    o ro-eqr = if cd-req false true ret then
+    0 false false ;
+
+: loc-live? (loc lowerer)
+    ->{ c low }
+    low sw length 0 do i  i low sw @ c loc= if true ret then  loop
+    false ;
+
+# ( cond iftrue l low -- ) The branch on a word slot, folded into the
+# instructions that computed it: bnot flips the sense; a comparison whose
+# result only the branch reads becomes a compare-and-branch. Only a
+# temporary's instruction folds, one that wrote a canonical slot.
+: branch-on (loc bool int lowerer)
+    ->{ cond iftrue l low }
+    cond lk lc-kw = if
+        # A constant condition: a jump, or nothing.
+        cond lval 0i64 <> iftrue = if ro-jmp f-lab16 l fld-new -1 ri1 low lemit then
+        ret
+    then
+    low s0w ->{ s0 }
+    cond ->{ c }  iftrue ->{ sense }  false ->{ done }
+    4 0 do round
+        done ifnot
+            c low loc-live? ->{ live }
+            true ->done
+            low lout length 0 > c lk lc-slot = and if
+                low lout length 1 - low lout @ ->{ x }
+                x rtag ri-i = x ro ro-bnot = and x rfs length 2 = and if
+                    0 x rfs @ ->{ fd }  1 x rfs @ ->{ fs }
+                    fd fk f-w = fs fk f-w = and fd fv c ln = and c ln s0 >= and live not and if
+                        low lout pop drop
+                        fs fv loc-slot ->c
+                        sense not ->sense
+                        false ->done
+                    then
+                then
+            then
+        then
+    loop
+    c low loc-live? ->live
+    low lout length 0 > c lk lc-slot = and live not and c ln s0 >= and if
+        low lout length 1 - low lout @ ->x
+        x rtag ri-i = if
+            x ro cmp-cond ->{ cc imm ok }
+            ok x rfs length 3 = and if
+                0 x rfs @ ->fd
+                fd fk f-w = fd fv c ln = and if
+                    sense ifnot cc cd-negate ->cc then
+                    2 x rfs @ ->{ b }
+                    b fk f-s8 = if f-s16 b fv fld-new ->b then
+                    low lout pop drop
+                    imm if cc ro-jcmpi else cc ro-jcmp then 1 x rfs @ b f-lab32 l fld-new -1 ri3 low lemit
+                    ret
+                then
+            then
+        then
+    then
+    sense if ro-jnz else ro-jz then false c low lfld f-lab16 l fld-new -1 ri2 low lemit ;
+
+# ( tg s -- lo hi ) The range of the canonical values of a class but u64
+# (refs excluded).
+: sto-range (target int)
+    ->{ tg s }
+    s sto-bool = if 0 1 ret then
+    s sto-int = if tg int-bits ->{ b } b 64 = if -9223372036854775807 1 - 9223372036854775807 ret then
+        1 b 1 - << ->{ h } h neg h 1 - ret then
+    s sto-ref = if 0 0 ret then
+    s ik-width ->{ w }
+    s ik-signed? if
+        w 64 = if -9223372036854775807 1 - 9223372036854775807 ret then
+        1 w 1 - << ->h h neg h 1 - ret
+    then
+    0  w 64 = if 9223372036854775807 else 1 w << 1 - then ;
+
+# ( tg src dst -- bool ) Whether every value of class src is one of dst.
+: range-within? (target int int)
+    ->{ tg sloc dst }
+    dst 3 = if sloc sto-bool = sloc 3 <= or ret then
+    sloc 3 = if false ret then
+    tg sloc sto-range ->{ lo hi }
+    tg dst sto-range ->{ lo2 hi2 }
+    lo2 lo <= hi hi2 <= and ;
+
+# ( s v -- v' ) A value of a class in its canonical form in a word slot:
+# wrapped to the class's width, and extended.
+: canonical (int i64)
+    ->{ s v }
+    s sto-bool = if v 0i64 = if 0i64 else 1i64 then ret then
+    s 8 < if v s norm ret then
+    v ;
+
+: call-sig (int lowerer)
+    ->{ f low }
+    f low lfns length < if
+        f low lfns @ ->{ g }
+        g cfnpr g cfnpw g cfnrr g cfnrw ret
+    then
+    0 0 0 0 ;
+
+# ( npr npw nrr nrw kind f framed low -- ) A call, of a compiled function or
+# of an extern (kind 1): the arguments in their canonical slots, the top
+# ones, nothing else in the callee's way; the results where the arguments
+# were.
+: call-like (int int int int int int int lowerer)
+    ->{ npr npw nrr nrw ckind f framed low }
+    low sr ->{ r }  low sw ->{ w }
+    npr r length <= npw w length <= and ifnot "a call takes more than the stack holds" low lower-fail then
+    true r length npr - low canon ->{ br }
+    false w length npw - low canon ->{ bw }
+    # Entries below the arguments in the callee's window move home first.
+    false ->{ inway }
+    r length npr - 0 do i
+        i r @ ->{ e }
+        e lk lc-scr = e lk lc-slot = e ln br >= and or if true ->inway then
+    loop
+    w length npw - 0 do i
+        i w @ ->e
+        e lk lc-scr = e lk lc-slot = e ln bw >= and or if true ->inway then
+    loop
+    inway if low flush-all else
+        new-int-list ->{ ds }  new-loc-list ->{ ss }
+        npr 0 do i  br i + ds push  r length npr - i + r @ ss push  loop
+        true ds ss low pmove
+        new-int-list ->ds  new-loc-list ->ss
+        npw 0 do i  bw i + ds push  w length npw - i + w @ ss push  loop
+        false ds ss low pmove
+    then
+    npr 0 do i  low sr pop drop  loop
+    npw 0 do i  low sw pop drop  loop
+    ckind 1 = if
+        ro-extern br fr bw fw f-u32 f fld-new -1 ri3 low emit-main
+    else
+        framed 1 = if ro-callf else ro-call then br fr bw fw f-u8 framed fld-new f-fnat f fld-new -1 ri4
+        low emit-main
+    then
+    nrr 0 do i  br i + loc-slot true low lpush  loop
+    nrw 0 do i  bw i + loc-slot false low lpush  loop ;
+
+: home-stacks (int int lowerer)
+    ->{ dpr dpw low }
+    new-loc-list ->{ r }  new-loc-list ->{ w }
+    dpr 0 do i  true i low canon loc-slot r push  loop
+    dpw 0 do i  false i low canon loc-slot w push  loop
+    r true low set-stack  w false low set-stack
+    false low ->ldead ;
+
+: set-dead (lowerer) true swap ->ldead ;
+
+# ( off low -- ) The address of the part at byte off of the object on top.
+: lower-eref (int lowerer)
+    ->{ a0 low }
+    1 0 1 0 imm-none 0 low op-prep ->{ x }
+    a0 256 < if ro-eref x resr x 0 low opr f-u8 a0 fld-new 0 ri3
+    else ro-erefl x resr x 0 low opr f-u32 a0 fld-new 0 ri3 then
+    x low op-finish ;
+
+# ( o cls off low -- ) A field's get, put, clear or test, at an offset below
+# 256 (cls is the field's class; unused for ftest).
+: lower-field (int int int lowerer)
+    ->{ o a0 foff low }
+    low ltg ->{ tg }
+    a0 sto-ref = ->{ ref0 }
+    o oc-fget = if
+        ref0 if 1 0 else 0 1 then ->{ mr mw }
+        1 0 mr mw imm-none 0 low op-prep ->{ x }
+        tg a0 ld-of-sto ro-fget x resd x 0 low opr f-u8 foff fld-new 0 ri3 x low op-finish ret
+    then
+    o oc-fput = if
+        ref0 if 2 0 else 1 1 then ->{ kr kw }
+        kr kw 0 0 imm-none 0 low op-prep ->x
+        tg a0 sw-of-sto ro-fput x ref0 0 0 low opv x kr 1 - low opr f-u8 foff fld-new -1 ri3
+        x low op-finish ret
+    then
+    o oc-fclr = if
+        1 0 0 0 imm-none 0 low op-prep ->x
+        ro-fclr x 0 low opr f-u8 foff fld-new f-u8 a0 fld-new -1 ri3 x low op-finish ret
+    then
+    1 0 0 1 imm-none 0 low op-prep ->x
+    ro-ftest x resw x 0 low opr f-u8 foff fld-new 0 ri3 x low op-finish ;
+
+# ( x low -- ) Lowers one stack instruction.
+: lower-one (instr lowerer)
+    ->{ ins low }
+    low ltg ->{ tg }
+    # Labels end dead code; jumps' targets meet in canonical slots.
+    ins itag in-label = if
+        ins itarget ->{ l }
+        l low ltargets @? ifnot ret then
+        l low label-depths ->{ dpr dpw known }
+        low ldead if
+            known ifnot ret then
+            dpr dpw low home-stacks
+        else
+            known if
+                dpr low sr length = dpw low sw length = and if low flush-all else
+                    ro-trap flds0 -1 ri-op low emit-main
+                    dpr dpw low home-stacks
+                then
+            else
+                low flush-all  l low note-depths
+            then
+        then
+        l ri-label-new low lemit
+        ret
+    then
+    low ldead if ret then
+    ins itag in-note = if  ins inote low ->lnote  true low ->has-note  ret  then
+    ins itag in-jump = if
+        ins itarget ->l
+        ins iopc oc-jmp = if
+            low flush-all  l low note-depths
+            ro-jmp f-lab16 l fld-new -1 ri1 low lemit
+            low set-dead ret
+        then
+        # A constant condition is decided here; any other stays on the
+        # stack while the rest moves home.
+        low sw length 0 > if low sw length 1 - low sw @ lk lc-kw = else false then if
+            false low lpop ->{ c }  low flush-all
+        else
+            low flush-all  false low lpop ->c
+        then
+        l low note-depths
+        c ins iopc oc-jnz = l low branch-on
+        ret
+    then
+    ins itag in-tcase = if
+        low flush-all
+        ins idepth low sr length < ifnot "tcase deeper than the stack" low lower-fail then
+        true low sr length 1 - ins idepth - low canon ->{ slot }
+        ins ityps length make-int-array ->{ tys }
+        ins ilabs length make-int-array ->{ labs }
+        ins ityps length 0 do i  i ins ityps @ i tys ->@  i ins ilabs @ i labs ->@  loop
+        slot tys labs ri-tcase-new low emit-main
+        ins ilabs length 0 do i  i ins ilabs @ low note-depths  loop
+        low set-dead ret
+    then
+    ins iopc ->{ o }
+    0 ins iarg ->{ a0 }  1 ins iarg ->{ a1 }  2 ins iarg ->{ a2 }
+    a0 sto-ref = ->{ ref0 }
+    o oc-operm = o oc-wperm = or if
+        o oc-operm = ->{ isr }
+        isr low lstack ->{ st }
+        a0 st length <= ifnot "a permutation takes more than the stack holds" low lower-fail then
+        new-loc-list ->{ b }
+        st length a0 - 0 do i  i st @ b push  loop
+        ins iargs length 2 do i  st length a0 - i ins iargs @ + st @ b push  loop
+        b isr low set-stack
+        ret
+    then
+    o oc-const = if a0 loc-kr true low lpush ret then
+    o oc-lit = if ins ilit loc-kw false low lpush ret then
+    o oc-lget = if a1 loc-slot ref0 low lpush ret then
+    o oc-lput = if ref0 a1 low assign ret then
+    o oc-lref = if
+        a0 65536 < ifnot "a frame of more than 65536 bytes" low lower-fail then
+        0 0 1 0 imm-none 0 low op-prep ->{ x }
+        ro-lref x resr f-u16 a0 fld-new 0 ri2 x low op-finish ret
+    then
+    o oc-eref = if a0 low lower-eref ret then
+    o oc-fget = o oc-fput = or o oc-fclr = or o oc-ftest = or if
+        # Offsets past a byte: the part an embedded reference reaches first.
+        o oc-ftest = if a0 else a1 then ->{ foff }
+        foff 256 >= if
+            foff foff 256 % - low lower-eref
+            o a0 foff 256 % low lower-field
+            ret
+        then
+        o a0 foff low lower-field
+        ret
+    then
+    o oc-copy = if
+        2 0 0 0 imm-none 0 low op-prep ->x
+        ro-copy x 0 low opr x 1 low opr f-u32 a0 fld-new -1 ri3 x low op-finish ret
+    then
+    o oc-xget = if
+        ref0 if 1 0 else 0 1 then ->{ xr xw }
+        1 1 xr xw imm-none 0 low op-prep ->x
+        tg a0 ld-of-sto ro-xget x resd x 0 low opr x 0 low opw f-u32 a1 fld-new f-u32 a2 fld-new 0 ri5
+        x low op-finish ret
+    then
+    o oc-xput = if
+        ref0 if 2 1 else 1 2 then ->{ kr2 kw2 }
+        kr2 kw2 0 0 imm-none 0 low op-prep ->x
+        tg a0 sw-of-sto ro-xput x ref0 0 0 low opv x kr2 1 - low opr x kw2 1 - low opw
+        f-u32 a1 fld-new f-u32 a2 fld-new -1 ri5 x low op-finish ret
+    then
+    o oc-xclr = if
+        1 1 0 0 imm-none 0 low op-prep ->x
+        ro-xclr x 0 low opr x 0 low opw f-u8 a0 fld-new f-u32 a1 fld-new f-u32 a2 fld-new -1 ri5
+        x low op-finish ret
+    then
+    o oc-xtest = if
+        1 1 0 1 imm-none 0 low op-prep ->x
+        ro-xtest x resw x 0 low opr x 0 low opw f-u32 a1 fld-new f-u32 a2 fld-new f-u8 a0 fld-new 0 ri6
+        x low op-finish ret
+    then
+    o oc-xref = if
+        1 1 1 0 imm-none 0 low op-prep ->x
+        ro-xref x resr x 0 low opr x 0 low opw f-u32 a1 fld-new f-u32 a2 fld-new f-u32 a0 fld-new 0 ri6
+        x low op-finish ret
+    then
+    o oc-xview = if
+        2 0 0 0 imm-none 0 low op-prep ->x
+        ro-xview x 0 low opr x 1 low opr f-u32 a1 fld-new f-u32 a2 fld-new -1 ri4 x low op-finish ret
+    then
+    o oc-aget = if
+        ref0 if 1 0 else 0 1 then ->{ gr gw }
+        1 1 gr gw imm-none 0 low op-prep ->x
+        tg a0 ld-of-sto ro-aget x resd x 0 low opr x 0 low opw 0 ri3 x low op-finish ret
+    then
+    o oc-aput = if
+        ref0 if 2 1 else 1 2 then ->{ pr pw }
+        pr pw 0 0 imm-none 0 low op-prep ->x
+        tg a0 sw-of-sto ro-aput x ref0 0 0 low opv x pr 1 - low opr x pw 1 - low opw -1 ri3
+        x low op-finish ret
+    then
+    o oc-aclr = if
+        1 1 0 0 imm-none 0 low op-prep ->x
+        ro-aclr x 0 low opr x 0 low opw f-u8 a0 fld-new -1 ri3 x low op-finish ret
+    then
+    o oc-atest = if
+        1 1 0 1 imm-none 0 low op-prep ->x
+        ro-atest x resw x 0 low opr x 0 low opw f-u8 a0 fld-new 0 ri4 x low op-finish ret
+    then
+    o oc-aref = if
+        1 1 1 0 imm-none 0 low op-prep ->x
+        ro-aref x resr x 0 low opr x 0 low opw f-u32 a0 fld-new 0 ri4 x low op-finish ret
+    then
+    o oc-alen = o oc-ainit = or if
+        1 0 0 1 imm-none 0 low op-prep ->x
+        o oc-alen = if ro-alen else ro-ainit then x resw x 0 low opr 0 ri2 x low op-finish ret
+    then
+    o oc-asub = if
+        # ( off len a b -- ): b becomes a view of a's elements.
+        2 2 0 0 imm-none 0 low op-prep ->x
+        ro-asub x 1 low opr x 0 low opr x 0 low opw x 1 low opw f-u32 a0 fld-new -1 ri5 x low op-finish ret
+    then
+    o oc-acopy = if
+        2 0 0 0 imm-none 0 low op-prep ->x
+        ro-acopy x 1 low opr x 0 low opr f-u32 a0 fld-new -1 ri3 x low op-finish ret
+    then
+    o oc-new = if
+        1 0 1 0 imm-kr16 0 low op-prep ->x
+        0 x ar @ ->{ c0 }
+        c0 lk lc-kr = if ro-newk x resr f-u16 c0 ln fld-new 0 ri2
+        else ro-new x resr x 0 low opr 0 ri2 then
+        x low op-finish ret
+    then
+    o oc-amake = o oc-makein = or if
+        # The array stays where it was: the result is the same object.
+        o oc-amake = if 1 else 2 then 1 0 0 imm-none 0 low op-prep ->x
+        o oc-amake = if ro-amake x 0 low opr x 0 low opw -1 ri2
+        else ro-makein x 0 low opr x 0 low opw x 1 low opr -1 ri3 then
+        x low op-finish
+        # op-prep consumed the array: its location goes back, as the result.
+        low lout length 1 - low lout @ ->{ last }
+        last rtag ri-i = if last rfs length 0 > if 0 last rfs @ fk f-r = else false then else false then
+        ifnot "amake without an array" low lower-fail then
+        0 last rfs @ fv loc-slot true low lpush
+        ret
+    then
+    o oc-newin = o oc-scat = or if
+        2 0 1 0 imm-none 0 low op-prep ->x
+        o oc-newin = if ro-newin else ro-scat then x resr x 0 low opr x 1 low opr 0 ri3 x low op-finish ret
+    then
+    o oc-tostr = if
+        ref0 if 1 0 else 0 1 then ->{ tr tw }
+        tr tw 1 0 imm-none 0 low op-prep ->x
+        ro-tostr x resr x ref0 0 0 low opv f-u8 a0 fld-new 0 ri3 x low op-finish ret
+    then
+    o oc-ibin = if
+        0 2 0 1 imm-add a0 low op-prep ->x
+        1 x aw @ ->{ b0 }
+        b0 lk lc-kw = if a0 ro-ibini x resw x 0 low opw f-s8 b0 lval ^int fld-new 0 ri3
+        else a0 ro-ibin x resw x 0 low opw x 1 low opw 0 ri3 then
+        x low op-finish ret
+    then
+    o oc-iun = if
+        0 1 0 1 imm-none 0 low op-prep ->x
+        a0 ro-iun x resw x 0 low opw 0 ri2 x low op-finish ret
+    then
+    o oc-icmp = if
+        0 2 0 1 imm-s8 0 low op-prep ->x
+        1 x aw @ ->b0
+        b0 lk lc-kw = if a0 ro-icmpi x resw x 0 low opw f-s8 b0 lval ^int fld-new 0 ri3
+        else a0 ro-icmp x resw x 0 low opw x 1 low opw 0 ri3 then
+        x low op-finish ret
+    then
+    o oc-ishift = if
+        0 2 0 1 imm-none 0 low op-prep ->x
+        a0 ro-ishift x resw x 0 low opw x 1 low opw 0 ri3 x low op-finish ret
+    then
+    o oc-idivmod = if
+        0 2 0 2 imm-none 0 low op-prep ->x
+        ro-idivmod x resw x 0 low opw x 1 low opw -1 ri3 x low op-finish ret
+    then
+    o oc-wbin = o oc-wcmp = or o oc-wshift = or if
+        0 2 0 1 imm-none 0 low op-prep ->x
+        o oc-wbin = if a0 a1 ro-wbin else o oc-wcmp = if a0 a1 ro-wcmp else a0 a1 ro-wshift then then
+        x resw x 0 low opw x 1 low opw 0 ri3 x low op-finish ret
+    then
+    o oc-wun = if
+        0 1 0 1 imm-none 0 low op-prep ->x
+        a0 a1 ro-wun x resw x 0 low opw 0 ri2 x low op-finish ret
+    then
+    o oc-wcount = if
+        0 1 0 1 imm-none 0 low op-prep ->x
+        ro-wcount x resw x 0 low opw f-u8 a0 4 * a1 + fld-new 0 ri3 x low op-finish ret
+    then
+    o oc-wdivmod = o oc-mulhl = or if
+        0 2 0 2 imm-none 0 low op-prep ->x
+        o oc-wdivmod = if ro-wdivmod else ro-mulhl then x resw x 0 low opw x 1 low opw f-u8 a0 fld-new -1 ri4
+        x low op-finish ret
+    then
+    o oc-mulx = if
+        0 2 0 1 imm-none 0 low op-prep ->x
+        ro-mulx x resw x 0 low opw x 1 low opw f-u8 a0 fld-new 0 ri4 x low op-finish ret
+    then
+    o oc-conv = if
+        false low lpop ->{ top }
+        tg a0 a1 range-within? if top false low lpush ret then
+        top lk lc-kw = if
+            top lval ->{ bits }
+            # A word constant is its 64 bits; as a value of its class, a u64
+            # is unsigned.
+            a1 sto-int <> if  a1 bits canonical loc-kw false low lpush ret  then
+            a0 3 = bits 0i64 < and ifnot
+                tg a1 sto-range ->{ lo2 hi2 }
+                bits ^int lo2 >= bits ^int hi2 <= and if bits loc-kw false low lpush ret then
+            then
+        then
+        top false low lpush
+        0 1 0 1 imm-none 0 low op-prep ->x
+        ro-conv x resw x 0 low opw f-u8 a0 fld-new f-u8 a1 fld-new 0 ri4 x low op-finish ret
+    then
+    o oc-eq = if
+        ref0 if
+            2 0 0 1 imm-none 0 low op-prep ->x
+            ro-eqr x resw x 0 low opr x 1 low opr 0 ri3 x low op-finish ret
+        then
+        0 2 0 1 imm-s8 0 low op-prep ->x
+        1 x aw @ ->b0
+        b0 lk lc-kw = if ro-eqwi x resw x 0 low opw f-s8 b0 lval ^int fld-new 0 ri3
+        else ro-eqw x resw x 0 low opw x 1 low opw 0 ri3 then
+        x low op-finish ret
+    then
+    o oc-bool = if
+        a0 0 = if
+            0 1 0 1 imm-none 0 low op-prep ->x
+            ro-bnot x resw x 0 low opw 0 ri2 x low op-finish ret
+        then
+        0 2 0 1 imm-none 0 low op-prep ->x
+        a0 ro-bbin x resw x 0 low opw x 1 low opw 0 ri3 x low op-finish ret
+    then
+    o oc-call = if
+        a0 low call-sig ->{ npr npw nrr nrw }
+        a0 low lfns length < if a0 low lfns @ cfframe 0 <> else false then if 1 else 0 then ->{ framed }
+        npr npw nrr nrw 0 a0 framed low call-like ret
+    then
+    o oc-extern = if
+        a0 low lexterns @ ->{ e }
+        0 ->{ er }  0 ->{ ew }  0 ->{ rr0 }  0 ->{ rw0 }
+        e xparams length 0 do i  i e xparams @ sto-of-type sto-ref = if er 1 + ->er else ew 1 + ->ew then  loop
+        e xresults length 0 do i  i e xresults @ sto-of-type sto-ref = if rr0 1 + ->rr0 else rw0 1 + ->rw0 then  loop
+        er ew rr0 rw0 1 a0 0 low call-like ret
+    then
+    o oc-ret = if
+        # The results go to the first slots, where the caller finds them.
+        low lrets-r 0 >= if low lrets-r low lrets-w true else low lres-r low lres-w low has-res then ->{ wr ww want }
+        want if
+            wr low sr length = ww low sw length = and ifnot
+                # Returning in another shape cannot happen.
+                ro-trap flds0 -1 ri-op low emit-main
+                low set-dead ret
+            then
+        then
+        true low ->has-res  low sr length low ->lres-r  low sw length low ->lres-w
+        new-int-list ->{ ds }  new-loc-list ->{ ss }
+        low sr length 0 do i  i ds push  i low sr @ ss push  loop
+        true ds ss low pmove
+        new-int-list ->ds  new-loc-list ->ss
+        low sw length 0 do i  i ds push  i low sw @ ss push  loop
+        false ds ss low pmove
+        new-loc-list low ->sr  new-loc-list low ->sw
+        low lframed if ro-retf else ro-ret then flds0 -1 ri-op low emit-main
+        low set-dead ret
+    then
+    o oc-typeof = if
+        1 0 1 0 imm-none 0 low op-prep ->x
+        ro-typeof x resr x 0 low opr 0 ri2 x low op-finish ret
+    then
+    o oc-subtype = if
+        2 0 0 1 imm-none 0 low op-prep ->x
+        ro-subtype x resw x 0 low opr x 1 low opr 0 ri3 x low op-finish ret
+    then
+    o oc-print = o oc-println = or if
+        ref0 if 1 0 else 0 1 then ->{ qr qw }
+        qr qw 0 0 imm-none 0 low op-prep ->x
+        o oc-print = if ro-print else ro-println then x ref0 0 0 low opv f-u8 a0 fld-new -1 ri2
+        x low op-finish ret
+    then
+    o oc-fail = if
+        1 0 0 0 imm-none 0 low op-prep ->x
+        ro-fail x 0 low opr -1 ri1 x low op-finish
+        low set-dead ret
+    then
+    o oc-trap = if  ro-trap flds0 -1 ri-op low emit-main  low set-dead ret  then
+    o oc-readb = o oc-eof = or if
+        0 0 0 1 imm-none 0 low op-prep ->x
+        o oc-readb = if ro-readb else ro-eof then x resw 0 ri1 x low op-finish ret
+    then
+    o oc-writeb = o oc-writeeb = or o oc-exit = or if
+        0 1 0 0 imm-none 0 low op-prep ->x
+        o oc-writeb = if ro-writeb else o oc-writeeb = if ro-writeeb else ro-exit then then x 0 low opw -1 ri1
+        x low op-finish
+        o oc-exit = if low set-dead then
+        ret
+    then
+    o oc-yield = if ro-yield flds0 -1 ri-op low emit-main ret then
+    "a jump without a label" low lower-fail ;
+
+# Register code of a function (spec's RFn): its code, the sizes of its
+# windows, its results.
+struct rfn
+    rfcode (ri array)
+    rfnr int
+    rfnw int
+    rfnrr int
+    rfnrw int
+end
+
+# ( code low -- f ) Lowers a function's stack code: the virtual stacks start
+# with its parameters, in its first slots.
+: lower ((instr list) lowerer)
+    ->{ code low }
+    new-loc-list ->{ r0 }  new-loc-list ->{ w0 }
+    low lnpr 0 do i  i loc-slot r0 push  loop
+    low lnpw 0 do i  i loc-slot w0 push  loop
+    r0 low ->sr  w0 low ->sw  new-ri-list low ->lout
+    low lnpr low ->maxr  low lnpw low ->maxw  0 low ->scrr  0 low ->scrw
+    new-int-list low ->dep-l  new-int-list low ->dep-r  new-int-list low ->dep-w
+    false low ->ldead  false low ->has-res  0 low ->lres-r  0 low ->lres-w  "" low ->lnote  false low ->has-note
+    code length 0 do i  i code @ low lower-one  loop
+    low maxr low lnpr max ->{ depr }
+    low maxw low lnpw max ->{ depw }
+    low s0r depr + ->{ sbr }
+    low s0w depw + ->{ sbw }
+    sbr low scrr + ->{ nr }
+    sbw low scrw + ->{ nw }
+    nr 256 <= nw 256 <= and ifnot
+        "a frame of " nr to-string str+ " object slots and " str+ nw to-string str+ " word slots: the VM has 256 of each" str+
+        low lower-fail
+    then
+    # Scratch slots after the canonical ones.
+    low lout length make-ri-array ->{ out }
+    low lout length 0 do i
+        i low lout @ ->{ x }
+        x rtag ri-i = if
+            false ->{ scr }
+            x rfs length 0 do k  k x rfs @ fk ->{ fkk }  fkk f-rs = fkk f-ws = or if true ->scr then  loop
+            scr if
+                x rfs length make-fld-array ->{ fs }
+                x rfs length 0 do k
+                    k x rfs @ ->{ f }
+                    f fk f-rs = if f-r sbr f fv + fld-new ->f then
+                    f fk f-ws = if f-w sbw f fv + fld-new ->f then
+                    f k fs ->@
+                loop
+                x ro fs x rdst ri-opa ->x
+            then
+        then
+        x i out ->@
+    loop
+    rfn new ->{ f }
+    out f ->rfcode  nr f ->rfnr  nw f ->rfnw
+    low has-res if low lres-r low lres-w else 0 0 then f ->rfnrw f ->rfnrr
+    f ;

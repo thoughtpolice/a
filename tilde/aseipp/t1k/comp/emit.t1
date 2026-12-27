@@ -1,0 +1,1429 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Writing a compiled program as C (spec's T1k.Gen.Emit): one standalone C11
+# file, which holds the runtime (rt/t1k.h, rt/gc_portable.c, rt/gc_c4.c,
+# rt/vm.c, whose text the bundle brings), all of it static; then the
+# program: its configuration and opcode macros, a C structure per
+# structure type, the bytecode as a commented listing, the tables, the
+# static objects and the constants; the VM loop; the context type and the
+# host interface. spec writes the same file byte for byte.
+
+# ----------------------------------------------------------------------------
+# Text
+
+# ( s -- lines ) The lines of s, split at each newline (the last may be
+# empty), as spec's splitOn "\n".
+: split-lines (string)
+    ->{ s }
+    new-string-list ->{ out }
+    0 ->{ from }
+    s length 0 do i
+        i s @ 10u8 = if  from i from - s string new ->{ v } v sub  v out push  i 1 + ->from  then
+    loop
+    from s length from - s string new ->{ v } v sub  v out push
+    out ;
+
+: join ((string list) string)
+    ->{ l sep }
+    new-buffer ->{ b }
+    l length 0 do i  i 0 > if sep b append then  i l @ b append  loop
+    b to-string ;
+
+: starts-with? (string string)
+    ->{ s p }
+    p length s length > if false ret then
+    p length 0 do i  i s @ i p @ <> if false ret then  loop
+    true ;
+
+: ws-byte? (u8) ->{ c } c 32u8 = c 9u8 = or c 10u8 = or c 13u8 = or c 11u8 = or c 12u8 = or ;
+
+: trim-end (string)
+    ->{ s }
+    s length ->{ n }
+    begin n 0 > if n 1 - s @ ws-byte? else false then while n 1 - ->n repeat
+    0 n s string new ->{ v } v sub  v ;
+
+: trim (string)
+    ->{ s }
+    0 ->{ a }
+    begin a s length < if a s @ ws-byte? else false then while a 1 + ->a repeat
+    s trim-end ->{ t }
+    t length a < if "" ret then
+    a t length a - t string new ->{ v } v sub  v ;
+
+# ( s from to -- s' ) Every occurrence of from replaced by to.
+# ( s from i -- bool ) Whether from occurs in s at i.
+: occurs-at? (string string int)
+    ->{ s from i }
+    i from length + s length > if false ret then
+    from length 0 do k  i k + s @ k from @ <> if false ret then  loop
+    true ;
+
+: str-replace (string string string)
+    ->{ s from to }
+    from length 0 = if s ret then
+    # Most strings hold no from: those come back as they are, uncopied.
+    false ->{ any }
+    s length 0 do j  s from j occurs-at? if  true ->any  s length ->j  then  loop
+    any ifnot s ret then
+    new-buffer ->{ b }
+    0 ->{ i }
+    begin i s length < while
+        s from i occurs-at? if  to b append  i from length + ->i  else  i s @ b push  i 1 + ->i  then
+    repeat
+    b to-string ;
+
+: drop-front (string int) ->{ s n } n s length >= if "" ret then n s length n - s string new ->{ v } v sub  v ;
+
+# ( s -- cps ok ) The code points of UTF-8 text, as spec's String.fromUTF8?
+# accepts it: no overlong forms, surrogates or points past U+10FFFF.
+: utf8-decode (string)
+    ->{ s }
+    new-int-list ->{ out }
+    0 ->{ i }
+    begin i s length < while
+        i s @ ^int ->{ c }
+        c 128 < if  c out push  i 1 + ->i  else
+            0 ->{ n }  0 ->{ cp }  0 ->{ least }
+            c 224 and 192 = if  1 ->n  c 31 and ->cp  128 ->least  then
+            c 240 and 224 = if  2 ->n  c 15 and ->cp  2048 ->least  then
+            c 248 and 240 = if  3 ->n  c 7 and ->cp  65536 ->least  then
+            n 0 = if out false ret then
+            i n + s length < ifnot out false ret then
+            n 0 do k
+                i 1 + k + s @ ^int ->{ d }
+                d 192 and 128 = ifnot out false ret then
+                cp 64 * d 63 and + ->cp
+            loop
+            cp least < if out false ret then
+            cp 55296 >= cp 57343 <= and if out false ret then
+            cp 1114111 > if out false ret then
+            cp out push
+            i n 1 + + ->i
+        then
+    repeat
+    out true ;
+
+: bytes-cps (string) ->{ s } new-int-list ->{ out }  s length 0 do i  i s @ ^int out push  loop  out ;
+
+# ( cps -- s ) Text from code points, as UTF-8.
+: cps-text ((int list))
+    ->{ cps }
+    new-buffer ->{ b }
+    cps length 0 do i
+        i cps @ ->{ c }
+        c 128 < if c ^u8 b push else
+        c 2048 < if c 6 >> 192 or ^u8 b push  c 63 and 128 or ^u8 b push else
+        c 65536 < if
+            c 12 >> 224 or ^u8 b push  c 6 >> 63 and 128 or ^u8 b push  c 63 and 128 or ^u8 b push
+        else
+            c 18 >> 240 or ^u8 b push  c 12 >> 63 and 128 or ^u8 b push
+            c 6 >> 63 and 128 or ^u8 b push  c 63 and 128 or ^u8 b push
+        then then then
+    loop
+    b to-string ;
+
+# ( c -- s ) The one-byte string of byte c.
+: byte-str (int) ->{ c } 1 string new make ->{ s }  c ^u8 0 s ->@  s ;
+
+: octal3 (int)
+    ->{ n }
+    string new ->{ s }
+    3 string new make ->s
+    n 64 / 7 and 48 + ^u8 0 s ->@  n 8 / 7 and 48 + ^u8 1 s ->@  n 7 and 48 + ^u8 2 s ->@
+    s ;
+
+# ( cps width -- pieces ) A C string literal, cut into pieces of at most
+# width characters (C joins literals in a row); escapes keep it ASCII, and a
+# ? after a ? is escaped, so that no trigraph forms.
+: c-string-pieces ((int list) int)
+    ->{ cps width }
+    new-string-list ->{ pieces }
+    "" ->{ cur }
+    32 ->{ prev }
+    cps length 0 do i
+        i cps @ ->{ c }
+        c 34 = c 92 = or if "\\" c byte-str str+ else
+        c 63 = prev 63 = and if "\\?" else
+        c 32 < c 126 > or if "\\" c 256 % octal3 str+ else
+            c byte-str
+        then then then ->{ e }
+        cur length e length + width > if  cur pieces push  "" ->cur  then
+        cur e str+ ->cur
+        c ->prev
+    loop
+    cur pieces push
+    new-string-list ->{ out }
+    pieces length 0 do i  "\"" i pieces @ str+ "\"" str+ out push  loop
+    out ;
+
+: c-string-cps ((int list)) 1000 c-string-pieces " " join ;
+
+# ( s -- lit ) A C string literal of text, by its characters.
+: c-string (string)
+    ->{ s }
+    s utf8-decode ->{ cps ok }
+    ok ifnot s bytes-cps ->cps then
+    cps c-string-cps ;
+
+# ( s -- s' ) Text for inside a C comment: neither */, which would end it,
+# nor /*, which compilers warn about.
+: c-comment (string) "*/" "*\\/" str-replace  "/*" "/\\*" str-replace ;
+
+: plural (int string) ->{ n w } n to-string " " str+ w str+ n 1 = if "" else "s" then str+ ;
+
+: tabs (int) ->{ n } new-buffer ->{ b }  n 0 do i  9u8 b push  loop  b to-string ;
+
+: declare (string string) ->{ tyn nm } tyn "*" ends-with? if tyn nm str+ else tyn " " str+ nm str+ then ;
+
+: char-count (string)
+    ->{ s }
+    0 ->{ n }
+    s length 0 do i  i s @ 192u8 and 128u8 <> if n 1 + ->n then  loop
+    n ;
+
+: pad-to (string int) ->{ s w } new-buffer ->{ b }  s b append  w s char-count - 0 max 0 do i  32u8 b push  loop  b to-string ;
+: pad-front (string int) ->{ s w } new-buffer ->{ b }  w s char-count - 0 max 0 do i  32u8 b push  loop  s b append  b to-string ;
+
+# ( text width -- c ) Words wrapped into lines of a comment.
+: wrap-comment (string)
+    ->{ txt }
+    76 ->{ width }
+    new-string-list ->{ lines }
+    " *" ->{ cur }
+    txt words-list ->{ ws }
+    ws length 0 do i
+        i ws @ ->{ word }
+        cur char-count 1 + word char-count + width > cur " *" = not and if  cur lines push  " *" ->cur  then
+        cur " " str+ word str+ ->cur
+    loop
+    cur lines push
+    "/*\n" lines "\n" join str+ "\n */" str+ ;
+
+# ( s -- s' ) The finished text: no trailing spaces, no runs of blank lines,
+# one newline at the end.
+: tidy (string)
+    ->{ s }
+    new-string-list ->{ out }
+    true ->{ blank }
+    s split-lines ->{ ls }
+    ls length 0 do i
+        i ls @ trim-end ->{ l }
+        l length 0 = if
+            blank ifnot l out push then
+            true ->blank
+        else
+            l out push  false ->blank
+        then
+    loop
+    begin out length 0 > if out length 1 - out @ length 0 = else false then while out pop drop repeat
+    out "\n" join "\n" str+ ;
+
+# ----------------------------------------------------------------------------
+# Initializers: C initializers as trees, written on one line when they fit
+# and over several otherwise.
+
+struct cinit
+    cleaf string
+    cgroup bool
+    # Each item with its designator (.x or [3]), empty for none.
+    cdes (string list)
+    citems (cinit list)
+end
+
+: new-cinit-list () (cinit list) new ;
+
+: ci-leaf (string) ->{ s } cinit new ->{ c } s c ->cleaf  false c ->cgroup  c ;
+: ci-group () cinit new ->{ c } true c ->cgroup  new-string-list c ->cdes  new-cinit-list c ->citems  c ;
+: ci-add (string cinit cinit) ->{ d x c } d c cdes push  x c citems push ;
+
+# ( c -- s ) The initializer on one line.
+: ci-flat (cinit)
+    ->{ c0 }
+    c0 cgroup ifnot c0 cleaf ret then
+    new-buffer ->{ b }
+    # A walk: the nodes in progress and the next item of each.
+    new-cinit-list ->{ cnodes }  new-int-list ->{ next }
+    c0 cnodes push  0 next push
+    begin cnodes length 0 > while
+        cnodes length 1 - cnodes @ ->{ c }
+        next length 1 - next @ ->{ k }
+        k 0 = if c citems length 0 = if "{ 0 }" else "{ " then b append then
+        c citems length 0 = if  cnodes pop drop  next pop drop  else
+        k c citems length = if
+            " }" b append  cnodes pop drop  next pop drop
+        else
+            k 1 + next length 1 - next ->@
+            k 0 > if ", " b append then
+            k c cdes @ ->{ d }
+            d length 0 > if d " = " str+ b append then
+            k c citems @ ->{ x }
+            x cgroup if  x cnodes push  0 next push  else  x cleaf b append  then
+        then then
+    repeat
+    b to-string ;
+
+: ci-width <immediate> () 100 literal ;
+
+# ( c indent col -- s ) The initializer, starting at column col of a line
+# indented indent tabs: on one line if it fits, else an item a line, or
+# leaves packed as many to a line as fit.
+: ci-render (cinit int int)
+    ->{ c0 indent0 col0 }
+    new-buffer ->{ b }
+    new-cinit-list ->{ cnodes }  new-int-list ->{ next }  new-int-list ->{ inds }
+    # Writes one node: flat if it fits, or opens it.
+    c0 cgroup ifnot c0 cleaf ret then
+    c0 ci-flat ->{ one }
+    col0 one char-count + ci-width <= if one ret then
+    c0 cnodes push  0 next push  indent0 inds push
+    begin cnodes length 0 > while
+        cnodes length 1 - cnodes @ ->{ c }
+        next length 1 - next @ ->{ k }
+        inds length 1 - inds @ ->{ indent }
+        indent 1 + ->{ inner }
+        inner tabs ->{ lead }
+        true ->{ leaves }
+        c citems length 0 do i  i c cdes @ length 0 > i c citems @ cgroup or if false ->leaves then  loop
+        leaves if
+            # Leaves: packed.
+            new-string-list ->{ lines }
+            "" ->{ cur }
+            c citems length 0 do i
+                i c citems @ cleaf "," str+ ->{ piece }
+                cur length 0 = if piece ->cur else
+                    inner 8 * cur char-count + 1 + piece char-count + ci-width <= if cur " " str+ piece str+ ->cur
+                    else  cur lines push  piece ->cur  then
+                then
+            loop
+            cur length 0 > if cur lines push then
+            "{\n" b append
+            lines length 0 do i  lead b append  i lines @ b append  "\n" b append  loop
+            indent tabs b append  "}" b append
+            cnodes pop drop  next pop drop  inds pop drop
+            # The parent's item ends.
+            cnodes length 0 > if ",\n" b append then
+        else
+            k 0 = if "{\n" b append then
+            k c citems length = if
+                indent tabs b append  "}" b append
+                cnodes pop drop  next pop drop  inds pop drop
+                cnodes length 0 > if ",\n" b append then
+            else
+                k 1 + next length 1 - next ->@
+                k c cdes @ ->{ d }
+                d length 0 > if d " = " str+ else "" then ->{ pre }
+                lead b append  pre b append
+                k c citems @ ->{ x }
+                x cgroup ifnot  x cleaf b append  ",\n" b append  else
+                    x ci-flat ->{ fl }
+                    inner 8 * pre char-count + fl char-count + ci-width <= if  fl b append  ",\n" b append
+                    else  x cnodes push  0 next push  inner inds push  then
+                then
+            then
+        then
+    repeat
+    b to-string ;
+
+# ( table run -- start ) Interns a run of entries in a table: where an
+# identical run starts, or where the run is added.
+: intern ((string list) (string list))
+    ->{ table run }
+    run length 0 = if 0 ret then
+    table length 1 + run length table length 1 + min - ->{ tries }
+    tries 0 do start
+        true ->{ same }
+        run length 0 do i
+            start i + table length < if start i + table @ i run @ = else false then ifnot  false ->same  run length ->i  then
+        loop
+        same if start ret then
+    loop
+    table length ->{ at }
+    run length 0 do i  i run @ table push  loop
+    at ;
+
+# ----------------------------------------------------------------------------
+# The runtime's text
+
+struct runtime
+    rt-types string
+    # t1k.h without its T1K_RUNTIME part, for a program's header.
+    rt-iface string
+    rt-portable string
+    rt-c4 string
+    rt-vm string
+    rt-license (string list)
+    rt-abi string
+end
+
+: spdx? (string) "// SPDX-" starts-with? ;
+
+# ( s -- s' ) A file's text without its SPDX lines, and the blank lines
+# that start it.
+: rt-body (string)
+    ->{ s }
+    new-string-list ->{ ls }
+    s split-lines ->{ all }
+    all length 0 do i  i all @ spdx? ifnot i all @ ls push then  loop
+    0 ->{ k }
+    begin k ls length < if k ls @ trim length 0 = else false then while k 1 + ->k repeat
+    new-string-list ->{ out }
+    ls length k do i  i ls @ out push  loop
+    out "\n" join ;
+
+: runtime-of (string string string string)
+    ->{ header portable c4 vm }
+    runtime new ->{ rt }
+    header split-lines ->{ hl }
+    new-string-list ->{ pub }
+    false ->{ inside }
+    hl length 0 do i
+        i hl @ ->{ l }
+        l "#ifdef T1K_RUNTIME" = if true ->inside else
+        l "#endif /* T1K_RUNTIME */" = if false ->inside else
+        inside ifnot l pub push then
+        then then
+    loop
+    "0" rt ->rt-abi
+    hl length 0 do i
+        i hl @ "#define T1K_ABI " starts-with? if  i hl @ 16 drop-front trim rt ->rt-abi  hl length ->i  then
+    loop
+    header rt-body rt ->rt-types
+    pub "\n" join rt-body rt ->rt-iface
+    portable rt-body rt ->rt-portable  c4 rt-body rt ->rt-c4  vm rt-body rt ->rt-vm
+    new-string-list ->{ lic }
+    hl length 0 do i  i hl @ spdx? if i hl @ 3 drop-front lic push then  loop
+    lic rt ->rt-license
+    rt ;
+
+# ----------------------------------------------------------------------------
+# Names
+
+: alnum-byte? (u8) ->{ c } c 48u8 >= c 57u8 <= and c 65u8 >= c 90u8 <= and or c 97u8 >= c 122u8 <= and or ;
+
+# ( s -- id ) A C identifier from a T1K name: letters, digits and
+# underscores kept, every other character an underscore, and the namespace
+# dropped.
+: c-ident (string)
+    ->{ s }
+    0 ->{ from }
+    s length 1 > if
+        s length 1 - 0 do i  i s @ 58u8 = i 1 + s @ 58u8 = and if i 2 + ->from then  loop
+    then
+    new-buffer ->{ b }
+    s length from do i
+        i s @ ->{ c }
+        c alnum-byte? c 95u8 = or if c b push else
+            # One underscore per character: none for a UTF-8 continuation.
+            c 192u8 and 128u8 <> if 95u8 b push then
+        then
+    loop
+    b to-string ;
+
+: c-keywords ()
+    "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Bool _Complex _Imaginary _Alignas _Alignof _Atomic _Generic _Noreturn _Static_assert _Thread_local"
+    words-list ;
+
+: strs-has? ((string list) string) ->{ l x } l length 0 do i  i l @ x = if true ret then  loop  false ;
+
+# Writing a program: its tables, layouts and names at hand (spec's Writer).
+struct writer
+    wp program
+    wtg target
+    wlay layouts
+    wts types
+    tags (int string map)
+    members (int (string list) map)
+    objnames (int string map)
+end
+
+: type-idx (int writer)
+    ->{ t w }
+    w wp ptypes length 0 do i  i w wp ptypes @ t = if i ret then  loop
+    "type " t w wts tname str+ " has no descriptor" str+ gen-fail 0 ;
+
+: type-ref (int writer) type-idx ->{ i } "&t1k_types[" i to-string str+ "]" str+ ;
+
+: tag-of (int writer) ->{ t w } t w tags @? if t w tags @ else "t1s_" t to-string str+ then ;
+
+: member-name (int int writer)
+    ->{ t j w }
+    t w members @? if j t w members @ length < if j t w members @ @ ret then then
+    "m" j to-string str+ ;
+
+: obj-name (hobj writer) ->{ a w } a id w objnames @? if a id w objnames @ else "t1k_obj_" a id to-string str+ then ;
+
+# ( t w -- s ) The C type of an instance of a structure or array type.
+: inst-type (int writer) ->{ t w } t w wts array? if "t1k_array" else "struct " t w tag-of str+ then ;
+
+# ( a w -- s ) The C expression of a static object: its owners' homes, out
+# to the top-level object or storage.
+: home-c (hobj writer)
+    ->{ a w }
+    w wp pimage ->{ img }
+    new-string-list ->{ hsteps }
+    a ->{ cur }
+    img iobjs length 1 + 0 do i
+        cur id img owners @? if
+            cur id img owners @ ->{ o }
+            o oidx 0 >= if "[" o oidx to-string str+ "]" str+ hsteps push then
+            o oelt 0 >= if "." o oty o oelt w member-name str+ hsteps push then
+            o holder ->cur
+        else
+            img iobjs length 1 + ->i
+        then
+    loop
+    cur w obj-name ->{ s }
+    hsteps length 0 do i  s hsteps length 1 - i - hsteps @ str+ ->s  loop
+    s ;
+
+# ( w -- order ) The structure types of the descriptor table, each after the
+# types it embeds, as C needs.
+: struct-order (writer)
+    ->{ w }
+    new-int-list ->{ sts }
+    w wp ptypes length 0 do i  i w wp ptypes @ w wlay struct-layout? if i w wp ptypes @ sts push then  loop
+    new-int-list ->{ done }
+    sts length 1 + 0 do round
+        sts length 0 do i
+            i sts @ ->{ t }
+            done t ints-has? ifnot
+                t w wlay embedded-of ->{ es }
+                true ->{ ready }
+                es length 0 do k
+                    k es @ ety ->{ d }
+                    sts d ints-has? done d ints-has? not and if false ->ready then
+                loop
+                ready if t done push then
+            then
+        loop
+    loop
+    done length sts length <> if "embedding cycle in the descriptor table" gen-fail then
+    done ;
+
+# ( w -- ) Names for the structures and their members: from the program's
+# names, made into C identifiers that clash with nothing.
+: name-types (writer)
+    ->{ w }
+    new-string-list ->{ taken }
+    c-keywords ->{ kws }
+    w struct-order ->{ order }
+    order length 0 do q
+        q order @ ->{ t }
+        "t1s_" t w wts tname c-ident str+ ->{ base }
+        taken base strs-has? if base "_" str+ t to-string str+ else base then ->{ tg }
+        tg taken push
+        tg t w tags ->@
+        t w wts tget elts ->{ es }
+        new-string-list ->{ mnames }
+        es length 0 do j
+            j es @ name c-ident ->{ n }
+            n length 0 = if true else 0 n @ 48u8 >= 0 n @ 57u8 <= and then if "m" n str+ ->n then
+            kws n strs-has? n "hdr" = or if n "_" str+ ->n then
+            mnames n strs-has? if n "_" str+ j to-string str+ ->n then
+            n mnames push
+        loop
+        mnames t w members ->@
+    loop ;
+
+# ----------------------------------------------------------------------------
+# Structures
+
+: member-decl (int int elt writer)
+    ->{ t j e w }
+    w wtg e ty sto-of-type c-type ->{ ctyp }
+    e ekind ek-field = if ctyp t j w member-name declare ";" str+ ret then
+    e ekind ek-fields = if ctyp t j w member-name declare "[" str+ e len to-string str+ "];" str+ ret then
+    e ekind ek-embed = if e ty w inst-type " " str+ t j w member-name str+ ";" str+ ret then
+    e ty w inst-type " " str+ t j w member-name str+ "[" str+ e len to-string str+ "];" str+ ;
+
+# ( t w -- s ) The C structure of a type and the assertion that C lays it out
+# as layout.t1 does.
+: struct-def (int writer)
+    ->{ t w }
+    t w wlay struct-layout ->{ l }
+    t w wts tget elts ->{ es }
+    t w tag-of ->{ tg }
+    new-string-list ->{ lines }
+    "/* " t w wts tname c-comment str+ " */" str+ lines push
+    "struct " tg str+ " {" str+ lines push
+    "\tconst t1k_type *hdr;" lines push
+    es length 0 do j  "\t" t j j es @ w member-decl str+ lines push  loop
+    "};" lines push
+    "_Static_assert(sizeof(struct " tg str+ ") == " str+ l lsize to-string str+ lines push
+    es length 0 do j
+        "\t&& offsetof(struct " tg str+ ", " str+ t j w member-name str+ ") == " str+ j l loffs @ to-string str+ lines push
+    loop
+    lines length 1 - lines @ "," str+ lines length 1 - lines ->@
+    "\t\"t1k: struct " tg str+ " is not laid out for the target (see t1k --target)\");" str+ lines push
+    lines "\n" join ;
+
+# ----------------------------------------------------------------------------
+# Static objects
+
+# ( s k x r w -- text ok ) A slot of class s holding (k, x, r); not ok for a
+# zero or null one.
+: slot-init (int u8 i64 hobj writer)
+    ->{ s k x r w }
+    k k-none = if "" false ret then
+    k ref-kind? if
+        s sto-ref = if "(void *)&" r w home-c str+ true ret then
+        "reference in an integer slot" gen-fail
+    then
+    k k-type = if
+        s sto-ref = if "(void *)" x ^int w type-ref str+ true ret then
+        "reference in an integer slot" gen-fail
+    then
+    s sto-ref = if "integer in a reference slot" gen-fail then
+    x 0i64 = if "" false ret then
+    w wtg s k x c-num true ;
+
+# ( c off w -- s ) The C address of element off of an object's storage.
+: data-ref (hobj int writer)
+    ->{ c o w }
+    c w home-c ->{ h }
+    o 0 = c w wp pimage top? and if "(void *)" h str+ ret then
+    "(void *)&" h str+ "[" str+ o to-string str+ "]" str+ ;
+
+# ( a w -- c ) The initializer of a static structure or array instance, its
+# embedded instances' with it.
+: inst-init (hobj writer)
+    ->{ a0 w }
+    w wts ->{ ts }
+    ci-group ->{ root }
+    new-hobj-list ->{ todo }  new-cinit-list ->{ into }
+    a0 todo push  root into push
+    begin todo length 0 > while
+        todo pop ->{ a }  into pop ->{ c }
+        a tag h-array = if
+            ".hdr" a ty w type-ref ci-leaf c ci-add
+            a chunk? if
+                ".data" a chunk a off w data-ref ci-leaf c ci-add
+                ".len" a len to-string ci-leaf c ci-add
+            then
+        else a tag h-struct = if
+            ".hdr" a ty w type-ref ci-leaf c ci-add
+            a ty ts tget elts ->{ es }
+            es length 0 do j
+                j es @ ->{ e }
+                "." a ty j w member-name str+ ->{ d }
+                e ekind ek-field = if
+                    e ty sto-of-type e off a fk @ e off a fw @ e off a fr @ w slot-init ->{ txt ok }
+                    ok if d txt ci-leaf c ci-add then
+                then
+                e ekind ek-embed = if
+                    ci-group ->{ sub }  d sub c ci-add
+                    e off a fe @ todo push  sub into push
+                then
+                e ekind ek-fields = if
+                    e off a fa @ ->{ ch }
+                    ci-group ->sub
+                    false ->{ any }
+                    ch chunk-size 0 do i
+                        e ty sto-of-type ch i chunk-slot w slot-init ->{ t2 ok2 }
+                        ok2 if true ->any then
+                        "" ok2 if t2 else "0" then ci-leaf sub ci-add
+                    loop
+                    any if d sub c ci-add then
+                then
+                e ekind ek-embeds = if
+                    e off a fa @ ->ch
+                    ci-group ->sub  d sub c ci-add
+                    ch chunk-size 0 do i
+                        ch i chunk-slot ->{ k3 x3 r3 }
+                        k3 ref-kind? ifnot "embedded array of instances without its instances" gen-fail then
+                        ci-group ->{ inst }  "" inst sub ci-add
+                        r3 todo push  inst into push
+                    loop
+                then
+            loop
+        else
+            a tag h-arena = if "an arena cannot be static data" gen-fail then
+            "storage is not an instance" gen-fail
+        then then
+    repeat
+    root ;
+
+# ( a w -- refs ) The top-level objects a static object's initializer
+# refers to, in order: a walk whose work list holds objects to look into
+# and runs of references already found.
+: refs-of (hobj writer)
+    ->{ a0 w }
+    w wp pimage ->{ img }
+    w wts ->{ ts }
+    new-hobj-list ->{ out }
+    new-hobj-list ->{ todo-obj }  new-hobj-list-list ->{ todo-refs }
+    a0 todo-obj push  new-hobj-list todo-refs push
+    begin todo-obj length 0 > while
+        todo-obj pop ->{ a }  todo-refs pop ->{ rs }
+        a tag h-nil = if
+            rs length 0 do i  i rs @ out push  loop
+        else
+            # The items of a, in order, then pushed last first.
+            new-hobj-list ->{ iobj }  new-hobj-list-list ->{ irefs }
+            w wp pw wheap nil ->{ nilo }
+            a tag h-array = if
+                a chunk? if new-hobj-list ->{ one }  a chunk img top-of one push  nilo iobj push  one irefs push then
+            then
+            a tag h-struct = if
+                new-hobj-list ->{ fr0 }
+                a slot-refs ->{ srefs }
+                srefs length 0 do i  i srefs @ img top-of fr0 push  loop
+                nilo iobj push  fr0 irefs push
+                a ty ts tget elts ->{ es }
+                es length 0 do j
+                    j es @ ->{ e }
+                    e ekind ek-embed = if  e off a fe @ iobj push  new-hobj-list irefs push  then
+                    e ekind ek-fields = if
+                        new-hobj-list ->{ crefs }
+                        e off a fa @ slot-refs ->srefs
+                        srefs length 0 do i  i srefs @ img top-of crefs push  loop
+                        nilo iobj push  crefs irefs push
+                    then
+                    e ekind ek-embeds = if
+                        e off a fa @ slot-refs ->srefs
+                        srefs length 0 do i  i srefs @ iobj push  new-hobj-list irefs push  loop
+                    then
+                loop
+            then
+            a tag h-chunk = if
+                a slot-refs ->srefs
+                a id img chunks @? if a id img chunks @ cinst else false then if
+                    srefs length 0 do i  i srefs @ iobj push  new-hobj-list irefs push  loop
+                else
+                    new-hobj-list ->{ cr2 }
+                    srefs length 0 do i  i srefs @ img top-of cr2 push  loop
+                    nilo iobj push  cr2 irefs push
+                then
+            then
+            iobj length 0 do i
+                iobj length 1 - i - iobj @ todo-obj push  iobj length 1 - i - irefs @ todo-refs push
+            loop
+        then
+    repeat
+    out ;
+
+# ( roots w -- order ahead ) The top-level static objects in the order C
+# needs them, each after the ones it refers to, and those referred to
+# before they are defined, which are declared ahead: a depth-first walk.
+: static-order ((hobj list) writer)
+    ->{ roots w }
+    new-hobj-list ->{ done }  new-int-bool-map ->{ done? }
+    new-hobj-list ->{ ahead }  new-int-bool-map ->{ ahead? }
+    new-int-bool-map ->{ on-path }
+    new-hobj-list ->{ stk }  new-hobj-list-list ->{ prefs }  new-int-list ->{ pnext }
+    roots length 0 do r
+        r roots @ ->{ a }
+        a id done? @? a id on-path @? or ifnot
+            a stk push  a w refs-of prefs push  0 pnext push  true a id on-path ->@
+            begin stk length 0 > while
+                stk length 1 - stk @ ->{ x }
+                pnext length 1 - pnext @ ->{ k }
+                prefs length 1 - prefs @ ->{ ds }
+                k ds length = if
+                    stk pop drop  prefs pop drop  pnext pop drop
+                    x id on-path Z->@
+                    x done push  true x id done? ->@
+                else
+                    k 1 + pnext length 1 - pnext ->@
+                    k ds @ ->{ d }
+                    d id done? @? ifnot
+                        d id on-path @? if
+                            d id ahead? @? ifnot  d ahead push  true d id ahead? ->@  then
+                        else
+                            d stk push  d w refs-of prefs push  0 pnext push  true d id on-path ->@
+                        then
+                    then
+                then
+            repeat
+        then
+    loop
+    done ahead ;
+
+# ( a w -- decl init ) A top-level static object: its declaration and
+# initializer.
+: static-def (hobj writer)
+    ->{ a w }
+    w wp pimage ->{ img }
+    a w obj-name ->{ nm }
+    a tag h-struct = a tag h-array = or if
+        "static const " a ty w inst-type str+ " " str+ nm str+ ->{ decl }
+        decl  a w inst-init 0 decl char-count 4 + ci-render ret
+    then
+    a tag h-arena = if "an arena cannot be static data" gen-fail then
+    a id img chunks @? ifnot "storage without a type" gen-fail then
+    a id img chunks @ ->{ cinf }
+    a chunk-size ->{ nslot }
+    nslot 1 max ->{ n }
+    cinf cinst if
+        "static const " cinf celem w inst-type str+ " " str+ nm str+ "[" str+ n to-string str+ "]" str+ ->decl
+        ci-group ->{ g }
+        nslot 0 do i
+            a i chunk-slot ->{ k x r }
+            k ref-kind? ifnot "array of instances without its instances" gen-fail then
+            "" r w inst-init g ci-add
+        loop
+        decl  g 0 decl char-count 4 + ci-render ret
+    then
+    cinf celem sto-of-type ->{ s }
+    "static const " w wtg s c-type nm declare str+ "[" str+ n to-string str+ "]" str+ ->decl
+    # Bytes: a string literal, with room for the terminating null the
+    # literal brings, which the array views leave out.
+    true ->{ allb }
+    nslot 0 do i  a i chunk-slot drop drop k-u8 <> if false ->allb then  loop
+    s 0 = allb and if
+        "static const " w wtg s c-type nm declare str+ "[" str+ nslot 1 + to-string str+ "]" str+ ->decl
+        new-int-list ->{ cps }
+        nslot 0 do i  a i chunk-slot drop nip ^int 255 and cps push  loop
+        decl  cps 64 c-string-pieces "\n\t" join ret
+    then
+    ci-group ->g
+    nslot 0 do i
+        s a i chunk-slot w slot-init ->{ t ok }
+        "" ok if t else "0" then ci-leaf g ci-add
+    loop
+    decl  g 0 decl char-count 4 + ci-render ;
+
+# ( order w -- kept ) Names the static objects in the order they are
+# written, objects t1k_obj_N and storage t1k_data_N, and shares what would
+# be written twice: storage, which is never a value, and views of arrays of
+# bytes or references, which = compares element by element.
+: name-objects ((hobj list) writer)
+    ->{ order w }
+    new-hobj-list ->{ kept }
+    new-string-hobj-map ->{ seen }
+    0 ->{ no }  0 ->{ nd }
+    order length 0 do i
+        i order @ ->{ a }
+        a id w wp pimage chunks @? ->{ isdata }
+        isdata if true else
+            a tag h-array = if a ty w wts tget ->{ ti } ti tkind tk-array = if ti embedded not else false then else false then
+        then ->{ shareable }
+        isdata if "t1k_data_" nd to-string str+ else "t1k_obj_" no to-string str+ then ->{ nm }
+        nm a id w objnames ->@
+        false ->{ shared }
+        shareable if
+            a w static-def ->{ decl init }
+            decl nm "" str-replace " = " str+ init str+ ->{ key }
+            key seen @? if
+                key seen @ w obj-name a id w objnames ->@
+                true ->shared
+            else
+                a key seen ->@
+            then
+        then
+        shared ifnot
+            a kept push
+            isdata if nd 1 + ->nd else no 1 + ->no then
+        then
+    loop
+    kept ;
+
+# ----------------------------------------------------------------------------
+# The code listing
+
+: sto-name (int) ->{ s } "u8 u16 u32 u64 i8 i16 i32 i64 bool int ref" words-list ->{ l } s 0 >= s l length < and if s l @ else "?" s to-string str+ then ;
+
+# ( c w -- s ) What a constant is, for a comment: a string's text, a type's
+# name, or the object's C name.
+: const-text (int writer)
+    ->{ c w }
+    c w wp pconsts length < ifnot "?" c to-string str+ ret then
+    c w wp pconsts @ ->{ k }
+    k cdesc 0 >= if "type " k cdesc w wts tname str+ ret then
+    k cobj ->{ a }
+    a w wp pw wheap read-bytes ->{ bs msg }
+    msg length 0 = if
+        bs utf8-decode ->{ cps ok }
+        ok ifnot a w home-c ret then
+        cps length 32 > if
+            new-int-list ->{ t }  32 0 do i  i cps @ t push  loop
+            46 t push  46 t push  46 t push
+            t ->cps
+        then
+        cps c-string-cps ret
+    then
+    a tag h-struct = a tag h-array = or a tag h-arena = or if a ty w wts tname ret then
+    a w home-c ;
+
+: hex-digit (int) ->{ d } d 10 < if d 48 + else d 87 + then ^u8 ;
+
+: hex-word (int)
+    ->{ x }
+    10 string new make ->{ s }
+    48u8 0 s ->@  120u8 1 s ->@
+    8 0 do i  x 28 i 4 * - >> 15 and hex-digit i 2 + s ->@  loop
+    s ;
+
+: fld-text (fld writer)
+    ->{ f w }
+    f fk ->{ k }
+    k f-r = if "r" f fv to-string str+ ret then
+    k f-w = if "w" f fv to-string str+ ret then
+    k f-rs = if "rs" f fv to-string str+ ret then
+    k f-ws = if "ws" f fv to-string str+ ret then
+    k f-fnat = if f fv w wp poffsets length < if f fv w wp poffsets @ else 0 then to-string ret then
+    f fv to-string ;
+
+# ( l labels base -- off ) Where a label is, by offset in the code; 0 if
+# it is nowhere.
+: label-at (int (int int map) int) ->{ l labels base } l labels @? if l labels @ base + else 0 then ;
+
+# ( x labels base w -- s ) An instruction, as its comment says it: its
+# mnemonic, then its operands (slots as r3 and w5, jumps by the offset they
+# go to), and what it names (a function, an extern, a constant).
+: describe (ri (int int map) int writer)
+    ->{ x labels base w }
+    x rtag ri-tcase = if
+        new-string-list ->{ cs }
+        x rtys length 0 do i
+            i x rtys @ ->{ tyi }
+            tyi w wp ptypes length < if tyi w wp ptypes @ w wts tname else "?" then " " str+
+            i x rlabs @ labels base label-at to-string str+ cs push
+        loop
+        "TCASE r" x rslot to-string str+ ": " str+ cs ", " join str+ ret
+    then
+    x rtag ri-i <> if "" ret then
+    x ro ->{ o }  x rfs ->{ fs }
+    new-string-list ->{ shown }
+    o ro-kw64 = fs length 3 = and if 1 fs @ fk f-u32 = 2 fs @ fk f-u32 = and else false then if
+        0 fs @ w fld-text shown push
+        2 fs @ fv ^u64 32 << 1 fs @ fv ^u64 or ^i64 to-string shown push
+    else
+        fs length 0 do i
+            i fs @ ->{ f }
+            f fld-label 0 >= if f fv labels base label-at to-string else f w fld-text then shown push
+        loop
+    then
+    "" ->{ extra }
+    o ro-call = o ro-callf = or fs length 4 = and if 3 fs @ fk f-fnat = if
+        3 fs @ fv ->{ g }
+        " " g w wp pfns length < if g w wp pfns @ cfname else "?" g to-string str+ then str+ ->extra
+    then then
+    o ro-extern = fs length 3 = and if 2 fs @ fk f-u32 = if
+        2 fs @ fv ->{ e }
+        " " e w wp pw externs length < if e w wp pw externs @ xname else "?" e to-string str+ then str+ ->extra
+    then then
+    o ro-kr = o ro-newk = or fs length 2 = and if 1 fs @ fk f-u16 = if " " 1 fs @ fv w const-text str+ ->extra then then
+    o ro-tostr = fs length 3 = and if 2 fs @ fk f-u8 = if " " 2 fs @ fv sto-name str+ ->extra then then
+    o ro-print = o ro-println = or fs length 2 = and if 1 fs @ fk f-u8 = if " " 1 fs @ fv sto-name str+ ->extra then then
+    o ro-name shown length 0 > if " " shown " " join str+ str+ then extra str+ ;
+
+# ( num w -- listing notes-pc notes-what ) The code: each function's
+# instructions, a line each, with its words, its offset in words and what it
+# does; and the notes by offset.
+: code-listing ((int array) writer)
+    ->{ num w }
+    w wp pcode length ->{ total }
+    total to-string length ->{ width }
+    new-string-list ->{ lines }
+    new-int-list ->{ npc }  new-string-list ->{ nwhat }
+    w wp pfns length 0 do i
+        i w wp pfns @ ->{ f }
+        i w wp poffsets @ ->{ base }
+        f cfcode assemble ->{ a }
+        lines length 0 > if "" lines push then
+        "\t/* " f cfname c-comment str+ ": " str+ f cfnr to-string str+ " object and " str+ f cfnw to-string str+ " word slots */" str+
+        lines push
+        new-int-list ->{ inside }
+        a acode length 0 do k
+            k a acode @ ->{ x }
+            k a astarts @ ->{ at }
+            x rtag ri-note = if  base at + npc push  x rnote nwhat push  then
+            x rtag ri-inl = if
+                x rfn inside push
+                "\t/* " x rfn w wp pfns length < if x rfn w wp pfns @ cfname else "?" x rfn to-string str+ then c-comment str+
+                ", inlined: */" str+ lines push
+            then
+            x rtag ri-inlend = if
+                inside length 0 > if
+                    inside length 1 - inside @ ->{ g }
+                    "\t/* end of " g w wp pfns length < if g w wp pfns @ cfname else "?" g to-string str+ then c-comment str+
+                    " */" str+ lines push
+                    inside pop drop
+                then
+            then
+            x num a alabels w wp poffsets at x ri-length ri-encode ->{ ws }
+            ws length 0 > if
+                new-string-list ->{ hs }
+                ws length 0 do q  q ws @ hex-word hs push  loop
+                hs ", " join "," str+ ->{ txt }
+                "\t" txt 24 pad-to str+ " /* " str+ base at + to-string width pad-front str+ "  " str+
+                x a alabels base w describe c-comment str+ " */" str+ lines push
+            then
+        loop
+    loop
+    lines "\n" join npc nwhat ;
+
+# ----------------------------------------------------------------------------
+# Externs and the host interface
+
+: used-externs (writer)
+    ->{ w }
+    w wp pw externs length make-bool-array ->{ usedx }
+    w wp pfns length 0 do i
+        i w wp pfns @ cfcode ->{ c }
+        c length 0 do k
+            k c @ ->{ x }
+            x rtag ri-i = x ro ro-extern = and x rfs length 3 = and if 2 x rfs @ fv ->{ e } e usedx length < if true e usedx ->@ then then
+        loop
+    loop
+    new-int-list ->{ out }
+    usedx length 0 do i  i usedx @ if i out push then  loop
+    out ;
+
+: extern-field (extern-fn writer)
+    ->{ e w }
+    new-string-list ->{ ps }  "void *user" ps push
+    e xparams length 0 do j  w wtg j e xparams @ sto-of-type c-type " a" str+ j to-string str+ ps push  loop
+    "void" ->{ rty }
+    e xresults length 1 = if w wtg 0 e xresults @ sto-of-type c-type ->rty then
+    e xresults length 2 >= if
+        e xresults length 0 do j  w wtg j e xresults @ sto-of-type c-type " *r" str+ j to-string str+ ps push  loop
+    then
+    rty " (*" str+ e xcname str+ ")(" str+ ps ", " join str+ ")" str+ ;
+
+# ( w pre -- s ) The function the VM's EXTERN calls.
+: extern-call (writer string)
+    ->{ w pre }
+    new-string-list ->{ lines }
+    "static int" lines push
+    "t1k_extern_call(t1k_vm *vm, uint32_t e, void **r, uint64_t *w)" lines push
+    "{" lines push
+    "\tconst " pre str+ "_externs *x = (const " str+ pre str+ "_externs *)vm->externs;" str+ lines push
+    "" lines push  "\t(void)r;" lines push  "\t(void)w;" lines push  "\tswitch (e) {" lines push
+    w used-externs ->{ ue }
+    ue length 0 do q
+        q ue @ ->{ i }
+        i w wp pw externs @ ->{ e }
+        "\tcase " i to-string str+ ": {\t/* " str+ e xname c-comment str+ " */" str+ lines push
+        e xparams length 0 do j  "\t\t" w wtg j e xparams @ sto-of-type c-type str+ " a" str+ j to-string str+ ";" str+ lines push  loop
+        e xresults length 0 do j  "\t\t" w wtg j e xresults @ sto-of-type c-type str+ " r" str+ j to-string str+ ";" str+ lines push  loop
+        "" lines push
+        "\t\tif (!x || !x->" e xcname str+ ") {" str+ lines push
+        "\t\t\treturn t1k_abort(vm, T1K_ERR_EXTERN, " e xname ": the host gave no C function " str+ e xcname str+ c-string str+ ");" str+
+        lines push
+        "\t\t}" lines push
+        0 ->{ nr }  0 ->{ nw }
+        e xparams length 0 do j
+            j e xparams @ sto-of-type ->{ s }
+            s sto-ref = if  "\t\ta" j to-string str+ " = r[" str+ nr to-string str+ "];" str+ lines push  nr 1 + ->nr
+            else  "\t\ta" j to-string str+ " = (" str+ w wtg s c-type str+ ")w[" str+ nw to-string str+ "];" str+ lines push  nw 1 + ->nw  then
+        loop
+        new-string-list ->{ args }  "vm->user" args push
+        e xparams length 0 do j  "a" j to-string str+ args push  loop
+        e xresults length 2 >= if e xresults length 0 do j  "&r" j to-string str+ args push  loop then
+        "x->" e xcname str+ "(" str+ args ", " join str+ ");" str+ ->{ call }
+        e xresults length 1 = if "\t\tr0 = " call str+ else "\t\t" call str+ then lines push
+        e xresults length 0 do j
+            j e xresults @ sto-of-type ->s
+            s sto-bool = if "r" j to-string str+ " != 0" str+ else
+            s sto-int = if "(uint64_t)(int64_t)r" j to-string str+ else
+            s sto-ref = if "(uint64_t)0" else
+            s ik-signed? if "(uint64_t)(int64_t)r" j to-string str+ else "(uint64_t)r" j to-string str+ then
+            then then then ->{ v }
+            "\t\tw[" j to-string str+ "] = " str+ v str+ ";" str+ lines push
+        loop
+        "\t\tbreak;" lines push  "\t}" lines push
+    loop
+    "\t}" lines push  "\treturn T1K_RUNNING;" lines push  "}" lines push
+    lines "\n" join ;
+
+# ( w pre -- s ) The context type, with the bounds the analysis found.
+: ctx-type (writer string)
+    ->{ w pre }
+    w wp pbounds ->{ b }
+    "The context of the program, all the memory it needs but its heap: at most " b bos "object slot" plural str+
+    " and " str+ b bws "word slot" plural str+ " in its windows, " str+ b brs "call" plural str+ " deep, and " str+
+    b bfs "byte" plural str+ " of frames." str+ wrap-comment
+    "\ntypedef struct {\n\tt1k_vm vm;\n\tvoid *os[" str+ b bos 1 + to-string str+ "];\n\tuint64_t ws[" str+
+    b bws 1 + to-string str+ "];\n\tt1k_ret rs[" str+ b brs 1 + to-string str+ "];\n\tt1k_cell fs[" str+
+    b bfs 8 + 1 - 8 / 1 + to-string str+ "];\n} " str+ pre str+ "_ctx;" str+ ;
+
+# ( w pre -- decls ) The rest of what a host sees of the program, after its
+# context: its externs' functions, its entry points' indices, its
+# descriptor.
+: host-decls (writer string)
+    ->{ w pre }
+    w used-externs ->{ ue }
+    new-string-list ->{ cnames }
+    ue length 0 do i  i ue @ w wp pw externs @ xcname cnames push  loop
+    cnames length 0 do i
+        0 ->{ c }  cnames length 0 do k  k cnames @ i cnames @ = if c 1 + ->c then  loop
+        c 1 > if "two externs name the C function " i cnames @ str+ gen-fail then
+    loop
+    pre c-ident upper ->{ up }
+    new-string-list ->{ ids }
+    w wp pentries length 0 do i  up "_ENTRY_" str+ i w wp pentries @ c-ident upper str+ ids push  loop
+    ids length 0 do i
+        0 ->c  ids length 0 do k  k ids @ i ids @ = if c 1 + ->c then  loop
+        c 1 > if "two entry points are both " i ids @ str+ " in C" str+ gen-fail then
+    loop
+    new-string-list ->{ out }
+    ue length 0 > if
+        new-buffer ->{ b }
+        "The C functions the program calls (extern), which its host gives in t1k_config: any left null fails the program when it calls it."
+        wrap-comment b append
+        "\ntypedef struct {\n" b append
+        ue length 0 do i  "\t" b append  i ue @ w wp pw externs @ w extern-field b append  ";\n" b append  loop
+        "} " pre str+ "_externs;" str+ b append
+        b to-string out push
+    then
+    new-buffer ->{ eb }
+    "/* The entry points, by index, for t1k_start. */\nenum {\n" eb append
+    ids length 0 do i  "\t" i ids @ str+ " = " str+ i to-string str+ ",\n" str+ eb append  loop
+    "};" eb append
+    eb to-string out push
+    "/* The program, for t1k_init. */\nextern const t1k_program " pre str+ "_program;" str+ out push
+    out ;
+
+: upper (string)
+    ->{ s }
+    s length string new make ->{ out }
+    s length 0 do i
+        i s @ ->{ c }
+        c 97u8 >= c 122u8 <= and if c 32u8 - ->c then
+        c i out ->@
+    loop
+    out ;
+
+# ----------------------------------------------------------------------------
+# The file
+
+: commented ((string list) (string list))
+    ->{ rows cs }
+    0 ->{ wd }
+    rows length 0 do i  wd i rows @ char-count max ->wd  loop
+    8 wd + 100 > if 0 ->wd then
+    new-buffer ->{ b }
+    rows length 0 do i  "\t" i rows @ wd pad-to str+ " /* " str+ i cs @ str+ " */\n" str+ b append  loop
+    b to-string ;
+
+: heading (string) "/*\n * " swap str+ "\n */" str+ ;
+
+: runtime-note (runtime string)
+    ->{ rt what }
+    new-buffer ->{ b }
+    "/*\n * " what str+ "\n" str+ b append
+    rt rt-license length 0 do i  " * " i rt rt-license @ str+ "\n" str+ b append  loop
+    " */" b append
+    b to-string ;
+
+: entry-list (program)
+    ->{ p }
+    new-string-list ->{ es }
+    p pentries length 0 do i  i p pentries @ c-ident es push  loop
+    es length 1 = if "the entry point " 0 es @ str+ ret then
+    "the entry points " es ", " join str+ ;
+
+: init-text (int int int int writer)
+    ->{ ioff t icnt stride w }
+    new-string-list ->{ fs }
+    ".off = " ioff to-string str+ fs push  ".type = " t w type-ref str+ fs push  ".count = " icnt to-string str+ fs push
+    stride 0 <> if ".stride = " stride to-string str+ fs push then
+    "{ " fs ", " join str+ " }" str+ ;
+
+: span-text (int int int)
+    ->{ ioff icnt stride }
+    "{ .off = " ioff to-string str+ ", .count = " str+ icnt to-string str+
+    stride 0 <> if ", .stride = " stride to-string str+ str+ then " }" str+ ;
+
+: ptr-text (string int int) ->{ table start icnt } icnt 0 = if "NULL" else "&" table str+ "[" str+ start to-string str+ "]" str+ then ;
+
+: names-table (string string (string list))
+    ->{ title var xs }
+    new-buffer ->{ b }
+    "/* " title str+ " */\nstatic const char *const " str+ var str+ "[" str+ xs length 1 max to-string str+ "] = {\n" str+ b append
+    xs length 0 do i  "\t" i xs @ c-string str+ ",\n" str+ b append  loop
+    "};" b append
+    b to-string ;
+
+# ( p rt pre cmain file -- c ) The C file of a compiled program.
+: emit-c (program runtime string bool string)
+    ->{ p rt pre cmain fname }
+    writer new ->{ w }
+    p w ->wp  p pw wtarget w ->wtg  p play w ->wlay  p pw wtypes w ->wts
+    new-int-string-map w ->tags  new-int-string-list-map w ->members  new-int-string-map w ->objnames
+    w name-types
+    w wtg ->{ tg }
+    new-hobj-list ->{ roots }
+    p pconsts length 0 do i  i p pconsts @ ->{ c }  c cdesc 0 < if c cobj p pimage top-of roots push then  loop
+    roots w static-order ->{ order0 ahead }
+    order0 w name-objects ->{ order }
+    new-string-list ->{ out }
+    # Banner.
+    fname length 0 > if fname else pre ".c" str+ then ->{ cfile }
+    cfile ".c" ends-with? if 0 cfile length 2 - cfile string new ->{ ex } ex sub  ex else cfile then ->{ exe }
+    cmain if
+        " * It has a main, which runs the program on standard input and output:\n *\n *     cc " cfile str+ " -o " str+ exe str+ "\n" str+
+    else
+        " * A C program drives it through its descriptor, " pre str+ "_program, with the\n" str+
+        " * calls of rt/t1k.h (docs/vm.md, \"The host interface\").\n" str+
+    then ->{ use }
+    "/*\n * " cfile str+ ": compiled by t1k from " str+ p entry-list str+ ". Do not edit.\n *\n" str+
+    " * Standalone C11: the T1K runtime is part of this file, all of it static\n * but the program's descriptor.\n" str+
+    use str+ " *\n * Target: " str+ tg ptr-bytes 8 * to-string str+ "-bit pointers, a " str+ tg int-bits to-string str+ "-bit std::int.\n */" str+
+    out push
+    "#if defined __GNUC__\n/* What of the runtime a program does not use is not worth a warning. */\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#endif"
+    out push
+    p pused ro-new ints-has? p pused ro-newk ints-has? or p pused ro-amake ints-has? or
+    p pused ro-scat ints-has? or p pused ro-tostr ints-has? or ->{ allocates }
+    new-string-list ->{ cfgk }  new-string-list ->{ cv }  new-string-list ->{ cc }
+    "T1K_RUNTIME" cfgk push  "1" cv push  "the runtime's own part of t1k.h" cc push
+    "T1K_INT_BITS" cfgk push  tg int-bits to-string cv push  "the width of std::int" cc push
+    "T1K_STRING_TYPE" cfgk push  p pw str-type w type-idx to-string cv push  "strings' type, in t1k_types" cc push
+    allocates if "T1K_ALLOCATES" cfgk push  "1" cv push  "it allocates: the collectors" cc push then
+    cmain if "T1K_HOSTED" cfgk push  "1" cv push  "the hosted main" cc push then
+    0 ->{ kw }  0 ->{ vw }
+    cfgk length 0 do i  kw i cfgk @ length max ->kw  vw i cv @ length max ->vw  loop
+    new-string-list ->{ defs }
+    cfgk length 0 do i  "#define " i cfgk @ kw pad-to str+ " " str+ i cv @ vw pad-to str+ " /* " str+ i cc @ str+ " */" str+ defs push  loop
+    "/* What the runtime needs to know of the program (rt/vm.c). */\n" defs "\n" join str+
+    allocates if
+        "\n/* The concurrent collector (rt/gc_c4.c), on Linux's interface, unless T1K_NO_C4. */\n#if defined __linux__ && !defined T1K_NO_C4\n#ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n#define T1K_C4 1\n#endif"
+    else "" then str+ out push
+    rt allocates if "The T1K runtime (rt/t1k.h, rt/gc_portable.c, rt/gc_c4.c, rt/vm.c)."
+    else "The T1K runtime (rt/t1k.h, rt/vm.c)." then runtime-note out push
+    rt rt-types out push
+    allocates if  rt rt-portable out push  rt rt-c4 out push  then
+    # The program.
+    "The program." heading out push
+    0 ->{ opw }
+    p pused length 0 do i  opw i p pused @ ro-name length max ->opw  loop
+    new-string-list ->{ opdefs }
+    p pused length 0 do i  "#define T1K_OP_" i p pused @ ro-name opw pad-to str+ " " str+ i to-string str+ opdefs push  loop
+    "/* The opcodes the program uses, numbered for it (docs/vm.md). */\n" opdefs "\n" join str+ out push
+    "_Static_assert(sizeof(void *) == " tg ptr-bytes to-string str+ " && sizeof(t1k_array) == " str+
+    p play larray lsize to-string str+ ",\n\t\"t1k: pointers are not " str+ tg ptr-bytes to-string str+
+    " bytes (see t1k --target)\");" str+ out push
+    w struct-order ->{ so }
+    so length 0 do i  i so @ w struct-def out push  loop
+    # The bytecode.
+    ro-count make-int-array ->{ num }
+    p pused length 0 do i  i i p pused @ num ->@  loop
+    num w code-listing ->{ listing npc nwhat }
+    "/* The code: each instruction's words, its offset and what it does. */\nstatic const uint32_t t1k_code["
+    p pcode length 1 max to-string str+ "] = {\n" str+ listing str+ "\n};" str+ out push
+    npc length 0 > if
+        # By offset: an insertion sort, which keeps the order of equal ones.
+        new-int-list ->{ order-n }
+        npc length 0 do i
+            order-n length ->{ at }
+            order-n length 0 do k  i npc @ k order-n @ npc @ < if  k ->at  order-n length ->k  then  loop
+            i at order-n insert
+        loop
+        new-buffer ->{ nb }
+        "/* What the instructions that read references read, by offset: the VM\n * names it when there is nothing to read. */\n" nb append
+        "#define T1K_NOTES " npc length to-string str+ "\n" str+ nb append
+        "static const t1k_note t1k_notes[" npc length to-string str+ "] = {\n" str+ nb append
+        order-n length 0 do k
+            k order-n @ ->{ jn }
+            "\t{ .pc = " jn npc @ to-string str+ ", .what = " str+ jn nwhat @ c-string str+ " },\n" str+ nb append
+        loop
+        "};" nb append
+        nb to-string out push
+    then
+    p porigin-pc length 0 > if
+        new-string-list ->{ orows }  new-string-list ->{ ocs }
+        p porigin-pc length 0 do i
+            "{ .pc = " i p porigin-pc @ to-string str+ ", .fn = " str+ i p porigin-fn @ to-string str+ " }," str+ orows push
+            i p porigin-fn @ ->{ orig }
+            orig p pfns length < if orig p pfns @ cfname else "" then c-comment ocs push
+        loop
+        "/* Code inlined from other functions: where each run of it, or of the\n * code around it, starts, by offset, and whose code it is, which an error\n * names. */\n"
+        "#define T1K_ORIGINS " str+ p porigin-pc length to-string str+ "\n" str+
+        "static const t1k_origin t1k_origins[" str+ p porigin-pc length to-string str+ "] = {\n" str+
+        orows ocs commented str+ "};" str+ out push
+    then
+    # The tables: instances to initialise, reference slots, super-types,
+    # then the functions and the type descriptors that point into them.
+    new-string-list ->{ inits }  new-string-list ->{ spans }  new-string-list ->{ sups }
+    new-string-list ->{ frows }  new-string-list ->{ fcs }
+    p pfns length 0 do i
+        i p pfns @ ->{ f }
+        new-string-list ->{ irun }
+        f cfinits length 0 do k  k f cfinits @ ->{ ini }  ini inoff ini inty ini incount ini instride w init-text irun push  loop
+        inits irun intern ->{ is }
+        new-string-list ->{ srun }
+        f cfspans length 0 do k  k f cfspans @ ->{ spx }  spx spoff spx spcount spx spstride span-text srun push  loop
+        spans srun intern ->{ ss }
+        new-string-list ->{ fs }
+        ".code = " i p poffsets @ to-string str+ fs push  ".nr = " f cfnr to-string str+ fs push
+        f cfframe 0 <> if ".frame = " f cfframe to-string str+ fs push then
+        f cfinits length 0 > if
+            ".ninits = " f cfinits length to-string str+ fs push
+            ".inits = " "t1k_inits" is f cfinits length ptr-text str+ fs push
+        then
+        f cfspans length 0 > if
+            ".nspans = " f cfspans length to-string str+ fs push
+            ".spans = " "t1k_spans" ss f cfspans length ptr-text str+ fs push
+        then
+        "{ " fs ", " join str+ " }," str+ frows push
+        f cfname c-comment fcs push
+    loop
+    p pused ro-subtype ints-has? ->{ need-supers }
+    new-string-list ->{ drows }
+    p ptypes length 0 do i
+        i p ptypes @ ->{ t }
+        new-string-list ->{ fs2 }
+        ".hdr = &t1k_types[0]" fs2 push  ".index = " i to-string str+ fs2 push
+        t w wts tget ->{ ti }
+        ti tkind tk-array = if
+            ".kind = T1K_KIND_ARRAY" fs2 push  ".size = " p play larray lsize to-string str+ fs2 push
+            ".esize = " t p play element-size drop to-string str+ fs2 push
+            ti embedded if  ".eflags = T1K_ELEM_INSTANCES" fs2 push  ".elem = " ti elem w type-ref str+ fs2 push
+            else ti elem sto-of-type sto-ref = if ".eflags = T1K_ELEM_REFS" fs2 push then then
+        else ti tkind tk-arena = if
+            ".kind = T1K_KIND_ARENA" fs2 push  ".size = " t p play instance-size drop to-string str+ fs2 push
+        else
+            t p play struct-layout? if
+                t p play struct-layout ->{ l }
+                ".kind = T1K_KIND_STRUCT" fs2 push  ".size = " l lsize to-string str+ fs2 push
+                t p play embedded-of ->{ emb }
+                new-string-list ->irun
+                emb length 0 do k  k emb @ ->{ x }  x eoff x ety x ecount x estride w init-text irun push  loop
+                inits irun intern ->is
+                emb length 0 > if
+                    ".ninits = " emb length to-string str+ fs2 push
+                    ".inits = " "t1k_inits" is emb length ptr-text str+ fs2 push
+                then
+                ti elts ->{ es }
+                new-string-list ->{ run }
+                es length 0 do j
+                    j es @ ->{ e }
+                    e ekind ek-field = if e ty sto-of-type sto-ref = if j l loffs @ 1 0 span-text run push then then
+                    e ekind ek-fields = if e ty sto-of-type sto-ref = if j l loffs @ e len tg ptr-bytes span-text run push then then
+                loop
+                spans run intern ->ss
+                run length 0 > if
+                    ".nspans = " run length to-string str+ fs2 push
+                    ".spans = " "t1k_spans" ss run length ptr-text str+ fs2 push
+                then
+            else
+                ".kind = T1K_KIND_OTHER" fs2 push
+            then
+        then then
+        need-supers if
+            new-string-list ->{ mine }
+            p ptypes length 0 do j  j i <> if t j p ptypes @ w wts subtype? if j to-string mine push then then  loop
+            sups mine intern ->{ us }
+            mine length 0 > if
+                ".nsupers = " mine length to-string str+ fs2 push
+                ".supers = " "t1k_supers" us mine length ptr-text str+ fs2 push
+            then
+        then
+        ".name = " t w wts tname c-string str+ fs2 push
+        ci-group ->{ g }
+        fs2 length 0 do k  "" k fs2 @ ci-leaf g ci-add  loop
+        g 1 9 ci-render drows push
+    loop
+    inits length 0 > if
+        "static const t1k_type t1k_types[" p ptypes length to-string str+ "];" str+ out push
+        new-buffer ->{ ib }
+        "/* Instances to initialise: in frames, and embedded in others. */\n" ib append
+        "static const t1k_inst t1k_inits[" inits length to-string str+ "] = {\n" str+ ib append
+        inits length 0 do i  "\t" i inits @ str+ ",\n" str+ ib append  loop
+        "};" ib append
+        ib to-string out push
+    then
+    spans length 0 > if
+        new-buffer ->{ sb }
+        "/* Reference slots, which the collector follows: in frames, and in instances. */\n" sb append
+        "static const t1k_span t1k_spans[" spans length to-string str+ "] = {\n" str+ sb append
+        spans length 0 do i  "\t" i spans @ str+ ",\n" str+ sb append  loop
+        "};" sb append
+        sb to-string out push
+    then
+    sups length 0 > if
+        ci-group ->g
+        sups length 0 do i  "" i sups @ ci-leaf g ci-add  loop
+        "/* Super-types, for subtype?, by index in t1k_types. */\nstatic const uint32_t t1k_supers[" sups length to-string str+
+        "] = " str+ g 0 40 ci-render str+ ";" str+ out push
+    then
+    "/* The functions: where their code starts, their windows, their frames. */\nstatic const t1k_fn t1k_fns["
+    p pfns length to-string str+ "] = {\n" str+ frows fcs commented str+ "};" str+ out push
+    new-buffer ->{ tb }
+    "/* The types the program has instances or values of. */\nstatic const t1k_type t1k_types[" tb append
+    p ptypes length to-string "] = {\n" str+ tb append
+    drows length 0 do i  "\t" i drows @ str+ ",\n" str+ tb append  loop
+    "};" tb append
+    tb to-string out push
+    # Static objects.
+    order length 0 > if
+        new-string-list ->{ sdefs }
+        "/* The objects the program was given when it was compiled, read-only. */" sdefs push
+        ahead length 0 do i  i ahead @ w static-def drop ";" str+ sdefs push  loop
+        order length 0 do i  i order @ w static-def ->{ decl init }  decl " = " str+ init str+ ";" str+ sdefs push  loop
+        sdefs "\n" join out push
+    then
+    # Constants.
+    p pconsts length 0 > if
+        new-string-list ->{ crows }  new-string-list ->{ ccs }
+        p pconsts length 0 do i
+            i p pconsts @ ->{ c }
+            c cdesc 0 >= if "(void *)" c cdesc w type-ref str+ else "(void *)&" c cobj w home-c str+ then "," str+ crows push
+            i w const-text c-comment ccs push
+        loop
+        "/* What CONST pushes. */\nstatic void *const t1k_consts[" p pconsts length to-string str+ "] = {\n" str+
+        crows ccs commented str+ "};" str+ out push
+    then
+    new-string-list ->{ erows }  new-string-list ->{ ecs }
+    p pentries length 0 do i  i p pentry-fns @ to-string "," str+ erows push  i p pentries @ c-comment ecs push  loop
+    "/* The functions of the entry points, by index (t1k_start). */\n#define T1K_ENTRIES " p pentries length to-string str+ "\n" str+
+    "static const uint32_t t1k_entries[" str+ p pentries length 1 max to-string str+ "] = {\n" str+ erows ecs commented str+ "};" str+
+    out push
+    w used-externs ->{ ue }
+    ue length 0 > if "static int t1k_extern_call(t1k_vm *vm, uint32_t e, void **r, uint64_t *w);" out push then
+    # The VM: a function per instruction the program uses, defined by the
+    # runtime, in a table by opcode.
+    new-buffer ->{ opsb }
+    "/* The instructions the program uses: a function each (rt/vm.c), by opcode. */\n" opsb append
+    p pused length 0 do i  "static t1k_op t1k_op_" i p pused @ ro-name lower-name str+ ";\n" str+ opsb append  loop
+    "static t1k_op *const t1k_ops[" p pused length to-string str+ "] = {\n" str+ opsb append
+    p pused length 0 do i  "\tt1k_op_" i p pused @ ro-name lower-name str+ ",\n" str+ opsb append  loop
+    "};" opsb append
+    opsb to-string out push
+    rt rt-vm out push
+    new-string-list ->{ fam }
+    p pused length 0 do i  i p pused @ ro-family ->{ fl }  fl length 0 > if fl fam push then  loop
+    fam length 0 > if
+        "/* The instructions the program uses of the runtime's families (rt/vm.c). */\n" fam "\n" join str+ out push
+    then
+    # The host interface: the context, the externs, the descriptor.
+    "The host interface." heading out push
+    w pre ctx-type out push
+    w pre host-decls ->{ hd }
+    hd length 0 do i  i hd @ out push  loop
+    ue length 0 > if w pre extern-call out push then
+    "The names of the entry points, by index." "t1k_entry_names" p pentries names-table out push
+    ue length 0 > if
+        new-string-list ->{ cn }
+        ue length 0 do i  i ue @ p pw externs @ xcname cn push  loop
+        "The C names of the externs, in the order of the structure." "t1k_extern_names" cn names-table out push
+    then
+    new-string-list ->{ fnn }
+    p pfns length 0 do i  i p pfns @ cfname fnn push  loop
+    "The names of the functions, by index, for messages." "t1k_fn_names" fnn names-table out push
+    "static int\nt1k_program_init(t1k_vm *vm, const t1k_config *config)\n{\n\t" pre str+ "_ctx *ctx = (" str+ pre str+
+    "_ctx *)(void *)vm;\n\n\treturn t1k_vm_init(vm, &" str+ pre str+
+    "_program, config, ctx->os, (uint32_t)(sizeof ctx->os / sizeof *ctx->os), ctx->ws, ctx->rs, ctx->fs);\n}" str+ out push
+    new-buffer ->{ progb }
+    "const t1k_program " pre str+ "_program = {\n" str+ progb append
+    "\t.abi = T1K_ABI,\n" progb append
+    "\t.name = " pre c-string str+ ",\n" str+ progb append
+    "\t.ctx_size = sizeof(" pre str+ "_ctx),\n" str+ progb append
+    "\t.nentries = " p pentries length to-string str+ ",\n" str+ progb append
+    "\t.entries = t1k_entry_names,\n" progb append
+    "\t.nexterns = " ue length to-string str+ ",\n" str+ progb append
+    "\t.externs = " ue length 0 = if "NULL" else "t1k_extern_names" then str+ ",\n" str+ progb append
+    "\t.nfns = " p pfns length to-string str+ ",\n" str+ progb append
+    "\t.fns = t1k_fn_names,\n" progb append
+    "\t.allocates = " allocates if "1" else "0" then str+ ",\n" str+ progb append
+    "\t.init = t1k_program_init,\n\t.start = t1k_vm_start,\n\t.run = t1k_vm_run,\n\t.stats = t1k_vm_stats,\n\t.fini = t1k_vm_fini,\n};"
+    progb append
+    progb to-string out push
+    cmain if
+        "int\nmain(void)\n{\n\tstatic " pre str+ "_ctx ctx;\n\n\treturn t1k_hosted(&" str+ pre str+ "_program, &ctx.vm);\n}" str+ out push
+    then
+    out "\n\n" join tidy ;

@@ -162,7 +162,7 @@ end
 # mod and or xor eqv min max; Un neg ++ -- not; Cmp < <= > >=; Shift << >>
 # rotl rotr; Count popcount clz ctz.
 
-: int-overflow (i64 u64) i128-string "std::int overflow (" swap + ")" + ;
+: int-overflow (i64 u64) i128-string "std::int overflow (" swap str+ ")" str+ ;
 
 # ( hi lo tg -- n msg ) The exact result if it fits std::int.
 : int-checked (i64 u64 target)
@@ -345,10 +345,10 @@ end
     ->{ x si di tg }
     di 0 < if
         si 3 = x 0i64 < and if
-            0i64 "overflow in conversion of " x ^u64 u64-string + " to std::int" + ret
+            0i64 "overflow in conversion of " x ^u64 u64-string str+ " to std::int" str+ ret
         then
         x tg int-fits? ifnot
-            0i64 "overflow in conversion of " x to-string + " to std::int" + ret
+            0i64 "overflow in conversion of " x to-string str+ " to std::int" str+ ret
         then
         x "" ret
     then
@@ -470,7 +470,7 @@ end
             c `b = c `B = or if 2 ->radix  2 ->from then
         then
     then
-    from stop >= if k-int 0i64 "invalid number constant: " w + ret then
+    from stop >= if k-int 0i64 "invalid number constant: " w str+ ret then
     # The magnitude, in a u64 while it fits, then in limbs.
     0u64 ->{ m }
     radix ^u64 ->{ r }
@@ -478,7 +478,7 @@ end
     bignum new ->{ b }
     stop from do i
         i body @ radix digit-value ->{ d }
-        d 0 < if k-int 0i64 "invalid number constant: " w + ret then
+        d 0 < if k-int 0i64 "invalid number constant: " w str+ ret then
         big? if
             radix d b bignum-step
         else
@@ -491,13 +491,13 @@ end
     loop
     # The value, as text, if it is out of range.
     big? if b bignum-string else m u64-string then ->{ digits }
-    minus m 0u64 <> big? or and if "-" digits + ->digits then
+    minus m 0u64 <> big? or and if "-" digits str+ ->digits then
     ik 0 < if
         tg int-bits 1 - 1u64 swap << ->{ lim }
         big? if true else minus if m lim > else m lim >= then then if
             k-int 0i64
-            "value " digits + " is out of range for std::int (" + tg int-bits to-string +
-            " bits)" + ret
+            "value " digits str+ " is out of range for std::int (" str+ tg int-bits to-string str+
+            " bits)" str+ ret
         then
         k-int  minus if 0u64 m - else m then ^i64  "" ret
     then
@@ -512,7 +512,7 @@ end
         then
     then
     bad if
-        k-int 0i64 "value " digits + " is out of range for std::" + ik ik-name + ret
+        k-int 0i64 "value " digits str+ " is out of range for std::" str+ ik ik-name str+ ret
     then
     ik ik-kind  minus if 0u64 m - else m then ^i64 ik norm  "" ;
 

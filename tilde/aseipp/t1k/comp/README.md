@@ -29,9 +29,17 @@ against spec before the next:
 | [`domain.t1`](domain.t1) | the analysis's abstract values, sets, stacks and states |
 | [`analysis.t1`](analysis.t1) | the flow analysis: the abstract heap, the call graph, the worklist |
 | [`checks.t1`](checks.t1) | on its fixed point: the call graph's order, exclusivity, freeze; analysing an entry point; the analysis dump |
-| [`t1kc.t1`](t1kc.t1) | the entry point: `--dump tokens\|code\|analysis`, `--run`, `--check`, `--analyze NAME` |
+| [`layout.t1`](layout.t1) | storage classes, and the layouts of structures, arrays and frames on a target |
+| [`image.t1`](image.t1) | static data: the objects compiled code refers to, and where each lives in C |
+| [`rcode.t1`](rcode.t1) | the VM's register code: opcodes, operands, their encoding, assembling |
+| [`lower.t1`](lower.t1) | stack code to register code, over a virtual stack |
+| [`opt.t1`](opt.t1) | inlining, copy propagation, immediates, coalescing, jumps |
+| [`select.t1`](select.t1) | from the call graph to code: a function per node, frames, dispatch trees, bounds |
+| [`emit.t1`](emit.t1) | the C file: the runtime, types, static objects, code, tables, the host interface |
+| [`t1kc.t1`](t1kc.t1) | the entry point: `--dump tokens\|code\|analysis`, `--run`, `--check`, `--analyze NAME`, `-o FILE.c`, `-c`, `--prefix P` |
 
-`gen.t1` says what it will hold. Each module is checked against spec
+The code generator (`layout.t1` to `emit.t1`) is spec's `T1k.Gen`, and
+writes the same C byte for byte. Each module is checked against spec
 before the next:
 
 - `:tokens`, `:code`, `:analysis` and `:check` compare t1kc with spec
@@ -39,6 +47,9 @@ before the next:
   kernel, and on every test: the same tokens; the same code and objects;
   the same call graph (docs/dumps.md); the same verdict of `--check`;
   with the same warnings and errors;
+- `:c`, `:c-p32` and `:c-embedded` compare the C of every test that spec
+  compiles ([`compare-c.sh`](compare-c.sh)), for this machine, for
+  32-bit pointers, and for i386 with a 16-bit `std::int` and no `main`;
 - `:t1k` is t1kc with spec's command line ([`t1k.sh`](t1k.sh)), which
   the parent package's `comp-tests` runs the whole suite with, as the
   implementation `comp`, which can `run` and `analyze`.
@@ -86,8 +97,11 @@ each source as a header line and its bytes, then a line `@@`:
 
 The `.t1` sources are interpreted in order: the kernel's (those in the
 directory of `--kernel`, by default `kernel`), then the program's. The
-runtime's sources (`rt/t1k.h`, `rt/gc_portable.c`, `rt/gc_c4.c`, `rt/vm.c`, which the C embeds)
-will be recognized by name. With `--run`, t1kc interprets the program
+runtime's sources (`rt/t1k.h`, `rt/gc_portable.c`, `rt/gc_c4.c`,
+`rt/vm.c`, which the C embeds) are recognized by name, and `-o` needs
+them: t1kc writes the C on its standard output, after what the program
+printed while it was interpreted, and `-o` names the file only for the C's
+banner. With `--run`, t1kc interprets the program
 rather than compiling it, and what follows `@@` is the program's standard
 input; t1kc's default target is a 64-bit machine, where spec's is the one
 it runs on. An error ends the run as it ends spec's: reported with where

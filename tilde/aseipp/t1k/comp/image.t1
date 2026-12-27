@@ -1,0 +1,182 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Static data (spec's T1k.Gen.Image). Objects created while interpreting
+# and reachable from compiled code become const C data with the layouts of
+# layout.t1 (docs/design.md, section 6.1). The interpreter keeps embedded
+# instances and the storage of arrays as objects of their own; in C they
+# are inline, so every reachable object gets a home: a top-level object, a
+# top-level C array (an array's storage that no structure embeds), or a
+# member of its owner's home. Objects are known by their numbers (id),
+# which play the part of spec's addresses.
+
+# How an object is held by another: element elt of a structure of type ty
+# (at position k of an embedded array of instances, k -1 otherwise), or
+# position k of the storage of an array of instances (holder the storage,
+# elt -1).
+struct owner
+    holder hobj
+    oty int
+    oelt int
+    oidx int
+end
+
+: new-int-owner-map () (int owner map) new ;
+
+# For storage: its element type and whether it holds instances.
+struct chunkinfo
+    celem int
+    cinst bool
+end
+
+: new-int-chunkinfo-map () (int chunkinfo map) new ;
+
+# The static objects of a program.
+struct image
+    # Every reachable structure, array instance and storage, in the order
+    # found.
+    iobjs (hobj list)
+    owners (int owner map)
+    chunks (int chunkinfo map)
+end
+
+: owner-new (hobj int int int)
+    ->{ h t j k }
+    owner new ->{ o }  h o ->holder  t o ->oty  j o ->oelt  k o ->oidx  o ;
+
+# ( o -- refs ) The objects a structure's fields or a chunk's elements
+# refer to, in order.
+: slot-refs (hobj)
+    ->{ o }
+    new-hobj-list ->{ out }
+    o tag h-bytes = if out ret then
+    o fk length 0 do i  i o fk @ ref-kind? if i o fr @ out push then  loop
+    out ;
+
+# ( xs todo -- ) Puts xs, in order, at the front of the work list, whose
+# front is its end.
+: push-front ((hobj list) (hobj list))
+    ->{ xs todo }
+    xs length 0 do i  xs length 1 - i - xs @ todo push  loop ;
+
+# ( roots w -- img ) The objects reachable from the roots, each once, with
+# their owners: spec's depth-first walk, in its order.
+: image-collect ((hobj list) world)
+    ->{ roots w }
+    w wtypes ->{ ts }
+    image new ->{ img }
+    new-hobj-list img ->iobjs  new-int-owner-map img ->owners  new-int-chunkinfo-map img ->chunks
+    new-int-bool-map ->{ seen }
+    new-hobj-list ->{ todo }
+    roots todo push-front
+    begin todo length 0 > while
+        todo pop ->{ a }
+        a id seen @? ifnot
+            true a id seen ->@
+            a img iobjs push
+            a tag h-struct = if
+                a slot-refs todo push-front
+                a ty ts tget elts ->{ es }
+                es length 0 do j
+                    j es @ ->{ e }
+                    e ekind ek-embed = if
+                        e off a fe @ ->{ x }
+                        a a ty j -1 owner-new x id img owners ->@
+                        x todo push
+                    then
+                    e ekind ek-fields = if
+                        e off a fa @ ->{ c }
+                        a a ty j -1 owner-new c id img owners ->@
+                        chunkinfo new ->{ cinf }  e ty cinf ->celem  false cinf ->cinst
+                        cinf c id img chunks ->@
+                        c todo push
+                    then
+                    e ekind ek-embeds = if
+                        e off a fa @ ->c
+                        c slot-refs ->{ xs }
+                        a a ty j -1 owner-new c id img owners ->@
+                        chunkinfo new ->cinf  e ty cinf ->celem  true cinf ->cinst
+                        cinf c id img chunks ->@
+                        xs length 0 do k  a a ty j k owner-new k xs @ id img owners ->@  loop
+                        # The storage is the member itself; its instances
+                        # are visited here.
+                        true c id seen ->@
+                        xs todo push-front
+                    then
+                loop
+            then
+            a tag h-array = if
+                a chunk? if
+                    a ty ts tget ->{ ti }
+                    ti tkind tk-array <> if "array of a non-array type" gen-fail then
+                    a chunk id img chunks @? ifnot
+                        chunkinfo new ->cinf  ti elem cinf ->celem  ti embedded cinf ->cinst
+                        cinf a chunk id img chunks ->@
+                    then
+                    a chunk todo push
+                then
+            then
+            a tag h-arena = if
+                "an arena (" a ty ts tname str+ ") made while interpreting cannot be part of compiled code" str+
+                gen-fail
+            then
+            a tag h-chunk = if
+                a slot-refs ->xs
+                a id img chunks @? if a id img chunks @ cinst else false then if
+                    xs length 0 do k
+                        k xs @ id img owners @? ifnot  a -1 -1 k owner-new k xs @ id img owners ->@  then
+                    loop
+                then
+                xs todo push-front
+            then
+        then
+    repeat
+    img ;
+
+# ( a img -- top ) The top-level object or storage that holds an object.
+: top-of (hobj image)
+    ->{ a img }
+    a ->{ cur }
+    img iobjs length 1 + 0 do i
+        cur id img owners @? if cur id img owners @ holder ->cur else img iobjs length 1 + ->i then
+    loop
+    cur ;
+
+# ( a img -- bool ) Whether an object is defined at the top level of the C
+# file.
+: top? (hobj image) ->{ a img } a id img owners @? not ;
+
+# ( k x -- s ) A restricted value's number in decimal: a u64 as unsigned.
+: num-text (u8 i64)
+    ->{ k x }
+    k k-u64 = if x ^u64 to-string ret then
+    x to-string ;
+
+# ( tg s k x -- s ) A C integer constant of a class, of value (k, x).
+: c-num (target int u8 i64)
+    ->{ tg s k x }
+    tg s sto-ik ->{ i }
+    i 0 < if "0" ret then
+    k x num-text ->{ n }
+    i ik-width 64 = if
+        i ik-signed? if
+            x -9223372036854775807i64 1i64 - = if "(-INT64_C(9223372036854775807) - 1)" ret then
+            "INT64_C(" n str+ ")" str+ ret
+        then
+        "UINT64_C(" n str+ ")" str+ ret
+    then
+    i ik-width 32 = if
+        i ik-signed? if
+            x -2147483648i64 = if "(-2147483647 - 1)" ret then
+            n ret
+        then
+        n "u" str+ ret
+    then
+    n ;
+
+# ( tg s -- t ) The C type of a slot of a class.
+: c-type (target int)
+    ->{ tg s }
+    tg s sto-ik ->{ i }
+    i 0 < if "void *" ret then
+    i ik-signed? if "int" else "uint" then i ik-width to-string str+ "_t" str+ ;

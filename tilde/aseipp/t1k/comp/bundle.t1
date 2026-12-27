@@ -17,7 +17,7 @@ end
     10u8 write-error-byte ;
 
 # ( msg -- ) Reports a malformed bundle and stops.
-: bad-bundle (string) "t1kc: bad bundle: " swap + error-line  2 exit ;
+: bad-bundle (string) "t1kc: bad bundle: " swap str+ error-line  2 exit ;
 
 # ( -- line ) The input up to a newline, which is left out, or to its end.
 : read-line ()

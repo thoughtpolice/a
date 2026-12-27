@@ -31,10 +31,10 @@ and only what programs observe must agree:
 | `T1k.Code`, `T1k.Machine`, `T1k.Interp`, `T1k.Kernel` | `comp/code.t1`, `comp/machine.t1`, `comp/interp.t1`, `comp/boot.t1` | the transition system: `step` as a case on opcodes and primitives |
 | `T1k.Dump` | `comp/dump.t1` | the canonical dumps |
 | `T1k.Analysis.*` | `comp/domain.t1`, `comp/analysis.t1`, `comp/checks.t1` | worklist over the call graph, spec's step for step |
-| `T1k.Gen.*` | `comp/gen.t1` | layouts, static data, threaded code, C |
+| `T1k.Gen.*` | `comp/layout.t1`, `comp/image.t1`, `comp/rcode.t1`, `comp/lower.t1`, `comp/opt.t1`, `comp/select.t1`, `comp/emit.t1` | layouts, static data, register code, its lowering and optimization, selection, C |
 | `Main` | `comp/t1kc.t1` | the entry point |
 
-Those files exist, the generators still saying what they will hold, and `comp/BUILD` already builds stage 0 (below) from
+Those files exist, and `comp/BUILD` already builds stage 0 (below) from
 them.
 
 The Lean side was written with this port in mind, which is why it has no

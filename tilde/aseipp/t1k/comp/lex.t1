@@ -19,6 +19,14 @@
 # the source, not copies. An error is a token too, of kind tok-error, with
 # the message as its text and the position spec reports.
 
+# ( a b -- ab ) Strings joined. t1kc joins its strings with this word, not
+# with + itself: the analysis tells objects apart by allocation site, and
+# every + on strings is a site of its own, which made every set of strings
+# t1kc's analysis keeps hold a value per site, 200 of them, and every
+# operation on them that much dearer. Here, they have one; compiled code
+# inlines the call.
+: str+ (string string) + ;
+
 # Token kinds, compiled as literals.
 : tok-word <immediate> () 0 literal ;
 : tok-string <immediate> () 1 literal ;
@@ -160,7 +168,7 @@ end
 # ( what e -- msg ) The message of an escape that does not exist.
 : bad-escape (string u8)
     ->{ what e }
-    "invalid escape in " what + " (byte " + e ^int to-string + ")" + ;
+    "invalid escape in " what str+ " (byte " str+ e ^int to-string str+ ")" str+ ;
 
 # ( l c lx -- tok ) The rest of a literal string, after its opening "; it
 # starts at line l, column c.
@@ -265,7 +273,7 @@ end
     b 96u8 = if  lx adv  l c lx take-char ret  then
     b 34u8 = if  lx adv  l c lx take-string ret  then
     b word-byte? if  l c lx take-word ret  then
-    "forbidden source byte 0x" b hex-lower + lx lex-error ;
+    "forbidden source byte 0x" b hex-lower str+ lx lex-error ;
 
 # ----------------------------------------------------------------------------
 # The dump (docs/dumps.md)
@@ -304,7 +312,7 @@ end
         lx lex-next ->{ t }
         t kind tok-end = if  out to-string true ret  then
         t kind tok-error = if
-            path ":" + t line to-string + ":" + t col to-string + ": " + t text +
+            path ":" str+ t line to-string str+ ":" str+ t col to-string str+ ": " str+ t text str+
             false ret
         then
         t out dump-token

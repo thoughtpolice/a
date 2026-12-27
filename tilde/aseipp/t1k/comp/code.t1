@@ -381,8 +381,8 @@ end
 : final-code (builder)
     ->{ b }
     b bops ->{ os }
-    b cf length 0 > if 0 (op array) new make "cannot finish " b bname + ": unclosed control structure" + ret then
-    b unresolved length 0 > if 0 (op array) new make "cannot finish " b bname + ": unresolved jump" + ret then
+    b cf length 0 > if 0 (op array) new make "cannot finish " b bname str+ ": unclosed control structure" str+ ret then
+    b unresolved length 0 > if 0 (op array) new make "cannot finish " b bname str+ ": unresolved jump" str+ ret then
     b jump-to-end ->{ needs }
     os length 0 = if true ->needs then
     os length 0 > if os length 1 - dup os @ falls-through? if true ->needs then then

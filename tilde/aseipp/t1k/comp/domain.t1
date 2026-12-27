@@ -76,7 +76,7 @@ end
     k r-value = if "value" ret then
     k r-static = if "static" ret then
     k r-heap = if "heap(" else k r-frame = if "frame(" else "arena(" then then
-    a to-string + "," + b to-string + ")" + ;
+    a to-string str+ "," str+ b to-string str+ ")" str+ ;
 
 : av-region-text (aval) ->{ v } v rk v ra v rb region-text ;
 
@@ -182,10 +182,10 @@ end
     a length 0 = if b true "" ret then
     a as-restricted ->{ x }  b as-restricted ->{ y }
     x 0 >= y 0 >= and if
-        x y <> if a false "forbidden merge of types " x ts tname + " and " + y ts tname + ret then
+        x y <> if a false "forbidden merge of types " x ts tname str+ " and " str+ y ts tname str+ ret then
     then
-    x 0 >= y 0 < and if a false "forbidden merge of restricted type " x ts tname + " with " + b ts as-names + ret then
-    x 0 < y 0 >= and if a false "forbidden merge of restricted type " y ts tname + " with " + a ts as-names + ret then
+    x 0 >= y 0 < and if a false "forbidden merge of restricted type " x ts tname str+ " with " str+ b ts as-names str+ ret then
+    x 0 < y 0 >= and if a false "forbidden merge of restricted type " y ts tname str+ " with " str+ a ts as-names str+ ret then
     a b as-merge "" ;
 
 # ( a b -- s grew ) The union of two sorted sets, merged; a itself if b
@@ -226,10 +226,10 @@ end
     b length 0 = if a "" ret then
     a as-restricted ->{ x }  b as-restricted ->{ y }
     x 0 >= y 0 >= and if
-        x y <> if a "forbidden merge of types " x ts tname + " and " + y ts tname + ret then
+        x y <> if a "forbidden merge of types " x ts tname str+ " and " str+ y ts tname str+ ret then
     then
-    x 0 >= y 0 < and if a "forbidden merge of restricted type " x ts tname + " with " + b ts as-names + ret then
-    x 0 < y 0 >= and if a "forbidden merge of restricted type " y ts tname + " with " + a ts as-names + ret then
+    x 0 >= y 0 < and if a "forbidden merge of restricted type " x ts tname str+ " with " str+ b ts as-names str+ ret then
+    x 0 < y 0 >= and if a "forbidden merge of restricted type " y ts tname str+ " with " str+ a ts as-names str+ ret then
     a b as-merge drop "" ;
 
 # ( s t ts -- s' ) The values whose type is t or a sub-type.
@@ -309,8 +309,8 @@ end
 : fstate-join (fstate fstate types)
     ->{ a b ts }
     a fstack length b fstack length <> if
-        a false "stack depths differ where paths meet (" a fstack length to-string + " and " +
-        b fstack length to-string + ")" + ret
+        a false "stack depths differ where paths meet (" a fstack length to-string str+ " and " str+
+        b fstack length to-string str+ ")" str+ ret
     then
     false ->{ any }
     a fstack length ((aval array) array) new make ->{ st }

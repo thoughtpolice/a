@@ -23,7 +23,13 @@ SRCS = [
     "domain.t1",
     "analysis.t1",
     "checks.t1",
-    "gen.t1",
+    "layout.t1",
+    "image.t1",
+    "rcode.t1",
+    "lower.t1",
+    "opt.t1",
+    "select.t1",
+    "emit.t1",
     "t1kc.t1",
 ]
 
@@ -116,5 +122,28 @@ depot.export_file(
         ("code", "--dump code"),
         ("analysis", "--dump analysis"),
         ("check", "--check"),
+    ]
+]
+
+# c: t1kc's code generator against spec's on every test (compare-c.sh), the
+# same C byte for byte: for this machine, for 32-bit pointers, and for i386
+# with a 16-bit std::int and no main.
+depot.export_file(
+    name = "compare-c",
+    src = "compare-c.sh",
+)
+
+[
+    depot.command_test(
+        name = name,
+        script = """
+            sh "$(location :compare-c)" "$(exe //aseipp/t1k:t1k)" "$(exe :t1kc)" \\
+                "$(location //aseipp/t1k:sources)" "$(location //aseipp/t1k:rt)/rt" {opts}
+        """.format(opts = opts),
+    )
+    for name, opts in [
+        ("c", ""),
+        ("c-p32", "--target p32"),
+        ("c-embedded", "--target i386 --int-bits 16 -c --prefix t"),
     ]
 ]

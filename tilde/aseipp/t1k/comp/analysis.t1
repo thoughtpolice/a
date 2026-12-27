@@ -79,6 +79,8 @@ struct anode
     site-pc int
     sites-n (int list)
     sites-pc (int list)
+    # The same calls as a set, by n pc pack.
+    site-set (int bool map)
     states (fstate array)
     ret? bool
     aret ((aval array) array)
@@ -86,7 +88,13 @@ struct anode
     ch-pc (int list)
     ch-fn (int list)
     ch-node (int list)
+    # The same as a map, by pc f pack; the lists are in the order the calls
+    # last changed node.
+    ch-map (int int map)
     stale bool
+    # The links from live nodes' children that enter the node, plus one for
+    # the entry point: a node with none is dead (relink).
+    nrefs int
 end
 
 # The name a node is found by: its function and key.
@@ -244,7 +252,7 @@ end
 : elem-of (int an)
     ->{ t a }
     t a ats tget ->{ i }
-    i tkind tk-array <> if t a atn " is not an array type" + a afail 0 ret then
+    i tkind tk-array <> if t a atn " is not an array type" str+ a afail 0 ret then
     i elem ;
 
 # ( t rk ra rb a -- ) The initial contents of a new object of type t in a
@@ -483,10 +491,44 @@ end
     ->{ f c key sn spc }
     anode new ->{ x }
     f x ->afn  c x ->acode  key x ->akey  sn x ->site-n  spc x ->site-pc
-    (int list) new x ->sites-n  (int list) new x ->sites-pc
+    (int list) new x ->sites-n  (int list) new x ->sites-pc  (int bool map) new x ->site-set
     c ops length (fstate array) new make x ->states
     (int list) new x ->ch-pc  (int list) new x ->ch-fn  (int list) new x ->ch-node
+    (int int map) new x ->ch-map
     x ;
+
+# ( k up a -- ) Adds a link into node k (up), or takes one away (spec's
+# relink). A node that loses its last link is dead: a call whose stack grew
+# enters another node, which covers all the old one did, and the old one,
+# revisited as the cells it read grow, would only make more nodes nothing
+# enters. So a dead node lets go of its children and is not visited
+# (run-analysis). One that gains its first link back takes its children
+# back and visits every opcode it has a state for, as it skipped some.
+# Links in a cycle keep each other: a dead cycle goes on being analysed.
+# The work list keeps spec's order, depth first, children in order.
+: relink (int bool an)
+    ->{ k0 up a }
+    (int list) new ->{ todo }  k0 todo push
+    begin todo length 0 > while
+        todo pop ->{ k }
+        k a anode-of ->{ x }
+        up if
+            x nrefs 1 + x ->nrefs
+            x nrefs 1 = if
+                # A superseded node is never visited again.
+                x stale ifnot
+                    x states length 0 do i  i x states @? if k i a enqueue then  loop
+                then
+                x ch-node length 0 do j  x ch-node length 1 - j - x ch-node @ todo push  loop
+            then
+        else
+            x nrefs 0 = if "invalid links between nodes" a afail ret then
+            x nrefs 1 - x ->nrefs
+            x nrefs 0 = if
+                x ch-node length 0 do j  x ch-node length 1 - j - x ch-node @ todo push  loop
+            then
+        then
+    repeat ;
 
 # ( n pc f c stack a -- k ) The node that analyses function f (code c) for
 # the call at opcode pc of node n, given the stack: its context's, made if
@@ -519,7 +561,7 @@ end
             then
         loop
         cnt 5 >= if
-            "unbounded recursion through " c bname + " (the call graph must be finite)" + a afail -1 ret
+            "unbounded recursion through " c bname str+ " (the call graph must be finite)" str+ a afail -1 ret
         then
         a nodes length ->k
         f c key n pc anode-new a nodes push
@@ -532,21 +574,31 @@ end
         a bad? if -1 ret then
     then
     k a anode-of ->{ kx }
-    false ->{ known }
-    kx sites-n length 0 do i
-        i kx sites-n @ n = i kx sites-pc @ pc = and if  true ->known  kx sites-n length ->i  then
-    loop
-    known ifnot  n kx sites-n push  pc kx sites-pc push  then
+    n pc pack ->{ spk }
+    spk kx site-set @? ifnot  true spk kx site-set ->@  n kx sites-n push  pc kx sites-pc push  then
     n a anode-of ->{ nx }
-    # This child last, after the others.
-    nx ch-pc length ->{ m }
-    m 0 do i
-        i nx ch-pc @ pc = i nx ch-fn @ f = and if
-            i nx ch-pc remove-at drop  i nx ch-fn remove-at drop  i nx ch-node remove-at drop
-            m ->i
+    # A call that enters the node it entered before changes nothing. One
+    # that enters another goes last among the children, and its link moves;
+    # the new one is taken first, so that what both reach stays live.
+    pc f pack ->{ cpk }
+    cpk nx ch-map @? if cpk nx ch-map @ else -1 then ->{ was }
+    was k <> if
+        k cpk nx ch-map ->@
+        was 0 >= if
+            nx ch-pc length ->{ m }
+            m 0 do i
+                i nx ch-pc @ pc = i nx ch-fn @ f = and if
+                    i nx ch-pc remove-at drop  i nx ch-fn remove-at drop  i nx ch-node remove-at drop
+                    m ->i
+                then
+            loop
         then
-    loop
-    pc nx ch-pc push  f nx ch-fn push  k nx ch-node push
+        pc nx ch-pc push  f nx ch-fn push  k nx ch-node push
+        nx nrefs 0 > if
+            k true a relink
+            was 0 >= if was false a relink then
+        then
+    then
     k ;
 
 : can-deepen? (int an)
@@ -593,7 +645,7 @@ end
     ->{ s t a }
     s length 0 do i
         i s @ aty t <> if
-            "expected a " t a atn + ", may get a " + i s @ aty a atn + a afail ret
+            "expected a " t a atn str+ ", may get a " str+ i s @ aty a atn str+ a afail ret
         then
     loop ;
 
@@ -608,7 +660,7 @@ end
 
 : needs-heap (string an)
     ->{ what a }
-    a aw wtarget heap? ifnot what " allocates on the heap, and the target has none" + a afail then ;
+    a aw wtarget heap? ifnot what " allocates on the heap, and the target has none" str+ a afail then ;
 
 # ( n pc a -- s ) A string made by compiled code at an allocation site.
 : new-string (string int int an)
@@ -668,13 +720,13 @@ end
 # object of a region, reached with a capability.
 : check-write (int int int bool (aval array) string an)
     ->{ k x y rdo v what a }
-    k r-static = if "write to " what + " of a static object, which is read-only" + a afail ret then
-    rdo if "write to " what + " through a read-only reference" + a afail ret then
+    k r-static = if "write to " what str+ " of a static object, which is read-only" str+ a afail ret then
+    rdo if "write to " what str+ " through a read-only reference" str+ a afail ret then
     v length 0 do i
         i v @ ->{ e }
         e rk e ra e rb k x y a outlives? ifnot
-            "a reference to a local instance (" e av-region-text + ") may escape into " + what +
-            " (" + k x y region-text + ")" + a afail ret
+            "a reference to a local instance (" e av-region-text str+ ") may escape into " str+ what str+
+            " (" str+ k x y region-text str+ ")" str+ a afail ret
         then
     loop ;
 
@@ -683,8 +735,8 @@ end
 : check-storage (int int int int int int an)
     ->{ k x y dk dx dy a }
     k x y dk dx dy a outlives? ifnot
-        "an array view (" dk dx dy region-text + ") may outlive the storage it views (" +
-        k x y region-text + ")" + a afail
+        "an array view (" dk dx dy region-text str+ ") may outlive the storage it views (" str+
+        k x y region-text str+ ")" str+ a afail
     then ;
 
 : embed-type (int int an)
@@ -725,7 +777,7 @@ end
         v rk r-frame = if
             r-arena v ra v rb false p parts-push
         else
-            "an arena (" v av-region-text + ") that is not a local instance" + a afail p ret
+            "an arena (" v av-region-text str+ ") that is not a local instance" str+ a afail p ret
         then
     loop
     p ;
@@ -799,8 +851,8 @@ end
             i s @ ->{ v }
             v oft 0 < if "new on a type not known at compile time" a afail st false ret then
             v oft ->{ t }
-            t a ats basic? if "cannot instantiate " t a atn + a afail st false ret then
-            t a ats tget state ts-closed <> if "type " t a atn + " is not defined" + a afail st false ret then
+            t a ats basic? if "cannot instantiate " t a atn str+ a afail st false ret then
+            t a ats tget state ts-closed <> if "type " t a atn str+ " is not defined" str+ a afail st false ret then
             "new" a needs-heap  a bad? if st false ret then
             n a anode-of afn ->{ f }
             t r-heap f pc a init-object  a bad? if st false ret then
@@ -838,8 +890,8 @@ end
         c p-fields-put = if owner q a fields-type else 0 then ->ft
         a bad? if st false ret then
         obj owner a parts-of ->p  a bad? if st false ret then
-        c p-field-put = if "field " owner q false a ats elt-name +
-        else "an element of field " owner q true a ats elt-name + then ->{ what }
+        c p-field-put = if "field " owner q false a ats elt-name str+
+        else "an element of field " owner q true a ats elt-name str+ then ->{ what }
         p pn 0 do i
             i p pk @ i p pa @ i p pb @ i p pro @ v what a check-write  a bad? if st false ret then
             c p-field-put = if c-field owner i p pk @ i p pa @ i p pb @ q ckey-new
@@ -853,8 +905,8 @@ end
         c p-fields-clear = if r a apop nip ->r then
         a bad? if st false ret then
         obj owner a parts-of ->p  a bad? if st false ret then
-        c p-field-clear = if "field " owner q false a ats elt-name +
-        else "an element of field " owner q true a ats elt-name + then ->what
+        c p-field-clear = if "field " owner q false a ats elt-name str+
+        else "an element of field " owner q true a ats elt-name str+ then ->what
         p pn 0 do i
             i p pk @ i p pa @ i p pb @ i p pro @ as-empty what a check-write  a bad? if st false ret then
         loop
@@ -881,7 +933,7 @@ end
     o oc ->{ vty }
     obj owner a parts-of ->p  a bad? if st false ret then
     d vty a parts-of ->{ dp }  a bad? if st false ret then
-    "an array view of " vty a atn + ->what
+    "an array view of " vty a atn str+ ->what
     dp pn 0 do j
         j dp pk @ j dp pa @ j dp pb @ j dp pro @ as-empty what a check-write  a bad? if st false ret then
         p pn 0 do i
@@ -904,8 +956,8 @@ end
     ->{ n pc st o a }
     o opc ->{ c }
     o oa ->{ t }
-    "an array view of " t a atn + ->{ vwhat }
-    "an element of " t a atn + ->{ ewhat }
+    "an array view of " t a atn str+ ->{ vwhat }
+    "an element of " t a atn str+ ->{ ewhat }
     c p-arr-make = if
         st a apop ->{ ar r }  r a apop nip ->r  a bad? if st false ret then
         "make" a needs-heap  a bad? if st false ret then
@@ -1075,8 +1127,8 @@ end
                 i s @ ->{ v }
                 v oft 0 < if "new-in on a type not known at compile time" a afail st false ret then
                 v oft ->{ t }
-                t a ats basic? t a ats arena? or if "cannot instantiate " t a atn + " in an arena" + a afail st false ret then
-                t a ats tget state ts-closed <> if "type " t a atn + " is not defined" + a afail st false ret then
+                t a ats basic? t a ats arena? or if "cannot instantiate " t a atn str+ " in an arena" str+ a afail st false ret then
+                t a ats tget state ts-closed <> if "type " t a atn str+ " is not defined" str+ a afail st false ret then
                 t j ars pk @ j ars pa @ j ars pb @ a init-object  a bad? if st false ret then
                 out t j ars pk @ j ars pa @ j ars pb @ false aval-new as-insert ->out
             loop
@@ -1090,7 +1142,7 @@ end
         s t a parts-of ->{ srcs }  a bad? if st false ret then
         t a part-keys ->{ keys }
         d t a parts-of ->{ dp }  a bad? if st false ret then
-        "a copy of " t a atn + ->{ what }
+        "a copy of " t a atn str+ ->{ what }
         dp pn 0 do i
             keys length 0 do kk
                 kk keys @ ->{ key }
@@ -1187,7 +1239,7 @@ end
 : resolve-targets (fname ((aval array) array) world)
     ->{ fnr st w }
     targets new ->{ out }  (int list) new out ->tfn  (((aval array) array) list) new out ->tstack
-    fnr regs length 0 = if out "no such function: " fnr name + ret then
+    fnr regs length 0 = if out "no such function: " fnr name str+ ret then
     fnr arity st length min ->{ k }
     # Most calls see one type in each slot: one combination, one target, and
     # nothing to narrow (a set's values are sorted by type first).
@@ -1311,7 +1363,7 @@ end
         n pc 1 + st v as-single stack stk-cons with-stack a propagate ret
     then
     c op-getlocal = if
-        o oa st funinit @ if "local variable " o oa to-string + " may be read before it is written" + a afail ret then
+        o oa st funinit @ if "local variable " o oa to-string str+ " may be read before it is written" str+ a afail ret then
         n pc 1 + st o oa st flocals @ stack stk-cons with-stack a propagate ret
     then
     c op-putlocal = if
@@ -1319,7 +1371,7 @@ end
         o ob t-object <> if
             v length 0 do i
                 i v @ aty o ob a ats subtype? ifnot
-                    "a " i v @ aty a atn + " may be written into a local of type " + o ob a atn + a afail ret
+                    "a " i v @ aty a atn str+ " may be written into a local of type " str+ o ob a atn str+ a afail ret
                 then
             loop
         then
@@ -1341,7 +1393,7 @@ end
         o ob t-object <> if
             v length 0 do i
                 i v @ aty o ob a ats subtype? ifnot
-                    "a " i v @ aty a atn + " may be written into a local array of type " + o ob a atn + a afail ret
+                    "a " i v @ aty a atn str+ " may be written into a local array of type " str+ o ob a atn str+ a afail ret
                 then
             loop
         then
@@ -1363,11 +1415,11 @@ end
         stack a apop ->{ d r2 }  a bad? if ret then
         ne o oa + ->{ slot }
         d o ob a parts-of ->{ dp }  a bad? if ret then
-        "an array view of " o ob a atn + ->{ what }
+        "an array view of " o ob a atn str+ ->{ what }
         dp pn 0 do j
             j dp pk @ j dp pa @ j dp pb @ j dp pro @ as-empty what a check-write  a bad? if ret then
             r-frame n slot j dp pk @ j dp pa @ j dp pb @ a outlives? ifnot
-                "an array view (" j dp pk @ j dp pa @ j dp pb @ region-text + ") may outlive the local array it views" +
+                "an array view (" j dp pk @ j dp pa @ j dp pb @ region-text str+ ") may outlive the local array it views" str+
                 a afail ret
             then
             c-view o ob j dp pk @ j dp pa @ j dp pb @ 0 ckey-new o ob r-frame n slot false aval-new as-single
@@ -1389,7 +1441,7 @@ end
                 j s @ ->{ v }
                 v rk owner? if
                     n v ra a ancestor? if
-                        "a reference to a local instance of " x acode bname + ", or to what its arenas hold, may be returned from it" +
+                        "a reference to a local instance of " x acode bname str+ ", or to what its arenas hold, may be returned from it" str+
                         a afail ret
                     then
                 then
@@ -1397,7 +1449,7 @@ end
         loop
         x ret? if
             x aret ->{ old }
-            old length stack length <> if x acode bname " returns stacks of different depths" + a afail ret then
+            old length stack length <> if x acode bname " returns stacks of different depths" str+ a afail ret then
             stack length ((aval array) array) new make ->{ merged }
             stack length 0 do i
                 i old @ i stack @ a ajoin i merged ->@  a bad? if ret then
@@ -1452,6 +1504,13 @@ end
 : run-analysis (an)
     ->{ a }
     a limit 0 do i
+        # A dead node's work is dropped: it visits everything again if it
+        # is entered again (relink).
+        begin
+            a queue length 0 > if a queue length 1 - a queue @ unpack-n a anode-of nrefs 0 = else false then
+        while
+            a queue pop a queued Z->@
+        repeat
         a queue length 0 = if ret then
         a queue pop ->{ q }
         q a queued Z->@
@@ -1467,12 +1526,12 @@ end
         a err length 0 > if
             n a anode-of ->{ x }
             pc x acode ops length < if pc x acode ops @ a op-text else "?" then ->{ otext }
-            "in " x acode bname + ", at opcode " + pc to-string + " (" + otext + "): " + a err + ->{ msg }
+            "in " x acode bname str+ ", at opcode " str+ pc to-string str+ " (" str+ otext str+ "): " str+ a err str+ ->{ msg }
             x site-n ->{ c }  x site-pc ->{ cpc }
             a nodes length 0 do j
                 c 0 >= if
                     c a anode-of ->{ y }
-                    msg "\n  called from " + y acode bname + ", at opcode " + cpc to-string + ->msg
+                    msg "\n  called from " str+ y acode bname str+ ", at opcode " str+ cpc to-string str+ ->msg
                     y site-pc ->cpc  y site-n ->c
                 then
             loop
@@ -1480,4 +1539,4 @@ end
             ret
         then
     loop
-    "the analysis did not converge within " a limit to-string + " opcode visits" + a ->err ;
+    "the analysis did not converge within " a limit to-string str+ " opcode visits" str+ a ->err ;

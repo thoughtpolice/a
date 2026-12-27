@@ -4,11 +4,13 @@
 # t1kc, the self-hosted T1K compiler: its entry point, the port of spec's
 # Main.lean. It reads a bundle (bundle.t1) and does what its options say,
 # as spec's t1k would with the same command line: so far, --dump tokens,
-# code or analysis, --check, --analyze NAME, and --run, which interprets
-# the program; t1kc's own --progress reports on standard error what it
-# does, and --fuzz serves a fuzzer (fuzz/README.md): after the kernel it
-# yields, and then reads one program, the rest of its input, which it
-# interprets and analyses as --check does.
+# code or analysis, --check, --analyze NAME, --run, which interprets the
+# program, and -o FILE.c (with -c, --prefix P and --compile NAME), which
+# compiles it and writes the C on standard output; t1kc's own --progress
+# reports on standard error what it does, and --fuzz serves a fuzzer
+# (fuzz/README.md): after the kernel it yields, and then reads one
+# program, the rest of its input, which it interprets and analyses as
+# --check does.
 
 # ( sources -- ) The tokens of each source (docs/dumps.md); stops at the
 # first error, as spec does.
@@ -17,8 +19,8 @@
     sources length 0 do i
         i sources @ ->{ s }
         s bytes s path dump-tokens ->{ dump ok }
-        ok ifnot  "error: " dump + error-line  1 exit  then
-        "file " s path + println  dump print
+        ok ifnot  "error: " dump str+ error-line  1 exit  then
+        "file " s path str+ println  dump print
     loop ;
 
 struct options
@@ -39,9 +41,13 @@ struct options
     oprogress int
     # --fuzz.
     ofuzz bool
+    # -o FILE (C, which t1kc writes on its output), --prefix P, -c.
+    oout string
+    oprefix string
+    onomain bool
 end
 
-: bad-options (string) "t1kc: " swap + error-line  2 exit ;
+: bad-options (string) "t1kc: " swap str+ error-line  2 exit ;
 
 # ( s -- words ) The words of the options line.
 : words (string)
@@ -61,6 +67,7 @@ end
     options new ->{ o }
     "" o ->odump  false o ->orun  "kernel" o ->okernel
     (string list) new o ->oanalyze  (string list) new o ->ocompile  2000000 o ->olimit
+    "" o ->oout  "prog" o ->oprefix  false o ->onomain
     # Spec's default target is this machine; t1kc's, a 64-bit one.
     target-new ->{ tg }  8 tg ->ptr-bytes  8 tg ->ptr-align  tg o ->otarget
     optline words ->{ ws }
@@ -70,20 +77,20 @@ end
         i 1 + ws length < if i 1 + ws @ else "" then ->{ arg }
         w "--dump" = if
             arg "tokens" = arg "code" = or arg "analysis" = or ifnot
-                "--dump takes tokens, code or analysis, got " arg + bad-options
+                "--dump takes tokens, code or analysis, got " arg str+ bad-options
             then
             arg o ->odump  i 2 + ->i
         else w "--run" = if
             true o ->orun  i 1 + ->i
         else w "--int-bits" = if
-            arg to-int ifnot "--int-bits needs a number, got " arg + bad-options then ->{ b }
-            b 2 >= b 64 <= and ifnot "--int-bits must be between 2 and 64, got " b to-string + bad-options then
+            arg to-int ifnot "--int-bits needs a number, got " arg str+ bad-options then ->{ b }
+            b 2 >= b 64 <= and ifnot "--int-bits must be between 2 and 64, got " b to-string str+ bad-options then
             b tg ->int-bits  i 2 + ->i
         else w "--target" = if
             arg "p32" = if 4 tg ->ptr-bytes  4 tg ->ptr-align  4 tg ->align32  8 tg ->align64 else
             arg "p64" = arg "host" = or if 8 tg ->ptr-bytes  8 tg ->ptr-align  4 tg ->align32  8 tg ->align64 else
             arg "i386" = if 4 tg ->ptr-bytes  4 tg ->ptr-align  4 tg ->align32  4 tg ->align64 else
-                "unknown target " arg + " (host, p32, p64 or i386)" + bad-options
+                "unknown target " arg str+ " (host, p32, p64 or i386)" str+ bad-options
             then then then
             i 2 + ->i
         else w "--no-heap" = if
@@ -103,11 +110,17 @@ end
         else w "--fuzz" = if
             true o ->ofuzz  i 1 + ->i
         else w "--analysis-limit" = if
-            arg to-int ifnot "--analysis-limit needs a number of opcode visits, got " arg + bad-options then
+            arg to-int ifnot "--analysis-limit needs a number of opcode visits, got " arg str+ bad-options then
             o ->olimit  i 2 + ->i
+        else w "-o" = if
+            arg o ->oout  i 2 + ->i
+        else w "--prefix" = if
+            arg o ->oprefix  i 2 + ->i
+        else w "-c" = if
+            true o ->onomain  i 1 + ->i
         else
-            "unknown option " w + bad-options
-        then then then then then then then then then then then then then
+            "unknown option " w str+ bad-options
+        then then then then then then then then then then then then then then then then
     repeat
     o ;
 
@@ -140,31 +153,33 @@ end
     out to-string ;
 
 # ( n -- q ) A name qualified with def, unless it is.
-: qualify (string) ->{ n } n std::qualified? if n else "def::" n + then ;
+: qualify (string) ->{ n } n std::qualified? if n else "def::" n str+ then ;
 
 # ( w entry o -- ) Analyses from an entry point and says what the analysis
 # found, as --check does, or stops with its error; with --stats, what it
 # cost (spec's line, without the time: t1kc has no clock).
 : analyze-entry (world string options)
     ->{ w entry o }
-    o oprogress 0 > if "t1kc: analysing " entry + error-line then
+    o oprogress 0 > if "t1kc: analysing " entry str+ error-line then
     w entry o olimit o oprogress analyze ->{ res msg }
-    msg length 0 > if "error: analysis of " entry + ": " + msg + error-line  1 exit then
-    entry ": accepted (" + res afuncs to-string + " functions, " + res aorder length to-string +
-    " call nodes)" + println
+    msg length 0 > if "error: analysis of " entry str+ ": " str+ msg str+ error-line  1 exit then
+    entry ": accepted (" str+ res afuncs to-string str+ " functions, " str+ res aorder length to-string str+
+    " call nodes)" str+ println
     o ostats if
         res ana ->{ a }
-        "analysis of " entry + ": " + res aorder length to-string + " call nodes (" +
-        a nodes length to-string + " made), " + a steps to-string + " opcode visits, " +
-        a cell-order length to-string + " cells" + error-line
-    then ;
+        "analysis of " entry str+ ": " str+ res aorder length to-string str+ " call nodes (" str+
+        a nodes length to-string str+ " made), " str+ a steps to-string str+ " opcode visits, " str+
+        a cell-order length to-string str+ " cells" str+ error-line
+    then
+    res ;
 
 : main ()
     read-bundle ->{ optline sources }
     optline parse-options ->{ o }
     o odump "tokens" = if sources dump-all-tokens ret then
     # Interpreting to compile: to analyse, to dump, or to compile.
-    o odump length 0 > o ocheck or o ocompile length 0 > or o ofuzz or ->{ to-compile }
+    o odump length 0 > o ocheck or o ocompile length 0 > or o ofuzz or o oout length 0 > or o onomain or
+    ->{ to-compile }
     to-compile o orun or o oanalyze length 0 > or ifnot
         "nothing to do: give --run, --check or --dump" bad-options
     then
@@ -176,7 +191,7 @@ end
         i sources @ ->{ s }
         s path t1-source? if
             s path o okernel kernel-source? not kernel-fns 0 < and if w wfns length ->kernel-fns then
-            o oprogress 0 > if "t1kc: interpreting " s path + error-line  yield then
+            o oprogress 0 > if "t1kc: interpreting " s path str+ error-line  yield then
             s bytes s path w begin-source
             w run
         then
@@ -194,7 +209,7 @@ end
             "def::main" w wreg noargs-of 0 >= if "main" m push then
             m
         then ->{ found }
-        found length 0 do i  w i found @ qualify o analyze-entry  loop
+        found length 0 do i  w i found @ qualify o analyze-entry drop  loop
         ret
     then
     o odump "code" = if
@@ -204,7 +219,7 @@ end
     then
     o oanalyze length 0 do i
         i o oanalyze @ qualify ->{ entry }
-        w entry o analyze-entry
+        w entry o analyze-entry drop
     loop
     to-compile ifnot ret then
     o ocompile length 0 > if o ocompile else
@@ -214,16 +229,58 @@ end
         "error: nothing to compile: define main and end the script with start main, or name an entry point with --compile"
         error-line  1 exit
     then
+    o oout length 0 = o onomain and if
+        "error: t1kc writes C: give -o FILE.c" error-line  2 exit
+    then
+    (analysis list) new ->{ results }
     entries length 0 do i
         i entries @ qualify ->entry
         o odump "analysis" = if
             w entry o olimit o oprogress analyze ->{ res msg }
-            msg length 0 > if "error: analysis of " entry + ": " + msg + error-line  1 exit then
-            "entry " entry + println
+            msg length 0 > if "error: analysis of " entry str+ ": " str+ msg str+ error-line  1 exit then
+            "entry " entry str+ println
             res dump-analysis print
+            res results push
+        else o ocheck if
+            w entry o analyze-entry ->res
+            res results push
         else
-            w entry o analyze-entry
-        then
-    loop ;
+            w entry o olimit o oprogress analyze ->msg ->res
+            msg length 0 > if "error: analysis of " entry str+ ": " str+ msg str+ error-line  1 exit then
+            res results push
+        then then
+    loop
+    o oout length 0 = if ret then
+    o oout ".c" ends-with? ifnot "error: t1kc writes C: give -o FILE.c" error-line  2 exit then
+    sources runtime-texts ->{ rt ok }
+    ok ifnot
+        "error: cannot find the runtime (t1k.h, gc_portable.c, gc_c4.c, vm.c): pass --runtime DIR or set T1K_RUNTIME"
+        error-line  2 exit
+    then
+    entries results w generate ->{ p }
+    p rt o oprefix o onomain not o oout basename emit-c print ;
+
+# ( path -- name ) The last part of a path.
+: basename (string)
+    ->{ p }
+    0 ->{ from }
+    p length 0 do i  i p @ 47u8 = if i 1 + ->from then  loop
+    from p length from - p string new ->{ v } v sub  v ;
+
+# ( sources -- rt ok ) The runtime's text, from the bundle's files of its
+# names (README.md, "Input and output").
+: runtime-texts ((source list))
+    ->{ sources }
+    "" ->{ h }  "" ->{ gp }  "" ->{ gc }  "" ->{ vm }
+    0 ->{ found }
+    sources length 0 do i
+        i sources @ ->{ s }
+        s path basename ->{ b }
+        b "t1k.h" = if s bytes ->h  found 1 or ->found then
+        b "gc_portable.c" = if s bytes ->gp  found 2 or ->found then
+        b "gc_c4.c" = if s bytes ->gc  found 4 or ->found then
+        b "vm.c" = if s bytes ->vm  found 8 or ->found then
+    loop
+    h gp gc vm runtime-of found 15 = ;
 
 start main

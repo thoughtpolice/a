@@ -114,7 +114,7 @@ end
     "std::int" tk-basic ts-closed tinfo-new ->i  false i ->allows-sub  i ts tadd drop
     "std::type" tk-basic ts-closed tinfo-new ->i  false i ->allows-sub  i ts tadd drop
     8 0 do k
-        "std::" k ik-name + tk-basic ts-closed tinfo-new ->i  false i ->allows-sub  i ts tadd drop
+        "std::" k ik-name str+ tk-basic ts-closed tinfo-new ->i  false i ->allows-sub  i ts tadd drop
     loop
     "std::any-array" tk-basic ts-closed tinfo-new ts tadd drop
     "std::any-array&" tk-basic ts-closed tinfo-new ts tadd drop
@@ -182,12 +182,12 @@ end
 : add-super (int int types)
     ->{ sub sup ts }
     sub sup ts subtype? if "" ret then
-    sup ts tget allows-sub ifnot "type " sup ts tname + " cannot have sub-types" + ret then
+    sup ts tget allows-sub ifnot "type " sup ts tname str+ " cannot have sub-types" str+ ret then
     sub ts basic? if
-        "basic type " sub ts tname + " cannot become a sub-type of " + sup ts tname + ret
+        "basic type " sub ts tname str+ " cannot become a sub-type of " str+ sup ts tname str+ ret
     then
     sup sub ts subtype? if
-        "sub-typing cycle: " sup ts tname + " is already a sub-type of " + sub ts tname + ret
+        "sub-typing cycle: " sup ts tname str+ " is already a sub-type of " str+ sub ts tname str+ ret
     then
     sup sub ts tget supers push
     ts edges 1 + ts ->edges
@@ -202,7 +202,7 @@ end
     t ts tget ->{ i }
     i state ts-named = if ts-open i ->state "" ret then
     i state ts-open = if "" ret then
-    "cannot reopen type " i name + ;
+    "cannot reopen type " i name str+ ;
 
 : elt-new (string int int)
     ->{ n k et }
@@ -215,14 +215,14 @@ end
 : add-elt (elt int types)
     ->{ e t ts }
     t ts tget ->{ i }
-    "cannot add element " e name + " to type " + i name + ": " + ->{ why }
-    i state ts-named = if why "type is not open" + ret then
-    i state ts-open <> if why "type is closed" + ret then
+    "cannot add element " e name str+ " to type " str+ i name str+ ": " str+ ->{ why }
+    i state ts-named = if why "type is not open" str+ ret then
+    i state ts-open <> if why "type is closed" str+ ret then
     i elts length 0 do j
-        j i elts @ name e name = if why "duplicate element name" + ret then
+        j i elts @ name e name = if why "duplicate element name" str+ ret then
     loop
     e ekind ek-embed = e ekind ek-embeds = or if
-        e ty ts embeddable? ifnot why "cannot embed type " + e ty ts tname + ret then
+        e ty ts embeddable? ifnot why "cannot embed type " str+ e ty ts tname str+ ret then
     then
     e i elts push
     "" ;
@@ -231,7 +231,7 @@ end
 # sub-type of it.
 : add-extension (int int types)
     ->{ t base ts }
-    t ts tget state ts-open <> if "cannot extend type " t ts tname + ": it is not open" + ret then
+    t ts tget state ts-open <> if "cannot extend type " t ts tname str+ ": it is not open" str+ ret then
     t base ts add-super ->{ msg }
     msg length 0 > if msg ret then
     base ts tname ek-embed base elt-new ->{ e }
@@ -252,10 +252,10 @@ end
 : decorate (string string string)
     ->{ pre n suf }
     n std::name-sep ->{ i }
-    i 0 < if pre n + suf + ret then
+    i 0 < if pre n str+ suf str+ ret then
     string new ->{ ns }  0 i n ns sub
     string new ->{ r }  i 2 +  n length i - 2 -  n r sub
-    ns "::" + pre + r + suf + ;
+    ns "::" str+ pre str+ r str+ suf str+ ;
 
 # ( target p ok info -- ) Records an extension path (spec's extPathsOf's
 # set): a second path to a target makes it ambiguous.
@@ -313,7 +313,7 @@ end
     t ts tget state ts-closed = if order "" ret then
     # The search: each type on the stack with the next element to look at.
     (int list) new ->{ stack }  (int list) new ->{ next }  (int list) new ->{ seen }
-    t ts tget state ts-named = if order "type " t ts tname + " was referenced but never defined" + ret then
+    t ts tget state ts-named = if order "type " t ts tname str+ " was referenced but never defined" str+ ret then
     t stack push  0 next push
     begin stack length 0 > while
         stack length 1 - ->{ top }
@@ -332,9 +332,9 @@ end
                 ci state ts-closed = done or ifnot
                     false ->{ onpath }
                     stack length 0 do k  k stack @ c = if true ->onpath then  loop
-                    onpath if order "embedding cycle through type " ci name + ret then
+                    onpath if order "embedding cycle through type " ci name str+ ret then
                     ci state ts-named = if
-                        order "type " ci name + " was referenced but never defined" + ret
+                        order "type " ci name str+ " was referenced but never defined" str+ ret
                     then
                     c stack push  0 next push
                 then
@@ -354,11 +354,11 @@ end
         j i ext-to @ target = if
             j i ext-ok @ if j i ext-path @ "" ret then
             0 (int array) new make
-            "type " t ts tname + " extends type " + target ts tname + " ambiguously" + ret
+            "type " t ts tname str+ " extends type " str+ target ts tname str+ " ambiguously" str+ ret
         then
     loop
     0 (int array) new make
-    "type " t ts tname + " does not extend type " + target ts tname + ;
+    "type " t ts tname str+ " does not extend type " str+ target ts tname str+ ;
 
 # ( owner off array? ts -- n ) The name of an element, for messages.
 : elt-name (int int bool types)
@@ -370,7 +370,7 @@ end
             e ekind ek-field = e ekind ek-embed = or arr not = if e name ret then
         then
     loop
-    "#" o to-string + ;
+    "#" o to-string str+ ;
 
 # ----------------------------------------------------------------------------
 # Arrays and arenas
@@ -378,7 +378,7 @@ end
 # ( elem embedded ts -- n ) (T std::array) or (T std::array&).
 : array-name (int bool types)
     ->{ el emb ts }
-    "(" el ts tname + emb if " std::array&)" else " std::array)" then + ;
+    "(" el ts tname str+ emb if " std::array&)" else " std::array)" then str+ ;
 
 # ( elem embedded ts -- t fresh msg ) The array type of an element type,
 # created if new.
@@ -388,11 +388,11 @@ end
     n ts tlookup ->{ t }
     t 0 >= if
         t ts tget ->{ i }
-        i tkind tk-array <> if t false "type " n + " exists and is not an array type" + ret then
+        i tkind tk-array <> if t false "type " n str+ " exists and is not an array type" str+ ret then
         i elem el = i embedded emb = and if t false "" ret then
-        t false "type " n + " exists and is not that array type" + ret
+        t false "type " n str+ " exists and is not that array type" str+ ret
     then
-    emb el ts embeddable? not and if 0 false "type " el ts tname + " cannot be embedded" + ret then
+    emb el ts embeddable? not and if 0 false "type " el ts tname str+ " cannot be embedded" str+ ret then
     n tk-array ts-closed tinfo-new ->{ i }
     el i ->elem  emb i ->embedded
     emb if t-any-array& else t-any-array then i supers push
@@ -403,9 +403,9 @@ end
 : tarena-of (int types)
     ->{ c ts }
     c 0 > c 8 % 0 = and ifnot
-        0 false "arena capacity " c to-string + " is not a positive multiple of 8" + ret
+        0 false "arena capacity " c to-string str+ " is not a positive multiple of 8" str+ ret
     then
-    "(" c to-string + " std::arena)" + ->{ n }
+    "(" c to-string str+ " std::arena)" str+ ->{ n }
     n ts tlookup ->{ t }
     t 0 >= if t false "" ret then
     n tk-arena ts-closed tinfo-new ->{ i }
@@ -464,7 +464,7 @@ end
     t ts tget ->{ i }
     i tkind tk-array = if tg array-bytes "" ret then
     i tkind tk-arena = if tg arena-data i cap + 8 "" ret then
-    i tkind tk-basic = if 0 0 "type " i name + " has no instances" + ret then
+    i tkind tk-basic = if 0 0 "type " i name str+ " has no instances" str+ ret then
     # Structures: the sizes of the embedded types first, each once.
     (int int map) new ->{ sizes }  (int int map) new ->{ aligns }
     (int list) new ->{ todo }  t todo push
@@ -475,7 +475,7 @@ end
         else
             u ts tget ->{ ui }
             ui tkind tk-struct = ifnot
-                ui tkind tk-basic = if 0 0 "type " ui name + " has no instances" + ret then
+                ui tkind tk-basic = if 0 0 "type " ui name str+ " has no instances" str+ ret then
                 ui tkind tk-array = if
                     tg array-bytes u aligns ->@ u sizes ->@
                 else

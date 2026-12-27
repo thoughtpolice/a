@@ -59,8 +59,8 @@
 # literal string as " and its bytes, a character constant as ` and it.
 : token-bytes (token)
     ->{ t }
-    t kind tok-string = if "\"" t text + ret then
-    t kind tok-char = if "`" t text + ret then
+    t kind tok-string = if "\"" t text str+ ret then
+    t kind tok-char = if "`" t text str+ ret then
     t text ;
 
 # ( s -- t ) The inverse, for tokens pushed back.
@@ -79,9 +79,9 @@
 : describe-token (token)
     ->{ t }
     t kind tok-string = if
-        "\"" t text utf8? if t text else "<bytes>" then + "\"" + ret
+        "\"" t text utf8? if t text else "<bytes>" then str+ "\"" str+ ret
     then
-    t kind tok-char = if "`" t text + ret then
+    t kind tok-char = if "`" t text str+ ret then
     t text ;
 
 # ( t w -- n literal ) The name a token stands for: a word or punctuation as
@@ -94,7 +94,7 @@
     then
     t kind tok-char = if "expected a name, got a character constant" w die then
     t kind tok-word = if
-        t text constant? if "expected a name, got the constant " t text + w die then
+        t text constant? if "expected a name, got the constant " t text str+ w die then
     then
     t text false ;
 
@@ -108,7 +108,7 @@
         a has-dest if a adest true ret then
         n false ret
     then
-    w ns "::" + n + true ;
+    w ns "::" str+ n str+ true ;
 
 : complete-name (string world)
     ->{ n w }
@@ -130,8 +130,8 @@
         raw w aliases @ ->{ a }
         a explicit if
             a has-dest if a adest dest = else false then ifnot
-                "alias conflict for " raw + ": " + a has-dest if a adest else "?" then +
-                " and " + dest + w die
+                "alias conflict for " raw str+ ": " str+ a has-dest if a adest else "?" then str+
+                " and " str+ dest str+ w die
             then
             ret
         then
@@ -142,14 +142,14 @@
 # ( ns w -- ) Adds a namespace's export list to the aliases.
 : import-namespace (string world)
     ->{ nsp w }
-    nsp w exports @? ifnot "no export list for namespace " nsp + w die then
+    nsp w exports @? ifnot "no export list for namespace " nsp str+ w die then
     w imports nsp contains? ifnot nsp w imports push then
     nsp w exports @ ->{ el }
     el length 0 do i  i el @ w import-alias  loop ;
 
 : set-namespace (string world)
     ->{ nsp w }
-    nsp std::qualified? if "not a namespace: " nsp + w die then
+    nsp std::qualified? if "not a namespace: " nsp str+ w die then
     nsp w ->ns  (string nalias map) new w ->aliases  (string list) new w ->imports
     "std" w exports @? if "std" w import-namespace then ;
 
@@ -229,7 +229,7 @@
 # ( n o w -- ) Adds a local accessor to the current builder.
 : add-local (string op world)
     ->{ n o w }
-    n w lookup-local nip if "local name collision on " n + w die then
+    n w lookup-local nip if "local name collision on " n str+ w die then
     n w cur loc-names push  o w cur loc-ops push ;
 
 # ( k x r -- o ) A const opcode.
@@ -371,7 +371,7 @@
                     n o ->ostr
                     ")" o w start-nested ret
                 then
-                "unexpected token in function header: " t describe-token + w die
+                "unexpected token in function header: " t describe-token str+ w die
             then
         then
     again ;
@@ -382,10 +382,10 @@
     w pop-mark drop ->{ ks ws }
     ks length (int array) new make ->{ ps }
     ks length 0 do i
-        i ks @ k-type <> if "parameter list of " n + " holds a value that is not a type" + w die then
+        i ks @ k-type <> if "parameter list of " n str+ " holds a value that is not a type" str+ w die then
         i ws @ ^int i ps ->@
     loop
-    imm ps length 0 > and if "immediate function " n + " cannot have parameters" + w die then
+    imm ps length 0 > and if "immediate function " n str+ " cannot have parameters" str+ w die then
     false n builder-new ->{ b }
     true b ->header?  n b ->h-name  ps b ->h-params  imm b ->h-immediate  exp b ->h-exported
     b w push-builder ;
@@ -406,7 +406,7 @@
 : check-done (string int world)
     ->{ what level w }
     w builders length level 1 + = if w cur auto w cur builder-empty? and else false then ifnot
-        "unfinished definition or control structure at " what + w die
+        "unfinished definition or control structure at " what str+ w die
     then ;
 
 # ( n w -- ) A name read: a local's accessor, an immediate function run, or
@@ -429,7 +429,7 @@
     then
     w next-token? ->{ t found }
     found ifnot
-        has-stop if "unexpected end of source, expected " stop + w die then
+        has-stop if "unexpected end of source, expected " stop str+ w die then
         "end of source" level w check-done
         w pop-frame ret
     then
@@ -466,7 +466,7 @@
     k 0 = if op-jump t op1 ret then
     k 1 = if op-jumpif t op1 ret then
     k 2 = if op-jumpifnot t op1 ret then
-    "invalid jump kind " k to-string + w die ;
+    "invalid jump kind " k to-string str+ w die ;
 
 # ( ks ws w -- t embedded? n kind ) A type reference: a type, or a count
 # and a type; kind 0 for a single type, 1 for an array.
@@ -601,7 +601,7 @@
             ek ek-embeds = if "" pres push "@&" sufs push  "" pres push "*" sufs push then
             pres length 0 do i
                 i pres @ e acc-pre push  i sufs @ e acc-suf push
-                i pres @ raw + i sufs @ + w complete-name e acc-full push
+                i pres @ raw str+ i sufs @ str+ w complete-name e acc-full push
             loop
         then
         e owner w wtypes add-elt w check
@@ -628,11 +628,11 @@
         w pop-ref drop w array-values w extern-types ->{ results }
         w pop-ref drop w array-values w extern-types ->{ xps }
         w pop-string ->{ xn }
-        cname c-ident? ifnot "extern " xn + ": " + cname + " is not a C identifier" + w die then
+        cname c-ident? ifnot "extern " xn str+ ": " str+ cname str+ " is not a C identifier" str+ w die then
         results length 0 do i
             i results @ ->{ rt }
             rt t-bool = rt t-int = or rt type-ik 0 >= or ifnot
-                "extern " xn + ": results must be booleans or integers" + w die
+                "extern " xn str+ ": results must be booleans or integers" str+ w die
             then
         loop
         w externs length ->{ xi }
@@ -690,7 +690,7 @@
     c op-getlocal = if
         w top-frame ->{ frm }  o oa ->{ i }
         i frm lk @ ->{ k }
-        k k-none = if "reading uninitialized local variable " i to-string + w die then
+        k k-none = if "reading uninitialized local variable " i to-string str+ w die then
         k i frm lw @ k ref-kind? if i frm lr @ else w nil-of then w vpush ret
     then
     c op-putlocal = if
@@ -715,7 +715,7 @@
     ch w pop-int w chunk-index ->{ j }
     c op-getlocalidx = if
         j ch w wheap slot-get
-        "element " j to-string + " of local array " + o oa w top-frame fbody arrays @ la-name +
+        "element " j to-string str+ " of local array " str+ o oa w top-frame fbody arrays @ la-name str+
         w read-slot w vpush ret
     then
     c op-putlocalidx = if

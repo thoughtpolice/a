@@ -312,6 +312,84 @@ this order, each step checked against spec before the next:
      its time is still allocation and freeing, which starts with the result
      object of the state monad that each step returns. Reading the argument
      types for dispatch is another tenth.
+
+   The code generator is ported too (2026-11-02): `comp/layout.t1` to
+   `comp/emit.t1`, spec's `T1k.Gen` module for module. Spec's own
+   generator stays for now.
+   - **The same C:** t1kc writes spec's C byte for byte on every test that
+     compiles (116 of 290, `comp:c`), with 32-bit pointers (`comp:c-p32`),
+     and on i386 with a 16-bit `int` and no `main` (`comp:c-embedded`).
+     The same holds on 40 programs from the fuzzer's generator, and on the
+     generator itself.
+   - **The fixed point:** the compiled t1kc compiling its own sources
+     writes spec's stage-0 C exactly (5.7 MB), in 261 s and 1.6 GB.
+   - **Not yet:** `--header` is not ported. t1kc writes the C after what
+     the program prints while interpreted, which `t1k.sh` cannot split, so
+     `comp` does not have the `compile` feature yet.
+
+   The generator made analysing t1kc much more expensive. These changes
+   brought the cost back down:
+
+   | Analysis of t1kc | Before the generator | With it | Now |
+   | --- | --- | --- | --- |
+   | call nodes (made) | 2769 (11034) | 3745 (30745) | 3577 (7507) |
+   | opcode visits | 0.92 million | 3.53 million | 0.80 million |
+   | cells | 2238 | 4025 | 1884 |
+   | spec, before the changes below | 13.4 s | over 417 s | |
+   | spec | 2.0 s, 135 MB | 163 s, 1.4 GB | 3.7 s, 180 MB |
+   | compiled t1kc | 5.1 s, 300 MB, before these changes | 261 s with compiling, 1.6 GB | 3.2 s, 260 MB |
+
+   - **Spec's own costs:** a profile of spec on the larger t1kc found two.
+     - A cell's readers were an array, searched on every read: 74% of the
+       time. Readers now have a set beside the array, as t1kc's do.
+     - A join inserted one value at a time, comparing it with every value
+       of the other set. Joins now merge the two sorted arrays, after
+       counting what the second adds, and allocate nothing when it adds
+       nothing.
+   - **Allocation sites:** the analysis tells heap objects apart by
+     allocation site, and a function gets a node for each set of sites its
+     arguments come from, as does everything it calls.
+     - The generator allocates its collections through one helper per type
+       (`new-int-list` and so on): from more than 8 million visits to 3.5
+       million.
+     - `+` on strings is a primitive, so each of t1kc's 1080 string joins
+       was a site of its own. Every string flows into the same lists, so
+       every set of strings held about 200 values, and every join and
+       comparison of them walked all 200. t1kc now joins strings with
+       `str+`, one site: half the visits, a fifth of the time. The analysis
+       found which `+` were on strings: each `+` of the functions involved
+       became a word of its own, overloaded for strings and for every
+       integer kind, and the call graph showed which overload each one
+       entered.
+   - **Dead nodes:** a call whose stack grows enters a new node. The node
+     it left was still revisited whenever a cell it read grew, and it made
+     children of its own: 88% of the nodes made were dead by the end. Each
+     node now counts the links from live nodes' children that enter it. A
+     node with none lets go of its children and is not visited; one that
+     gains a link back visits everything again. The live node covers all
+     the dead one did, so verdicts, call graphs and every test's
+     expectations are unchanged. Links in a cycle keep each other, which
+     only leaves a dead cycle analysed as before.
+   - **Entering a node** is constant time: a node's call sites have a set
+     beside their array, and its children a map. A call that enters the
+     node it entered before changes nothing, so children are in the order
+     their calls last changed node, no longer the order of the last visit.
+   - **The generator's optimizer** did work in proportion to the function
+     for every register move it tried to coalesce: it counted the flow
+     graph's edges, allocated an array the size of the code, and recomputed
+     effects. That work is now done once per pass. Liveness is a work list
+     instead of rounds over the code; it finds the same solution.
+
+   | Stage | Before | Now |
+   | --- | --- | --- |
+   | stage 1: the compiled t1kc compiling itself | 261 s, 1.6 GB | 8.8 s, 370 MB |
+   | stage 0: spec interpreting t1kc compiling itself | about 19 hours, estimated | 655 s, 1.2 GB |
+   | building `comp:t1kc` (spec compiling t1kc, then the C compiler) | 169 s | 9 s |
+
+   **Stage 0 fits the budget:** spec interpreting t1kc compiling its own
+   sources takes 11 minutes, and writes exactly the C of stage 1 and of
+   spec's own compiler. Interpreting costs about 75 times running
+   compiled.
 5. **Toward the image** ([system.md](system.md), "Images, step by step"):
    - the REPL and interactive worlds;
    - exported natives and their glue;

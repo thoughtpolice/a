@@ -224,7 +224,9 @@ values of the slots on top of the stack it reaches), not once per call
 path: the call tree becomes a call graph, acyclic because there is no
 recursion, which grows with the program rather than with its paths, and is
 as precise, since a node is only shared by calls that give it the same
-values.
+values. While the analysis runs, a call's values grow, and it enters a new
+node each time; the node it left, which no call enters any more, is dead
+and no longer analysed, as the new one covers all it did.
 
 ### 4.1 Regions
 

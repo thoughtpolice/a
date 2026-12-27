@@ -78,7 +78,7 @@
                 k mark @ 0 = if
                     1 k mark ->@  k tn push  0 tj push  k a anode-of calls-sorted tc push
                 else k mark @ 1 = if
-                    post "unbounded recursion through " k a anode-of acode bname + " (the call graph must be acyclic)" + ret
+                    post "unbounded recursion through " k a anode-of acode bname str+ " (the call graph must be acyclic)" str+ ret
                 then then
             then
         else
@@ -302,8 +302,8 @@ end
                     reached length 0 do ri  ri reached @ p contains-int? if hits 1 + ->hits then  loop
                     hits 2 >= if
                         j x ch-fn @ a aw wfns @ fnm ->{ fname }
-                        "exclusivity: " fname + ", called from " + x acode bname + ", writes the local instance " +
-                        p rp-text + ", which it may reach through two of its arguments" + ret
+                        "exclusivity: " fname str+ ", called from " str+ x acode bname str+ ", writes the local instance " str+
+                        p rp-text str+ ", which it may reach through two of its arguments" str+ ret
                     then
                 loop
             then
@@ -450,7 +450,7 @@ end
             writable-new ->{ one }
             (aval list) new ->{ vs }
             l st flocals @ ->{ s }  s length 0 do j  j s @ vs push  loop
-            cs vs "a local variable of " x acode bname + one rw-into
+            cs vs "a local variable of " x acode bname str+ one rw-into
             one segs2 push
         then
     loop
@@ -460,7 +460,7 @@ end
             writable-new ->one
             (aval list) new ->vs
             t-object r-frame i k false aval-new vs push
-            cs vs "a local instance of " x acode bname + one rw-into
+            cs vs "a local instance of " x acode bname str+ one rw-into
             one segs2 push
         then
     loop
@@ -562,8 +562,8 @@ end
             on wregs length 0 do m  m on wregs @ wr wregs push  m on whys @ wr whys push  loop
             wr wregs length 0 do m
                 frozen m wr wregs @ contains-int? if
-                    "freeze in " x acode bname + ", at opcode " + fp to-string + ": what it freezes (" +
-                    m wr wregs @ rp-text + ") may still be written through " + m wr whys @ + ret
+                    "freeze in " x acode bname str+ ", at opcode " str+ fp to-string str+ ": what it freezes (" str+
+                    m wr wregs @ rp-text str+ ") may still be written through " str+ m wr whys @ str+ ret
                 then
             loop
         then
@@ -589,11 +589,12 @@ end
     w lim an-new ->{ a }  prog a ->progress
     analysis new ->{ res }  a res ->ana  (int list) new res ->aorder
     entry w wreg noargs-of ->{ f }
-    f 0 < if res "no entry point " entry + ret then
+    f 0 < if res "no entry point " entry str+ ret then
     f w wfns @ ->{ fc }
-    fc fbody? ifnot res "entry point " entry + " is not compiled code" + ret then
+    fc fbody? ifnot res "entry point " entry str+ " is not compiled code" str+ ret then
     fc fbody ->{ c }
     f c stk-empty -1 0 anode-new a nodes push
+    1 0 a anode-of ->nrefs
     nkey new ->{ k0 }  f k0 ->nf  stk-empty k0 ->nst
     0 k0 a by-key ->@
     (int list) new ->{ l0 }  0 l0 push  l0 f a by-fn ->@
@@ -604,7 +605,7 @@ end
     a err length 0 > if res a err ret then
     0 a anode-of ->{ root }
     root ret? if
-        root aret length 0 > if res entry " leaves " + root aret length to-string + " value(s) on the stack" + ret then
+        root aret length 0 > if res entry " leaves " str+ root aret length to-string str+ " value(s) on the stack" str+ ret then
     then
     a call-order ->{ order msg }
     msg length 0 > if res msg ret then
@@ -622,15 +623,15 @@ end
 : aval-text (aval (int int map) an)
     ->{ v index a }
     v aty a atn ->{ out }
-    v oft 0 >= if out " of " + v oft a atn + ->out then
-    v haslit if out " = " + v lit to-string + ->out then
-    v rk r-static = if out " static" + ->out then
-    v rk r-heap = if out " heap " + v ra a aw wfns @ fnm + " " + v rb to-string + ->out then
+    v oft 0 >= if out " of " str+ v oft a atn str+ ->out then
+    v haslit if out " = " str+ v lit to-string str+ ->out then
+    v rk r-static = if out " static" str+ ->out then
+    v rk r-heap = if out " heap " str+ v ra a aw wfns @ fnm str+ " " str+ v rb to-string str+ ->out then
     v rk r-frame = v rk r-arena = or if
-        out v rk r-frame = if " frame @" else " arena @" then +
-        -1 v ra index get-or ->{ k }  k 0 < if "?" else k to-string then + " " + v rb to-string + ->out
+        out v rk r-frame = if " frame @" else " arena @" then str+
+        -1 v ra index get-or ->{ k }  k 0 < if "?" else k to-string then str+ " " str+ v rb to-string str+ ->out
     then
-    v aro if out " readonly" + ->out then
+    v aro if out " readonly" str+ ->out then
     out ;
 
 : aset-text ((aval array) (int int map) an)

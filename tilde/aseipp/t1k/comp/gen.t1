@@ -1,5 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# Code generation: layouts, static data, threaded code, the C file
-# (spec's T1k.Gen.*). Not written yet.

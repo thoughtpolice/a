@@ -110,17 +110,24 @@ structure Node where
   how the node was first reached, which messages show, and on which every
   node a frame region of the node's own values belongs to lies. -/
   site : Option (NodeId × Nat)
-  /-- Every call that enters the node, which its return goes back to. -/
+  /-- Every call that enters the node, which its return goes back to, and
+  the same as a set. -/
   sites : Array (NodeId × Nat) := #[]
+  siteSet : Std.HashSet (NodeId × Nat) := {}
   states : Array (Option State)
   /-- The stacks the node returns, merged. -/
   ret : Option AStack := none
   /-- The node each call enters, by (call opcode index, function): the one
-  of the call's present context. -/
+  of the call's present context, in the order the calls last changed node;
+  and the same as a map. -/
   children : Array ((Nat × FnId) × NodeId) := #[]
+  childAt : Std.HashMap (Nat × FnId) NodeId := {}
   /-- Superseded: the function reaches deeper than the key, and its callers
   enter a node with a deeper one. -/
   stale : Bool := false
+  /-- The links from live nodes' children that enter the node, plus one for
+  the entry point: a node with none is dead (`relink`). -/
+  refs : Nat := 0
   deriving Inhabited
 
 /-- The most opcode visits before giving up, by default. -/
@@ -497,6 +504,33 @@ def keyDepth (f : FnId) : AM Nat := do
     modify fun s => { s with depth := s.depth.insert f d }
     return d
 
+/-- Adds a link into node `k` (`up`), or takes one away. A node that loses
+its last link is dead: a call whose stack grew enters another node, which
+covers all the old one did, and the old one, revisited as the cells it read
+grow, would only make more nodes nothing enters. So a dead node lets go of
+its children and is not visited (`run`). One that gains its first link back
+takes its children back and visits every opcode it has a state for, as it
+skipped some. Links in a cycle keep each other: a dead cycle goes on being
+analysed. `fuel` bounds the depth, each node changing at most once. -/
+def relink (fuel : Nat) (k : NodeId) (up : Bool) : AM Unit := do
+  match fuel with
+  | 0 => fail "invalid links between nodes"
+  | fuel + 1 =>
+    let x ← node k
+    if up then
+      modifyNode k fun x => { x with refs := x.refs + 1 }
+      if x.refs == 0 then
+        -- A superseded node is never visited again.
+        unless x.stale do
+          for i in [0:x.states.size] do
+            if (x.states[i]?.getD none).isSome then enqueue k i
+        for (_, c) in x.children do relink fuel c true
+    else
+      if x.refs == 0 then fail "invalid links between nodes"
+      modifyNode k fun x => { x with refs := x.refs - 1 }
+      if x.refs == 1 then
+        for (_, c) in x.children do relink fuel c false
+
 /-- A value in a key: integer constants are left out, unless the function
 uses `pick` or `roll`, the only words that look at them, so that a caller
 may give it the depth; kept everywhere, they would make a node of every
@@ -546,10 +580,20 @@ def enter (n pc : Nat) (f : FnId) (c : Code) (stack : AStack) : AM NodeId := do
       initFrame k c
       propagate k 0 (entryState c key)
       pure k
-  modifyNode k fun x => if x.sites.contains (n, pc) then x else { x with sites := x.sites.push (n, pc) }
-  modifyNode n fun x =>
-    let others := x.children.filter (·.1 != (pc, f))
-    { x with children := others.push ((pc, f), k) }
+  modifyNode k fun x => if x.siteSet.contains (n, pc) then x
+    else { x with sites := x.sites.push (n, pc), siteSet := x.siteSet.insert (n, pc) }
+  -- A call that enters the node it entered before changes nothing. One that
+  -- enters another goes last among the children, and its link moves; the
+  -- new one is taken first, so that what both reach stays live.
+  let old := (← node n).childAt[(pc, f)]?
+  if old != some k then
+    modifyNode n fun x =>
+      let others := if old.isSome then x.children.filter (·.1 != (pc, f)) else x.children
+      { x with children := others.push ((pc, f), k), childAt := x.childAt.insert (pc, f) k }
+    if (← node n).refs > 0 then
+      let fuel := (← get).nodes.size + 1
+      relink fuel k true
+      if let some o := old then relink fuel o false
   return k
 
 /-- What a node signals when its function reaches below its key, with how
@@ -1044,6 +1088,13 @@ where
 /-- Runs the worklist to its fixed point. -/
 def run : AM Unit := do
   for _ in [0:(← get).limit] do
+    -- A dead node's work is dropped: it visits everything again if it is
+    -- entered again (`relink`).
+    for _ in [0:(← get).queue.size] do
+      let s ← get
+      let some (n, pc) := s.queue.back? | break
+      if (s.nodes[n]?.map (·.refs)).getD 1 > 0 then break
+      set { s with queue := s.queue.pop, queued := s.queued.erase (n, pc) }
     let s ← get
     match s.queue.back? with
     | none => return
@@ -1476,7 +1527,7 @@ def analyze (m : Machine) (entry : String) (limit := stepLimit) : Except String 
   let some f := m.registry.noArgs? entry | throw s!"no entry point {entry}"
   let some (.code c) := m.fns[f]? | throw s!"entry point {entry} is not compiled code"
   let root : Node := { fn := f, code := c, key := [], site := none,
-                       states := Array.replicate c.ops.size none }
+                       states := Array.replicate c.ops.size none, refs := 1 }
   let go : AM Unit := do
     modify fun s => { s with nodes := #[root], byKey := s.byKey.insert (f, []) 0,
                              byFn := s.byFn.insert f #[0], depth := s.depth.insert f 0 }

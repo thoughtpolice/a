@@ -1,0 +1,1199 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Optimizing register code (spec's T1k.Gen.Opt): inlining the calls of
+# small functions, then rounds of coalescing, copy propagation, removing
+# what nothing reads, combining, and cleaning jumps, until nothing changes.
+#
+# A slot is one number: an object slot n is n, a word slot n is 1000 + n
+# (fld-slot). Sets of live slots are bit sets of eight u64 words, objects
+# then words.
+
+# ----------------------------------------------------------------------------
+# What opcodes do
+
+: writes-two? (int) ->{ o } o ro-idivmod = o ro-wdivmod = or o ro-mulhl = or ;
+
+: in? (int int int) ->{ o lo hi } o lo >= o hi <= and ;
+
+# ( o -- bool ) Whether its only effect is its result, which may go if
+# nothing reads it: it cannot fail, and reads nothing but its operands.
+: pure? (int)
+    ->{ o }
+    o 0 6 in? o 22 23 in? or o 297 304 in? or o 95 102 in? or o 228 259 in? or o 196 227 in? or if true ret then
+    o 108 195 in? if o 108 - 11 % ->{ op } op 3 <> op 4 <> and ret then
+    o ro-idivp = o ro-imodp = or ;
+
+# ( o -- bool ) Whether its result depends on its operands' slots alone.
+: reusable? (int)
+    ->{ o }
+    o 2 6 in? o 22 23 in? or o ro-typeof = or o 69 104 in? or o 106 107 in? or o 108 292 in? or
+    o ro-mulx = or o ro-conv = or o 297 304 in? or ;
+
+# ( o -- bool ) Whether it reads memory, a part of an object.
+: load? (int)
+    ->{ o }
+    o 7 14 in? o 25 32 in? or o 42 49 in? or o ro-alen = or o ro-ainit = or o ro-ftest = or
+    o ro-xtest = or o ro-atest = or ;
+
+# ( o -- bool ) Whether it writes no memory a load reads, and calls nothing
+# that may.
+: keeps-memory? (int)
+    ->{ o }
+    o reusable? o load? or if true ret then
+    o ro-movr = o ro-movw = or o ro-subtype = or o 105 107 in? or o ro-wdivmod = or o ro-mulhl = or
+    o 305 333 in? or o ro-ret = or o ro-retf = or o ro-trap = or o ro-fail = or o ro-exit = or ;
+
+# What the code of a function needs to know of the functions it calls and
+# the externs: the objects and words each takes, and gives back; and the
+# objects and words the function itself returns.
+struct sigs
+    sgfns (cfn list)
+    sgext (extern-fn list)
+    sgrr int
+    sgrw int
+end
+
+# The slots an instruction reads and writes; a call leaves the slots from
+# its window's start on to its callee (clobber: ecbr -1 for none).
+struct eff
+    euses (int list)
+    edefs (int list)
+    ecbr int
+    ecbw int
+end
+
+: eff-new () eff new ->{ e } new-int-list e ->euses  new-int-list e ->edefs  -1 e ->ecbr  -1 e ->ecbw  e ;
+: make-eff-array (int) (eff array) new make ;
+
+: ints-has? ((int list) int) ->{ l x } l length 0 do i  i l @ x = if true ret then  loop  false ;
+
+# ( x -- ks ) The positions of the operands it reads, each of which a slot
+# that holds the same value may stand for.
+: read-pos (ri)
+    ->{ x }
+    new-int-list ->{ out }
+    x rtag ri-i <> if out ret then
+    x ro ->{ o }
+    o ro-call = o ro-callf = or o ro-extern = or if out ret then
+    x rfs length 0 do k
+        k x rfs @ fld-slot 0 >= k x rdst <> and o writes-two? k 0 = and not and if k out push then
+    loop
+    out ;
+
+: call-eff (int int int int int int)
+    ->{ npr npw nrr nrw br bw }
+    eff-new ->{ e }
+    npr 0 do i  br i + e euses push  loop
+    npw 0 do i  bw i + 1000 + e euses push  loop
+    nrr 0 do i  br i + e edefs push  loop
+    nrw 0 do i  bw i + 1000 + e edefs push  loop
+    br e ->ecbr  bw e ->ecbw
+    e ;
+
+: ext-sig (int sigs)
+    ->{ x sg }
+    x sg sgext @ ->{ e }
+    0 ->{ a }  0 ->{ b }  0 ->{ c }  0 ->{ d }
+    e xparams length 0 do i  i e xparams @ sto-of-type sto-ref = if a 1 + ->a else b 1 + ->b then  loop
+    e xresults length 0 do i  i e xresults @ sto-of-type sto-ref = if c 1 + ->c else d 1 + ->d then  loop
+    a b c d ;
+
+: fn-sig (int sigs)
+    ->{ g sg }
+    g sg sgfns length < if g sg sgfns @ ->{ f } f cfnpr f cfnpw f cfnrr f cfnrw ret then
+    0 0 0 0 ;
+
+: ri-eff (sigs ri)
+    ->{ sg x }
+    x rtag ri-tcase = if eff-new ->{ e } x rslot e euses push e ret then
+    x rtag ri-i <> if eff-new ret then
+    x ro ->{ o }  x rfs ->{ fs }
+    o ro-call = o ro-callf = or if
+        fs length 4 = if 0 fs @ fk f-r = 1 fs @ fk f-w = and 3 fs @ fk f-fnat = and else false then if
+            3 fs @ fv sg fn-sig 0 fs @ fv 1 fs @ fv call-eff ret
+        then
+    then
+    o ro-extern = if
+        fs length 3 = if 0 fs @ fk f-r = 1 fs @ fk f-w = and 2 fs @ fk f-u32 = and else false then if
+            2 fs @ fv sg ext-sig 0 fs @ fv 1 fs @ fv call-eff ret
+        then
+    then
+    o ro-ret = o ro-retf = or if
+        eff-new ->e
+        sg sgrr 0 do i  i e euses push  loop
+        sg sgrw 0 do i  i 1000 + e euses push  loop
+        e ret
+    then
+    eff-new ->e
+    x read-pos ->{ rpos }
+    rpos length 0 do k  k rpos @ fs @ fld-slot e euses push  loop
+    o writes-two? if
+        fs length 0 > if 0 fs @ fk f-w = else false then if
+            0 fs @ fv 1000 + e edefs push  0 fs @ fv 1001 + e edefs push
+        then
+    else
+        x rdst 0 >= x rdst fs length < and if
+            x rdst fs @ fld-slot ->{ d }
+            d 0 >= if d e edefs push then
+        then
+    then
+    e ;
+
+# ( x -- labels on ) Where control may go after it: the labels it jumps to,
+# and whether it may go on to the next instruction.
+: ri-flow (ri)
+    ->{ x }
+    new-int-list ->{ labs }
+    x rtag ri-tcase = if  x rlabs length 0 do i  i x rlabs @ labs push  loop  labs false ret  then
+    x rtag ri-i <> if labs true ret then
+    x rfs length 0 do i  i x rfs @ fld-label ->{ l }  l 0 >= if l labs push then  loop
+    x ro ->{ o }
+    o ro-jmp = o ro-jmpl = or if labs false ret then
+    o ro-ret = o ro-retf = or o ro-fail = or o ro-trap = or o ro-exit = or if labs false ret then
+    labs true ;
+
+# ( x map -- x' ) The labels it jumps to, renamed by map (those absent stay).
+: ri-retarget (ri (int int map))
+    ->{ x m }
+    x rtag ri-tcase = if
+        x rlabs length make-int-array ->{ labs }
+        x rlabs length 0 do i  i x rlabs @ ->{ l } l l m get-or i labs ->@  loop
+        x rslot x rtys labs ri-tcase-new ret
+    then
+    x rtag ri-i <> if x ret then
+    false ->{ any }
+    x rfs length 0 do i  i x rfs @ fld-label 0 >= if true ->any then  loop
+    any ifnot x ret then
+    x rfs length make-fld-array ->{ fs }
+    x rfs length 0 do i
+        i x rfs @ ->{ f }
+        f fld-label 0 >= if f fk f fv f fv m get-or fld-new ->f then
+        f i fs ->@
+    loop
+    x ro fs x rdst ri-opa ;
+
+# ( x base -- x' ) Its labels moved up by base, those it defines and those
+# it jumps to.
+: ri-shift-labels (ri int)
+    ->{ x base }
+    x rtag ri-label = if x rlab base + ri-label-new ret then
+    x rtag ri-tcase = if
+        x rlabs length make-int-array ->{ labs }
+        x rlabs length 0 do i  i x rlabs @ base + i labs ->@  loop
+        x rslot x rtys labs ri-tcase-new ret
+    then
+    x rtag ri-i <> if x ret then
+    x rfs length make-fld-array ->{ fs }
+    x rfs length 0 do i
+        i x rfs @ ->{ f }
+        f fld-label 0 >= if f fk f fv base + fld-new ->f then
+        f i fs ->@
+    loop
+    x ro fs x rdst ri-opa ;
+
+# ( x br bw -- x' ) Its slots moved up: objects by br, words by bw.
+: ri-shift-slots (ri int int)
+    ->{ x br bw }
+    x rtag ri-tcase = if x rslot br + x rtys x rlabs ri-tcase-new ret then
+    x rtag ri-i <> if x ret then
+    x rfs length make-fld-array ->{ fs }
+    x rfs length 0 do i
+        i x rfs @ ->{ f }
+        f fk f-r = if f-r f fv br + fld-new ->f then
+        f fk f-w = if f-w f fv bw + fld-new ->f then
+        f i fs ->@
+    loop
+    x ro fs x rdst ri-opa ;
+
+# ( code -- l ) The largest label code defines or names.
+: max-label ((ri array))
+    ->{ code }
+    0 ->{ m }
+    code length 0 do i
+        i code @ ->{ x }
+        x rtag ri-label = if m x rlab max ->m then
+        x rtag ri-i = if  x rfs length 0 do k  k x rfs @ fld-label m max ->m  loop  then
+        x rtag ri-tcase = if  x rlabs length 0 do k  k x rlabs @ m max ->m  loop  then
+    loop
+    m ;
+
+# ( code -- n ) The instructions that run, but for returns: what inlining a
+# function adds to its caller.
+: inline-size ((ri array))
+    ->{ code }
+    0 ->{ n }
+    code length 0 do i
+        i code @ ->{ x }
+        x rtag ri-i = if x ro ro-ret <> if n 1 + ->n then else x ri-runs? if n 1 + ->n then then
+    loop
+    n ;
+
+: inline-limit <immediate> () 16 literal ;
+
+# ( g fns -- bool ) Whether the calls of function g are inlined: it has no
+# frame of bytes, and few instructions.
+: inlinee? (int (cfn list))
+    ->{ g fns }
+    g fns length < ifnot false ret then
+    g fns @ ->{ f }
+    f cfframe 0 = f cfcode inline-size inline-limit <= and ;
+
+# ( fns code nr nw -- code' nr' nw' ) Replaces the calls of the functions
+# without a frame of bytes, and of few instructions, with their code,
+# between markers that say whose it is; the windows grow to hold the
+# callees'.
+: inline-calls ((cfn list) (ri array) int int)
+    ->{ fns code nr nw }
+    code max-label 1 + ->{ next }
+    new-ri-list ->{ out }
+    code length 0 do i
+        i code @ ->{ x }
+        false ->{ done }
+        x rtag ri-i = x ro ro-call = and x rfs length 4 = and if
+            0 x rfs @ ->{ f0 }  1 x rfs @ ->{ f1 }  2 x rfs @ ->{ f2 }  3 x rfs @ ->{ f3 }
+            f0 fk f-r = f1 fk f-w = and f2 fk f-u8 = and f2 fv 0 = and f3 fk f-fnat = and if
+                f3 fv ->{ g }
+                g fns inlinee? if
+                    g fns @ ->{ c }
+                    f0 fv ->{ br }  f1 fv ->{ bw }
+                    br c cfnr + 256 <= bw c cfnw + 256 <= and if
+                        next ->{ base }
+                        base c cfcode max-label + 1 + ->{ endl }
+                        endl 1 + ->next
+                        # A return falls into the caller's code if it is the
+                        # callee's last instruction, and jumps there otherwise.
+                        -1 ->{ last }
+                        c cfcode length 0 do j  j c cfcode @ ri-runs? if j ->last then  loop
+                        g ri-inl-new out push
+                        c cfcode length 0 do j
+                            j c cfcode @ ->{ y }
+                            y rtag ri-i = y ro ro-ret = and if
+                                last j <> if ro-jmp f-lab16 endl fld-new flds1 -1 ri-op out push then
+                            else
+                                y br bw ri-shift-slots base ri-shift-labels out push
+                            then
+                        loop
+                        ri-inlend-new out push
+                        endl ri-label-new out push
+                        nr br c cfnr + max ->nr
+                        nw bw c cfnw + max ->nw
+                        true ->done
+                    then
+                then
+            then
+        then
+        done ifnot x out push then
+    loop
+    out length make-ri-array ->{ a }
+    out length 0 do i  i out @ i a ->@  loop
+    a nr nw ;
+
+# ----------------------------------------------------------------------------
+# The flow of control
+
+: label-index ((ri array))
+    ->{ code }
+    new-int-int-map ->{ at }
+    code length 0 do i  i code @ ->{ x }  x rtag ri-label = if i x rlab at ->@ then  loop
+    at ;
+
+# ( code -- succs ) The successors of each instruction, by index.
+: successors ((ri array))
+    ->{ code }
+    code label-index ->{ at }
+    code length ->{ n }
+    n make-int-list-array ->{ out }
+    n 0 do i
+        i code @ ri-flow ->{ labs on }
+        new-int-list ->{ s }
+        labs length 0 do k  k labs @ at @? if k labs @ at @ s push then  loop
+        on i 1 + n < and if i 1 + s push then
+        s i out ->@
+    loop
+    out ;
+
+# ----------------------------------------------------------------------------
+# Copy propagation
+
+# What an instruction computes, for reusable ones and loads: its opcode
+# and its operands but its destination.
+struct expr
+    xo int
+    xfs (fld array)
+end
+
+: make-expr-array (int) (expr array) new make ;
+
+: expr= (expr expr) ->{ a b } a xo b xo = a xfs b xfs flds= and ;
+
+# ( e s -- bool ) Whether an expression reads a slot.
+: expr-reads? (expr int)
+    ->{ e s }
+    e xfs length 0 do i  i e xfs @ fld-slot s = if true ret then  loop
+    false ;
+
+# ( x -- d e ok ) An instruction's expression, if reusable or a load, with
+# its destination.
+: ri-expr (ri)
+    ->{ x }
+    x rtag ri-i <> x rdst 0 < or if 0 expr new false ret then
+    x ro reusable? x ro load? or ifnot 0 expr new false ret then
+    x rdst x rfs length < ifnot 0 expr new false ret then
+    x rdst x rfs @ fld-slot ->{ d }
+    d 0 < if 0 expr new false ret then
+    expr new ->{ e }  x ro e ->xo
+    x rfs length 1 - make-fld-array ->{ fs }
+    0 ->{ k }
+    x rfs length 0 do i  i x rdst <> if  i x rfs @ k fs ->@  k 1 + ->k  then  loop
+    fs e ->xfs
+    d e true ;
+
+# What holds before an instruction: for each slot, the slot a move copied
+# it from (-1 for none), if neither has been written since; and the
+# expression it holds (uninitialized for none), if no slot the expression
+# reads has been written since.
+struct copies
+    cr (int array)
+    cw (int array)
+    cer (expr array)
+    cew (expr array)
+end
+
+: make-copies-array (int) (copies array) new make ;
+
+: copies-empty (int int)
+    ->{ nr nw }
+    copies new ->{ c }
+    nr make-int-array ->{ a }  nr 0 do i  -1 i a ->@  loop  a c ->cr
+    nw make-int-array ->a  nw 0 do i  -1 i a ->@  loop  a c ->cw
+    nr make-expr-array c ->cer  nw make-expr-array c ->cew
+    c ;
+
+: copies-clone (copies)
+    ->{ c }
+    copies new ->{ d }
+    c cr length make-int-array ->{ a }  c cr a copy  a d ->cr
+    c cw length make-int-array ->a  c cw a copy  a d ->cw
+    c cer length make-expr-array ->{ e }  c cer e copy  e d ->cer
+    c cew length make-expr-array ->e  c cew e copy  e d ->cew
+    d ;
+
+: exprs= ((expr array) (expr array))
+    ->{ a b }
+    a length b length <> if false ret then
+    a length 0 do i
+        i a @? i b @? <> if false ret then
+        i a @? if i a @ i b @ expr= ifnot false ret then then
+    loop
+    true ;
+
+: copies= (copies copies)
+    ->{ a b }
+    a cr b cr ints= a cw b cw ints= and a cer b cer exprs= and a cew b cew exprs= and ;
+
+# ( c s -- s' ) The slot slot s is a copy of, or -1.
+: copy-of (copies int)
+    ->{ c s }
+    s 1000 >= if s 1000 - ->{ n } n c cw length < if n c cw @ else -1 then ret then
+    s c cr length < if s c cr @ else -1 then ;
+
+# ( c s -- e ok ) The expression slot s holds.
+: expr-of (copies int)
+    ->{ c s }
+    s 1000 >= if c cew s 1000 - else c cer s then ->{ a n }
+    n a length < if n a @? if n a @ true ret then then
+    expr new false ;
+
+# ( c s -- ) In place, on a copy: slot s written.
+: copies-kill (copies int)
+    ->{ c s }
+    s 1000 >= ->{ isw }
+    isw if c cw s 1000 - else c cr s then ->{ a n }
+    n a length < if -1 n a ->@ then
+    a length 0 do d  d a @ n = if -1 d a ->@ then  loop
+    c cer length 0 do d  d c cer @? if d c cer @ s expr-reads? if d c cer Z->@ then then  loop
+    c cew length 0 do d  d c cew @? if d c cew @ s expr-reads? if d c cew Z->@ then then  loop
+    isw if c cew else c cer then ->{ ea }
+    n ea length < if n ea Z->@ then ;
+
+# ( c br bw -- ) In place: a call; the slots from its window's start on are
+# the callee's.
+: copies-kill-from (copies int int)
+    ->{ c br bw }
+    c cr length 0 do d  d c cr @ ->{ s }  s 0 >= if d br >= s br >= or if -1 d c cr ->@ then then  loop
+    c cw length 0 do d  d c cw @ ->s  s 0 >= if d bw >= s bw >= or if -1 d c cw ->@ then then  loop
+    2 0 do which
+        which 0 = if c cer br else c cew bw then ->{ ea b }
+        ea length 0 do d
+            d ea @? if
+                d b >= ->{ gone }
+                d ea @ ->{ e }
+                e xfs length 0 do k
+                    k e xfs @ fld-slot ->{ rs }
+                    rs 0 >= if
+                        rs 1000 >= if rs 1000 - bw >= else rs br >= then if true ->gone then
+                    then
+                loop
+                gone if d ea Z->@ then
+            then
+        loop
+    loop ;
+
+: copies-meet (copies copies)
+    ->{ a b }
+    copies new ->{ c }
+    a cr length b cr length min ->{ n }
+    n make-int-array ->{ x }
+    n 0 do i  i a cr @ i b cr @ = if i a cr @ else -1 then i x ->@  loop
+    x c ->cr
+    a cw length b cw length min ->n
+    n make-int-array ->x
+    n 0 do i  i a cw @ i b cw @ = if i a cw @ else -1 then i x ->@  loop
+    x c ->cw
+    2 0 do which
+        which 0 = if a cer b cer else a cew b cew then ->{ ea eb }
+        ea length eb length min ->n
+        n make-expr-array ->{ e }
+        n 0 do i
+            i ea @? i eb @? and if i ea @ i eb @ expr= if i ea @ i e ->@ then then
+        loop
+        which 0 = if e c ->cer else e c ->cew then
+    loop
+    c ;
+
+# ( c -- ) In place: memory written; what loads read no longer holds.
+: copies-forget-loads (copies)
+    ->{ c }
+    c cer length 0 do d  d c cer @? if d c cer @ xo load? if d c cer Z->@ then then  loop
+    c cew length 0 do d  d c cew @? if d c cew @ xo load? if d c cew Z->@ then then  loop ;
+
+# ( c isr e -- s ) A slot of a class that holds an expression, or -1.
+: copies-holding (copies bool expr)
+    ->{ c isr e }
+    isr if c cer else c cew then ->{ a }
+    a length 0 do d  d a @? if d a @ e expr= if isr if d else d 1000 + then ret then then  loop
+    -1 ;
+
+# ( sg c x -- c' ) The copies after an instruction. A move records the
+# slot it read, not what that slot is a copy of.
+: copies-step (sigs copies ri)
+    ->{ sg c x }
+    x rtag ri-i = if
+        x ro ro-movr = x ro ro-movw = or x rfs length 2 = and if
+            0 x rfs @ fld-slot ->{ d }  1 x rfs @ fld-slot ->{ s }
+            x ro ro-movr = if 0 x rfs @ fk f-r = 1 x rfs @ fk f-r = and else 0 x rfs @ fk f-w = 1 x rfs @ fk f-w = and then if
+                s d = if c ret then
+                # What s holds, unless it reads the slot the move writes.
+                c s expr-of ->{ e okk }
+                okk if e d expr-reads? if false ->okk then then
+                c copies-clone ->{ c2 }
+                c2 d copies-kill
+                d 1000 >= if s 1000 - d 1000 - c2 cw ->@ else s d c2 cr ->@ then
+                d 1000 >= if c2 cew d 1000 - else c2 cer d then ->{ ea n }
+                n ea length < if okk if e n ea ->@ else n ea Z->@ then then
+                c2 ret
+            then
+        then
+    then
+    sg x ri-eff ->{ ef }
+    c copies-clone ->c2
+    ef ecbr 0 >= if c2 ef ecbr ef ecbw copies-kill-from then
+    ef edefs length 0 do i  c2 i ef edefs @ copies-kill  loop
+    x rtag ri-i = if x ro keeps-memory? ifnot c2 copies-forget-loads then then
+    x ri-expr ->{ dd ee okk }
+    okk if
+        ee dd expr-reads? ifnot
+            dd 1000 >= if c2 cew dd 1000 - else c2 cer dd then ->{ ea2 n2 }
+            n2 ea2 length < if ee n2 ea2 ->@ then
+        then
+    then
+    c2 ;
+
+# ( sg code succs nr nw -- facts ) The copies that hold before each
+# instruction (uninitialized where nothing reaches, or everywhere where the
+# dataflow did not settle, which it always does): a forward dataflow,
+# meeting by intersection.
+: copy-facts (sigs (ri array) ((int list) array) int int)
+    ->{ sg code succs nr nw }
+    code length ->{ n }
+    n make-copies-array ->{ inn }
+    n 0 = if inn ret then
+    nr nw copies-empty 0 inn ->@
+    new-int-list ->{ work }  0 work push
+    n 2 nr nw + * 2 + * 1 + ->{ bound }
+    0 ->{ nsteps }
+    begin work length 0 > nsteps bound < and while
+        nsteps 1 + ->nsteps
+        work pop ->{ i }
+        i inn @? if
+            sg i inn @ i code @ copies-step ->{ out }
+            i succs @ ->{ ss }
+            ss length 0 do k
+                k ss @ ->{ t }
+                t inn @? if t inn @ out copies-meet else out then ->{ merged }
+                t inn @? if t inn @ merged copies= not else true then if
+                    merged t inn ->@
+                    t work push
+                then
+            loop
+        then
+    repeat
+    work length 0 > if n make-copies-array ret then
+    inn ;
+
+# ( c x -- x' ) An instruction reading, for each slot it reads, the slot it
+# is a copy of.
+: rewrite-operands (copies ri)
+    ->{ c x }
+    x rtag ri-tcase = if
+        c x rslot copy-of ->{ s }
+        s 0 >= if s x rtys x rlabs ri-tcase-new ret then
+        x ret
+    then
+    x rtag ri-i <> if x ret then
+    x read-pos ->{ rpos }
+    false ->{ any }
+    x rfs length make-fld-array ->{ fs }
+    x rfs length 0 do k
+        k x rfs @ ->{ f }
+        rpos k ints-has? if
+            f fld-slot ->{ sl }
+            sl 0 >= if
+                c sl copy-of ->{ sfld }
+                sfld 0 >= if
+                    f fk sfld sfld 1000 >= if 1000 - then fld-new ->f
+                    true ->any
+                then
+            then
+        then
+        f k fs ->@
+    loop
+    any ifnot x ret then
+    x ro fs x rdst ri-opa ;
+
+# ( c f -- v ok ) The constant a word slot holds, if a constant's
+# instruction wrote it.
+: copies-const (copies fld)
+    ->{ c f }
+    f fk f-w <> if 0 false ret then
+    c f fv 1000 + expr-of ->{ e okk }
+    okk ifnot 0 false ret then
+    e xo ro-kw = e xfs length 1 = and if 0 e xfs @ fk f-s16 = if 0 e xfs @ fv true ret then then
+    e xo ro-kw32 = e xfs length 1 = and if 0 e xfs @ fk f-s32 = if 0 e xfs @ fv true ret then then
+    e xo ro-kw64 = e xfs length 2 = and if
+        0 e xfs @ fk f-u32 = 1 e xfs @ fk f-u32 = and if
+            1 e xfs @ fv ^u64 32 << 0 e xfs @ fv ^u64 or ^i64 ^int true ret
+        then
+    then
+    0 false ;
+
+# ( v -- k ok ) k where v is 2^k.
+: log2-exact (int)
+    ->{ v }
+    v 1 < if 0 false ret then
+    0 ->{ k }
+    begin 1 k 1 + << v <= k 62 < and while k 1 + ->k repeat
+    1 k << v = if k true else 0 false then ;
+
+: ri3d (int fld fld fld int) ->{ o a b c d } o a b c flds3 d ri-op ;
+
+# ( c x -- x' ) An instruction that reads a constant in a slot, in its form
+# with the constant as an immediate, where it has one (spec's foldImm).
+: fold-imm (copies ri)
+    ->{ c x }
+    x rtag ri-i <> if x ret then
+    x ro ->{ o }
+    x rfs length 3 <> if x ret then
+    0 x rfs @ ->{ d }  1 x rfs @ ->{ a }  2 x rfs @ ->{ b }
+    c b copies-const ->{ vb okb }
+    c a copies-const ->{ va oka }
+    o 69 79 in? if
+        o 69 - ->{ k }
+        # add, mul, and, or, xor, eqv, min, max
+        k 0 = k 2 = or k 5 >= k 10 <= and or ->{ commutes }
+        okb if
+            k 3 = k 4 = or if
+                vb log2-exact ->{ e okk }
+                okk if k 3 = if ro-idivp else ro-imodp then d a f-u8 e fld-new x rdst ri3d ret then
+            then
+            8 vb fits? if k ro-ibini d a f-s8 vb fld-new x rdst ri3d ret then
+            x ret
+        then
+        oka commutes and if 8 va fits? if k ro-ibini d b f-s8 va fld-new x rdst ri3d ret then then
+        x ret
+    then
+    o 95 98 in? if
+        o 95 - ->{ op }
+        op 0 = if 2 else op 1 = if 3 else op 2 = if 0 else 1 then then then ->{ swapped }
+        okb if 8 vb fits? if op ro-icmpi d a f-s8 vb fld-new x rdst ri3d ret then x ret then
+        oka if 8 va fits? if swapped ro-icmpi d b f-s8 va fld-new x rdst ri3d ret then then
+        x ret
+    then
+    o ro-eqw = if
+        okb if 8 vb fits? if ro-eqwi d a f-s8 vb fld-new x rdst ri3d ret then x ret then
+        oka if 8 va fits? if ro-eqwi d b f-s8 va fld-new x rdst ri3d ret then then
+        x ret
+    then
+    o 311 322 in? if
+        o 311 - ->{ cc }
+        cc cd-on-words? ifnot x ret then
+        # The operands of a compare-and-branch are a, b and the label.
+        0 x rfs @ ->a  1 x rfs @ ->b  2 x rfs @ ->{ l }
+        c b copies-const ->{ vb2 okb2 }
+        c a copies-const ->{ va2 oka2 }
+        okb2 if 16 vb2 fits? if cc ro-jcmpi a f-s16 vb2 fld-new l x rdst ri3d ret then x ret then
+        oka2 if 16 va2 fits? if cc cd-swap ro-jcmpi b f-s16 va2 fld-new l x rdst ri3d ret then then
+        x ret
+    then
+    x ;
+
+# ( c x -- x' ) An instruction rewritten by what holds before it: one that
+# computes what a slot holds is a move from that slot; any other takes its
+# constants as immediates where it can, and reads the slots its other
+# operands are copies of.
+: rewrite-reads (copies ri)
+    ->{ c x }
+    x ri-expr ->{ d e okk }
+    okk if
+        c d 1000 < e copies-holding ->{ h }
+        h 0 >= if
+            d 1000 < if ro-movr d fr h fr flds2 0 ri-op ret then
+            ro-movw d 1000 - fw h 1000 - fw flds2 0 ri-op ret
+        then
+    then
+    c c x fold-imm rewrite-operands ;
+
+# ----------------------------------------------------------------------------
+# Liveness
+
+: bits-new () 8 make-u64-array ;
+
+: bits-or ((u64 array) (u64 array)) ->{ a b } 8 0 do i  i a @ i b @ or i a ->@  loop ;
+
+# ( s -- word bit ) Where a slot's bit is.
+: bit-at (int) ->{ s } s 1000 >= if s 1000 - 256 + else s then ->{ k } k 64 / k 64 % ;
+
+: bit-set ((u64 array) int) ->{ a s } s bit-at ->{ w b } w a @ 1u64 b << or w a ->@ ;
+: bit-clear ((u64 array) int) ->{ a s } s bit-at ->{ w b } w a @ 1u64 b << not and w a ->@ ;
+: bit? ((u64 array) int) ->{ a s } s bit-at ->{ w b } w a @ b >> 1u64 and 0u64 <> ;
+
+: bits= ((u64 array) (u64 array)) ->{ a b } 8 0 do i  i a @ i b @ <> if false ret then  loop  true ;
+
+# ( live succs i -- out ) What is live after an instruction.
+: live-out (((u64 array) array) ((int list) array) int)
+    ->{ live succs i }
+    bits-new ->{ out }
+    i succs @ ->{ ss }
+    ss length 0 do k  out k ss @ live @ bits-or  loop
+    out ;
+
+# ( sg code -- effs ) What each instruction reads and writes.
+: effs-of (sigs (ri array))
+    ->{ sg code }
+    code length make-eff-array ->{ effs }
+    code length 0 do i  sg i code @ ri-eff i effs ->@  loop
+    effs ;
+
+# ( effs succs preds -- live ) The slots some path from each instruction
+# reads before writing: the least solution of the backward dataflow, by a
+# work list that starts from the code's end. Spec goes by rounds over the
+# code, every slot live where they do not settle; each change only adds to
+# a set, so they always settle, on the same solution.
+: live-of ((eff array) ((int list) array) ((int list) array))
+    ->{ effs succs preds }
+    effs length ->{ n }
+    n make-u64-array-array ->{ live }
+    n 0 do i  bits-new i live ->@  loop
+    n make-bool-array ->{ inwork }
+    # The front is the end.
+    new-int-list ->{ work }
+    n 0 do i  i work push  true i inwork ->@  loop
+    bits-new ->{ v }
+    begin work length 0 > while
+        work pop ->{ ix }
+        false ix inwork ->@
+        8 0 do w  0u64 w v ->@  loop
+        ix succs @ ->{ ss }
+        ss length 0 do k  v k ss @ live @ bits-or  loop
+        ix effs @ ->{ e }
+        e edefs ->{ ds }
+        ds length 0 do j  v j ds @ bit-clear  loop
+        e euses ->{ us }
+        us length 0 do j  v j us @ bit-set  loop
+        v ix live @ bits= ifnot
+            v ix live @ copy
+            ix preds @ ->{ ps }
+            ps length 0 do j
+                j ps @ ->{ q }
+                q inwork @ ifnot  q work push  true q inwork ->@  then
+            loop
+        then
+    repeat
+    live ;
+
+: live-in (sigs (ri array) ((int list) array) int int)
+    ->{ sg code succs nr nw }
+    sg code effs-of succs succs predecessors live-of ;
+
+# ( live succs i s -- bool ) Whether slot s is live after instruction i.
+: live-after? (((u64 array) array) ((int list) array) int int)
+    ->{ live succs i s }
+    i succs @ ->{ ss }
+    ss length 0 do k  k ss @ live @ s bit? if true ret then  loop
+    false ;
+
+# ----------------------------------------------------------------------------
+# Coalescing
+
+: predecessors (((int list) array))
+    ->{ succs }
+    succs length make-int-list-array ->{ p }
+    succs length 0 do i  new-int-list i p ->@  loop
+    succs length 0 do i
+        i succs @ ->{ ss }
+        # Each predecessor goes first, as spec's (i :: ·) puts it.
+        ss length 0 do k  i 0 k ss @ p @ insert  loop
+    loop
+    p ;
+
+# ( x s d -- x' ) Its operands naming slot s name d instead (both of one
+# class).
+: ri-rename-slot (ri int int)
+    ->{ x s d }
+    x rtag ri-tcase = if x rslot s = if d x rtys x rlabs ri-tcase-new ret then x ret then
+    x rtag ri-i <> if x ret then
+    x rfs length make-fld-array ->{ fs }
+    x rfs length 0 do i
+        i x rfs @ ->{ f }
+        f fld-slot s = if f fk d d 1000 >= if 1000 - then fld-new ->f then
+        f i fs ->@
+    loop
+    x ro fs x rdst ri-opa ;
+
+# ( x e slot -- bool ) Whether it names a slot in any way; e is its effect.
+: ri-names? (ri eff int)
+    ->{ x e slot }
+    x rtag ri-i = if x rfs length 0 do i  i x rfs @ fld-slot slot = if true ret then  loop then
+    x rtag ri-tcase = if x rslot slot = if true ret then then
+    e euses slot ints-has? e edefs slot ints-has? or if true ret then
+    e ecbr 0 >= if slot 1000 >= if slot 1000 - e ecbw >= else slot e ecbr >= then ret then
+    false ;
+
+# ( code effs succs preds live busy seen bound m d s -- region ok ) For the
+# move at m from slot s to slot d, the instructions that compute the values
+# it may move and those between them and the move, if renaming s to d in
+# all of them makes the move useless (spec's coalescible). effs are the
+# instructions' effects, which hold for those not busy, the only ones
+# looked at; seen marks those this move has visited with m + 1; bound is
+# the code's length and edges, plus 2.
+: coalescible ((ri array) (eff array) ((int list) array) ((int list) array) ((u64 array) array) (bool array) (int array) int int int int)
+    ->{ code effs succs preds live busy seen bound m d s }
+    new-int-list ->{ region }
+    live succs m s live-after? if region false ret then
+    m 1 + ->{ vmark }
+    # The work list: its front is its end.
+    new-int-list ->{ work }
+    m preds @ ->{ pm }
+    pm length 0 do k  pm length 1 - k - pm @ work push  loop
+    0 ->{ nsteps }
+    begin work length 0 > nsteps bound < and while
+        nsteps 1 + ->nsteps
+        work pop ->{ p }
+        p seen @ vmark = ifnot
+            vmark p seen ->@
+            p busy @ p m = or if region false ret then
+            p code @ ->{ x }
+            p effs @ ->{ e }
+            e edefs s ints-has? if
+                # A writer of s alone, through its one destination.
+                x rtag ri-i = x rdst 0 >= and ifnot region false ret then
+                x ro ->{ o }
+                o writes-two? o ro-call = or o ro-callf = or o ro-extern = or if region false ret then
+                e edefs length 1 = ifnot region false ret then
+                x rdst x rfs length < if x rdst x rfs @ fld-slot s = else false then ifnot region false ret then
+                e ecbr 0 >= if region false ret then
+                # From an older value of s: what computes that comes in too.
+                e euses s ints-has? if
+                    p 0 = if region false ret then
+                    p preds @ ->{ pp }
+                    pp length 0 do k  pp length 1 - k - pp @ work push  loop
+                then
+            else
+                x e d ri-names? if region false ret then
+                # s is live here: the code's start is not in the way.
+                p 0 = if region false ret then
+                p preds @ ->pp
+                pp length 0 do k  pp length 1 - k - pp @ work push  loop
+            then
+            p 0 region insert
+        then
+    repeat
+    work length 0 > if region false ret then
+    region length 0 = if region false ret then
+    # No other way out with s or d live.
+    region length 0 do r
+        r region @ ->{ p }
+        p succs @ ->{ ss }
+        ss length 0 do k
+            k ss @ ->{ t }
+            t m = t seen @ vmark = or ifnot
+                t live @ s bit? t live @ d bit? or if region false ret then
+            then
+        loop
+        # A writer that reads d comes first.
+        p effs @ euses d ints-has? if
+            p preds @ ->{ pp2 }
+            pp2 length 0 do k  k pp2 @ seen @ vmark = if region false ret then  loop
+        then
+    loop
+    region true ;
+
+# ( sg code nr nw -- code' ) Moves whose source slot can be the destination
+# instead go: the instructions that compute the value write the
+# destination.
+: coalesce (sigs (ri array) int int)
+    ->{ sg code0 nr nw }
+    code0 successors ->{ succs }
+    succs predecessors ->{ preds }
+    sg code0 effs-of ->{ effs }
+    effs succs preds live-of ->{ live }
+    code0 length make-ri-array ->{ code }
+    code0 code copy
+    code length make-bool-array ->{ busy }
+    code length make-int-array ->{ seen }
+    0 ->{ nedges }
+    succs length 0 do i  nedges i succs @ length + ->nedges  loop
+    code length nedges + 2 + ->{ bound }
+    code length 0 do m
+        m code @ ->{ x }
+        -1 ->{ d }  -1 ->{ s }
+        x rtag ri-i = x rfs length 2 = and if
+            x ro ro-movr = if 0 x rfs @ fk f-r = 1 x rfs @ fk f-r = and if 0 x rfs @ fv ->d  1 x rfs @ fv ->s then then
+            x ro ro-movw = if 0 x rfs @ fk f-w = 1 x rfs @ fk f-w = and if 0 x rfs @ fv 1000 + ->d  1 x rfs @ fv 1000 + ->s then then
+        then
+        d 0 >= d s <> and m busy @ not and if
+            code effs succs preds live busy seen bound m d s coalescible ->{ region okk }
+            okk if
+                region length 0 do r
+                    r region @ ->{ p }
+                    p code @ s d ri-rename-slot p code ->@
+                    true p busy ->@
+                loop
+                m code @ s d ri-rename-slot m code ->@
+                true m busy ->@
+            then
+        then
+    loop
+    code ;
+
+# ----------------------------------------------------------------------------
+# The passes
+
+# ( code drop -- code' ) The code without the instructions drop marks, and
+# the notes before them, and without inlined code that is left with no
+# instructions.
+: compact ((ri array) (bool array))
+    ->{ code dropx }
+    new-ri-list ->{ out }
+    new-ri-list ->{ notes }
+    code length 0 do i
+        i code @ ->{ x }
+        x rtag ri-note = if x notes push else
+        x rtag ri-inlend = if
+            out length 0 > if out length 1 - out @ rtag ri-inl = else false then if
+                notes length 0 = if out pop drop else x out push then
+            else x out push then
+        else
+            i dropx @ if
+                x ri-runs? if notes clear then
+            else
+                notes length 0 do k  k notes @ out push  loop
+                x out push
+                notes clear
+            then
+        then then
+    loop
+    notes length 0 do k  k notes @ out push  loop
+    out length make-ri-array ->{ a }
+    out length 0 do i  i out @ i a ->@  loop
+    a ;
+
+: mov? (ri) ->{ x } x rtag ri-i = x ro ro-movr = x ro ro-movw = or and x rfs length 2 = and ;
+
+# ( sg code nr nw -- code' ) Copy propagation, then the instructions whose
+# results nothing reads go.
+: propagate (sigs (ri array) int int)
+    ->{ sg code0 nr nw }
+    code0 successors ->{ succs }
+    sg code0 succs nr nw copy-facts ->{ facts }
+    code0 length make-ri-array ->{ code }
+    code0 length 0 do i  i facts @? if i facts @ i code0 @ rewrite-reads else i code0 @ then i code ->@  loop
+    sg code succs nr nw live-in ->{ live }
+    code length make-bool-array ->{ dropx }
+    code length 0 do i
+        i code @ ->{ x }
+        x rtag ri-i = if
+            live succs i live-out ->{ lo }
+            x mov? if
+                0 x rfs @ fld-slot ->{ d }  1 x rfs @ fld-slot ->{ s }
+                d s = lo d bit? not or i dropx ->@
+            else
+                sg x ri-eff ->{ e }
+                false ->{ any }
+                e edefs length 0 do k  lo k e edefs @ bit? if true ->any then  loop
+                x ro pure? e edefs length 0 > and any not and i dropx ->@
+            then
+        then
+    loop
+    code dropx compact ;
+
+# ( sg code nr nw -- code' ) An instruction whose result the next one, a
+# move, copies, writes the move's destination instead, if nothing else
+# reads its slot; a comparison whose result only the next one, a branch,
+# reads, becomes a compare-and-branch.
+: combine (sigs (ri array) int int)
+    ->{ sg code0 nr nw }
+    code0 successors ->{ succs }
+    sg code0 succs nr nw live-in ->{ live }
+    code0 length make-ri-array ->{ code }
+    code0 code copy
+    code length make-bool-array ->{ dropx }
+    code length 0 do i
+        i 1 + code length < i dropx @ not and if
+            live succs i 1 + live-out ->{ lo }
+            i code @ ->{ x }
+            i 1 + code @ ->{ y }
+            y rtag ri-i = y rfs length 2 = and if
+                0 y rfs @ ->{ e }  1 y rfs @ ->{ sfld }
+                y ro ->{ mv }
+                mv ro-movr = mv ro-movw = or if
+                    x rtag ri-i = x rdst 0 >= and if
+                        x ro ->{ o }
+                        o writes-two? not o ro-movr <> and o ro-movw <> and if
+                            x rdst x rfs length < if x rdst x rfs @ fld-slot else -1 then ->{ d }
+                            sfld fld-slot ->{ s }  e fld-slot ->{ es }
+                            d 0 >= s 0 >= and es 0 >= and if
+                                d s = es 1000 >= d 1000 >= = and lo d bit? not and if
+                                    x rfs length make-fld-array ->{ fs }
+                                    x rfs fs copy
+                                    e x rdst fs ->@
+                                    o fs x rdst ri-opa i code ->@
+                                    true i 1 + dropx ->@
+                                then
+                            then
+                        then
+                    then
+                else mv ro-jz = mv ro-jnz = or if
+                    e fk f-w = sfld fk f-lab16 = and x rtag ri-i = and if
+                        e fv ->{ c }  sfld fv ->{ l }
+                        mv ro-jnz = ->{ sense }
+                        x ro cmp-cond ->{ cc imm okk }
+                        okk x rfs length 3 = and if
+                            0 x rfs @ ->{ fd }
+                            fd fk f-w = fd fv c = and lo c 1000 + bit? not and if
+                                sense ifnot cc cd-negate ->cc then
+                                2 x rfs @ ->{ b }
+                                b fk f-s8 = if f-s16 b fv fld-new ->b then
+                                imm if cc ro-jcmpi else cc ro-jcmp then 1 x rfs @ b f-lab32 l fld-new -1 ri3d i code ->@
+                                true i 1 + dropx ->@
+                            then
+                        else
+                            okk ifnot
+                                x ro ro-bnot = x rfs length 2 = and if
+                                    0 x rfs @ ->{ bd }  1 x rfs @ ->{ bs }
+                                    bd fk f-w = bs fk f-w = and if
+                                        bd fv c = lo c 1000 + bit? not and if
+                                            sense if ro-jz else ro-jnz then bs f-lab16 l fld-new flds2 -1 ri-op i code ->@
+                                            true i 1 + dropx ->@
+                                        then
+                                    then
+                                then
+                            then
+                        then
+                    then
+                then then
+            then
+        then
+    loop
+    code dropx compact ;
+
+# ( code i -- j ok ) The first instruction that runs at or after an index.
+: first-run ((ri array) int)
+    ->{ code i }
+    code length i do k  k code @ ri-runs? if k true ret then  loop
+    0 false ;
+
+: jmp-label (ri) ->{ x } x rtag ri-i = x ro ro-jmp = and x rfs length 1 = and if 0 x rfs @ fk f-lab16 = if 0 x rfs @ fv ret then then -1 ;
+
+# ( code at l -- l' ) Where a jump to a label ends up, through unconditional
+# jumps, eight at most.
+: final-label ((ri array) (int int map) int)
+    ->{ code at l }
+    8 0 do k
+        l at @? ifnot l ret then
+        code l at @ first-run ->{ j okk }
+        okk ifnot l ret then
+        j code @ jmp-label ->{ m }
+        m 0 < if l ret then
+        m l = if l ret then
+        m ->l
+    loop
+    l ;
+
+# ( code -- code' ) Jumps to unconditional jumps go where those go, and a
+# jump to a return returns.
+: thread-jumps ((ri array))
+    ->{ code }
+    code label-index ->{ at }
+    new-int-int-map ->{ m }
+    code length 0 do i
+        i code @ ri-flow drop ->{ labs }
+        labs length 0 do k
+            k labs @ ->{ l }
+            l m @? ifnot  code at l final-label l m ->@  then
+        loop
+    loop
+    code length make-ri-array ->{ out }
+    code length 0 do i  i code @ m ri-retarget i out ->@  loop
+    out length 0 do i
+        i out @ jmp-label ->{ l }
+        l 0 >= if
+            l at @? if
+                out l at @ first-run ->{ j okk }
+                okk if
+                    j out @ ->{ y }
+                    y rtag ri-i = y rfs length 0 = and if
+                        y ro ro-ret = y ro ro-retf = or if y ro flds0 -1 ri-op i out ->@ then
+                    then
+                then
+            then
+        then
+    loop
+    out ;
+
+: branch-label (ri) ->{ x } x rtag ri-i <> if -1 ret then  x rfs length 0 do i  i x rfs @ fld-label ->{ l } l 0 >= if l ret then  loop  -1 ;
+
+# ( code -- code' ) A branch over a jump, to the instruction after that
+# jump, is the jump with the opposite condition.
+: invert-branches ((ri array))
+    ->{ code0 }
+    code0 length ->{ n }
+    code0 label-index ->{ at }
+    n make-ri-array ->{ code }
+    code0 code copy
+    n make-bool-array ->{ dropx }
+    n 0 do i
+        i code @ ->{ x }
+        -1 ->{ bkind }
+        x rtag ri-i = if
+            x ro ro-jz = x ro ro-jnz = or x rfs length 2 = and if 1 x rfs @ fk f-lab16 = if 0 ->bkind then then
+            x ro 311 332 in? x rfs length 3 = and if 2 x rfs @ fk f-lab32 = if 1 ->bkind then then
+        then
+        x branch-label ->{ l1 }
+        bkind 0 >= l1 0 >= and if
+            code i 1 + first-run ->{ j okk }
+            okk if
+                j code @ jmp-label ->{ l2 }
+                l2 0 >= l1 at @? and if
+                    l1 at @ ->{ k }
+                    true ->{ quiet }
+                    j i 1 + do q  q code @ ->{ y }  y rtag ri-label = y ri-runs? or if false ->quiet then  loop
+                    true ->{ empty }
+                    k j 1 + do q  q code @ ri-runs? if false ->empty then  loop
+                    i dropx @ not j dropx @ not and quiet and k j > and empty and if
+                        bkind 0 = if
+                            x ro ro-jz = if ro-jnz else ro-jz then 0 x rfs @ f-lab16 l2 fld-new flds2 -1 ri-op i code ->@
+                        else
+                            x ro 323 >= if x ro 323 - cd-negate ro-jcmpi else x ro 311 - cd-negate ro-jcmp then
+                            0 x rfs @ 1 x rfs @ f-lab32 l2 fld-new -1 ri3d i code ->@
+                        then
+                        true j dropx ->@
+                    then
+                then
+            then
+        then
+    loop
+    code dropx compact ;
+
+# ( code -- code' ) A jump to the next instruction goes.
+: drop-next-jumps ((ri array))
+    ->{ code }
+    code length ->{ n }
+    code label-index ->{ at }
+    n make-bool-array ->{ dropx }
+    n 0 do i
+        i code @ jmp-label ->{ l }
+        l 0 >= if
+            l at @? if
+                l at @ ->{ j }
+                j i > if
+                    true ->{ empty }
+                    j i 1 + do q  q code @ ri-runs? if false ->empty then  loop
+                    empty if true i dropx ->@ then
+                then
+            then
+        then
+    loop
+    code dropx compact ;
+
+# ( code -- code' ) Code that nothing reaches goes.
+: drop-unreached ((ri array))
+    ->{ code }
+    code length ->{ n }
+    code successors ->{ succs }
+    n make-bool-array ->{ seen }
+    new-int-list ->{ work }
+    n 0 > if 0 work push then
+    0 ->{ nedges }
+    succs length 0 do i  nedges i succs @ length + ->nedges  loop
+    nedges 2 + ->{ bound }
+    0 ->{ nsteps }
+    begin work length 0 > nsteps bound < and while
+        nsteps 1 + ->nsteps
+        work pop ->{ ix }
+        ix seen @ ifnot
+            true ix seen ->@
+            ix succs @ ->{ ss }
+            # spec pushes each successor to the front, in order.
+            ss length 0 do k  k ss @ seen @ ifnot k ss @ work push then  loop
+        then
+    repeat
+    work length 0 > if code ret then
+    n make-bool-array ->{ dropx }
+    n 0 do i  i code @ ri-runs? i seen @ not and i dropx ->@  loop
+    code dropx compact ;
+
+: clean-jumps ((ri array)) thread-jumps invert-branches drop-next-jumps drop-unreached ;
+
+# ( sg code npr npw -- nr nw ) The windows a function's code needs: up to
+# the last slot any instruction names, or a call's arguments and results,
+# or the function's own parameters and results.
+: windows (sigs (ri array) int int)
+    ->{ sg code npr npw }
+    npr sg sgrr max ->{ r }
+    npw sg sgrw max ->{ w }
+    code length 0 do i
+        i code @ ->{ x }
+        new-int-list ->{ slots }
+        x rtag ri-i = if  x rfs length 0 do k  k x rfs @ fld-slot ->{ s } s 0 >= if s slots push then  loop  then
+        x rtag ri-tcase = if x rslot slots push then
+        sg x ri-eff ->{ e }
+        e euses length 0 do k  k e euses @ slots push  loop
+        e edefs length 0 do k  k e edefs @ slots push  loop
+        slots length 0 do k
+            k slots @ ->s
+            s 1000 >= if w s 1000 - 1 + max ->w else r s 1 + max ->r then
+        loop
+    loop
+    r w ;
+
+# ( sg code nr nw -- code' ) The code, optimized until nothing changes, or
+# eight rounds.
+: optimize (sigs (ri array) int int)
+    ->{ sg code nr nw }
+    8 0 do round
+        sg sg sg code nr nw coalesce nr nw propagate nr nw combine clean-jumps ->{ next }
+        next code code= if 8 ->round else next ->code then
+    loop
+    code ;

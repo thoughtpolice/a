@@ -146,8 +146,8 @@ end
 : new-instance (int types heap)
     ->{ t ts h }
     t ts tget ->{ i }
-    i tkind tk-basic = if h nil "cannot create instances of type " i name + ret then
-    i tkind tk-struct = i state ts-closed <> and if h nil "type " i name + " is not closed" + ret then
+    i tkind tk-basic = if h nil "cannot create instances of type " i name str+ ret then
+    i tkind tk-struct = i state ts-closed <> and if h nil "type " i name str+ " is not closed" str+ ret then
     t ts h shallow-instance ->{ top }
     (hobj list) new ->{ todo }
     top tag h-struct = if top todo push then
@@ -197,7 +197,7 @@ end
 # elements, at their initial values, or new instances.
 : make-array (hobj int types heap)
     ->{ o n ts h }
-    n 0 < if "cannot make an array of negative length " n to-string + ret then
+    n 0 < if "cannot make an array of negative length " n to-string str+ ret then
     o ty ts tget ->{ i }
     i tkind tk-array <> if "make on a non-array type" ret then
     i embedded if
@@ -220,8 +220,8 @@ end
 : sub-array (int int hobj bool hobj)
     ->{ o n from rdo dst }
     o 0 < n 0 < or o from len > or n from len o - > or if
-        "sub-array (" o to-string + ", " + n to-string + ") does not fit in length " +
-        from len to-string + ret
+        "sub-array (" o to-string str+ ", " str+ n to-string str+ ") does not fit in length " str+
+        from len to-string str+ ret
     then
     from chunk dst ->chunk  from off o + dst ->off  n dst ->len  from ro rdo or dst ->ro
     "" ;
@@ -277,7 +277,7 @@ end
             then
         else
             s tag h-struct = d tag h-struct = and ifnot
-                "copy of " u ts tname + " between objects of different shapes" + ret
+                "copy of " u ts tname str+ " between objects of different shapes" str+ ret
             then
             s fk length 0 do j
                 j s fk @ j s fw @ j s fr @ rdo through ->{ k x r }

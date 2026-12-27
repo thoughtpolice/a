@@ -136,7 +136,7 @@ end
 # ( msg w -- ) A warning about the source, at the last token read.
 : warn (string world)
     ->{ msg w }
-    w file ":" + w pos-line to-string + ":" + w pos-col to-string + ": warning: " + msg +
+    w file ":" str+ w pos-line to-string str+ ":" str+ w pos-col to-string str+ ": warning: " str+ msg str+
     error-line ;
 
 # ----------------------------------------------------------------------------
@@ -228,13 +228,13 @@ end
 : pop-bool (world)
     ->{ w }
     w vpop ->{ k x r }
-    k k-bool <> if "expected a std::bool, got a " k x r w vtype-name + w die then
+    k k-bool <> if "expected a std::bool, got a " k x r w vtype-name str+ w die then
     x 0i64 <> ;
 
 : pop-int64 (world)
     ->{ w }
     w vpop ->{ k x r }
-    k k-int <> if "expected a std::int, got a " k x r w vtype-name + w die then
+    k k-int <> if "expected a std::int, got a " k x r w vtype-name str+ w die then
     x ;
 
 : pop-int (world) pop-int64 ^int ;
@@ -243,20 +243,20 @@ end
 : pop-word (int world)
     ->{ i w }
     w vpop ->{ k x r }
-    k i ik-kind <> if "expected a std::" i ik-name + ", got a " + k x r w vtype-name + w die then
+    k i ik-kind <> if "expected a std::" i ik-name str+ ", got a " str+ k x r w vtype-name str+ w die then
     x ;
 
 # ( w -- r ro ) A reference and whether it is read-only.
 : pop-ref (world)
     ->{ w }
     w vpop ->{ k x r }
-    k ref-kind? ifnot "expected an object, got a " k x r w vtype-name + w die then
+    k ref-kind? ifnot "expected an object, got a " k x r w vtype-name str+ w die then
     r k k-ref-ro = ;
 
 : pop-type (world)
     ->{ w }
     w vpop ->{ k x r }
-    k k-type <> if "expected a std::type, got a " k x r w vtype-name + w die then
+    k k-type <> if "expected a std::type, got a " k x r w vtype-name str+ w die then
     x ^int ;
 
 # Refuses a write through a read-only reference.
@@ -304,10 +304,10 @@ end
     k ref-kind? if
         r tag h-array = if
             r ty w str-type = r chunk? and if r w wheap read-bytes drop ret then
-            "<" r ty w wtname + " " +
-            r chunk? if "length " r len to-string + else "uninitialized" then + ">" + ret
+            "<" r ty w wtname str+ " " str+
+            r chunk? if "length " r len to-string str+ else "uninitialized" then str+ ">" str+ ret
         then
-        r tag h-struct = r tag h-arena = or if "<" r ty w wtname + ">" + ret then
+        r tag h-struct = r tag h-arena = or if "<" r ty w wtname str+ ">" str+ ret then
         "<chunk>" ret
     then
     k k-type = if x ^int w wtname ret then
@@ -327,7 +327,7 @@ end
     t t-object = if ret then
     k x r w vtype ->{ vt }
     vt t w wtypes subtype? ifnot
-        "cannot write a " vt w wtname + " into " + what + " of type " + t w wtname + w die
+        "cannot write a " vt w wtname str+ " into " str+ what str+ " of type " str+ t w wtname str+ w die
     then ;
 
 # ----------------------------------------------------------------------------
@@ -392,7 +392,7 @@ end
 : export-name (string world)
     ->{ n w }
     n split-name ->{ nsp raw ok }
-    ok ifnot "cannot export unqualified name " n + ret then
+    ok ifnot "cannot export unqualified name " n str+ ret then
     nsp w exports @? ifnot (string list) new nsp w exports ->@ then
     nsp w exports @ ->{ el }
     el n contains? ifnot
@@ -414,7 +414,7 @@ end
 # ( n ps o w -- msg ) Registers and exports std::n.
 : std-acc (string (int array) op world)
     ->{ n ps o w }
-    "std::" n + ->{ q }
+    "std::" n str+ ->{ q }
     q ps o w reg-prim ->{ msg }
     msg length 0 > if msg ret then
     q w export-name ;
@@ -633,7 +633,7 @@ end
 : chunk-index (hobj int world)
     ->{ c i w }
     c chunk-size ->{ n }
-    i 0 >= i n < and ifnot "index " i to-string + " out of bounds (length " + n to-string + ")" + w die then
+    i 0 >= i n < and ifnot "index " i to-string str+ " out of bounds (length " str+ n to-string str+ ")" str+ w die then
     i ;
 
 # ( owner w -- o ro ) The structure instance holding the elements of owner
@@ -643,7 +643,7 @@ end
     w pop-ref ->{ r rdo }
     r owner w wtypes find-extended ->{ o msg }
     msg w check
-    o tag h-struct <> if "accessor of type " owner w wtname + " applied to a non-structure" + w die then
+    o tag h-struct <> if "accessor of type " owner w wtname str+ " applied to a non-structure" str+ w die then
     o rdo ;
 
 # ( owner w -- o ) The same, to write it.
@@ -663,7 +663,7 @@ end
     w pop-ref ->{ r rdo }
     r t w wtypes find-extended ->{ o msg }
     msg w check
-    o tag h-array <> if "array accessor of type " t w wtname + " applied to a non-array" + w die then
+    o tag h-array <> if "array accessor of type " t w wtname str+ " applied to a non-array" str+ w die then
     o rdo ;
 
 # Whether an array's elements are read-only: reached through a read-only
@@ -676,13 +676,13 @@ end
 : view-index (hobj int world)
     ->{ a i w }
     i 0 >= i a len < and ifnot
-        "array index " i to-string + " out of bounds (length " + a len to-string + ")" + w die
+        "array index " i to-string str+ " out of bounds (length " str+ a len to-string str+ ")" str+ w die
     then
     a off i + ;
 
 : read-slot (u8 i64 hobj string world)
     ->{ k x r what w }
-    k k-none = if "reading uninitialized " what + w die then
+    k k-none = if "reading uninitialized " what str+ w die then
     k x r ;
 
 # ( a bytes w -- ) Takes the block for contents of that size from an arena,
@@ -692,7 +692,7 @@ end
     a tag h-arena <> if "new-in and make-in need an arena" w die then
     a ty w wtypes tget cap ->{ c }
     n arena-block ->{ need }
-    need c a used - > if "arena of " c to-string + " bytes exhausted" + w die then
+    need c a used - > if "arena of " c to-string str+ " bytes exhausted" str+ w die then
     a used need + a ->used ;
 
 : prim-stack (op world)
@@ -767,7 +767,7 @@ end
     then
     c p-mulx = if
         i w pop-word ->b  i w pop-word ->a
-        i ik-width 64 = if "no widening multiplication for std::" i ik-name + w die then
+        i ik-width 64 = if "no widening multiplication for std::" i ik-name str+ w die then
         a b i word-mulx i 1 + w push-word ret
     then
     c p-mulhl = if
@@ -802,7 +802,7 @@ end
     c p-field-get = if
         owner w parts ->{ s rdo }
         q s fk @ ->{ k }
-        k k-none = if "reading uninitialized field " owner q false w wtypes elt-name + w die then
+        k k-none = if "reading uninitialized field " owner q false w wtypes elt-name str+ w die then
         k q s fw @ q s fr @ rdo through w vpush ret
     then
     c p-field-put = if
@@ -830,8 +830,8 @@ end
     c p-fields-get = if
         j ch w wheap slot-get ->[ k x r ]
         k k-none = if
-            "reading uninitialized element " j to-string + " of field " +
-            owner q true w wtypes elt-name + w die
+            "reading uninitialized element " j to-string str+ " of field " str+
+            owner q true w wtypes elt-name str+ w die
         then
         k x r rdo through w vpush ret
     then
@@ -859,7 +859,7 @@ end
         t w pop-array ->[ a rdo ]
         rdo w need-rw  aro w need-rw
         w pop-int ->n
-        n 0 < if "cannot make an array of negative length " n to-string + w die then
+        n 0 < if "cannot make an array of negative length " n to-string str+ w die then
         t w wtypes tget ->i
         i embedded if i elem w close-type! then
         t w wtarget w wtypes element-bytes ->{ eb msg }  msg w check
@@ -910,7 +910,7 @@ end
     o opc ->{ c }
     c p-str-concat = if
         w pop-bytes ->{ b }  w pop-bytes ->{ a }
-        a b + w push-string ret
+        a b str+ w push-string ret
     then
     c p-fail = if
         w pop-bytes ->{ m }
@@ -955,24 +955,24 @@ end
     c p-write-byte = c p-write-error-byte = or if
         w vpop drop ->{ k x }
         k k-u8 <> if
-            c p-write-byte = if "write-byte" else "write-error-byte" then " needs a std::u8" + w die
+            c p-write-byte = if "write-byte" else "write-error-byte" then " needs a std::u8" str+ w die
         then
         c p-write-byte = if x ^u8 write-byte else x ^u8 write-error-byte then ret
     then
     c p-yield = if ret then
     c p-exit = if
         w pop-int ->{ n }
-        n 0 >= n 255 <= and ifnot "exit status " n to-string + " out of range (0 to 255)" + w die then
+        n 0 >= n 255 <= and ifnot "exit status " n to-string str+ " out of range (0 to 255)" str+ w die then
         n exit
     then
     # p-call-extern
-    o oa w externs @ xname " is a C function (extern): it only runs in compiled code" + w die ;
+    o oa w externs @ xname " is a C function (extern): it only runs in compiled code" str+ w die ;
 
 : prim-local (op world)
     ->{ o w }
     o opc ->{ c }
     o oobj ->{ ch }
-    c p-slot-get = if 0 ch w wheap slot-get "local " o ostr + w read-slot w vpush ret then
+    c p-slot-get = if 0 ch w wheap slot-get "local " o ostr str+ w read-slot w vpush ret then
     c p-slot-put = if
         w vpop ->{ k x r }
         k x r o oa "a local variable" w needs-write
@@ -985,7 +985,7 @@ end
     then
     ch w pop-int w chunk-index ->{ j }
     c p-chunk-get = if
-        j ch w wheap slot-get "element " j to-string + " of local array " + o ostr + w read-slot
+        j ch w wheap slot-get "element " j to-string str+ " of local array " str+ o ostr str+ w read-slot
         w vpush ret
     then
     # p-chunk-put
