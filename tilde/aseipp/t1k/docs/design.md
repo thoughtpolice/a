@@ -374,15 +374,23 @@ Three layers, each built on the one before:
 
 1. **Operational** (`T1k.Machine`): the `step` function above. It covers
    everything, including the meta level and reflection. Determinism is by
-   construction; multi-step execution is an inductive relation, and a
-   fuel-bounded runner is proved to agree with it.
-2. **Denotational** (`T1k.Semantics.Core`), for the *compiled core*:
-   closed programs (functions, a frozen type registry, dispatch tables,
-   static data), with no meta-level primitives. A function denotes a
-   partial map from (stack, heap) to (stack, heap) or an abort, defined
-   with `partial_fixpoint` in the option monad: loops and calls are least
-   fixed points. The adequacy theorem states that the denotation and the
-   machine agree, including on aborts and non-termination.
+   construction; multi-step execution is an inductive relation (`Steps`),
+   and the fuel-bounded runner is proved to agree with it both ways
+   (`runFor_iff_steps`, in `T1k.Semantics.Basic`).
+2. **Denotational** (`T1k.Semantics.Core`): the meaning of running code is
+   what its frame comes to, the machine once the frame has returned, an
+   abort with its message, or nothing when it runs forever, defined with
+   `partial_fixpoint` in the option monad as the least fixed point of the
+   equations a step gives: a call is the callee's meaning then the
+   caller's, a loop a fixed point, and each opcode means what one step of
+   the machine makes of it, so that every feature, the memory model's
+   included, has a meaning by construction (`den`, and `denCode` for a
+   function). The adequacy theorems state that the denotation and the
+   machine agree, on returns (`den_ok_iff`), aborts (`den_error_iff`) and
+   non-termination (`den_none_iff`): soundness by fixed-point induction,
+   completeness by induction on the length of a run, cut where a call
+   returns. The compiler is not verified: the C it writes is checked by
+   the tests, against the interpreter.
 3. **Static** (`T1k.Analysis`): the abstract domain (sets of (type,
    region, capability) per stack slot, local and field) with its
    concretisation, and the soundness theorem: a program the analysis
@@ -552,5 +560,5 @@ Each step is a series of small commits with tests.
 | 4. Examples and a conformance suite run by Buck | done (`tests/`) |
 | 5. Flow analysis with regions, then exclusivity (`t1k --analyze`), read-only references, `copy`, arenas, `freeze` | done |
 | 6. Threaded VM back end and C runtime, then direct C | VM done, with the heap, its collector and arenas (`docs/vm.md`); direct C left for comp1 |
-| 7. Semantics: first lemmas (`T1k.Semantics.Basic`), then denotation, adequacy, the rest of section 5, soundness | started |
+| 7. Semantics: first lemmas (`T1k.Semantics.Basic`), then denotation, adequacy, the rest of section 5, soundness | first lemmas, the runner's agreement with `Steps`, the denotation and its adequacy done; the lattice, dispatch and termination lemmas and the analysis's soundness to come |
 | 8. The self-hosted compiler ([selfhost.md](selfhost.md)) | planned |

@@ -29,6 +29,7 @@ depot.lean.library(
         "T1k/Machine.lean",
         "T1k/Name.lean",
         "T1k/Semantics/Basic.lean",
+        "T1k/Semantics/Core.lean",
         "T1k/Types.lean",
         "T1k/Value.lean",
     ],

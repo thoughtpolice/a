@@ -104,6 +104,36 @@ cached by Buck like any other build step.
   first (it is the specification, and its semantics proofs constrain the
   change), then in `t1kc`, in the same series of commits.
 
+## Moving the compiler into T1K
+
+The compiler, the analysis and the code generators (`T1k.Analysis.*`,
+`T1k.Gen.*`), is not verified, and may leave Lean altogether once comp1
+can do its job, as T1 intended: a T1 program compiled by a compiler
+written in T1. What stays in Lean is what the proofs are about: the
+machine, which is the operational semantics, the denotation and its
+adequacy, and the specification of the analysis that its soundness theorem
+will be stated against (design.md, section 5).
+
+- **The code generators** can move first: they are unverified, and are
+  data transformations (layouts, instruction selection, C text) that
+  translate to T1K directly. Both implementations would then share one
+  generator, and the requirement that they emit identical C would hold by
+  construction rather than by testing.
+- **The analysis** is what the soundness theorem is about. If it moves,
+  the Lean version stays as its specification, and comp1's must agree with
+  it, which the tests check as they do for the interpreter.
+- **Stage 0 needs a compiler.** If comp0 had none, it would have to
+  interpret t1kc compiling itself, inside the Lean machine; the analysis
+  of `tests/bench/search.t1` takes six seconds compiled from Lean, and
+  interpreting the same work would be orders of magnitude slower. So comp0
+  keeps its compiler until a compiled t1kc exists, and drops it after, the
+  stage-0 C then checked in or built from a previous t1kc.
+- **Reflection.** A compiler written in T1K and run at compile time (T1's
+  original model) would need natives that expose the interpreted program to
+  it: functions and their opcodes, the type registry, the static objects.
+  A separate t1kc, which interprets its input itself, needs none of that,
+  which is why comp1 is planned as a whole interpreter and compiler.
+
 ## Order of work
 
 1. Kernel libraries: lists, byte buffers, maps (needed by both, testable

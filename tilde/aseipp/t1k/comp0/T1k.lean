@@ -19,6 +19,7 @@ import T1k.Literal
 import T1k.Machine
 import T1k.Name
 import T1k.Semantics.Basic
+import T1k.Semantics.Core
 import T1k.Types
 import T1k.Value
 

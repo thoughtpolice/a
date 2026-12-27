@@ -15,9 +15,12 @@ Facts the rest of the semantics builds on (`docs/design.md`, section 5).
   (which checks the range) and the conversions (which check it too), this
   is the invariant that every `int` on the machine's stack is a value of
   the target.
-* **The machine is deterministic**, being a function, and a successful
-  bounded run is a sequence of steps of the transition relation.
+* **The machine is deterministic**, being a function, and its bounded runs
+  (`runFor`) are exactly the runs of the transition relation (`Steps`).
+  `T1k.Semantics.Core` gives the denotational semantics and its adequacy.
 * **Sub-typing** is reflexive and has `std::object` on top.
+* **The memory model**: read-only is deep and absorbing, and outliving is a
+  preorder on regions.
 * **Abstract sets**: joining a set with itself changes nothing.
 -/
 
@@ -79,10 +82,12 @@ end Arith
 
 namespace Machine
 
-/-- The reflexive, transitive closure of `step` on running machines. -/
+/-- The reflexive, transitive closure of `step` on machines that run: not
+halted, and not waiting for input (`runFor` stops at either). -/
 inductive Steps : Machine → Machine → Prop
   | refl (m : Machine) : Steps m m
-  | step {m m' m'' : Machine} : m.halted = false → m.step = .ok m' → Steps m' m'' → Steps m m''
+  | step {m m' m'' : Machine} : m.halted = false → m.waiting = false → m.step = .ok m' →
+      Steps m' m'' → Steps m m''
 
 theorem step_deterministic {m a b : Machine} (ha : m.step = .ok a) (hb : m.step = .ok b) :
     a = b := by
@@ -103,10 +108,23 @@ theorem runFor_steps : ∀ (n : Nat) (m m' : Machine), m.runFor n = .ok m' → S
     · rename_i hh
       split at h
       · cases h; exact .refl m
-      · split at h
+      · rename_i hw
+        split at h
         · rename_i m'' hs
-          exact .step (by simpa using hh) hs (runFor_steps n m'' m' h)
+          exact .step (by simpa using hh) (by simpa using hw) hs (runFor_steps n m'' m' h)
         · cases h
+
+/-- Every run of the transition relation is a bounded run: `runFor` and
+`Steps` are the same relation. -/
+theorem steps_runFor {m m' : Machine} (h : Steps m m') : ∃ n, m.runFor n = .ok m' := by
+  induction h with
+  | refl m => exact ⟨0, rfl⟩
+  | @step m m1 _ hh hw hs _ ih =>
+    obtain ⟨n, hn⟩ := ih
+    exact ⟨n + 1, by simp [runFor, hh, hw, hs, hn]⟩
+
+theorem runFor_iff_steps {m m' : Machine} : (∃ n, m.runFor n = .ok m') ↔ Steps m m' :=
+  ⟨fun ⟨n, h⟩ => runFor_steps n m m' h, steps_runFor⟩
 
 /-- A run that halts stays halted: the transition relation stops there. -/
 theorem runFor_halted {m : Machine} (h : m.halted = true) (n : Nat) : m.runFor n = .ok m := by
@@ -129,6 +147,37 @@ theorem isSubtype_object (ts : Types) (a : TypeId) : ts.isSubtype a TypeId.objec
   simp [isSubtype]
 
 end Types
+
+/-! ## The memory model -/
+
+/-- Read-only is deep and absorbing: a value read through capabilities `a`
+then `b` is read-only if either was. -/
+theorem Value.through_through (a b : Bool) (v : Value) :
+    (v.through b).through a = v.through (a || b) := by
+  cases v <;> cases a <;> cases b <;> rfl
+
+/-- Capabilities do not change what equality sees. -/
+theorem Value.same_readonly (v w : Value) : v.readonly.same w.readonly = v.same w := by
+  cases v <;> cases w <;> rfl
+
+namespace Analysis
+
+/-- Outliving is a preorder on regions, given one on call nodes: a region
+outlives itself, and outliving composes (`docs/design.md`, section 4.1). -/
+theorem outlives_refl {anc : NodeId → NodeId → Bool} (h : ∀ n, anc n n = true) (r : Region) :
+    outlives anc r r = true := by
+  unfold outlives
+  cases hr : r.owner? <;> simp [h]
+
+theorem outlives_trans {anc : NodeId → NodeId → Bool}
+    (h : ∀ a b c, anc a b = true → anc b c = true → anc a c = true) {r s t : Region}
+    (h1 : outlives anc r s = true) (h2 : outlives anc s t = true) : outlives anc r t = true := by
+  unfold outlives at *
+  cases hr : r.owner? <;> cases hs : s.owner? <;> cases ht : t.owner? <;>
+    simp_all
+  exact h _ _ _ h1 h2
+
+end Analysis
 
 /-! ## Abstract sets -/
 
