@@ -727,18 +727,20 @@ shims.command_test(
         # a busy machine stretch (18 s, once, on a CI runner). Each wait for
         # the daemon or its client allows a minute for the same reason: a
         # daemon killed before its client attached fails the client's
-        # connect rather than testing what the client notices.
+        # connect rather than testing what the client notices. Each round has
+        # logs of its own: a background command empties its log only once it
+        # starts, so a shared one could still show the last round's lines.
         for how in TERM:3000 KILL:25000; do
-            $quad -q --daemon --mesh > $dir/daemon3.log 2>&1 &
+            $quad -q --daemon --mesh > $dir/daemon3-$how.log 2>&1 &
             daemon=$!
-            for i in `seq 1200`; do grep -q "the ticket" $dir/daemon3.log && break; sleep 0.05; done
-            QUAD_TICKET=`sed -n 's/.*the ticket: quad --connect=//p' $dir/daemon3.log` QUAD_LOST_WITHIN=${how#*:} \
-                QUAD_SOCKET=$dir/none $quad -q --batch $(location :tests)/tests/lost.ss > $dir/lost.log 2>&1 &
+            for i in `seq 1200`; do grep -q "the ticket" $dir/daemon3-$how.log && break; sleep 0.05; done
+            QUAD_TICKET=`sed -n 's/.*the ticket: quad --connect=//p' $dir/daemon3-$how.log` QUAD_LOST_WITHIN=${how#*:} \
+                QUAD_SOCKET=$dir/none $quad -q --batch $(location :tests)/tests/lost.ss > $dir/lost-$how.log 2>&1 &
             client=$!
-            for i in `seq 1200`; do grep -q attached $dir/lost.log && break; sleep 0.05; done
-            grep -q attached $dir/lost.log || { cat $dir/lost.log; exit 1; }
+            for i in `seq 1200`; do grep -q attached $dir/lost-$how.log && break; sleep 0.05; done
+            grep -q attached $dir/lost-$how.log || { cat $dir/lost-$how.log; exit 1; }
             kill -${how%:*} $daemon
-            wait $client || { cat $dir/lost.log; exit 1; }
+            wait $client || { cat $dir/lost-$how.log; exit 1; }
             status=0; wait $daemon || status=$?
             test $how != TERM:3000 || test $status = 0
             rm -f $QUAD_SOCKET
