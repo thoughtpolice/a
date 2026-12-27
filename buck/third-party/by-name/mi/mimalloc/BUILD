@@ -3,6 +3,7 @@
 
 load("@prelude//:paths.bzl", "paths")
 load("@root//buck/shims:package.bzl", "pkg")
+load("@root//buck/shims:rust.bzl", "rust")
 load("@root//buck/shims:shims.bzl", "shims")
 
 VERSION = pkg.version()
@@ -251,7 +252,7 @@ shims.cxx_genrule(
         "bindgen-wrapper.h": ":bindgen-wrapper.h",
     },
     out = "mimalloc_ffi.rs",
-    cmd = "bindgen bindgen-wrapper.h -o $OUT -- -I.",
+    cmd = "bindgen bindgen-wrapper.h -o $OUT -- -I. " + rust.bindgen_target,
 )
 
 shims.write_file(

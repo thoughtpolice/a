@@ -1,23 +1,10 @@
 # SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
+load("@root//buck/shims:rust.bzl", "rust")
 load("@root//buck/shims:shims.bzl", "shims")
 
 BINDGEN_VERSION = "0.72.1"
-
-BINDGEN_TARGET = "--target=" + shims.select({
-    # Rust's UEFI targets use Windows COFF/ABI LLVM targets. Clang does not
-    # recognize aarch64-unknown-uefi, so use the llvm-target values from the
-    # corresponding Rust target specifications for both architectures.
-    "toolchains//cfg/target:target[x86_64-unknown-uefi]": "x86_64-unknown-windows",
-    "toolchains//cfg/target:target[x86_64-unknown-linux-gnu]": "x86_64-unknown-linux-gnu",
-    "toolchains//cfg/target:target[x86_64-apple-darwin]": "x86_64-apple-darwin",
-    "toolchains//cfg/target:target[x86_64-pc-windows-msvc]": "x86_64-pc-windows-msvc",
-    "toolchains//cfg/target:target[aarch64-unknown-uefi]": "aarch64-unknown-windows",
-    "toolchains//cfg/target:target[aarch64-unknown-linux-gnu]": "aarch64-unknown-linux-gnu",
-    "toolchains//cfg/target:target[aarch64-apple-darwin]": "aarch64-apple-darwin",
-    "toolchains//cfg/target:target[aarch64-pc-windows-msvc]": "aarch64-pc-windows-msvc",
-})
 
 # MARK: main library
 
@@ -52,7 +39,7 @@ shims.cxx_genrule(
         "--wrap-static-fns-path $OUT/extern.c",
         "--",
         "-I$(location third-party//by-name/bo/boringssl:src)/include",
-    ]) + " " + BINDGEN_TARGET,
+    ]) + " " + rust.bindgen_target,
     default_outs = ["wrapper.rs"],
     visibility = [],
 )

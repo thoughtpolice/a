@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
+load("@root//buck/shims:rust.bzl", "rust")
 load("@root//buck/shims:shims.bzl", "shims")
 
 shims.cxx_genrule(
@@ -31,8 +32,7 @@ shims.cxx_genrule(
           --blocklist-function=sqlite3_create_module \
           --blocklist-function=sqlite3_prepare \
           --blocklist-function=.*16* \
-        -- -I$(location third-party//by-name/sq/sqlite:src)
-    """,
+        -- -I$(location third-party//by-name/sq/sqlite:src) """ + rust.bindgen_target,
     default_outs = ["bindgen.rs"],
     visibility = [],
 )
