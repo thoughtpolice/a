@@ -1,11 +1,11 @@
 - This folder holds needed fixups and integrations for buck2 to use rust packages from https://crates.io
-- If you need a new Rust package, or to make one available, you MUST add it to Cargo.toml BEFORE you can use it!
-- If you modify Cargo.toml in ANY way -- you MUST regenerate the BUILD file
-- `$ROOT_OF_REPO/bin/reindeer --third-party-dir $ROOT_OF_REPO/buck/third-party/rust buckify`
+- To use a new Rust package, or make one available, add it to Cargo.toml first.
+- After any change to Cargo.toml, regenerate the BUILD file:
+- `$ROOT_OF_REPO/buck/bin/reindeer --third-party-dir $ROOT_OF_REPO/buck/third-party/rust buckify`
 - If a reindeer gives a warning, try to fix the errors.
   - Most of the time, you can look at build.rs and make a pretty quick decision: does this impact the compilation/linking steps of the system?
-  - Most of the time it's optional. But you MUST look at the build.rs to figure it out
-  - If you get a warning that you need fixups, you MUST fix that immediately.
+  - Most of the time it's optional, but read the build.rs to find out.
+  - If a warning says a crate needs fixups, add them before moving on.
   - If unsure, prompt about it.
 - Our TLS library is BoringSSL, and is already provided by 'openssl' and 'tokio-openssl' properly
   - Always turn off crates like ring, aws-lc-rs, etc

@@ -59,7 +59,7 @@ for build-system details, [Buck2 workflows](.omp/skills/buck2/SKILL.md), and
 
 - Use `depot.rust_binary()`, `depot.rust_library()`, and `depot.rust_test()`.
 - Include `third-party//by-name/mi/mimalloc:rust` for allocation.
-- Edition 2021 is the default; set `edition = "2024"` when needed.
+- Edition 2024 is the default; set `edition` only when a target needs another.
 - Rust targets receive `depot_VERSION`; build mode comes from
   `read_choice("project", "buildmode")` (`debug` or `release`).
 - Tests have `insta` snapshot support when needed.
