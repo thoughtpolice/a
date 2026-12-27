@@ -88,6 +88,9 @@ for build-system details, [Buck2 workflows](.omp/skills/buck2/SKILL.md), and
 
 ### Third-party dependencies
 
+- Never run `configure`, autotools, M4, CMake, Meson or compile-and-run probes
+  in a build. Check in what they write for each platform instead; see
+  [buck/third-party/AGENTS.md](buck/third-party/AGENTS.md).
 - Manage Rust crates through reindeer, `Cargo.toml`, and fixups.
 - Follow existing `BUILD` patterns for system libraries such as libz, SQLite,
   and zstd.
