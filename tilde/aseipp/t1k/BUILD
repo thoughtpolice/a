@@ -37,11 +37,24 @@ depot.lean.library(
 )
 
 depot.lean.binary(
-    name = "t1k",
+    name = "t1k-bin",
     srcs = ["Main.lean"],
     options = {"autoImplicit": False},
     warnings_as_errors = True,
     deps = [":t1k-lib"],
+)
+
+# t1k with the kernel and runtime from this package, for `buck2 run :t1k --
+# ARGS`; --kernel and --runtime still win. The rules below use t1k-bin and
+# pass both explicitly.
+depot.command_alias(
+    name = "t1k",
+    exe = ":t1k-bin",
+    env = {
+        "T1K_KERNEL": "$(location :kern)",
+        "T1K_RUNTIME": "$(location :runtime-files)/runtime",
+    },
+    visibility = ["PUBLIC"],
 )
 
 # Unit tests: `#guard`s and theorems checked while the modules elaborate.
@@ -53,6 +66,7 @@ depot.lean.test(
         "Tests/Code.lean",
         "Tests/Dispatch.lean",
         "Tests/Domain.lean",
+        "Tests/Emit.lean",
         "Tests/Heap.lean",
         "Tests/Interp.lean",
         "Tests/Layout.lean",
@@ -77,39 +91,43 @@ depot.export_file(
 depot.filegroup(
     name = "conformance-files",
     srcs = glob([
+        "bench/*",
         "conformance/*",
         "examples/*",
     ]),
 )
 
-# The language, end to end: each conformance/NAME.t1 and examples/NAME.t1
-# run by t1k with the kernel, its output compared with NAME.out (or its
-# error with NAME.err).
+# The language, end to end: each conformance/NAME.t1, examples/NAME.t1 and
+# bench/NAME.t1 run by t1k with the kernel, its output compared with
+# NAME.out (or its error with NAME.err).
 depot.command_test(
     name = "conformance",
     script = """
         files="$(location :conformance-files)"
-        "$files/conformance/run.sh" "$(exe :t1k)" "$(location :kern)" \\
-            "$files/conformance" "$files/examples"
+        "$files/conformance/run.sh" "$(exe :t1k-bin)" "$(location :kern)" \\
+            "$files/conformance" "$files/examples" "$files/bench"
     """,
 )
 
-# The VM's runtime, which every compiled program includes.
-depot.cxx_library(
-    name = "runtime",
-    srcs = ["runtime/t1k.c"],
-    compiler_flags = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
-    exported_headers = {"t1k.h": "runtime/t1k.h"},
-    header_namespace = "",
+# The VM's runtime, which t1k makes part of every C file it writes.
+depot.filegroup(
+    name = "runtime-files",
+    srcs = glob(["runtime/*"]),
     visibility = ["PUBLIC"],
 )
+
+# What every compilation by t1k in this file starts with.
+T1K = "$(exe :t1k-bin) --kernel $(location :kern) --runtime $(location :runtime-files)/runtime "
 
 # Programs compiled for the VM and run, whose output must be the
 # interpreter's: the .out file next to each, less the analysis report.
 VM_PROGRAMS = [
+    "bench/search",
     "conformance/vm-arith",
+    "conformance/vm-collections",
     "conformance/vm-control",
     "conformance/vm-dispatch",
+    "conformance/vm-format",
     "conformance/vm-gc",
     "conformance/vm-heap",
     "conformance/vm-int64",
@@ -117,7 +135,10 @@ VM_PROGRAMS = [
     "conformance/vm-ports",
     "conformance/vm-strings",
     "examples/checksum",
+    "examples/jsonfmt",
     "examples/ring",
+    "examples/routes",
+    "examples/wordfreq",
 ]
 
 [
@@ -128,15 +149,15 @@ VM_PROGRAMS = [
             name = "vm-c-" + p.split("/")[-1],
             srcs = [p + ".t1"] + glob([p + ".args"]),
             out = p.split("/")[-1] + ".c",
-            cmd = "$(exe :t1k) --kernel $(location :kern) --target p64 " +
+            cmd = T1K + "--target p64 " +
                   ("`cat $SRCDIR/{}.args` ".format(p) if glob([p + ".args"]) else "") +
-                  "--compile main --main -o $OUT $SRCDIR/{}.t1 >/dev/null".format(p),
+                  "--compile main -o $OUT $SRCDIR/{}.t1 >/dev/null".format(p),
         ),
+        # One standalone C file: nothing else to compile or link.
         depot.cxx_binary(
             name = "vm-" + p.split("/")[-1],
             srcs = [":vm-c-" + p.split("/")[-1]],
             compiler_flags = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
-            deps = [":runtime"],
         ),
     )
     for p in VM_PROGRAMS
@@ -146,16 +167,26 @@ VM_PROGRAMS = [
 # never let them touch freed or foreign memory.
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 
+SANITIZED = [
+    "bench/search",
+    "conformance/vm-collections",
+    "conformance/vm-format",
+    "conformance/vm-gc",
+    "conformance/vm-heap",
+    "conformance/vm-strings",
+    "examples/jsonfmt",
+    "examples/routes",
+    "examples/wordfreq",
+]
+
 [
     depot.cxx_binary(
         name = "vm-" + p.split("/")[-1] + "-san",
-        srcs = [":vm-c-" + p.split("/")[-1], "runtime/t1k.c"],
-        headers = {"t1k.h": "runtime/t1k.h"},
-        header_namespace = "",
+        srcs = [":vm-c-" + p.split("/")[-1]],
         compiler_flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-g"] + SANITIZE,
         linker_flags = SANITIZE,
     )
-    for p in ["conformance/vm-gc", "conformance/vm-heap", "conformance/vm-strings"]
+    for p in SANITIZED
 ]
 
 depot.command_test(
@@ -163,8 +194,8 @@ depot.command_test(
     script = """
         files="$(location :conformance-files)"
         "$files/conformance/vm.sh" """ + " ".join([
-        "$(exe :vm-{}-san) \"$files/conformance/{}.out\"".format(n, n)
-        for n in ["vm-gc", "vm-heap", "vm-strings"]
+        "$(exe :vm-{}-san) \"$files/{}.out\"".format(p.split("/")[-1], p)
+        for p in SANITIZED
     ]),
 )
 
@@ -178,29 +209,27 @@ depot.command_test(
     ]),
 )
 
-# Embedding: examples/sensor.t1 compiled with a header, linked with a C
-# host that supplies its C functions and drives its ports.
-depot.genrule(
-    name = "sensor-c",
+# Embedding: examples/sensor.t1 compiled without a main (-c) to an object
+# file and its header, both standalone, linked with a C host that supplies
+# its C functions and drives its ports.
+depot.cxx_genrule(
+    name = "sensor-o",
     srcs = ["examples/sensor.t1"],
     outs = {
-        "c": ["sensor.c"],
         "h": ["sensor.h"],
+        "o": ["sensor.o"],
     },
-    cmd = "$(exe :t1k) --kernel $(location :kern) --target p64 --compile main --prefix sensor " +
-          "-o $OUT/sensor.c --header $OUT/sensor.h $SRCS",
+    cmd = T1K + "--cc '$(cc)' -c --prefix sensor -o $OUT/sensor.o --header $OUT/sensor.h $SRCS",
 )
 
 depot.cxx_binary(
     name = "sensor-host",
-    srcs = [
-        "examples/sensor-host.c",
-        ":sensor-c[c]",
-    ],
-    headers = {"sensor.h": ":sensor-c[h]"},
+    srcs = ["examples/sensor-host.c"],
+    headers = {"sensor.h": ":sensor-o[h]"},
     header_namespace = "",
     compiler_flags = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
-    deps = [":runtime"],
+    # The object file goes straight to the linker.
+    linker_flags = ["$(location :sensor-o[o])"],
 )
 
 depot.command_test(
@@ -209,4 +238,35 @@ depot.command_test(
         files="$(location :conformance-files)"
         diff -u "$files/examples/sensor-host.out" <("$(exe :sensor-host)")
     """,
+)
+
+# Executables in one step, t1k -o FILE, with the C compiler of the C++
+# toolchain, for examples that end with start main.
+
+EXE_PROGRAMS = [
+    "examples/checksum",
+    "examples/routes",
+    "examples/wordfreq",
+]
+
+[
+    depot.cxx_genrule(
+        name = "exe-" + p.split("/")[-1],
+        srcs = [p + ".t1"] + glob([p + ".args"]),
+        out = p.split("/")[-1],
+        cmd = T1K + "--cc '$(cc)' " +
+              ("`cat $SRCDIR/{}.args` ".format(p) if glob([p + ".args"]) else "") +
+              "-o $OUT $SRCDIR/{}.t1 >/dev/null".format(p),
+    )
+    for p in EXE_PROGRAMS
+]
+
+depot.command_test(
+    name = "exe",
+    script = """
+        files="$(location :conformance-files)"
+        "$files/conformance/vm.sh" """ + " ".join([
+        "$(location :exe-{}) \"$files/{}.out\"".format(p.split("/")[-1], p)
+        for p in EXE_PROGRAMS
+    ]),
 )

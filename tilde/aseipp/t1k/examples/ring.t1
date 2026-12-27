@@ -40,4 +40,4 @@ end
     4u8 q& ring-push 5u8 q& ring-push
     begin q& ring-empty? not while q& ring-pop println repeat ;
 
-main
+start main

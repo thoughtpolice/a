@@ -1,0 +1,9 @@
+arden -> mere -> kestrel -> lowmoor: 143 km
+brill -> dunmore -> elster -> fallow -> greave -> harrow: 81 km
+arden: 0 km
+lowmoor -> kestrel -> mere -> arden: 143 km
+mere -> kestrel -> juniper: 67 km
+cobb -> dunmore -> elster -> fallow -> greave: 52 km
+arden to nash: no route
+orford -> nash: 5 km
+25 roads between 15 cities

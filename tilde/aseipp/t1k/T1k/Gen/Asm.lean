@@ -135,12 +135,15 @@ def encode (num : Opc → Nat) (labels : Nat → Nat) (endAt : Nat) : Instr → 
 
 end Instr
 
-/-- Assembles a function: its bytes, given the opcode numbering. Lengths
-start at zero and are recomputed from the offsets they give until they stop
-changing. Each displacement spans a fixed range of instructions, so when no
-length shrinks, no displacement shrinks either, and lengths only grow: the
-loop ends, with every encoding exactly as long as the room left for it. -/
-def assemble (num : Opc → Nat) (code : Array Instr) : Except String ByteArray := do
+/-- Assembles a function, given the opcode numbering: each instruction
+with its offset and bytes (labels have none), which the C file lists.
+Lengths start at zero and are recomputed from the offsets they give until
+they stop changing. Each displacement spans a fixed range of instructions,
+so when no length shrinks, no displacement shrinks either, and lengths only
+grow: the loop ends, with every encoding exactly as long as the room left
+for it. -/
+def assembleListing (num : Opc → Nat) (code : Array Instr) :
+    Except String (Array (Instr × Nat × List UInt8)) := do
   let mut lens : Array Nat := code.map fun _ => 0
   for _ in [0:code.size * 10 + 2] do
     let starts := (lens.foldl (fun (acc, at_) l => (acc.push at_, at_ + l)) (#[], 0)).1
@@ -149,7 +152,7 @@ def assemble (num : Opc → Nat) (code : Array Instr) : Except String ByteArray 
     let enc (i : Nat) := code[i]!.encode num lookup (starts[i]! + lens[i]!)
     let new := (List.range code.size).toArray.map fun i => (enc i).length
     if new == lens then
-      return ⟨((List.range code.size).flatMap enc).toArray⟩
+      return (List.range code.size).toArray.map fun i => (code[i]!, starts[i]!, enc i)
     lens := new
   throw "assembly did not converge"
 where
@@ -158,5 +161,9 @@ where
     for i in [0:code.size] do
       if let .label l := code[i]! then m := m.push (l, starts[i]!)
     return m
+
+/-- Assembles a function: its bytes. -/
+def assemble (num : Opc → Nat) (code : Array Instr) : Except String ByteArray := do
+  return ⟨((← assembleListing num code).toList.flatMap (·.2.2)).toArray⟩
 
 end T1k.Gen

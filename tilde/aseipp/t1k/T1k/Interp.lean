@@ -172,12 +172,32 @@ def lookupLocal (n : String) : M (Option Op) := do
     | _, _ => none
   return go bs.size (if bs.isEmpty then none else some (bs.size - 1))
 
+/-- Warns when the accessors of a local hide those of a structure: with a
+local `km`, `->km` sets the local, not the field, which is T1's rule and an
+easy mistake. Structures name their accessors when their elements are
+added, before they close and register them. -/
+def warnHidden (loc : String) (names : List String) : M Unit := do
+  let ts := (← get).types
+  let mut hidden : List String := []
+  let mut owner : Option TypeId := none
+  for n in names do
+    let some full ← tryCatch (some <$> completeName n) (fun _ => pure none) | continue
+    let hides (e : Elt) : Bool :=
+      e.kind.decorations.any fun (pre, suf) => e.accessor pre suf == full
+    if let some i := ts.infos.findIdx? fun i => i.kind == .struct && i.elts.any hides then
+      hidden := hidden ++ [full]
+      owner := owner.orElse fun _ => some i
+  if let some t := owner then
+    let what := if hidden.length == 1 then "the accessor" else "the accessors"
+    warn s!"the local {loc} hides {what} {" and ".intercalate hidden} of {ts.name t}"
+
 def addLocal (n : String) (op : Op) : M Unit := do
   if (← lookupLocal n).isSome then fail s!"local name collision on {n}"
   let b ← cur
   setCur { b with locals := b.locals.push (n, op) }
 
 def defineLocal (n : String) (ty : TypeId) : M Unit := do
+  warnHidden n [n, "->" ++ n]
   let b ← cur
   if b.auto then
     let c ← alloc (.chunk #[Slot.init ty])
@@ -191,6 +211,7 @@ def defineLocal (n : String) (ty : TypeId) : M Unit := do
 
 def defineLocalArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
   if len ≤ 0 then fail s!"invalid local array length {len}"
+  warnHidden n [n ++ "@", "->" ++ n ++ "@", n ++ "*"]
   let aty ← arrayType ty false
   let b ← cur
   if b.auto then
@@ -207,6 +228,7 @@ def defineLocalArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
 
 def defineLocalEmbed (n : String) (ty : TypeId) : M Unit := do
   unless (← get).types.isEmbeddable ty do fail s!"cannot embed type {← typeName ty}"
+  warnHidden n [n ++ "&"]
   let b ← cur
   if b.auto then
     let a ← instantiate ty
@@ -219,6 +241,7 @@ def defineLocalEmbed (n : String) (ty : TypeId) : M Unit := do
 def defineLocalEmbedArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
   if len ≤ 0 then fail s!"invalid local array length {len}"
   unless (← get).types.isEmbeddable ty do fail s!"cannot embed type {← typeName ty}"
+  warnHidden n [n ++ "@&", n ++ "*"]
   let aty ← arrayType ty true
   let b ← cur
   if b.auto then
@@ -508,6 +531,11 @@ def native (n : Native) : M Unit := do
     discard <| register name params (.prim name (.callExtern i params.size))
   | .toTypeElement => push (← typeElement (← popToken))
   | .depth => push (.int (← depth))
+  | .isCompiling => push (.bool (← get).compiling)
+  | .addEntry => do
+    let n ← popString
+    unless (← get).entryPoints.contains n do
+      modify fun m => { m with entryPoints := m.entryPoints.push n }
   | .debugStack => do
     let d ← depth
     emit "STACK:".toUTF8
@@ -640,6 +668,10 @@ def beginSource (m : Machine) (file : String) (src : ByteArray) : Except Err Mac
 /-- Takes the pending output. -/
 def takeOut (m : Machine) : ByteArray × Machine :=
   (m.out, { m with out := .empty })
+
+/-- Takes the pending warnings. -/
+def takeWarnings (m : Machine) : ByteArray × Machine :=
+  (m.warnings, { m with warnings := .empty })
 
 /-- Supplies input, dropping what was read, and lets a waiting machine run
 again. -/

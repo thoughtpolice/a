@@ -19,4 +19,4 @@
     "abcdef" fletcher16 println
     "abcdefgh" fletcher16 println ;
 
-main
+start main

@@ -1,0 +1,139 @@
+{
+  "site": "north-hall",
+  "version": 3,
+  "updated": "2026-10-30T09:00:00Z",
+  "nodes": [
+    {
+      "id": 1,
+      "name": "gateway",
+      "kind": "router",
+      "ports": [
+        {
+          "port": 1,
+          "speed": 1000,
+          "up": true
+        },
+        {
+          "port": 2,
+          "speed": 1000,
+          "up": false
+        }
+      ],
+      "location": {
+        "floor": 0,
+        "room": "plant"
+      },
+      "tags": [
+        "core",
+        "edge"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "sensor-a",
+      "kind": "sensor",
+      "ports": [
+        {
+          "port": 1,
+          "speed": 10,
+          "up": true
+        }
+      ],
+      "location": {
+        "floor": 1,
+        "room": "lab \"west\""
+      },
+      "tags": [],
+      "readings": {
+        "temperature": 21.5,
+        "humidity": 40,
+        "alarms": null
+      }
+    },
+    {
+      "id": 3,
+      "name": "sensor-b",
+      "kind": "sensor",
+      "ports": [
+        {
+          "port": 1,
+          "speed": 10,
+          "up": true
+        }
+      ],
+      "location": {
+        "floor": 2,
+        "room": "office"
+      },
+      "tags": [
+        "battery"
+      ],
+      "readings": {
+        "temperature": 19.25,
+        "humidity": -1,
+        "alarms": [
+          "low-battery"
+        ]
+      }
+    }
+  ],
+  "links": [
+    [
+      1,
+      2
+    ],
+    [
+      1,
+      3
+    ]
+  ],
+  "policy": {
+    "retries": 5,
+    "backoff": [
+      100,
+      200,
+      400,
+      800
+    ],
+    "quiet": {
+      "from": "22:00",
+      "to": "06:00"
+    },
+    "strict": false
+  },
+  "empty": {},
+  "none": []
+}
+
+values: 51
+deepest nesting: 5
+keys:
+  alarms 2
+  backoff 1
+  empty 1
+  floor 3
+  from 1
+  humidity 2
+  id 3
+  kind 3
+  links 1
+  location 3
+  name 3
+  nodes 1
+  none 1
+  policy 1
+  port 4
+  ports 3
+  quiet 1
+  readings 2
+  retries 1
+  room 3
+  site 1
+  speed 4
+  strict 1
+  tags 3
+  temperature 2
+  to 1
+  up 4
+  updated 1
+  version 1

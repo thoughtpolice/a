@@ -93,6 +93,8 @@ structure Machine where
   interp : Interp := {}
   /-- Output not flushed yet. -/
   out : ByteArray := .empty
+  /-- Warnings not shown yet (on standard error). -/
+  warnings : ByteArray := .empty
   /-- The input port: bytes supplied so far, how many were read, and whether
   the host has said no more will come. -/
   input : ByteArray := .empty
@@ -102,6 +104,11 @@ structure Machine where
   is as it was before that step, which runs again once input is supplied. -/
   waiting : Bool := false
   externs : Array Extern := #[]
+  /-- Whether the script is interpreted to be compiled, which `compiling?`
+  tells it. -/
+  compiling : Bool := false
+  /-- The entry points the script declared (`start`), by full name. -/
+  entryPoints : Array String := #[]
   /-- `(std::u8 std::array)` and `(std::object std::array)`. -/
   strType : TypeId := 0
   objArrayType : TypeId := 0
@@ -269,6 +276,11 @@ def render (v : Value) : M ByteArray := do
     | .chunk _ => return "<chunk>".toUTF8
   | .type t => return (← typeName t).toUTF8
   | v => return v.basicToString.toUTF8
+
+/-- A warning about the source being interpreted, at the last token read. -/
+def warn (msg : String) : M Unit :=
+  modify fun m => { m with warnings := m.warnings ++
+    s!"{m.interp.file}:{m.interp.pos}: warning: {msg}\n".toUTF8 }
 
 def emit (b : ByteArray) : M Unit :=
   modify fun m => { m with out := m.out ++ b }

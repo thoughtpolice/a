@@ -162,6 +162,9 @@ T1K is T1 with the following changes. Each one has a conformance test.
   `name?` in the imported namespace, unexported and unreachable. Now
   `name` is an overload of `std::name` on the structure, and `->name`,
   `name?` and `Z->name` are in the current namespace.
+- Locals still hide functions, accessors included, as in T1, but the
+  interpreter warns when a local's accessors hide a structure's: with a
+  local `km`, `v e ->km` sets the local rather than the field of `e`.
 - `case`/`of`/`endof`/`endcase` keep the bootstrap's semantics (including
   the implicit `drop` in `endcase`), and the kernel adds `until`,
   `ifnot`, `do`-style counted loops, `tuck`, `nip`, `2dup` and the like.
@@ -173,6 +176,19 @@ T1K is T1 with the following changes. Each one has a conformance test.
   every array and list function ambiguous on lists. They are sub-types of
   `any-list`, the operations are written once on it, and `items` gives an
   array view of the elements.
+- The kernel's other collections follow the same pattern, in T1K and so
+  shared by both implementations: `buffer` (a `(u8 list)` with `append`),
+  hash maps `(K V map)` and sorted maps `(K V sorted-map)`, which use the
+  words of arrays (`@`, `->@`, `@?` for presence, `Z->@` for removal).
+  Generic code calls words that dispatch on the elements, where other
+  languages would take closures: maps call `hash` and `=` on keys, sorted
+  maps and `sort` call `<`, and a program extends them to its own types by
+  defining those words.
+- Formatting is `hex`, `pad-left`, `pad-right` and `format "...{}..."`, an
+  immediate word that reads its string when the code is built and expands
+  into appends to a buffer, so that the number of values it takes is
+  fixed and compiled code accepts it; a run-time `printf` could not be
+  analysed.
 - `x*` checks that the array it initializes has the element type of the
   storage it is made to view.
 
@@ -407,11 +423,22 @@ host may start it again.
 
 ### 6.3 Embedding
 
-The compiler writes one C file per program. It includes `runtime/t1k.h`,
-the VM loop and its helpers, which is shared by both implementations like
-`kern.t1`: the generated part is only data (bytecode, descriptors, static
-objects, tables) and the context's sizes. For an entry point `main` and
-the prefix `prog`, the host sees:
+The compiler writes one standalone C file per program, which holds the
+runtime: `runtime/t1k.h` (types and host interface), `runtime/heap.c`
+(the heap) and `runtime/vm.c` (the VM loop), shared by both
+implementations like `kern.t1`, all static, so that the file needs
+nothing else and links with anything, two programs included. The file is
+meant to be read: names come from the program, strings are literals,
+tables use designated initializers, and the bytecode is a commented
+listing. The generated part is only data
+(bytecode, descriptors, static objects, tables) and the context's sizes.
+`t1k -o` works like a C compiler: `prog.c` is that file, `prog.o` its
+object, any other name an executable, with a `main` that runs the program
+on standard input and output unless `-c` leaves it out for a C host. A
+script names its entry point with `start`, which also runs it when the
+script is interpreted rather than compiled.
+
+For an entry point `main` and the prefix `prog`, the host sees:
 
 ```c
 prog_ctx ctx;                         /* fixed size; anywhere */
@@ -442,7 +469,7 @@ runs unchanged in both.
 A program that allocates on the heap (`new`, `make`, string
 concatenation in compiled code) gets its heap region from the host when
 it starts. A precise, non-moving mark-and-sweep collector in
-`runtime/t1k.c` reclaims it: the two data stacks and per-function frame
+`runtime/heap.c` reclaims it: the two data stacks and per-function frame
 maps give exact roots, descriptors give exact object maps, and nothing
 moves because compiled code holds pointers into objects (`docs/vm.md`,
 "The heap").
@@ -466,7 +493,7 @@ Each step is a series of small commits with tests.
 | --- | --- |
 | 1. Documents (this one, the review, the kernel ABI, the self-hosting plan) | done |
 | 2. Lean core: names, lexer, literals, values, arithmetic, types, heap, dispatch, code, machine, natives, interpreter loop, driver | done |
-| 3. `kern.t1`: the bootstrap kernel, the syntax moved out of the natives, stack words, counted loops, strings, lists | done; maps, byte buffers and formatting next |
+| 3. `kern.t1`: the bootstrap kernel, the syntax moved out of the natives, stack words, counted loops, strings, lists, byte buffers, hash and sorted maps, sorting, formatting | done |
 | 4. Examples and a conformance suite run by Buck | done (`examples/`, `conformance/`) |
 | 5. Flow analysis with regions, then exclusivity (`t1k --analyze`) | done; read-only views, `freeze`, arenas and `copy` next |
 | 6. Threaded VM back end and C runtime, then direct C | VM done, with the heap and its collector (`docs/vm.md`); direct C next |

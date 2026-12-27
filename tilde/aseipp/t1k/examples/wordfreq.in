@@ -1,0 +1,36 @@
+The small machine on the bench had no operating system and very little
+memory, and the program that ran on it had to be careful with both. It
+read bytes from a serial line, one at a time, and it wrote bytes back,
+one at a time, and between the two it kept a little state: where it was
+in a message, what it had seen so far, what it would answer when the
+message was complete. It could not wait for the whole message to arrive,
+because the whole message might not fit in the memory it had. So it was
+written as a coroutine: a program that runs until it needs a byte that
+has not come yet, then stops, and starts again exactly where it stopped
+when the byte arrives.
+
+Writing such a program by hand in C is tedious and easy to get wrong. The
+state that a normal program keeps on its stack, in the variables of the
+functions it is in the middle of, has to be kept somewhere else, and every
+place where the program may stop has to be a place it can come back to.
+A language that does this for you is a good thing to have, and a language
+that also proves, before the program runs, that it will never use more
+memory than you gave it, is better still.
+
+That is the kind of language this is. A program is a script: running it
+defines the types and the functions, and may compute tables and build
+syntax as it goes. Compiling it looks at every function the entry points
+can reach, works out what each value may be at every step, and refuses
+the program if any call could find no function to run, if any value could
+outlive the memory it lives in, or if the stacks could grow without
+bound. What remains is small code for a small machine, which suspends
+when it waits for a byte and resumes where it stopped.
+
+The machine on the bench does not care how its program was written. It
+reads a byte, it writes a byte, and between the two it does a little work.
+But the person who wrote the program cares, and so does the person who
+has to change it a year later, when the message grows a new field and the
+memory is just as small as it was before. For them, the program should
+say what it does, and the compiler should check what it can. A word count
+is a small test of all that: read the bytes, find the words, count them,
+sort them, print the result, and use no more memory than the words need.

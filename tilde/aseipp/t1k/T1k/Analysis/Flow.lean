@@ -711,7 +711,15 @@ def run : AM Unit := do
         let opText := match x.code.ops[pc]? with
           | some op => (repr op).pretty 60
           | none => "?"
-        throw s!"in {x.code.name}, at opcode {pc} ({opText}): {e}"
+        -- The calls that led there, up to the entry point.
+        let mut trail := ""
+        let mut site := x.site
+        for _ in [0:(← get).nodes.size] do
+          let some (c, callPc) := site | break
+          let y ← node c
+          trail := trail ++ s!"\n  called from {y.code.name}, at opcode {callPc}"
+          site := y.site
+        throw s!"in {x.code.name}, at opcode {pc} ({opText}): {e}{trail}"
   fail "the analysis did not converge"
 
 end AM

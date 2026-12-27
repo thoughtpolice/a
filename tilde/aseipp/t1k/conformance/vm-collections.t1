@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The kernel's collections, in both implementations: byte buffers, hash
+# maps, sorted maps, and lists that insert, remove and sort.
+
+# A key type of our own: equal by value, hashed by value.
+struct point x int y int end
+: pt (int int) ->{ px py } point new ->{ p } px p ->x py p ->y p ;
+: = (point point) ->{ a b } a x b x = a y b y = and ;
+: hash (point) ->{ p } p x 31 * p y + hash ;
+: < (point point) ->{ a b } a x b x < a x b x = a y b y < and or ;
+
+: buffers ()
+    buffer new ->{ b }
+    "x = " b append  42 b append  `, b push  " ok? " b append  true b append
+    b println  b length println
+    b to-string ->{ s }  s length println  s "x = 42, ok? true" = println
+    b clear  "again" b append  b println
+    0 b @ println ;
+
+: hash-maps ()
+    (string int map) new ->{ m }
+    1 "one" m ->@  2 "two" m ->@  3 "three" m ->@
+    "two" m @ println  "four" m @? println  -1 "four" m get-or println
+    20 "two" m ->@  "two" m @ println  m length println
+
+    # Growth: 200 keys, then half of them removed.
+    (int int map) new ->{ sq }
+    200 0 do i  i i * i sq ->@  loop
+    sq length println  sq capacity println  199 sq @ println
+    200 0 do j  j even? if j sq Z->@ then  loop
+    sq length println
+    0 ->{ present }  0 ->{ sum }
+    200 0 do k  k sq @? if present 1 + ->present  k sq @ sum + ->sum then  loop
+    present println  sum println
+    # The keys still there are exactly the odd ones.
+    true ->{ ok }
+    200 0 do n  n sq @? n odd? <> if false ->ok then  loop
+    ok println
+    # Visiting the slots finds every entry once.
+    0 ->{ seen }
+    sq capacity 0 do s  s sq slot? if seen 1 + ->seen then  loop
+    seen println
+
+    # Keys of our own type, compared by value.
+    (point string map) new ->{ names }
+    "origin" 0 0 pt names ->@  "east" 1 0 pt names ->@
+    1 0 pt names @ println  0 1 pt names @? println ;
+
+: sorted-maps ()
+    (string int sorted-map) new ->{ m }
+    "pear" "apple" "fig" "kiwi" "banana" ->{ a b c d e }
+    3 a m ->@  1 b m ->@  4 c m ->@  1 d m ->@  5 e m ->@
+    m length 0 do i  i m key-at print " " print i m value-at println  loop
+    "fig" m Z->@  "zzz" m Z->@  m length println  0 m key-at println
+    9 "apple" m ->@  "apple" m @ println  0 "nope" m get-or println
+
+    (point int sorted-map) new ->{ pm }
+    1 2 2 pt pm ->@  2 1 9 pt pm ->@  3 1 2 pt pm ->@
+    pm length 0 do j  j pm key-at x print " " print j pm value-at println  loop ;
+
+: lists ()
+    (int list) new ->{ l }
+    20 0 do i  i 7 * 13 % l push  loop
+    l sort
+    l length 0 do j  j 0 > if space then  j l @ print  loop nl
+    99 0 l insert  77 21 l insert  55 10 l insert
+    0 l @ println  l length 1 - l @ println  10 l @ println
+    10 l remove-at println  0 l remove-at println  l length println
+
+    (string list) new ->{ w }
+    "delta" w push  "alpha" w push  "charlie" w push  "bravo" w push
+    w sort
+    w length 0 do k  k 0 > if space then  k w @ print  loop nl
+    "a" "b" < println  "ab" "a" < println  "abc" "abd" compare println ;
+
+: main () buffers hash-maps sorted-maps lists ;
+main

@@ -45,6 +45,12 @@ for dir in "$@"; do
       failed=$((failed + 1))
       continue
     fi
+    if [ -f "$base.warn" ] && ! grep -qF -- "$(head -n 1 "$base.warn")" "$tmp/err"; then
+      echo "FAIL $t: expected a warning containing: $(head -n 1 "$base.warn")"
+      sed 's/^/  stderr: /' "$tmp/err"
+      failed=$((failed + 1))
+      continue
+    fi
     if [ -f "$base.out" ] && ! diff -u "$base.out" "$tmp/out" >"$tmp/diff"; then
       echo "FAIL $t: unexpected output"
       sed 's/^/  /' "$tmp/diff"

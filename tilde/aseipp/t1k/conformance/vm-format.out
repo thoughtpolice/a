@@ -1,0 +1,26 @@
+ff
+0a
+ff
+1234
+ffff
+deadbeef
+fffffffe
+0000000000000001
+ffffffffffffffff
+0
+1a
+-1a
+7fffffff
+-80000000
+[   ab]
+[ab   ]
+[abcdef]
+{-8} {5} {6x}
+item0   |    7|     7|
+item1   |   10|     a|
+item2   |   13|     d|
+item3   |   16|    10|
+123
+no placeholders
+{literal} braces around 7
+true yes

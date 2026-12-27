@@ -178,6 +178,8 @@ def interpreterWords : M Unit := do
   nat "check-type-elements" #[objs] .checkTypeElements
   nat "to-type-element" #[str] .toTypeElement
   nat "add-extern" #[str, objs, objs, str] .addExtern
+  nat "compiling?" #[] .isCompiling
+  nat "add-entry" #[str] .addEntry
   nat "depth" #[] .depth
   exp "DEBUG" #[] (.native .debugStack)
 

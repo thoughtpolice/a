@@ -110,11 +110,24 @@ def typeIndex (t : TypeId) : GenM Nat := do
   | some i => return i
   | none => set { s with types := s.types.push t }; return s.types.size
 
+/-- Whether two static objects are arrays of the same type and contents
+(of bytes or references): their identity cannot be seen, as `=` compares
+arrays element by element, so a constant serves for both. -/
+def sameArray (m : Machine) (a b : Addr) : Bool :=
+  match m.heap.get a, m.heap.get b with
+  | .ok (.array t (some v)), .ok (.array t' (some v')) =>
+    t == t' && (match (m.types.get t).kind with | .array _ emb => !emb | _ => false) &&
+      (m.heap.viewSlots v).toOption == (m.heap.viewSlots v').toOption
+  | _, _ => false
+
 /-- The index of a constant; a type it denotes gets a descriptor. -/
 def constIndex (c : Const) : GenM Nat := do
   if let .desc t := c then discard <| typeIndex t
   let s ← get
-  match s.consts.findIdx? (· == c) with
+  let same (d : Const) : Bool := match c, d with
+    | .obj a, .obj b => a == b || sameArray s.m a b
+    | _, _ => c == d
+  match s.consts.findIdx? same with
   | some i => return i
   | none => set { s with consts := s.consts.push c }; return s.consts.size
 
@@ -530,6 +543,43 @@ def frameOf (x : Node) : GenM Frame := do
       spans := spans.push { off := arrays[a]!, count := la.len, stride := tg.ptrBytes }
   return { locals, embeds, arrays, size := roundUp lay.size (frameAlign tg), inits, spans }
 
+/-- The composition of two permutations of one stack (`OPERM`, `WPERM`):
+each takes `n` cells and leaves those of its list, numbered from the
+deepest it took. The second may take more cells than the first left. -/
+def composePerm (n1 : Nat) (q1 : List Nat) (n2 : Nat) (q2 : List Nat) : Nat × List Nat :=
+  if n2 ≤ q1.length then
+    let kept := q1.take (q1.length - n2)
+    let top := q1.drop (q1.length - n2)
+    (n1, kept ++ q2.map (top[·]?.getD 0))
+  else
+    let extra := n2 - q1.length
+    let inputs := List.range extra ++ q1.map (· + extra)
+    (n1 + extra, q2.map (inputs[·]?.getD 0))
+
+/-- Merges adjacent permutations of the same stack into one, and drops
+those that leave the stack as it was: three drops become one. Labels no
+jump names go first, as they would keep instructions apart. -/
+def mergePerms (code : Array Instr) : Array Instr := Id.run do
+  let targets := code.toList.flatMap fun
+    | .jump _ t => [t]
+    | .tcase _ cs => cs.map (·.2)
+    | _ => []
+  let mut out : Array Instr := #[]
+  for i in code do
+    if let .label l := i then
+      unless targets.contains l do continue
+    match i, out.back? with
+    | .op o (n2 :: _ :: q2), some (.op o' (n1 :: _ :: q1)) =>
+      if (o == .operm || o == .wperm) && o == o' then
+        let (n, q) := composePerm n1 q1 n2 q2
+        if n ≤ 32 then
+          out := out.pop
+          unless q == List.range n do out := out.push (.op o (n :: q.length :: q))
+          continue
+      out := out.push i
+    | i, _ => out := out.push i
+  return out
+
 /-- Compiles a function, or finds an identical one. -/
 def addFn (fn : CFn) : GenM Nat := do
   let s ← get
@@ -575,8 +625,8 @@ def genTree (nodes : Array Node) : GenM (Nat × Bounds) := do
         -- into whatever follows: a trap stops it instead.
         if op.mayFallThrough pc && (x.states[pc + 1]?.getD none).isNone then
           code := code.push (.op .trap [])
-    let f ← addFn { name := x.code.name, code, frameSize := frame.size, inits := frame.inits,
-                    spans := frame.spans }
+    let f ← addFn { name := x.code.name, code := mergePerms code, frameSize := frame.size,
+                    inits := frame.inits, spans := frame.spans }
     nodeFn := nodeFn.set! i (some f)
   -- Bounds: deepest stacks, deepest path, largest sum of frames on a path.
   let fns := (← get).fns

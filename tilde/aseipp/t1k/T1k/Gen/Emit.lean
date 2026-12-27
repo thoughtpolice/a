@@ -6,39 +6,70 @@ import T1k.Gen.Select
 /-!
 # Writing a compiled program as C
 
-The C file a compiled program becomes (`docs/design.md`, section 6.3), in
-order:
+A compiled program becomes one standalone C file (`docs/design.md`,
+section 6.3), which holds the runtime (`runtime/t1k.h`, `runtime/heap.c`
+and `runtime/vm.c`, whose text the caller supplies), all of it static, so
+that it needs nothing else and links with anything. In order:
 
-1. the first inclusion of `t1k.h`, the configuration and opcode macros;
-2. a C structure per structure type, with static assertions that the C
-   compiler lays it out as `T1k.Gen.Layout` did for the target;
-3. the bytecode, the function table, the instances to initialise, the type
-   descriptors;
-4. the static objects, declared first and then defined, since they may
-   refer to each other, and the constants;
-5. the second inclusion (the VM loop), the context type and the host
-   interface, named after a prefix:
+1. a banner, then the runtime's types and host interface, and its heap;
+2. the program: its configuration and opcode macros, a C structure per
+   structure type (with static assertions that the C compiler lays it out
+   as `T1k.Gen.Layout` did for the target), the bytecode as a commented
+   listing, the tables, the static objects and the constants;
+3. the VM loop;
+4. the context type and the host interface, named after a prefix:
 
 ```c
 typedef struct { t1k_vm vm; ... } prog_ctx;
 void prog_start_main(prog_ctx *ctx);
 int prog_run(prog_ctx *ctx);
+void prog_heap(prog_ctx *ctx, void *buf, size_t size);
 ```
 
 With `cMain` set, the file also gets a C `main` that runs the first entry
-point with standard output as its output port.
+point with standard input and output as its ports. The header a host in
+another C file includes is standalone too: the runtime's types, the
+context type and the prototypes.
+
+The C is meant to be read: names come from the program (structures and
+their members are named after its types and elements, static objects are
+numbered in order), strings are string literals, tables use designated
+initializers without their zero fields, identical runs of table entries
+are shared, and the bytecode is listed an instruction a line, with what
+each does.
 -/
 
 namespace T1k.Gen
 
-/-- What the host interface is called, whether to add a C `main`, and the
-header that declares the interface, if one is written. -/
+/-! ## Text -/
+
+/-- The runtime's text: its three files, and its SPDX lines, which a C
+file states once rather than per file. -/
+structure Runtime where
+  types : String
+  heap : String
+  vm : String
+  license : List String
+  deriving Inhabited
+
+/-- The runtime from the text of `t1k.h`, `heap.c` and `vm.c`. -/
+def Runtime.ofFiles (header heap vm : String) : Runtime :=
+  let spdx (l : String) : Bool := l.startsWith "// SPDX-"
+  let body (s : String) : String :=
+    let lines := (s.splitOn "\n").filter (!spdx ·)
+    "\n".intercalate (lines.dropWhile (·.trimAscii.isEmpty))
+  { types := body header, heap := body heap, vm := body vm,
+    license := ((header.splitOn "\n").filter spdx).map (·.drop 3 |>.toString) }
+
+/-- What the host interface is called, whether to add a C `main`, and what
+the banner says. -/
 structure EmitOptions where
   cPrefix : String := "prog"
   cMain : Bool := false
-  header : Option String := none
   /-- The heap of the C `main`, in bytes, for a program that allocates. -/
   heapSize : Nat := 1048576
+  /-- The name of the C file, for the banner. -/
+  fileName : Option String := none
   deriving Inhabited
 
 /-- A C identifier from a T1K name: letters, digits and underscores kept,
@@ -47,26 +78,173 @@ def cIdent (s : String) : String :=
   let raw := (s.splitOn "::").getLast!
   String.ofList (raw.toList.map fun c => if c.isAlphanum || c == '_' then c else '_')
 
+def cKeywords : List String :=
+  ["auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
+   "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
+   "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch",
+   "typedef", "union", "unsigned", "void", "volatile", "while", "_Bool", "_Complex",
+   "_Imaginary", "_Alignas", "_Alignof", "_Atomic", "_Generic", "_Noreturn",
+   "_Static_assert", "_Thread_local"]
+
+/-- A C string literal, cut into pieces of at most `width` characters when
+long (C joins literals in a row). The escapes keep it ASCII, and a `?`
+after a `?` is escaped, so that no trigraph forms. -/
+def cStringPieces (s : String) (width : Nat) : List String := Id.run do
+  let mut pieces : Array String := #[]
+  let mut cur := ""
+  let mut prev := ' '
+  for c in s.toList do
+    let e :=
+      if c == '"' || c == '\\' then "\\" ++ c.toString
+      else if c == '?' && prev == '?' then "\\?"
+      else if c.toNat < 32 || c.toNat > 126 then
+        "\\" ++ String.ofList ((Nat.toDigits 8 (c.toNat % 256)).reverse ++ ['0', '0', '0'] |>.take 3).reverse
+      else c.toString
+    if cur.length + e.length > width then
+      pieces := pieces.push cur
+      cur := ""
+    cur := cur ++ e
+    prev := c
+  pieces := pieces.push cur
+  return pieces.toList.map fun p => "\"" ++ p ++ "\""
+
 /-- A C string literal. -/
-def cString (s : String) : String :=
-  let body := s.toList.foldl (fun acc c =>
-    if c == '"' || c == '\\' then acc ++ "\\" ++ c.toString
-    else if c.toNat < 32 || c.toNat > 126 then acc ++ s!"\\{String.ofList (Nat.toDigits 8 c.toNat)}"
-    else acc.push c) ""
-  "\"" ++ body ++ "\""
+def cString (s : String) : String := " ".intercalate (cStringPieces s 1000)
 
-/-- Items, comma-separated, a few per line. -/
-def cList (xs : List String) (perLine : Nat := 12) : String :=
-  let rows := (List.range ((xs.length + perLine - 1) / perLine)).map fun r =>
-    "\t" ++ ", ".intercalate ((xs.drop (r * perLine)).take perLine)
-  ",\n".intercalate rows
+/-- Text for inside a comment. -/
+def cComment (s : String) : String := s.replace "*/" "*\\/"
 
-/-- Writing a program: its tables and layouts at hand. -/
+def plural (n : Nat) (word : String) : String :=
+  s!"{n} {word}" ++ (if n == 1 then "" else "s")
+
+def tabs (n : Nat) : String := String.ofList (List.replicate n '\t')
+
+/-- A C declaration: the type, then the name (after a space, unless the
+type ends with a star). -/
+def declare (ty name : String) : String :=
+  if ty.endsWith "*" then ty ++ name else ty ++ " " ++ name
+
+/-- Words wrapped into lines of a comment, at most `width` columns. -/
+def wrapComment (text : String) (width : Nat := 76) : String := Id.run do
+  let mut lines : Array String := #[]
+  let mut cur := " *"
+  for word in (text.splitOn " ").filter (· != "") do
+    if cur.length + 1 + word.length > width && cur != " *" then
+      lines := lines.push cur
+      cur := " *"
+    cur := cur ++ " " ++ word
+  lines := lines.push cur
+  return "/*\n" ++ "\n".intercalate lines.toList ++ "\n */"
+
+/-- Pads text with spaces to a width. -/
+def padTo (s : String) (w : Nat) : String :=
+  s ++ String.ofList (List.replicate (w - s.length) ' ')
+
+def padLeft (s : String) (w : Nat) : String :=
+  String.ofList (List.replicate (w - s.length) ' ') ++ s
+
+/-- The finished text: no trailing spaces, no runs of blank lines, one
+newline at the end. -/
+def tidy (s : String) : String := Id.run do
+  let mut out : Array String := #[]
+  let mut blank := true
+  for l in s.splitOn "\n" do
+    let l := l.trimAsciiEnd.toString
+    if l.isEmpty then
+      unless blank do out := out.push l
+      blank := true
+    else
+      out := out.push l
+      blank := false
+  while out.back? == some "" do out := out.pop
+  return "\n".intercalate out.toList ++ "\n"
+
+/-! ## Initializers
+
+C initializers as trees, written on one line when they fit and over
+several otherwise. -/
+
+inductive CInit
+  | leaf (s : String)
+  /-- Items, each with its designator (`.x` or `[3]`) if any. -/
+  | group (items : List (Option String × CInit))
+  deriving Inhabited
+
+namespace CInit
+
+def width : Nat := 100
+
+def designated (d : Option String) (s : String) : String :=
+  match d with
+  | some d => d ++ " = " ++ s
+  | none => s
+
+/-- The initializer on one line; `fuel` bounds the nesting. -/
+def flat : Nat → CInit → String
+  | 0, _ => "..."
+  | _ + 1, .leaf s => s
+  | _ + 1, .group [] => "{ 0 }"
+  | fuel + 1, .group items =>
+    "{ " ++ ", ".intercalate (items.map fun (d, i) => designated d (flat fuel i)) ++ " }"
+
+def isLeaf : CInit → Bool
+  | .leaf _ => true
+  | .group _ => false
+
+/-- The initializer, starting at column `col` of a line indented `indent`
+tabs: on one line if it fits, else an item a line, or leaves packed as
+many to a line as fit; `fuel` bounds the nesting. -/
+def renderAt : Nat → Nat → Nat → CInit → String
+  | 0, _, _, _ => "..."
+  | _ + 1, _, _, .leaf s => s
+  | fuel + 1, indent, col, .group items =>
+    let one := flat (fuel + 1) (.group items)
+    if col + one.length ≤ width then one
+    else
+      let inner := indent + 1
+      let lead := tabs inner
+      if items.all fun (d, i) => d.isNone && i.isLeaf then
+        -- Leaves: packed.
+        let (lines, cur) := items.foldl (init := ((#[] : Array String), "")) fun (ls, cur) (_, i) =>
+          let piece := flat fuel i ++ ","
+          if cur.isEmpty then (ls, piece)
+          else if inner * 8 + cur.length + 1 + piece.length ≤ width then (ls, cur ++ " " ++ piece)
+          else (ls.push cur, piece)
+        let lines := if cur.isEmpty then lines else lines.push cur
+        "{\n" ++ String.join (lines.toList.map (lead ++ · ++ "\n")) ++ tabs indent ++ "}"
+      else
+        "{\n" ++ String.join (items.map fun (d, i) =>
+          let pre := if d.isSome then designated d "" else ""
+          lead ++ pre ++ renderAt fuel inner (inner * 8 + pre.length) i ++ ",\n") ++ tabs indent ++ "}"
+
+def render (indent col : Nat) (i : CInit) : String := renderAt 64 indent col i
+
+end CInit
+
+/-- Interns a run of entries in a table: where an identical run starts, or
+where the run is added. -/
+def intern (table : Array String) (run : Array String) : Array String × Nat := Id.run do
+  if run.isEmpty then return (table, 0)
+  for start in [0:table.size + 1 - Nat.min run.size (table.size + 1)] do
+    if (List.range run.size).all fun i => table[start + i]? == run[i]? then return (table, start)
+  return (table ++ run, table.size)
+
+/-! ## Names -/
+
+/-- The C names of a program's types, members and static objects. -/
+structure Naming where
+  tags : Std.HashMap TypeId String := {}
+  members : Std.HashMap TypeId (Array String) := {}
+  objs : Std.HashMap Addr String := {}
+  deriving Inhabited
+
+/-- Writing a program: its tables, layouts and names at hand. -/
 structure Writer where
   p : Program
   tg : Target
   L : Layouts
   ts : Types
+  naming : Naming := {}
 
 namespace Writer
 
@@ -75,17 +253,28 @@ def typeIdx (w : Writer) (t : TypeId) : Except String Nat :=
   | some i => .ok i
   | none => .error s!"type {w.ts.name t} has no descriptor"
 
-/-- The C type of an instance of a structure or array type. -/
-def instType (w : Writer) (t : TypeId) : Except String String := do
-  if w.ts.isArray t then return "t1k_array"
-  return s!"struct t1s_{← w.typeIdx t}"
+def typeRef (w : Writer) (t : TypeId) : Except String String := do
+  return s!"&t1k_types[{← w.typeIdx t}]"
 
-/-- The C declaration of element `j` of a structure. -/
-def member (w : Writer) (j : Nat) : EltKind → Except String String
-  | .field ft => return s!"{cType w.tg (Sto.ofType ft)} m{j};"
-  | .fields n ft => return s!"{cType w.tg (Sto.ofType ft)} m{j}[{n}];"
-  | .embed et _ => return s!"{← w.instType et} m{j};"
-  | .embeds n et => return s!"{← w.instType et} m{j}[{n}];"
+def tag (w : Writer) (t : TypeId) : String := w.naming.tags.getD t s!"t1s_{t}"
+
+def memberName (w : Writer) (t : TypeId) (j : Nat) : String :=
+  ((w.naming.members.getD t #[])[j]?).getD s!"m{j}"
+
+def objName (w : Writer) (a : Addr) : String := w.naming.objs.getD a s!"t1k_obj_{a}"
+
+/-- The C type of an instance of a structure or array type. -/
+def instType (w : Writer) (t : TypeId) : String :=
+  if w.ts.isArray t then "t1k_array" else s!"struct {w.tag t}"
+
+/-- The C expression of a static object. -/
+def homeC (w : Writer) : Home → String
+  | .top a => w.objName a
+  | .chunk c => w.objName c
+  | .member h t j => homeC w h ++ "." ++ w.memberName t j
+  | .index h k => homeC w h ++ s!"[{k}]"
+
+def home (w : Writer) (a : Addr) : String := w.homeC (w.p.image.home a)
 
 /-- The structure types of the descriptor table, each after the types it
 embeds, as C needs. -/
@@ -100,86 +289,321 @@ def structOrder (w : Writer) : Except String (Array TypeId) := do
   if done.size != structs.size then throw "embedding cycle in the descriptor table"
   return done
 
+/-- Names for the structures and their members: from the program's names,
+made into C identifiers that clash with nothing. -/
+def nameTypes (w : Writer) : Except String Writer := do
+  let mut tags : Std.HashMap TypeId String := {}
+  let mut taken : List String := []
+  let mut members : Std.HashMap TypeId (Array String) := {}
+  for t in ← w.structOrder do
+    let base := "t1s_" ++ cIdent (w.ts.name t)
+    let tg := if taken.contains base then s!"{base}_{t}" else base
+    taken := tg :: taken
+    tags := tags.insert t tg
+    let elts := (w.ts.get t).elts
+    let mut names : Array String := #[]
+    for j in [0:elts.size] do
+      let mut n := cIdent elts[j]!.name
+      if n.isEmpty || (n.front.isDigit) then n := "m" ++ n
+      if cKeywords.contains n || n == "hdr" then n := n ++ "_"
+      if names.contains n then n := s!"{n}_{j}"
+      names := names.push n
+    members := members.insert t names
+  return { w with naming := { w.naming with tags, members } }
+
+/-! ## Structures -/
+
+/-- The C declaration of element `j` of a structure. -/
+def member (w : Writer) (t : TypeId) (j : Nat) : EltKind → String
+  | .field ft => declare (cType w.tg (Sto.ofType ft)) (w.memberName t j) ++ ";"
+  | .fields n ft => declare (cType w.tg (Sto.ofType ft)) (w.memberName t j) ++ s!"[{n}];"
+  | .embed et _ => s!"{w.instType et} {w.memberName t j};"
+  | .embeds n et => s!"{w.instType et} {w.memberName t j}[{n}];"
+
 /-- The C structure of a type and the assertion that C lays it out as we do. -/
 def structDef (w : Writer) (t : TypeId) : Except String String := do
-  let i ← w.typeIdx t
   let l ← w.L.struct t
   let elts := (w.ts.get t).elts
-  let mut lines := #[s!"struct t1s_{i} \{\t/* {w.ts.name t} */", "\tconst t1k_type *hdr;"]
-  let mut checks := #[s!"sizeof(struct t1s_{i}) == {l.size}"]
+  let tg := w.tag t
+  let mut lines := #[s!"/* {cComment (w.ts.name t)} */", s!"struct {tg} \{",
+    "\tconst t1k_type *hdr;"]
   for j in [0:elts.size] do
-    lines := lines.push ("\t" ++ (← w.member j elts[j]!.kind))
-    checks := checks.push s!"offsetof(struct t1s_{i}, m{j}) == {l.offsets[j]!}"
+    lines := lines.push ("\t" ++ w.member t j elts[j]!.kind)
   lines := lines.push "};"
-  lines := lines.push s!"_Static_assert({" && ".intercalate checks.toList},
-\t\"t1k: the C layout of {w.ts.name t} is not the target's (see t1k --target)\");"
+  lines := lines.push s!"_Static_assert(sizeof(struct {tg}) == {l.size}"
+  for j in [0:elts.size] do
+    lines := lines.push s!"\t&& offsetof(struct {tg}, {w.memberName t j}) == {l.offsets[j]!}"
+  lines := lines.modify (lines.size - 1) (· ++ ",")
+  lines := lines.push s!"\t\"t1k: struct {tg} is not laid out for the target (see t1k --target)\");"
   return "\n".intercalate lines.toList
 
-/-- A slot of class `s` holding `x`, as a C initializer. -/
-def slotInit (w : Writer) (s : Sto) (x : Slot) : Except String String := do
+/-! ## Static objects -/
+
+/-- A slot of class `s` holding `x`; `none` for a zero or null one. -/
+def slotInit (w : Writer) (s : Sto) (x : Slot) : Except String (Option String) := do
   match x with
-  | none => return "0"
+  | none => return none
   | some v =>
     match v, s with
-    | .ref r, .ref => return s!"(void *)&{w.p.image.home r |>.c}"
-    | .type t, .ref => return s!"(void *)&t1k_types[{← w.typeIdx t}]"
+    | .ref r, .ref => return some s!"(void *)&{w.home r}"
+    | .type t, .ref => return some s!"(void *){← w.typeRef t}"
     | v, s =>
       match valueNum v with
-      | some n => if s != .ref then return cNum w.tg s n else throw "integer in a reference slot"
+      | some n => if s != .ref then return (if n == 0 then none else some (cNum w.tg s n))
+                  else throw "integer in a reference slot"
       | none => throw "reference in an integer slot"
 
-/-- The C initializer of a static structure or array instance; `fuel`
+/-- The C address of element `off` of an object's storage. -/
+def dataRef (w : Writer) (c : Addr) (off : Nat) : String :=
+  let h := w.home c
+  if off == 0 && w.p.image.isTop c then s!"(void *){h}" else s!"(void *)&{h}[{off}]"
+
+/-- The initializer of a static structure or array instance; `fuel`
 bounds the embedding depth. -/
-def instInit (w : Writer) : Nat → Addr → Except String String
+def instInit (w : Writer) : Nat → Addr → Except String CInit
   | 0, _ => throw "static data nested too deep"
   | fuel + 1, a => do
     let h := w.p.m.heap
     match ← h.get a with
     | .array t view =>
-      let data := match view with
-        | some v => s!"(void *)&{(w.p.image.home v.chunk).c}[{v.off}], {v.len}"
-        | none => "0, 0"
-      return s!"\{&t1k_types[{← w.typeIdx t}], {data}}"
+      let mut items := [(some ".hdr", CInit.leaf (← w.typeRef t))]
+      if let some v := view then
+        items := items ++ [(some ".data", .leaf (w.dataRef v.chunk v.off)),
+                           (some ".len", .leaf (toString v.len))]
+      return .group items
     | .struct t fields embeds arrays =>
       let elts := (w.ts.get t).elts
-      let mut parts := #[s!"&t1k_types[{← w.typeIdx t}]"]
-      for e in elts do
+      let mut items := [(some ".hdr", CInit.leaf (← w.typeRef t))]
+      for j in [0:elts.size] do
+        let e := elts[j]!
+        let d := some ("." ++ w.memberName t j)
         match e.kind with
-        | .field ft => parts := parts.push (← w.slotInit (Sto.ofType ft) fields[e.off]!)
-        | .embed _ _ => parts := parts.push (← instInit w fuel embeds[e.off]!)
+        | .field ft =>
+          if let some x ← w.slotInit (Sto.ofType ft) fields[e.off]! then
+            items := items ++ [(d, .leaf x)]
+        | .embed _ _ => items := items ++ [(d, ← instInit w fuel embeds[e.off]!)]
         | .fields _ ft =>
           let xs ← (← h.chunkSlots arrays[e.off]!).toList.mapM (w.slotInit (Sto.ofType ft))
-          parts := parts.push ("{" ++ ", ".intercalate xs ++ "}")
+          unless xs.all (·.isNone) do
+            items := items ++ [(d, .group (xs.map fun x => (none, .leaf (x.getD "0"))))]
         | .embeds _ _ =>
           let xs ← (← h.chunkSlots arrays[e.off]!).toList.mapM fun
             | some (.ref x) => instInit w fuel x
             | _ => throw "embedded array of instances without its instances"
-          parts := parts.push ("{" ++ ", ".intercalate xs ++ "}")
-      return "{" ++ ", ".intercalate parts.toList ++ "}"
+          items := items ++ [(d, .group (xs.map (none, ·)))]
+      return .group items
     | .chunk _ => throw "storage is not an instance"
 
-/-- The declaration (without initializer) and the initializer of a static
-object defined at the top level; `none` for the others. -/
-def staticDef (w : Writer) (a : Addr) : Except String (Option (String × String)) := do
+/-- The top-level objects a static object's initializer refers to. -/
+def refsOf (w : Writer) : Nat → Addr → Except String (List Addr)
+  | 0, _ => return []
+  | fuel + 1, a => do
+    let h := w.p.m.heap
+    let img := w.p.image
+    let refs (slots : Array Slot) : List Addr :=
+      slots.toList.filterMap fun | some (.ref r) => some (img.topOf r) | _ => none
+    match ← h.get a with
+    | .array _ view => return (view.map (img.topOf ·.chunk)).toList
+    | .struct t fields embeds arrays =>
+      let mut out := refs fields
+      for e in (w.ts.get t).elts do
+        match e.kind with
+        | .embed _ _ => out := out ++ (← refsOf w fuel embeds[e.off]!)
+        | .fields _ _ => out := out ++ refs (← h.chunkSlots arrays[e.off]!)
+        | .embeds _ _ =>
+          -- The instances themselves, which are part of this object.
+          for s in ← h.chunkSlots arrays[e.off]! do
+            if let some (.ref x) := s then out := out ++ (← refsOf w fuel x)
+        | .field _ => pure ()
+      return out
+    | .chunk slots =>
+      match img.chunks[a]? with
+      | some (_, true) =>
+        let mut out := []
+        for s in slots do
+          if let some (.ref x) := s then out := out ++ (← refsOf w fuel x)
+        return out
+      | _ => return refs slots
+
+/-- The top-level static objects in the order C needs them, each after the
+ones it refers to, and those referred to before they are defined, which
+are declared ahead. A depth-first walk; `fuel` bounds its depth. -/
+def staticOrder (w : Writer) (roots : List Addr) : Except String (Array Addr × List Addr) := do
+  let n := w.p.m.heap.objs.size + 1
+  let rec visit : Nat → Addr → (Array Addr × List Addr × List Addr) →
+      Except String (Array Addr × List Addr × List Addr)
+    | 0, _, st => return st
+    | fuel + 1, a, (done, onPath, ahead) => do
+      if done.contains a then return (done, onPath, ahead)
+      if onPath.contains a then return (done, onPath, if ahead.contains a then ahead else a :: ahead)
+      let mut st := (done, a :: onPath, ahead)
+      for d in ← w.refsOf n a do st ← visit fuel d st
+      return (st.1.push a, onPath, st.2.2)
+  let mut st : Array Addr × List Addr × List Addr := (#[], [], [])
+  for r in roots do st ← visit n r st
+  return (st.1, st.2.2.reverse)
+
+/-- A top-level static object: its declaration and initializer. -/
+def staticDef (w : Writer) (a : Addr) : Except String (String × String) := do
   let img := w.p.image
-  unless img.isTop a do return none
   let h := w.p.m.heap
   let fuel := h.objs.size + 1
+  let name := w.objName a
   match ← h.get a with
-  | .struct t .. => return some (s!"static const {← w.instType t} t1o_{a}", ← w.instInit fuel a)
-  | .array t _ => return some (s!"static const {← w.instType t} t1o_{a}", ← w.instInit fuel a)
+  | .struct t .. | .array t _ =>
+    let decl := s!"static const {w.instType t} {name}"
+    return (decl, (← w.instInit fuel a).render 0 (decl.length + 4))
   | .chunk slots =>
-    let some (e, emb) := img.chunks[a]? | return none
+    let some (e, emb) := img.chunks[a]? | throw "storage without a type"
+    let n := Nat.max 1 slots.size
     if emb then
       let xs ← slots.toList.mapM fun
         | some (.ref x) => w.instInit fuel x
         | _ => throw "array of instances without its instances"
-      return some (s!"static const {← w.instType e} t1c_{a}[{slots.size}]",
-                   "{\n" ++ cList xs 1 ++ "\n}")
-    else
-      let xs ← slots.toList.mapM (w.slotInit (Sto.ofType e))
-      return some (s!"static const {cType w.tg (Sto.ofType e)} t1c_{a}[{slots.size}]",
-                   "{\n" ++ cList xs ++ "\n}")
+      let decl := s!"static const {w.instType e} {name}[{n}]"
+      return (decl, (CInit.group (xs.map (none, ·))).render 0 (decl.length + 4))
+    let s := Sto.ofType e
+    let decl := "static const " ++ declare (cType w.tg s) name ++ s!"[{n}]"
+    -- Bytes: a string literal, with room for the terminating null the
+    -- literal brings, which the array views leave out.
+    let bytes := slots.toList.filterMap fun
+      | some (.word .u8 x) => some (Char.ofNat x.toNat)
+      | _ => none
+    if s == .word .u8 && bytes.length == slots.size then
+      let decl := "static const " ++ declare (cType w.tg s) name ++ s!"[{slots.size + 1}]"
+      return (decl, "\n\t".intercalate (cStringPieces (String.ofList bytes) 64))
+    let xs ← slots.toList.mapM (w.slotInit s)
+    return (decl, (CInit.group (xs.map fun x => (none, .leaf (x.getD "0")))).render 0 (decl.length + 4))
+
+/-- Names the static objects in the order they are written, objects
+`t1k_obj_N` and storage `t1k_data_N`, and shares what would be written
+twice: storage, which is never a value, and views of arrays of bytes or
+references, which `=` compares element by element. (Structures stay apart:
+`=` compares their references.) Returns the objects to write. -/
+def nameObjects (w : Writer) (order : Array Addr) : Except String (Writer × Array Addr) := do
+  let mut w := w
+  let mut kept : Array Addr := #[]
+  let mut seen : Array (String × Addr) := #[]
+  let mut no := 0
+  let mut nd := 0
+  for a in order do
+    let chunk := w.p.image.chunks.contains a
+    let shareable ← if chunk then pure true else
+      match ← w.p.m.heap.get a with
+      | .array t _ => pure (match (w.ts.get t).kind with | .array _ emb => !emb | _ => false)
+      | _ => pure false
+    let name := if chunk then s!"t1k_data_{nd}" else s!"t1k_obj_{no}"
+    w := { w with naming := { w.naming with objs := w.naming.objs.insert a name } }
+    if shareable then
+      let (decl, init) ← w.staticDef a
+      let key := decl.replace name "" ++ " = " ++ init
+      match seen.find? (·.1 == key) with
+      | some (_, c) =>
+        w := { w with naming := { w.naming with objs := w.naming.objs.insert a (w.objName c) } }
+        continue
+      | none => seen := seen.push (key, a)
+    kept := kept.push a
+    if chunk then nd := nd + 1 else no := no + 1
+  return (w, kept)
+
+/-! ## The bytecode listing -/
+
+def stoName (s : Nat) : String :=
+  (["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "bool", "int", "ref"][s]?).getD s!"?{s}"
+
+def opName (names : List String) (i : Nat) : String := (names[i]?).getD s!"?{i}"
+
+/-- A permutation as a stack effect: `( a b -- a b a )`. -/
+def stackEffect (n : Nat) (outs : List Nat) : String :=
+  let cell (i : Nat) : String :=
+    if i < 26 then (Char.ofNat (97 + i)).toString else s!"c{i}"
+  let ins := (List.range n).map cell
+  "( " ++ " ".intercalate ins ++ (if n == 0 then "" else " ") ++ "--" ++
+    (if outs.isEmpty then "" else " ") ++ " ".intercalate (outs.map cell) ++ " )"
+
+def binNames : List String := ["+", "-", "*", "/", "%", "and", "or", "xor", "eqv", "min", "max"]
+def unNames : List String := ["neg", "++", "--", "not"]
+def cmpNames : List String := ["<", "<=", ">", ">="]
+def shiftNames : List String := ["<<", ">>", "rotl", "rotr"]
+def countNames : List String := ["popcount", "clz", "ctz"]
+def boolNames : List String := ["not", "and", "or", "xor", "eqv"]
+
+/-- What a constant is, for a comment: a string's text, a type's name, or
+the object's C name. -/
+def constText (w : Writer) (c : Nat) : String :=
+  match w.p.consts[c]? with
+  | some (.desc t) => "type " ++ w.ts.name t
+  | some (.obj a) =>
+    match w.p.m.heap.readBytes a with
+    | .ok b =>
+      match String.fromUTF8? b with
+      | some s => cString (if s.length > 32 then (s.take 32).toString ++ "..." else s)
+      | none => w.home a
+    | .error _ =>
+      match w.p.m.heap.typeOf a with
+      | .ok t => w.ts.name t
+      | .error _ => w.home a
+  | none => s!"?{c}"
+
+/-- An instruction, as its comment says it. -/
+def describe (w : Writer) (target : Nat → Nat) : Instr → String
+  | .label _ => ""
+  | .jump o t => s!"{o.name} {target t}"
+  | .tcase d cs =>
+    let cases := cs.map fun (ty, l) =>
+      s!"{(w.p.types[ty]?.map w.ts.name).getD "?"} {target l}"
+    s!"TCASE {d}: " ++ ", ".intercalate cases
+  | .op o args =>
+    let a (i : Nat) : Nat := (args[i]?).getD 0
+    let rest := match o with
+      | .operm | .wperm => stackEffect (a 0) (args.drop 2)
+      | .const => w.constText (a 0)
+      | .lit | .lit2 => toString (unzigzag (a 0))
+      | .lget | .lput | .fget | .fput | .fclr => s!"{stoName (a 0)} {a 1}"
+      | .xget | .xput | .xclr | .xtest => s!"{stoName (a 0)} {a 1} [{a 2}]"
+      | .xref | .xview => s!"{a 0} {a 1} [{a 2}]"
+      | .aget | .aput | .aclr | .atest | .eq | .print | .println | .tostr => stoName (a 0)
+      | .ibin => opName binNames (a 0)
+      | .iun => opName unNames (a 0)
+      | .icmp => opName cmpNames (a 0)
+      | .ishift => opName shiftNames (a 0)
+      | .wbin => s!"{stoName (a 0)} {opName binNames (a 1)}"
+      | .wun => s!"{stoName (a 0)} {opName unNames (a 1)}"
+      | .wcmp => s!"{stoName (a 0)} {opName cmpNames (a 1)}"
+      | .wshift => s!"{stoName (a 0)} {opName shiftNames (a 1)}"
+      | .wcount => s!"{stoName (a 0)} {opName countNames (a 1)}"
+      | .wdivmod | .mulx | .mulh | .mulhl => stoName (a 0)
+      | .conv => s!"{stoName (a 0)} {stoName (a 1)}"
+      | .bool => opName boolNames (a 0)
+      | .call => ((w.p.fns[a 0]?).map (·.name)).getD s!"?{a 0}"
+      | .extern => ((w.p.m.externs[a 0]?).map (·.name)).getD s!"?{a 0}"
+      | _ => " ".intercalate (args.map toString)
+    if rest.isEmpty then o.name else o.name ++ " " ++ rest
+
+/-- The bytecode: each function's instructions, a line each, with its
+offset and what it does. -/
+def codeListing (w : Writer) (num : Opc → Nat) : Except String (String × Nat) := do
+  let total := w.p.code.size
+  let width := (toString total).length
+  let mut lines : Array String := #[]
+  for i in [0:w.p.fns.size] do
+    let f := w.p.fns[i]!
+    let base := w.p.offsets[i]!
+    let listing ← assembleListing num f.code
+    let labels := listing.toList.filterMap fun
+      | (.label l, at_, _) => some (l, base + at_)
+      | _ => none
+    let target (l : Nat) : Nat := ((labels.find? (·.1 == l)).map (·.2)).getD 0
+    unless lines.isEmpty do lines := lines.push ""
+    lines := lines.push s!"\t/* {cComment f.name} */"
+    for (ins, at_, bytes) in listing do
+      if bytes.isEmpty then continue
+      let text := ", ".intercalate (bytes.map toString) ++ ","
+      lines := lines.push s!"\t{padTo text 24} /* {padLeft (toString (base + at_)) width}  \
+        {cComment (w.describe target ins)} */"
+  return ("\n".intercalate lines.toList, total)
+
+/-! ## Externs and the host interface -/
 
 /-- The C prototype of an extern: the host's user pointer, the parameters,
 then pointers for the results when there are several. -/
@@ -206,7 +630,7 @@ def externCall (w : Writer) : String := Id.run do
   let mut lines := #["static void", "t1k_extern_call(t1k_vm *vm, uint32_t e)", "{",
     "\tswitch (e) {"]
   for (i, e) in w.usedExterns do
-    lines := lines.push s!"\tcase {i}: \{\t/* {e.name} */"
+    lines := lines.push s!"\tcase {i}: \{\t/* {cComment e.name} */"
     for j in [0:e.params.size] do
       lines := lines.push s!"\t\t{cType w.tg (Sto.ofType e.params[j]!)} a{j};"
     for j in [0:e.results.size] do
@@ -216,13 +640,14 @@ def externCall (w : Writer) : String := Id.run do
       let j := e.params.size - 1 - j'
       let s := Sto.ofType e.params[j]!
       if s == .ref then lines := lines.push s!"\t\ta{j} = vm->os[--vm->osp];"
-      else lines := lines.push s!"\t\ta{j} = ({cType w.tg s})t1k_popv(vm, {s.code});"
+      else lines := lines.push s!"\t\ta{j} = ({cType w.tg s})t1k_popv(vm, T1K_{(stoName s.code).toUpper});"
     let args := "vm->user" :: (List.range e.params.size).map (s!"a{·}")
     let outs := if e.results.size ≥ 2 then (List.range e.results.size).map (s!"&r{·}") else []
     let call := s!"{e.cname}({", ".intercalate (args ++ outs)});"
     lines := lines.push (if e.results.size == 1 then s!"\t\tr0 = {call}" else s!"\t\t{call}")
     for j in [0:e.results.size] do
-      lines := lines.push s!"\t\tt1k_pushv(vm, {(Sto.ofType e.results[j]!).code}, r{j});"
+      lines := lines.push
+        s!"\t\tt1k_pushv(vm, T1K_{(stoName (Sto.ofType e.results[j]!).code).toUpper}, r{j});"
     lines := lines.push "\t\tbreak;"
     lines := lines.push "\t}"
   lines := lines ++ #["\t}", "}"]
@@ -232,8 +657,9 @@ def externCall (w : Writer) : String := Id.run do
 def ctxType (w : Writer) (pre : String) : String :=
   let b := w.p.bounds
   let cell := 8
-  s!"/* The context: stacks of {b.os} references, {b.ws} words, {b.rs} calls, \
-    {b.fs} bytes of frames. */
+  wrapComment s!"The context of the program, all the memory it needs but its heap: \
+    at most {plural b.os "reference"} and {plural b.ws "word"} on its stacks, \
+    {plural b.rs "call"} deep, and {plural b.fs "byte"} of frames." ++ s!"
 typedef struct \{
 \tt1k_vm vm;
 \tvoid *os[{b.os + 1}];
@@ -245,184 +671,231 @@ typedef struct \{
 /-- The prototypes of the host interface and of the externs. -/
 def protos (w : Writer) (pre : String) : List String :=
   w.p.entries.toList.map (fun (name, _) => s!"void {pre}_start_{cIdent name}({pre}_ctx *ctx);") ++
-  [s!"int {pre}_run({pre}_ctx *ctx);"] ++
+  [s!"int {pre}_run({pre}_ctx *ctx);", s!"void {pre}_heap({pre}_ctx *ctx, void *buf, size_t size);"] ++
   w.usedExterns.map fun (_, e) => s!"{w.externProto e};"
 
 end Writer
 
-/-- The header of a compiled program, for a host in another C file. -/
-def emitHeader (p : Program) (opts : EmitOptions) : String :=
+/-! ## Files -/
+
+/-- Table rows with a comment each, the comments lined up. -/
+def commented (rows : Array (String × String)) : String :=
+  let w := rows.foldl (fun n (r, _) => Nat.max n r.length) 0
+  let w := if 8 + w > 100 then 0 else w
+  String.join (rows.toList.map fun (r, c) => s!"\t{padTo r w} /* {c} */\n")
+
+/-- A section heading. -/
+def heading (title : String) : String :=
+  "/*\n * " ++ title ++ "\n */"
+
+def runtimeNote (rt : Runtime) (what : String) : String :=
+  "/*\n * " ++ what ++ "\n" ++ String.join (rt.license.map (" * " ++ · ++ "\n")) ++ " */"
+
+def entryList (p : Program) : String :=
+  match p.entries.toList.map (cIdent ·.1) with
+  | [e] => s!"the entry point {e}"
+  | es => "the entry points " ++ ", ".intercalate es
+
+/-- The header of a compiled program, for a host in another C file:
+standalone, with the runtime's types. -/
+def emitHeader (p : Program) (opts : EmitOptions) (rt : Runtime) : String :=
   let w : Writer := { p, tg := p.m.target, L := p.L, ts := p.m.types }
   let pre := opts.cPrefix
   let guard := (cIdent pre).toUpper ++ "_H"
-  "\n".intercalate ([
-    s!"/* Generated by t1k: the host interface of {pre}. Do not edit. */\n",
-    s!"#ifndef {guard}", s!"#define {guard}\n", "#include \"t1k.h\"\n",
-    w.ctxType pre, ""] ++ w.protos pre ++ ["", s!"#endif /* {guard} */"]) ++ "\n"
+  tidy <| "\n\n".intercalate [
+    s!"/*\n * The interface of {pre}, a program compiled by t1k from {entryList p}.\n * Do not edit.\n */",
+    s!"#ifndef {guard}\n#define {guard}",
+    runtimeNote rt "The T1K runtime's types and host interface (runtime/t1k.h).",
+    rt.types,
+    heading "The program.",
+    w.ctxType pre,
+    "\n".intercalate (w.protos pre),
+    s!"#endif /* {guard} */"]
 
-def emit (p : Program) (opts : EmitOptions) : Except String String := do
+def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String String := do
   let tg := p.m.target
-  let w : Writer := { p, tg, L := p.L, ts := p.m.types }
+  let w0 : Writer := { p, tg, L := p.L, ts := p.m.types }
+  let w ← w0.nameTypes
+  let roots := p.consts.toList.filterMap fun | .obj a => some (p.image.topOf a) | .desc _ => none
+  let (order, ahead) ← w.staticOrder roots
+  let (w, order) ← w.nameObjects order
   let pre := opts.cPrefix
   let mut out : Array String := #[]
-  let entryNames := ", ".intercalate (p.entries.toList.map (·.1))
-  out := out.push s!"/* Generated by t1k from the entry points {entryNames}. Do not edit. */\n"
-  out := out.push "#include \"t1k.h\""
-  if let some h := opts.header then out := out.push s!"#include \"{h}\""
-  out := out.push ""
-  out := out.push s!"#define T1K_INT_BITS {tg.intBits}"
-  out := out.push s!"#define T1K_STRING_TYPE {← w.typeIdx p.m.strType}"
+  -- Banner.
+  let file := opts.fileName.getD s!"{pre}.c"
+  let exe := if file.endsWith ".c" then (file.take (file.length - 2)).toString else file
+  let use := if opts.cMain then
+      s!" * It has a main, which runs the program on standard input and output:\n" ++
+      s!" *\n *     cc {file} -o {exe}\n"
+    else
+      s!" * A C program drives it through {pre}_start_..., {pre}_run and {pre}_heap\n" ++
+      " * (docs/vm.md, \"The host interface\").\n"
+  out := out.push s!"/*
+ * {file}: compiled by t1k from {entryList p}. Do not edit.
+ *
+ * Standalone C11: the T1K runtime is part of this file, all of it static.
+{use} *
+ * Target: {tg.ptrBytes * 8}-bit pointers, a {tg.intBits}-bit std::int.
+ */"
+  out := out.push "#if defined __GNUC__\n\
+    /* What of the runtime a program does not use is not worth a warning. */\n\
+    #pragma GCC diagnostic ignored \"-Wunused-function\"\n#endif"
+  -- The runtime's types and heap.
+  out := out.push (runtimeNote rt "The T1K runtime (runtime/t1k.h, runtime/heap.c, runtime/vm.c).")
+  out := out.push rt.types
+  out := out.push rt.heap
+  -- The program.
+  out := out.push (heading "The program.")
+  let mut config := #[("T1K_INT_BITS", toString tg.intBits),
+    ("T1K_STRING_TYPE", toString (← w.typeIdx p.m.strType))]
   if opts.cMain then
-    out := out.push "#define T1K_HOSTED 1"
+    config := config.push ("T1K_HOSTED", "1")
     if [Opc.new, .amake, .scat, .tostr, .tname].any p.used.contains then
-      out := out.push s!"#define T1K_HOSTED_HEAP {opts.heapSize}"
-  for i in [0:p.used.size] do
-    out := out.push s!"#define T1K_OP_{p.used[i]!.name} {i}"
-  out := out.push s!"\n_Static_assert(sizeof(void *) == {tg.ptrBytes} && sizeof(t1k_array) == \
+      config := config.push ("T1K_HOSTED_HEAP", toString opts.heapSize)
+  let cw := config.foldl (fun n (k, _) => Nat.max n k.length) 0
+  out := out.push ("/* What the VM needs to know of the program. */\n" ++
+    "\n".intercalate (config.toList.map fun (k, v) => s!"#define {padTo k cw} {v}"))
+  let opWidth := p.used.foldl (fun n o => Nat.max n o.name.length) 0
+  out := out.push ("/* The opcodes the program uses, numbered for it (docs/vm.md). */\n" ++
+    "\n".intercalate ((List.range p.used.size).map fun i =>
+      s!"#define T1K_OP_{padTo p.used[i]!.name opWidth} {i}"))
+  out := out.push s!"_Static_assert(sizeof(void *) == {tg.ptrBytes} && sizeof(t1k_array) == \
     {p.L.array.size},\n\t\"t1k: pointers are not {tg.ptrBytes} bytes (see t1k --target)\");"
-  -- Structures.
   for t in ← w.structOrder do
-    out := out.push ("\n" ++ (← w.structDef t))
+    out := out.push (← w.structDef t)
   -- The bytecode.
-  let bytes := p.code.data.toList.map toString
-  out := out.push s!"\nstatic const uint8_t t1k_code[{Nat.max 1 bytes.length}] = \{"
-  out := out.push (if bytes.isEmpty then "\t0" else cList bytes 16)
-  out := out.push "};"
-  -- The tables that function entries and descriptors point into: the
-  -- instances to initialise, the reference slots, the super-types.
+  let num (o : Opc) : Nat := (p.used.findIdx? (· == o)).getD 0
+  let (listing, size) ← w.codeListing num
+  out := out.push s!"/* The bytecode: each instruction, its offset and what it does. */\n\
+    static const uint8_t t1k_code[{Nat.max 1 size}] = \{\n{listing}\n};"
+  -- The tables: instances to initialise, reference slots, super-types,
+  -- then the functions and the type descriptors that point into them.
   let mut inits : Array String := #[]
   let mut spans : Array String := #[]
   let mut supers : Array String := #[]
   let ptr (table : String) (start count : Nat) : String :=
-    if count == 0 then "0" else s!"&{table}[{start}]"
-  let mut fnRows : Array String := #[]
+    if count == 0 then "NULL" else s!"&{table}[{start}]"
+  let initText (off : Nat) (t : TypeId) (count stride : Nat) : Except String String := do
+    let mut fs := [s!".off = {off}", s!".type = {← w.typeRef t}", s!".count = {count}"]
+    if stride != 0 then fs := fs ++ [s!".stride = {stride}"]
+    return "{ " ++ ", ".intercalate fs ++ " }"
+  let spanText (off count stride : Nat) : String :=
+    "{ " ++ s!".off = {off}, .count = {count}" ++
+      (if stride != 0 then s!", .stride = {stride}" else "") ++ " }"
+  let mut fnRows : Array (String × String) := #[]
   for i in [0:p.fns.size] do
     let f := p.fns[i]!
-    let (is, ss) := (inits.size, spans.size)
-    for ini in f.inits do
-      inits := inits.push s!"\{{ini.off}, &t1k_types[{← w.typeIdx ini.ty}], {ini.count}, {ini.stride}}"
-    for sp in f.spans do
-      spans := spans.push s!"\{{sp.off}, {sp.count}, {sp.stride}}"
-    fnRows := fnRows.push (s!"\t\{{p.offsets[i]!}, {f.frameSize}, {f.inits.size}, " ++
-      s!"{ptr "t1k_inits" is f.inits.size}, {f.spans.size}, {ptr "t1k_spans" ss f.spans.size}}, " ++
-      s!"/* {f.name} */")
-  -- Descriptors; for subtype?, each lists its strict super-types in the
-  -- table, which holds every type a type value may denote.
+    let (t1, is) := intern inits (← f.inits.mapM fun ini => initText ini.off ini.ty ini.count ini.stride)
+    inits := t1
+    let (t2, ss) := intern spans (f.spans.map fun sp => spanText sp.off sp.count sp.stride)
+    spans := t2
+    let mut fs := [s!".code = {p.offsets[i]!}"]
+    if f.frameSize != 0 then fs := fs ++ [s!".frame = {f.frameSize}"]
+    unless f.inits.isEmpty do
+      fs := fs ++ [s!".ninits = {f.inits.size}", s!".inits = {ptr "t1k_inits" is f.inits.size}"]
+    unless f.spans.isEmpty do
+      fs := fs ++ [s!".nspans = {f.spans.size}", s!".spans = {ptr "t1k_spans" ss f.spans.size}"]
+    fnRows := fnRows.push (s!"\{ {", ".intercalate fs} },", cComment f.name)
   let needSupers := p.used.contains .subtype
   let mut descRows : Array String := #[]
   for i in [0:p.types.size] do
     let t := p.types[i]!
-    let (is, ss, us) := (inits.size, spans.size, supers.size)
-    let mut kind := 2
-    let mut size := 0
-    let mut nInits := 0
-    let mut nSpans := 0
-    let mut elem := "0"
-    let mut esize := 0
-    let mut eflags := 0
+    let mut fs := [s!".hdr = &t1k_types[0]", s!".index = {i}"]
     match (w.ts.get t).kind with
     | .array e emb =>
-      kind := 1
-      size := p.L.array.size
-      esize := (← p.L.elementSize t).1
-      if emb then
-        eflags := 2
-        elem := s!"&t1k_types[{← w.typeIdx e}]"
-      else if Sto.ofType e == .ref then eflags := 1
+      fs := fs ++ [".kind = T1K_KIND_ARRAY", s!".size = {p.L.array.size}",
+        s!".esize = {(← p.L.elementSize t).1}"]
+      if emb then fs := fs ++ [".eflags = T1K_ELEM_INSTANCES", s!".elem = {← w.typeRef e}"]
+      else if Sto.ofType e == .ref then fs := fs ++ [".eflags = T1K_ELEM_REFS"]
     | _ =>
-      if let some l := p.L.struct? t then
-        kind := 0
-        size := l.size
+      match p.L.struct? t with
+      | some l =>
+        fs := fs ++ [".kind = T1K_KIND_STRUCT", s!".size = {l.size}"]
         let emb ← p.L.embedded t
-        nInits := emb.size
-        for (off, et, count, stride) in emb do
-          inits := inits.push s!"\{{off}, &t1k_types[{← w.typeIdx et}], {count}, {stride}}"
+        let (t1, is) := intern inits (← emb.mapM fun (off, et, count, stride) =>
+          initText off et count stride)
+        inits := t1
+        unless emb.isEmpty do
+          fs := fs ++ [s!".ninits = {emb.size}", s!".inits = {ptr "t1k_inits" is emb.size}"]
         let elts := (w.ts.get t).elts
+        let mut run : Array String := #[]
         for j in [0:elts.size] do
           match elts[j]!.kind with
-          | .field ft =>
-            if Sto.ofType ft == .ref then
-              spans := spans.push s!"\{{l.offsets[j]!}, 1, 0}"
-              nSpans := nSpans + 1
+          | .field ft => if Sto.ofType ft == .ref then run := run.push (spanText l.offsets[j]! 1 0)
           | .fields n ft =>
-            if Sto.ofType ft == .ref then
-              spans := spans.push s!"\{{l.offsets[j]!}, {n}, {tg.ptrBytes}}"
-              nSpans := nSpans + 1
+            if Sto.ofType ft == .ref then run := run.push (spanText l.offsets[j]! n tg.ptrBytes)
           | _ => pure ()
+        let (t2, ss) := intern spans run
+        spans := t2
+        unless run.isEmpty do
+          fs := fs ++ [s!".nspans = {run.size}", s!".spans = {ptr "t1k_spans" ss run.size}"]
+      | none => fs := fs ++ [".kind = T1K_KIND_OTHER"]
     if needSupers then
-      for j in [0:p.types.size] do
-        if j != i && w.ts.isSubtype t p.types[j]! then supers := supers.push (toString j)
-    let nSupers := supers.size - us
-    descRows := descRows.push (s!"\t\{&t1k_types[0], {i}, {kind}, {size}, " ++
-      s!"{nInits}, {ptr "t1k_inits" is nInits}, {nSpans}, {ptr "t1k_spans" ss nSpans}, " ++
-      s!"{nSupers}, {ptr "t1k_supers" us nSupers}, {elem}, {esize}, {eflags}, " ++
-      s!"{cString (w.ts.name t)}},")
-  out := out.push s!"\nstatic const t1k_type t1k_types[{p.types.size}];"
-  out := out.push "\nstatic const t1k_init t1k_inits[] = {"
-  out := out.push (if inits.isEmpty then "\t{0, 0, 0, 0}" else cList inits.toList 2)
-  out := out.push "};"
-  out := out.push "\nstatic const t1k_span t1k_spans[] = {"
-  out := out.push (if spans.isEmpty then "\t{0, 0, 0}" else cList spans.toList 4)
-  out := out.push "};"
-  out := out.push "\nstatic const uint32_t t1k_supers[] = {"
-  out := out.push (if supers.isEmpty then "\t0" else cList supers.toList 16)
-  out := out.push "};"
-  out := out.push "\nstatic const t1k_fn t1k_fns[] = {"
-  out := out ++ fnRows
-  out := out.push "};"
-  out := out.push s!"\nstatic const t1k_type t1k_types[{p.types.size}] = \{"
-  out := out ++ descRows
-  out := out.push "};"
+      let mine := ((List.range p.types.size).filter fun j =>
+        j != i && w.ts.isSubtype t p.types[j]!).map toString
+      let (t3, us) := intern supers mine.toArray
+      supers := t3
+      unless mine.isEmpty do
+        fs := fs ++ [s!".nsupers = {mine.length}", s!".supers = {ptr "t1k_supers" us mine.length}"]
+    fs := fs ++ [s!".name = {cString (w.ts.name t)}"]
+    descRows := descRows.push ((CInit.group (fs.map fun f => (none, .leaf f))).render 1 9)
+  unless inits.isEmpty do
+    out := out.push s!"static const t1k_type t1k_types[{p.types.size}];"
+    out := out.push ("/* Instances to initialise: in frames, and embedded in others. */\n" ++
+      s!"static const t1k_init t1k_inits[{inits.size}] = \{\n" ++
+      String.join (inits.toList.map ("\t" ++ · ++ ",\n")) ++ "};")
+  unless spans.isEmpty do
+    out := out.push ("/* Reference slots, which the collector follows: in frames, and in instances. */\n" ++
+      s!"static const t1k_span t1k_spans[{spans.size}] = \{\n" ++
+      String.join (spans.toList.map ("\t" ++ · ++ ",\n")) ++ "};")
+  unless supers.isEmpty do
+    out := out.push ("/* Super-types, for subtype?, by index in t1k_types. */\n" ++
+      s!"static const uint32_t t1k_supers[{supers.size}] = " ++
+      (CInit.group (supers.toList.map fun x => (none, .leaf x))).render 0 40 ++ ";")
+  out := out.push ("/* The functions: where their code starts, their frames. */\n" ++
+    s!"static const t1k_fn t1k_fns[{p.fns.size}] = \{\n" ++ commented fnRows ++ "};")
+  out := out.push ("/* The types the program has instances or values of. */\n" ++
+    s!"static const t1k_type t1k_types[{p.types.size}] = \{\n" ++
+    String.join (descRows.toList.map ("\t" ++ · ++ ",\n")) ++ "};")
   -- Static objects.
-  let mut defs : Array (String × String) := #[]
-  for a in p.image.objs do
-    if let some d ← w.staticDef a then defs := defs.push d
-  unless defs.isEmpty do
-    out := out.push ""
-    for (decl, _) in defs do out := out.push (decl ++ ";")
-    for (decl, init) in defs do out := out.push s!"{decl} = {init};"
+  unless order.isEmpty do
+    let mut defs := #["/* The objects the program was given when it was compiled, read-only. */"]
+    for a in ahead do defs := defs.push ((← w.staticDef a).1 ++ ";")
+    for a in order do
+      let (decl, init) ← w.staticDef a
+      defs := defs.push s!"{decl} = {init};"
+    out := out.push ("\n".intercalate defs.toList)
   -- Constants.
-  let mut consts : Array String := #[]
-  for c in p.consts do
-    match c with
-    | .desc t => consts := consts.push s!"(void *)&t1k_types[{← w.typeIdx t}]"
-    | .obj a => consts := consts.push s!"(void *)&{(p.image.home a).c}"
-  out := out.push "\nstatic void *const t1k_consts[] = {"
-  out := out.push (if consts.isEmpty then "\t0" else cList consts.toList 2)
-  out := out.push "};"
+  unless p.consts.isEmpty do
+    let rows ← p.consts.toList.zipIdx.mapM fun ((c, i) : Const × Nat) => do
+      let v ← match c with
+        | .desc t => pure s!"(void *){← w.typeRef t}"
+        | .obj a => pure s!"(void *)&{w.home a}"
+      return (s!"{v},", cComment (w.constText i))
+    out := out.push ("/* What CONST pushes. */\n" ++
+      s!"static void *const t1k_consts[{p.consts.size}] = \{\n" ++ commented rows.toArray ++ "};")
   let externs := w.usedExterns
   unless externs.isEmpty do
-    out := out.push "\nstatic void t1k_extern_call(t1k_vm *vm, uint32_t e);"
-  out := out.push "\n#define T1K_IMPLEMENTATION\n#include \"t1k.h\"\n"
-  if opts.header.isNone then out := out.push (w.ctxType pre)
+    out := out.push "static void t1k_extern_call(t1k_vm *vm, uint32_t e);"
+  -- The VM.
+  out := out.push rt.vm
+  -- The host interface.
+  out := out.push (heading "The host interface.")
+  out := out.push (w.ctxType pre)
   unless externs.isEmpty do
-    out := out.push ""
-    for (_, e) in externs do out := out.push s!"{w.externProto e};"
-    out := out.push ("\n" ++ w.externCall)
+    out := out.push ("/* The C functions the program calls (extern). */\n" ++
+      "\n".intercalate (externs.map fun (_, e) => s!"{w.externProto e};"))
+    out := out.push w.externCall
   for (name, f) in p.entries do
-    out := out.push s!"
-void
-{pre}_start_{cIdent name}({pre}_ctx *ctx)
-\{
-\tt1k_start(&ctx->vm, ctx->os, ctx->ws, ctx->rs, ctx->fs, {f});
-}"
-  out := out.push s!"
-int
-{pre}_run({pre}_ctx *ctx)
-\{
-\treturn t1k_run(&ctx->vm);
-}"
+    out := out.push (s!"void\n{pre}_start_{cIdent name}({pre}_ctx *ctx)\n\{\n" ++
+      s!"\tt1k_start(&ctx->vm, ctx->os, ctx->ws, ctx->rs, ctx->fs, {f});\t/* {cComment name} */\n}")
+  out := out.push s!"int\n{pre}_run({pre}_ctx *ctx)\n\{\n\treturn t1k_run(&ctx->vm);\n}"
+  out := out.push s!"void\n{pre}_heap({pre}_ctx *ctx, void *buf, size_t size)\n\{\n\
+    \tt1k_heap(&ctx->vm, buf, size);\n}"
   if opts.cMain then
     let some (name, _) := p.entries[0]? | throw "no entry point"
-    out := out.push s!"
-int
-main(void)
-\{
-\tstatic {pre}_ctx ctx;
-
-\t{pre}_start_{cIdent name}(&ctx);
-\treturn t1k_hosted(&ctx.vm);
-}"
-  return "\n".intercalate out.toList ++ "\n"
+    out := out.push s!"int\nmain(void)\n\{\n\tstatic {pre}_ctx ctx;\n\n\
+      \t{pre}_start_{cIdent name}(&ctx);\n\treturn t1k_hosted(&ctx.vm);\n}"
+  return tidy ("\n\n".intercalate out.toList)
 
 end T1k.Gen

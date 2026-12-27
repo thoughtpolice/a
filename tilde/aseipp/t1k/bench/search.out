@@ -1,0 +1,217 @@
+$ search TODO
+src/net/conn.c
+        return -1; // TODO: report
+
+docs/README.md
+See `lru.rs` for the TODO list.
+
+$ search -n -i 'todo|fixme'
+src/net/conn.c
+5:        return -1; // TODO: report
+
+crates/cache/src/lru.rs
+3:    // todo(lru): move to front
+
+docs/README.md
+4:See `lru.rs` for the TODO list.
+
+$ search -n -e conn_open -e MAX_LEN
+src/net/conn.c
+3:int conn_open(struct conn *c) {
+4:    if (c->len > MAX_LEN) {
+
+src/net/conn.h
+1:#define MAX_LEN 4096
+2:int conn_open(struct conn *c);
+
+$ search -c conn
+src/net/conn.c:2
+src/net/conn.h:1
+logs/server.log:2
+
+$ search -l -t c conn_open
+src/net/conn.c
+src/net/conn.h
+
+$ search -v -c e
+src/net/conn.c:3
+crates/cache/src/lru.rs:1
+docs/README.md:1
+
+$ search -o -n '\d+\.\d+\.\d+\.\d+'
+logs/server.log
+1:10.0.3.17
+2:10.0.3.17
+
+$ search --top 3 -o '[a-z]+_[a-z]+'
+      2 conn_open
+      1 parse_header
+
+$ search -c -o '\w+'
+src/net/conn.c:24
+src/net/conn.h:8
+crates/cache/src/lru.rs:22
+docs/README.md:25
+docs/windows.txt:6
+logs/server.log:41
+vendor/min.js:122
+
+$ search --top 5 '\b\w{4,}\b'
+      4 conn
+      3 2026
+      3 29T13
+      2 MAX_LEN
+      2 TODO
+
+$ search -w -n len
+src/net/conn.c
+4:    if (c->len > MAX_LEN) {
+8:    return parse_header(c->buf, c->len);
+
+$ search -x -n '#.*'
+src/net/conn.c
+1:#include <stdio.h>
+
+src/net/conn.h
+1:#define MAX_LEN 4096
+
+docs/README.md
+1:# Cache
+
+$ search --no-heading -n -F MAX_LEN
+src/net/conn.c:4:    if (c->len > MAX_LEN) {
+src/net/conn.h:1:#define MAX_LEN 4096
+
+$ search --no-heading -F -i 'todo('
+crates/cache/src/lru.rs:    // todo(lru): move to front
+
+$ search -n -m 1 return
+src/net/conn.c
+5:        return -1; // TODO: report
+
+$ search -o 'a.*?e'
+src/net/conn.c
+arse
+ade
+
+docs/README.md
+ache
+ache
+afé se
+aïve
+
+logs/server.log
+acce
+afte
+ache
+
+vendor/min.js
+ar a=f0(e
+
+$ search -o '(a|ab)(c|bcd)'
+docs/README.md
+ac
+ac
+abcd
+
+logs/server.log
+ac
+ac
+
+$ search -o 'x{2,3}y?'
+docs/README.md
+xxxy
+
+$ search -n '^\s*$'
+src/net/conn.c
+7:
+
+docs/README.md
+2:
+
+$ search -o -n '\bev\w+'
+docs/README.md
+3:every
+3:evening
+
+logs/server.log
+3:evicted
+
+$ search -o '[^\x00-\x7f]+'
+docs/README.md
+é
+ï
+
+$ search -n 'caf.'
+docs/README.md
+5:A café serves naïve abcd and xxxy.
+
+$ search -c 'e*'
+src/net/conn.c:9
+src/net/conn.h:2
+crates/cache/src/lru.rs:5
+docs/README.md:5
+docs/windows.txt:2
+logs/server.log:3
+vendor/min.js:1
+
+$ search -g '*.rs' -n --stats get
+crates/cache/src/lru.rs
+1:pub fn get(&mut self, key: &str) -> Option<usize> {
+2:    let idx = self.index.get(key)?;
+2 matched lines
+1 files contained matches
+1 files searched
+137 bytes searched
+
+$ search -g '!*.c' -g '!*.log' -l e
+src/net/conn.h
+crates/cache/src/lru.rs
+docs/README.md
+docs/windows.txt
+vendor/min.js
+
+$ search -l -g 'src/**/*.{c,h}' int
+src/net/conn.c
+src/net/conn.h
+
+$ search -T c -T md -l TODO
+
+$ search -n return src/net
+src/net/conn.c
+5:        return -1; // TODO: report
+8:    return parse_header(c->buf, c->len);
+
+$ search -l TODO -- crates docs
+docs/README.md
+
+$ search -a -l TODO
+src/net/conn.c
+docs/README.md
+assets/logo.bin
+
+$ search -n -o 'windows\s+line'
+docs/windows.txt
+1:windows  line
+2:windows	line
+
+$ search -n 'a{2,'
+
+$ search -n '(unclosed'
+error: regex: missing )
+
+$ search '[z-a]'
+error: regex: bad range in a class
+
+$ search '*nothing'
+error: regex: nothing to repeat
+
+$ search -q x
+error: unknown option -q
+
+$ search -t cobol x
+error: unknown file type: cobol
+
+$ search -e
+error: an option is missing its value
+

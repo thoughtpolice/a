@@ -13,8 +13,8 @@
 # Commands: a digit 0 to 3 reads that channel, + and - turn the LED on and
 # off, anything else is ignored.
 #
-#   t1k --target p64 --compile main --prefix sensor \
-#       -o sensor.c --header sensor.h examples/sensor.t1
+#   t1k -c --prefix sensor -o sensor.o --header sensor.h examples/sensor.t1
+#   cc examples/sensor-host.c sensor.o -o sensor-host
 #
 # The C functions only exist in compiled code, so this file does not call
 # main: interpreting it only defines the program.

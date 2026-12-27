@@ -26,24 +26,20 @@ A view designates storage by its home and an offset.
 
 namespace T1k.Gen
 
-/-- The C expression of a static object. -/
+/-- Where a static object is in the C file: a top-level object or storage,
+or a member (element `elt` of a structure of type `ty`), or a position. -/
 inductive Home
   | top (a : Addr)
   | chunk (c : Addr)
-  | member (owner : Home) (elt : Nat)
+  | member (owner : Home) (ty : TypeId) (elt : Nat)
   | index (h : Home) (k : Nat)
   deriving Inhabited, Repr, BEq
 
-def Home.c : Home → String
-  | .top a => s!"t1o_{a}"
-  | .chunk c => s!"t1c_{c}"
-  | .member h j => s!"{h.c}.m{j}"
-  | .index h k => s!"{h.c}[{k}]"
-
 /-- How an object is held by another. -/
 inductive Owner
-  /-- Element `elt` of a structure, at position `k` if it is an array. -/
-  | elt (o : Addr) (elt : Nat) (k : Option Nat)
+  /-- Element `elt` of a structure of type `ty`, at position `k` if it is an
+  array. -/
+  | elt (o : Addr) (ty : TypeId) (elt : Nat) (k : Option Nat)
   /-- Position `k` of the storage of an array of instances. -/
   | slot (c : Addr) (k : Nat)
   deriving Inhabited, Repr
@@ -88,20 +84,20 @@ def collect (m : Machine) (roots : List Addr) : Except String Image := do
           match e.kind with
           | .embed _ _ =>
             let x := embeds[e.off]!
-            img := { img with owners := img.owners.insert x (.elt a j none) }
+            img := { img with owners := img.owners.insert x (.elt a t j none) }
             todo := x :: todo
           | .fields _ ft =>
             let c := arrays[e.off]!
-            img := { img with owners := img.owners.insert c (.elt a j none),
+            img := { img with owners := img.owners.insert c (.elt a t j none),
                               chunks := img.chunks.insert c (ft, false) }
             todo := c :: todo
           | .embeds _ et =>
             let c := arrays[e.off]!
             let xs := refs (← h.chunkSlots c)
-            img := { img with owners := img.owners.insert c (.elt a j none),
+            img := { img with owners := img.owners.insert c (.elt a t j none),
                               chunks := img.chunks.insert c (et, true) }
             for k in [0:xs.length] do
-              img := { img with owners := img.owners.insert xs[k]! (.elt a j (some k)) }
+              img := { img with owners := img.owners.insert xs[k]! (.elt a t j (some k)) }
             -- The storage is the member itself; its instances are visited here.
             seen := seen.insert c ()
             todo := xs ++ todo
@@ -133,13 +129,24 @@ where
     | 0, a => .top a
     | fuel + 1, a =>
       match img.owners[a]? with
-      | some (.elt o j none) => .member (go fuel o) j
-      | some (.elt o j (some k)) => .index (.member (go fuel o) j) k
+      | some (.elt o t j none) => .member (go fuel o) t j
+      | some (.elt o t j (some k)) => .index (.member (go fuel o) t j) k
       | some (.slot c k) => .index (go fuel c) k
       | none => if img.chunks.contains a then .chunk a else .top a
 
 /-- Whether an object is defined at the top level of the C file. -/
 def isTop (img : Image) (a : Addr) : Bool := !img.owners.contains a
+
+/-- The top-level object or storage that holds an object. -/
+def topOf (img : Image) (a : Addr) : Addr :=
+  go (img.objs.size + 1) a
+where
+  go : Nat → Addr → Addr
+    | 0, a => a
+    | fuel + 1, a =>
+      match img.owners[a]? with
+      | some (.elt o _ _ _) | some (.slot o _) => go fuel o
+      | none => a
 
 end Image
 

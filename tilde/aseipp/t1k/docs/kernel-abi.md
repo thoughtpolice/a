@@ -168,4 +168,6 @@ contents, a character constant is `` ` `` followed by the character.
 | `check-type-elements` | (object array) | `( elements -- bool )` true when a type reference is complete |
 | `to-type-element` | string | `( tok -- int-or-type )` |
 | `add-extern` | string (object array) (object array) string | `( name params results c-name -- )` registers `name` as the C function `c-name` (the kernel's `extern`) |
+| `compiling?` | | `( -- bool )` whether the script is interpreted to be compiled (exported) |
+| `add-entry` | string | `( name -- )` makes the function `name` an entry point of the compiled program (the kernel's `start`) |
 | `depth` | | `( -- n )` |

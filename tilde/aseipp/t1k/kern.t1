@@ -338,6 +338,23 @@
     name params results cname add-extern ;
 
 # ----------------------------------------------------------------------------
+# Programs
+#
+#   : main () ... ;
+#   start main
+#
+# start NAME makes NAME an entry point of the compiled program, so that
+# t1k --exe needs no --compile, and runs it, unless the script is being
+# interpreted only to be compiled (compiling?, below, tells which). A
+# script that ends with start main therefore runs when interpreted, and
+# compiles to a program that runs main.
+
+: start <export> <immediate> ()
+    next-token complete-name ->{ n }
+    n add-entry
+    compiling? ifnot n interpret-name then ;
+
+# ----------------------------------------------------------------------------
 # Namespaces
 #
 # namespace foo     makes foo the current namespace (and resets the aliases
@@ -438,6 +455,21 @@
         i 1 + ->i
     repeat
     acc true ;
+
+# ( a b -- n ) Negative, zero or positive as a sorts before, with or after
+# b: byte by byte, then the shorter first.
+: compare <export> (string string)
+    ->{ a b }
+    a length b length min 0 do i
+        i a @ ^int i b @ ^int - ->{ d }
+        d 0 <> if d ret then
+    loop
+    a length b length - ;
+
+: < <export> (string string) compare 0 < ;
+: <= <export> (string string) compare 0 <= ;
+: > <export> (string string) compare 0 > ;
+: >= <export> (string string) compare 0 >= ;
 
 # ( -- ) newline and space
 : nl <export> () "" println ;
@@ -548,6 +580,456 @@ struct any-list <export> end
     0 l length l buf& v sub
     v ;
 
+# ( x i l -- ) Inserts x at position i (0 to length), moving the elements
+# from i on up by one.
+: insert <export> (object int any-list)
+    ->{ x i l }
+    l length ->{ n }
+    i 0 < i n > or if "list insertion index " i to-string + " out of bounds" + fail then
+    x l push
+    n i - 0 do j  n j - 1 - l @  n j - l ->@  loop
+    x i l ->@ ;
+
+# ( i l -- x ) Removes and returns the element at position i, moving the
+# elements after it down by one.
+: remove-at <export> (int any-list)
+    ->{ i l }
+    i l @ ->{ x }
+    l length 1 - i do j  j 1 + l @ j l ->@  loop
+    l pop drop
+    x ;
+
+# ( a b l -- ) Exchanges two elements.
+: swap-items <export> (int int any-list) ->{ a b l } a l @ b l @ a l ->@ b l ->@ ;
+
+# ( root end l -- ) Moves the element at root down the max-heap made of
+# the first end elements.
+: sift-down (int int any-list)
+    ->{ r e l }
+    begin r 2 * 1 + e < while
+        r 2 * 1 + ->{ c }
+        c 1 + e < if c l @ c 1 + l @ < if c 1 + ->c then then
+        r l @ c l @ < if r c l swap-items c ->r else e ->r then
+    repeat ;
+
+# ( l -- ) Sorts the elements in place, in the order of <, which must be
+# defined on them (it is on integers and strings; define it on your own
+# types). A heap sort: O(n log n), in place, without recursion, so that
+# compiled code may use it.
+: sort <export> (any-list)
+    ->{ l }
+    l length ->{ n }
+    n 2 / ->{ s }
+    begin s 0 > while s 1 - ->s  s n l sift-down repeat
+    n ->{ e }
+    begin e 1 > while e 1 - ->e  0 e l swap-items  0 e l sift-down repeat ;
+
+# ----------------------------------------------------------------------------
+# Byte buffers
+#
+#   buffer new ->{ b }
+#   "count: " b append  42 b append  `! b push
+#   b println               # count: 42!
+#   b to-string             # a new string of the contents
+#
+# A buffer is a growable list of bytes: it extends (u8 list), so the list
+# words (length, @, ->@, push, pop, clear, items, insert, remove-at) work on
+# it. append adds a string's bytes, or what print would write for any
+# other value.
+
+struct buffer <export> && (u8 list) end
+
+# ( s b -- ) Appends the bytes of a string.
+: append <export> (string buffer)
+    ->{ s b }
+    s length 0 do i  i s @ b push  loop ;
+
+# ( v b -- ) Appends what print would write for v.
+: append <export> (object buffer) swap to-string swap append ;
+
+: to-string <export> (buffer) items to-string ;
+: print <export> (buffer) items print ;
+: println <export> (buffer) items println ;
+
+# ----------------------------------------------------------------------------
+# Formatting
+#
+#   255u8 hex                       # "ff": the digits of the type's width
+#   -1i16 hex                       # "ffff"
+#   -26 hex                         # "-1a": an int takes as few as it needs
+#   "ab" 5 pad-left                 # "   ab"
+#   "ab" 5 pad-right                # "ab   "
+#   x y format "x = {}, y = {5}"    # a new string
+#
+# format reads a literal string when the code is built and leaves a new
+# string, each {} replaced by what print would write for one value from the
+# stack, the first {} by the deepest. In the braces, a width right-aligns
+# ({5}) or, negative, left-aligns ({-5}), and x writes in hexadecimal ({x},
+# {8x}); {{ and }} stand for braces. format takes as many values as there
+# are {}, which is known when the code is built: compiled code accepts it,
+# where a printf deciding at run time how much to take could not be.
+
+# ( d -- byte ) A hexadecimal digit, 0 to 15.
+: hex-digit (int) dup 10 < if 48 + else 87 + then ^u8 ;
+
+# ( x n -- string ) The n low hexadecimal digits of x.
+: hex-digits (u64 int)
+    ->{ x n }
+    buffer new ->{ b }
+    n 0 do i  x n i - 1 - 4 * >> 15u64 and ^int hex-digit b push  loop
+    b to-string ;
+
+: hex <export> (u8) ^u64 2 hex-digits ;
+: hex <export> (i8) ^u64 2 hex-digits ;
+: hex <export> (u16) ^u64 4 hex-digits ;
+: hex <export> (i16) ^u64 4 hex-digits ;
+: hex <export> (u32) ^u64 8 hex-digits ;
+: hex <export> (i32) ^u64 8 hex-digits ;
+: hex <export> (u64) 16 hex-digits ;
+: hex <export> (i64) ^u64 16 hex-digits ;
+
+: hex <export> (int)
+    ->{ n }
+    n ^u64 ->{ x }
+    n 0 < if x neg ->x then
+    1 ->{ k }
+    begin k 16 < if x k 4 * >> 0u64 <> else false then while k 1 + ->k repeat
+    x k hex-digits ->{ s }
+    n 0 < if "-" s + else s then ;
+
+# ( s w -- s' ) s with spaces before it, or after it, to make w bytes at
+# least.
+: pad-left <export> (string int)
+    ->{ s w }
+    buffer new ->{ b }
+    w s length - 0 do i 32u8 b push loop
+    s b append  b to-string ;
+
+: pad-right <export> (string int)
+    ->{ s w }
+    buffer new ->{ b }
+    s b append
+    w s length - 0 do i 32u8 b push loop
+    b to-string ;
+
+# What format makes of a placeholder.
+struct fmt-hole fmt-left bool fmt-width int fmt-hex bool end
+
+# Fresh names for the locals format hides in the code it builds.
+struct fmt-names fmt-next int end
+: fmt-counter () ( fmt-names new ) ;
+: fmt-name ()
+    fmt-counter fmt-next 1 + fmt-counter ->fmt-next
+    "fmt#" fmt-counter fmt-next to-string + ;
+
+# ( spec -- hole ) A placeholder, from what is between its braces.
+: fmt-spec (string)
+    ->{ s }
+    fmt-hole new ->{ h }
+    0 0 ->{ i w }
+    s length 0 > if 0 s @ `- = if true h ->fmt-left 1 ->i then then
+    begin i s length < if i s @ `0 >= i s @ `9 <= and else false then while
+        w 10 * i s @ `0 - ^int + ->w  i 1 + ->i
+    repeat
+    w h ->fmt-width
+    i s length < if i s @ `x = if true h ->fmt-hex i 1 + ->i then then
+    i s length <> if "format: bad placeholder {" s + "}" + fail then
+    h ;
+
+# ( s -- pieces ) A format string cut into strings and placeholders.
+: fmt-parse (string)
+    ->{ s }
+    (object list) new ->{ pieces }
+    buffer new ->{ text }
+    buffer new ->{ spec }
+    0 ->{ i }
+    begin i s length < while
+        i s @ ->{ c }
+        i 1 + s length < if i 1 + s @ else 0u8 then ->{ next }
+        c 123u8 = next 123u8 = and c 125u8 = next 125u8 = and or if
+            c text push  i 2 + ->i
+        else c 125u8 = if
+            "format: lone } in " s + fail
+        else c 123u8 = if
+            text length 0 > if text to-string pieces push  text clear then
+            spec clear
+            i 1 + ->i
+            begin i s length < if i s @ 125u8 <> else false then while
+                i s @ spec push  i 1 + ->i
+            repeat
+            i s length = if "format: unclosed { in " s + fail then
+            spec to-string fmt-spec pieces push
+            i 1 + ->i
+        else
+            c text push  i 1 + ->i
+        then then then
+    repeat
+    text length 0 > if text to-string pieces push then
+    pieces ;
+
+: format <export> <immediate> ()
+    next-token ->{ tok }
+    tok length 0 = if "format: expected a literal string" fail then
+    0 tok @ 34u8 <> if "format: expected a literal string, got " tok + fail then
+    tok complete-name fmt-parse ->{ pieces }
+    # A hidden local per placeholder; the values go in, the top one into
+    # the last placeholder's.
+    (string list) new ->{ names }
+    pieces length 0 do i  i pieces @ fmt-hole instance? if fmt-name names push then  loop
+    names length 0 do j
+        names length 1 - j - names @ ->{ n }
+        n object define-local  "->" n + do-local drop
+    loop
+    # A buffer, appended to piece by piece.
+    fmt-name ->{ b }
+    b object define-local
+    buffer literal "std::new" compile-call  "->" b + do-local drop
+    0 ->{ k }
+    pieces length 0 do m
+        m pieces @ ->{ p }
+        p fmt-hole instance? if
+            k names @ do-local drop  k 1 + ->k
+            p fmt-hex if "std::hex" compile-call then
+            p fmt-width 0 > if
+                "std::to-string" compile-call
+                p fmt-width literal
+                p fmt-left if "std::pad-right" else "std::pad-left" then compile-call
+            then
+        else
+            p literal
+        then
+        b do-local drop  "std::append" compile-call
+    loop
+    b do-local drop  "std::to-string" compile-call ;
+
+# ----------------------------------------------------------------------------
+# Hashing
+#
+# hash ( k -- h ) gives the std::u32 that hash maps place a key by. It is
+# defined on booleans, integers and strings; define it on your own types to
+# use them as keys (with =, which must agree with it).
+
+# ( x -- y ) Mixes the bits of a u32 (a known 32-bit integer hash).
+: mix32 (u32)
+    ->{ x }
+    x x 16 >> xor 73244475u32 * ->x
+    x x 16 >> xor 73244475u32 * ->x
+    x x 16 >> xor ;
+
+: hash <export> (bool) if 1u32 else 0u32 then ;
+: hash <export> (int) ^u32 mix32 ;
+: hash <export> (u8) ^u32 mix32 ;
+: hash <export> (u16) ^u32 mix32 ;
+: hash <export> (u32) mix32 ;
+: hash <export> (i8) ^u32 mix32 ;
+: hash <export> (i16) ^u32 mix32 ;
+: hash <export> (i32) ^u32 mix32 ;
+: hash <export> (u64) ->{ x } x x 32 >> xor ^u32 mix32 ;
+: hash <export> (i64) ^u64 hash ;
+
+# FNV-1a over the bytes.
+: hash <export> (string)
+    ->{ s }
+    2166136261u32 ->{ h }
+    s length 0 do i  h i s @ ^u32 xor 16777619u32 * ->h  loop
+    h ;
+
+# ----------------------------------------------------------------------------
+# Hash maps
+#
+#   (string int map) new ->{ m }
+#   1 "one" m ->@  2 "two" m ->@
+#   "two" m @               # 2; aborts if the key is absent
+#   "six" m @?              # false
+#   0 "six" m get-or        # 0, the default
+#   "one" m Z->@            # removes the key
+#   m length                # 1
+#
+# (K V map) is the type of maps from K to V, created by map the first time
+# it is asked for (in parentheses, so that compiled code gets the type as
+# a constant), a sub-type of any-map, on which the operations are
+# written once. Open addressing with linear probing, in tables whose size
+# is a power of two, at most three quarters full; removal moves back the
+# entries after the removed one, so that lookups never meet a hole. Keys
+# need hash and =.
+#
+# To visit the entries, in no particular order:
+#
+#   m capacity 0 do i  i m slot? if  i m key-at  i m value-at ...  then  loop
+
+struct any-map <export> end
+
+# ( key-type value-type -- map-type )
+: map <export> (type type)
+    ->{ k v }
+    "(" k name + " " + v name + " std::map)" + ->{ n }
+    n find-type if ret then
+    n start-struct
+    any-map add-struct-super
+    "std::keys" true k array singleton add-struct-element
+    "std::vals" true v array singleton add-struct-element
+    "std::used" true bool array singleton add-struct-element
+    "std::count" false int singleton add-struct-element
+    false end-struct
+    n find-type drop ;
+
+# ( cap m -- ) Gives the map empty tables of cap slots.
+: map-tables (int any-map)
+    ->{ cap m }
+    cap m keys& make drop  cap m vals& make drop  cap m used& make drop ;
+
+: map-ready (any-map) ->{ m } m used& init? ifnot 8 m map-tables then ;
+
+# ( m -- n ) The number of slots.
+: capacity <export> (any-map) dup map-ready used& length ;
+
+: length <export> (any-map) dup map-ready count ;
+
+# ( k m -- i ) The slot holding k, or the empty slot where it would go.
+: map-slot (object any-map)
+    ->{ k m }
+    m capacity 1 - ->{ mask }
+    k hash mask ^u32 and ^int ->{ i }
+    begin i m used& @ if i m keys& @ k = not else false then while
+        i 1 + mask and ->i
+    repeat
+    i ;
+
+# ( k m -- bool ) Whether the map holds k.
+: @? <export> (object any-map) ->{ k m } k m map-slot m used& @ ;
+
+# ( k m -- v ) The value of k; aborts if the map does not hold it.
+: @ <export> (object any-map)
+    ->{ k m }
+    k m map-slot ->{ i }
+    i m used& @ ifnot "key not in map: " k to-string + fail then
+    i m vals& @ ;
+
+# ( d k m -- v ) The value of k, or d if the map does not hold it.
+: get-or <export> (object object any-map)
+    ->{ d k m }
+    k m map-slot ->{ i }
+    i m used& @ if i m vals& @ else d then ;
+
+# ( v k m -- ) Sets the value of k, without growing the tables.
+: map-insert (object object any-map)
+    ->{ v k m }
+    k m map-slot ->{ i }
+    i m used& @ ifnot
+        true i m used& ->@  k i m keys& ->@  m count 1 + m ->count
+    then
+    v i m vals& ->@ ;
+
+# ( m -- ) Doubles the tables and inserts every entry again.
+: map-grow (any-map)
+    ->{ m }
+    m capacity ->{ cap }
+    m keys& type-of new ->{ ks }  0 cap m keys& ks sub
+    m vals& type-of new ->{ vs }  0 cap m vals& vs sub
+    m used& type-of new ->{ us }  0 cap m used& us sub
+    cap 2 * m map-tables
+    0 m ->count
+    cap 0 do i  i us @ if  i vs @ i ks @ m map-insert  then  loop ;
+
+# ( v k m -- ) Sets the value of k.
+: ->@ <export> (object object any-map)
+    ->{ v k m }
+    m count 1 + 4 * m capacity 3 * > if m map-grow then
+    v k m map-insert ;
+
+# ( k m -- ) Removes k, if the map holds it.
+: Z->@ <export> (object any-map)
+    ->{ k m }
+    k m map-slot ->{ i }
+    i m used& @ ifnot ret then
+    m capacity 1 - ->{ mask }
+    i ->{ j }
+    begin j 1 + mask and ->j  j m used& @ while
+        # The entry at j moves to i unless its home slot is cyclically in
+        # (i, j], where a lookup reaches it without passing i.
+        j m keys& @ hash mask ^u32 and ^int ->{ h }
+        j i > if h i <= h j > or else h i <= h j > and then if
+            j m keys& @ i m keys& ->@  j m vals& @ i m vals& ->@  j ->i
+        then
+    repeat
+    false i m used& ->@  i m keys& Z->@  i m vals& Z->@
+    m count 1 - m ->count ;
+
+# ( m -- ) Removes every entry.
+: clear <export> (any-map) ->{ m } 8 m map-tables 0 m ->count ;
+
+# ( i m -- bool ) Whether slot i holds an entry, whose key and value
+# key-at and value-at give.
+: slot? <export> (int any-map) dup map-ready used& @ ;
+: key-at <export> (int any-map) keys& @ ;
+: value-at <export> (int any-map) vals& @ ;
+
+# ----------------------------------------------------------------------------
+# Sorted maps
+#
+#   (string int sorted-map) new ->{ m }
+#
+# (K V sorted-map) has the operations of maps (->@, @, @?, get-or, Z->@,
+# length, clear) and keeps its keys in the order of <, which they need:
+# key-at and value-at give the entries by rank, 0 to length - 1. Two lists
+# kept in order, searched by bisection: lookups take O(log n) steps,
+# insertions and removals O(n).
+
+struct any-sorted-map <export> end
+
+# ( key-type value-type -- sorted-map-type )
+: sorted-map <export> (type type)
+    ->{ k v }
+    "(" k name + " " + v name + " std::sorted-map)" + ->{ n }
+    n find-type if ret then
+    n start-struct
+    any-sorted-map add-struct-super
+    "std::skeys" true k list singleton add-struct-element
+    "std::svals" true v list singleton add-struct-element
+    false end-struct
+    n find-type drop ;
+
+# ( k m -- i found ) The rank of k, or the rank it would have, and whether
+# the map holds it.
+: sorted-find (object any-sorted-map)
+    ->{ k m }
+    0 m skeys& length ->{ lo hi }
+    begin lo hi < while
+        lo hi + 2 / ->{ mid }
+        mid m skeys& @ k < if mid 1 + ->lo else mid ->hi then
+    repeat
+    lo  lo m skeys& length < if lo m skeys& @ k = else false then ;
+
+: @? <export> (object any-sorted-map) sorted-find nip ;
+
+: @ <export> (object any-sorted-map)
+    ->{ k m }
+    k m sorted-find ifnot "key not in map: " k to-string + fail then
+    m svals& @ ;
+
+: get-or <export> (object object any-sorted-map)
+    ->{ d k m }
+    k m sorted-find if m svals& @ else drop d then ;
+
+: ->@ <export> (object object any-sorted-map)
+    ->{ v k m }
+    k m sorted-find if
+        v swap m svals& ->@
+    else
+        ->{ i }  k i m skeys& insert  v i m svals& insert
+    then ;
+
+: Z->@ <export> (object any-sorted-map)
+    ->{ k m }
+    k m sorted-find if
+        ->{ i }  i m skeys& remove-at drop  i m svals& remove-at drop
+    else drop then ;
+
+: length <export> (any-sorted-map) skeys& length ;
+: clear <export> (any-sorted-map) dup skeys& clear svals& clear ;
+: key-at <export> (int any-sorted-map) skeys& @ ;
+: value-at <export> (int any-sorted-map) svals& @ ;
+
 # ----------------------------------------------------------------------------
 # Metaprogramming
 #
@@ -580,3 +1062,6 @@ export cs-roll
 export cs-pick
 export cs-drop
 export compile-ret
+
+# ( -- bool ) Whether the script is interpreted to be compiled.
+export compiling?

@@ -127,9 +127,11 @@ again when the host resumes.
 
 ## The host interface
 
-`runtime/t1k.h` declares it; a compiled program with prefix `prog` adds
-the context type `prog_ctx`, `prog_start_NAME` for each entry point and
-`prog_run` (with `--header`, in a header of their own).
+`runtime/t1k.h` declares it, and every C file t1k writes holds that,
+`runtime/heap.c` and `runtime/vm.c`, all static; a compiled program with prefix `prog` adds
+the context type `prog_ctx`, `prog_start_NAME` for each entry point,
+`prog_run` and `prog_heap` (with `--header`, in a standalone header for a
+host in another C file).
 
 | Function | |
 | --- | --- |
@@ -141,12 +143,13 @@ the context type `prog_ctx`, `prog_start_NAME` for each entry point and
 | `t1k_output(&ctx->vm, buf, cap)` | where output goes next; `t1k_output_len` says how much was written |
 | `t1k_error(&ctx->vm)` | the message of a failure |
 | `ctx->vm.user` | a pointer for the host, passed to every `extern` function |
-| `t1k_heap(&ctx->vm, buf, size)` | the heap of a program that allocates (`runtime/t1k.c`) |
+| `prog_heap(ctx, buf, size)` | the heap of a program that allocates, after starting it (`runtime/heap.c`) |
 | `t1k_heap_used`, `t1k_heap_collections` | what the heap holds, and how often it was collected |
 
 A failed program stays failed until it is started again. Nothing in the
 runtime allocates or calls the C library beyond `memcpy`, `memset` and
-`strlen`; the hosted `main` of `--main` uses standard I/O, gives a program
+`strlen`; the `main` of a program compiled without `-c` uses standard I/O,
+gives a program
 that allocates a heap of `--heap` bytes, and with `T1K_STATS` set in the
 environment, reports on the heap when the program ends.
 
@@ -160,7 +163,7 @@ several through pointers after the parameters.
 ## The heap
 
 A program that allocates (`NEW`, `AMAKE`, `SCAT`, `TOSTR`, `TNAME`) needs
-`runtime/t1k.c` and a region from its host, `t1k_heap`. Allocation that
+a region from its host, `prog_heap`. Allocation that
 fails even after a collection aborts the program with "out of memory".
 
 The collector is precise and does not move objects, since compiled code
@@ -185,3 +188,9 @@ holds pointers into them (a view's data, an embedded instance):
 
 An instruction that allocates keeps its operands on the object stack until
 it is done, so that a collection in the middle sees them.
+
+Since nothing moves, free space can end up in pieces too small for a large
+request (a table or list doubling) while their total would do: give the
+heap room, some three times the most the program keeps alive. The
+examples run with small heaps (their `.args` files) so that the tests
+collect.

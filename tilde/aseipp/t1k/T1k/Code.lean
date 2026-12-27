@@ -52,6 +52,7 @@ inductive Native
   | isQualified | rawName | namespaceOf | findType
   | concatObjects | checkTypeElements | toTypeElement
   | addExtern
+  | isCompiling | addEntry
   | depth | debugStack
   deriving Inhabited, Repr, DecidableEq
 
@@ -117,6 +118,17 @@ inductive Prim
   /-- The natives that make up the rest of the kernel ABI, by name. -/
   | native (n : Native)
   deriving Inhabited, Repr
+
+namespace Prim
+
+/-- The structure whose element a primitive accesses, for an accessor. -/
+def accessorOwner? : Prim → Option TypeId
+  | .fieldGet t _ | .fieldPut t _ | .fieldClear t _ _ | .fieldTest t _ | .embedRef t _
+  | .fieldsGet t _ | .fieldsPut t _ | .fieldsClear t _ _ | .fieldsTest t _ | .embedsRef t _
+  | .arrayView t _ _ => some t
+  | _ => none
+
+end Prim
 
 inductive Op
   | call (name : String)

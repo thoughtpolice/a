@@ -3,8 +3,12 @@
 
 /*
  * The heap of compiled T1K programs: an allocator over a region the host
- * provides (t1k_heap), and a precise, non-moving mark-and-sweep collector
+ * provides (t1k_heap, which a compiled program offers its host as
+ * prefix_heap), and a precise, non-moving mark-and-sweep collector
  * (docs/vm.md, "The heap").
+ *
+ * Not compiled on its own: t1k makes it part of every C file it writes,
+ * after t1k.h.
  *
  * The region holds, in order: a bitmap with one bit per 8-byte granule
  * telling where blocks start, the mark stack, then the blocks. A block is
@@ -25,7 +29,6 @@
  * list never exhausts the C stack.
  */
 
-#include "t1k.h"
 
 /*
  * Under AddressSanitizer, the contents of free blocks are poisoned, so
@@ -90,7 +93,7 @@ next_block(t1k_block *b)
 	return (t1k_block *)((unsigned char *)b + (size_t)b->size * T1K_GRANULE);
 }
 
-void
+static void
 t1k_heap(t1k_vm *vm, void *buf, size_t size)
 {
 	t1k_heap_state *h = &vm->heap;
@@ -189,7 +192,7 @@ mark_instance(t1k_heap_state *h, const unsigned char *p, const t1k_type *d)
 {
 	uint32_t i, j;
 
-	if (d->kind == 1) {
+	if (d->kind == T1K_KIND_ARRAY) {
 		mark_ptr(h, ((const t1k_array *)(const void *)p)->data);
 		return;
 	}
@@ -251,7 +254,7 @@ mark_frame(t1k_heap_state *h, const t1k_vm *vm, uint32_t f, uint32_t fp)
 	}
 }
 
-void
+static void
 t1k_collect(t1k_vm *vm)
 {
 	t1k_heap_state *h = &vm->heap;
@@ -278,7 +281,8 @@ t1k_collect(t1k_vm *vm)
 	while (h->overflow) {
 		h->overflow = 0;
 		h->rescans++;
-		for (b = (t1k_block *)(void *)h->lo; (unsigned char *)b < h->hi; b = next_block(b)) {
+		b = (t1k_block *)(void *)h->lo;
+		for (; (unsigned char *)b < h->hi; b = next_block(b)) {
 			if ((b->info & (T1K_USED | T1K_MARK)) == (T1K_USED | T1K_MARK)) {
 				scan_block(h, b);
 				drain(h);
@@ -324,7 +328,8 @@ take(t1k_heap_state *h, size_t need, const t1k_type *type, uint32_t count, int s
 			continue;
 		}
 		if (b->size >= need + granules(T1K_HDR) + 1) {
-			t1k_block *rest = (t1k_block *)(void *)((unsigned char *)b + need * T1K_GRANULE);
+			unsigned char *at = (unsigned char *)b + need * T1K_GRANULE;
+			t1k_block *rest = (t1k_block *)(void *)at;
 
 			unpoison(rest, T1K_HDR);
 			rest->size = b->size - (uint32_t)need;
@@ -346,7 +351,7 @@ take(t1k_heap_state *h, size_t need, const t1k_type *type, uint32_t count, int s
 	return 0;
 }
 
-void *
+static void *
 t1k_alloc(t1k_vm *vm, const t1k_type *type, uint32_t count, size_t bytes, int storage)
 {
 	t1k_heap_state *h = &vm->heap;
