@@ -1,0 +1,187 @@
+<!-- SPDX-FileCopyrightText: © 2026 Austin Seipp -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# The threaded VM
+
+The instruction set of T1K's first back end, the contract between the
+compilers (`T1k/Gen/`, and later `t1kc`) and the C runtime
+(`runtime/t1k.h`). The design is in [design.md](design.md), section 6.
+
+## Encoding
+
+An instruction is an opcode byte followed by its operands, each an
+unsigned varint: 7-bit groups, most significant first, all but the last
+with the high bit set. Literal values and jump displacements are signed and
+zigzag-encoded (0, −1, 1, −2, ... as 0, 1, 2, 3, ...). A displacement is
+relative to the end of its instruction.
+
+Opcode numbers are per program: the generated C defines `T1K_OP_name` for
+each opcode the program uses, numbered from 0 in the order of the table
+below, and the runtime compiles only those cases.
+
+## State
+
+- the **object stack** of references, and the **word stack** of 32-bit
+  cells: a 64-bit value takes two cells, any other restricted value one
+  (zero-extended, or sign-extended for signed types and `int`);
+- the **return stack** of return addresses and frame pointers, and the
+  **frame stack**: each compiled function's frame is a fixed block,
+  zeroed on entry, after which the headers of its local instances are
+  written;
+- the input and output ports, and the pending output of `print`.
+
+## Operands
+
+- `s`, a **storage class**: 0 to 7 for `u8` `u16` `u32` `u64` `i8` `i16`
+  `i32` `i64`, 8 for `bool`, 9 for `int`, 10 for references. A value of
+  class 10 is on the object stack, any other on the word stack.
+- `k`, a **modular type**: 0 to 7 as above.
+- `off`, a byte offset; `n`, an element count; `size`, an element size.
+- `t`, a type, by its index in the program's descriptor table; `f`, a
+  function, by its index in the function table; `c`, an index in the
+  constant table (static objects and descriptors).
+- `op`, an operation, by constructor order: for `IBIN` and `WBIN`, `+` `-`
+  `*` `/` `%` `and` `or` `xor` `eqv` `min` `max`; for `IUN` and `WUN`, `neg`
+  `++` `--` `not`; for `ICMP` and `WCMP`, `<` `<=` `>` `>=`; for `ISHIFT` and
+  `WSHIFT`, `<<` `>>` `rotl` `rotr`; for `WCOUNT`, `popcount` `clz` `ctz`;
+  for `BOOL`, `not` `and` `or` `xor` `eqv`.
+
+## Instructions
+
+Stack effects are written as in T1K, `( before -- after )`, top last, with
+values of both stacks in one picture: `i` is an `int` index, `o` an object,
+`a` an array instance, `v` a value of the instruction's class `s`.
+
+| Opcode | Operands | Effect |
+| --- | --- | --- |
+| `OPERM` | `n m p1 ... pm` | pops `n` references, then pushes the `m` popped ones numbered `p1` ... `pm` (0 is the deepest) |
+| `WPERM` | `n m p1 ... pm` | the same, on word cells |
+| `CONST` | `c` | `( -- o )` constant `c` |
+| `LIT` | `z` | `( -- x )` a one-cell value, whose 32 bits read as a signed number are `z` |
+| `LIT2` | `z` | `( -- x )` a two-cell value, whose 64 bits read as a signed number are `z` |
+| `LGET` | `s off` | `( -- v )` the local at frame offset `off` |
+| `LPUT` | `s off` | `( v -- )` |
+| `LREF` | `off` | `( -- o )` the address of a local instance or local array |
+| `FGET` | `s off` | `( o -- v )` the field at offset `off`; an uninitialized reference aborts |
+| `FPUT` | `s off` | `( v o -- )` |
+| `FCLR` | `s off` | `( o -- )` back to zero, false or uninitialized |
+| `FTEST` | `off` | `( o -- bool )` whether a reference field is initialized |
+| `EREF` | `off` | `( o -- o' )` the embedded instance at `off` |
+| `XGET` | `s off n` | `( i o -- v )` element `i` of the `n` at `off`; aborts unless `0 <= i < n`, and on an uninitialized reference |
+| `XPUT` | `s off n` | `( v i o -- )` |
+| `XCLR` | `s off n` | `( i o -- )` |
+| `XTEST` | `s off n` | `( i o -- bool )` whether element `i` is initialized (always, for restricted classes) |
+| `XREF` | `size off n` | `( i o -- o' )` the embedded instance `i` |
+| `XVIEW` | `size off n` | `( a o -- )` makes `a` a view of the `n` elements at `off` |
+| `AGET` | `s` | `( i a -- v )` aborts if `a` is uninitialized, `i` out of bounds, or the element an uninitialized reference |
+| `APUT` | `s` | `( v i a -- )` |
+| `ACLR` | `s` | `( i a -- )` |
+| `ATEST` | `s` | `( i a -- bool )` |
+| `AREF` | `size` | `( i a -- o )` |
+| `ALEN` | | `( a -- i )` aborts if `a` is uninitialized |
+| `AINIT` | | `( a -- bool )` |
+| `ASUB` | `size` | `( off len a b -- )` makes `b` a view of elements `off` to `off+len` of `a` |
+| `ASUBS` | `size` | `( off len a -- )` the same, with `a` for `b` |
+| `NEW` | | `( t -- o )` a new instance of the type, on the heap: a structure with its fields at zero, false or uninitialized, or an uninitialized array view |
+| `AMAKE` | | `( n a -- a )` points `a` to `n` new elements on the heap; aborts if `n` is negative |
+| `SCAT` | | `( s s' -- s'' )` a new string, the concatenation |
+| `TOSTR` | `s` | `( v -- string )` a new string, what `PRINT` writes |
+| `TNAME` | | `( t -- string )` a new string, the type's name |
+| `IBIN` | `op` | `( x y -- z )` on `int`; aborts on overflow and division by zero |
+| `IUN` | `op` | `( x -- y )` |
+| `ICMP` | `op` | `( x y -- bool )` |
+| `ISHIFT` | `op` | `( x n -- y )` `<<` and `>>` only |
+| `IDIVMOD` | | `( x y -- q r )` |
+| `WBIN` | `k op` | `( x y -- z )` modulo 2^width; division by zero aborts |
+| `WUN` | `k op` | `( x -- y )` |
+| `WCMP` | `k op` | `( x y -- bool )` |
+| `WSHIFT` | `k op` | `( x n -- y )` `n` is an `int` |
+| `WCOUNT` | `k op` | `( x -- n )` |
+| `WDIVMOD` | `k` | `( x y -- q r )` |
+| `MULX` | `k` | `( x y -- z )` the product in the type of twice the width |
+| `MULH` | `k` | `( x y -- z )` the high half of the product |
+| `MULHL` | `k` | `( x y -- hi lo )` |
+| `CONV` | `s s'` | `( x -- y )` between integer classes, as `^T`; to `int`, aborts if out of range |
+| `EQ` | `s` | `( v v -- bool )` same value, or same reference |
+| `BOOL` | `op` | on booleans |
+| `JMP` | `d` | jumps by `d` |
+| `JZ` | `d` | `( bool -- )` jumps if false |
+| `JNZ` | `d` | `( bool -- )` jumps if true |
+| `CALL` | `f` | calls function `f` |
+| `RET` | | returns; from the entry point, ends the program |
+| `TCASE` | `depth n t1 d1 ... tn dn` | jumps by `dj` when the reference `depth` entries below the top of the object stack has type `tj` |
+| `TYPEOF` | | `( o -- t )` the descriptor of an object |
+| `SUBTYPE` | | `( t t' -- bool )` |
+| `PRINT` | `s` | `( v -- )` writes a value as `print` does |
+| `PRINTLN` | `s` | `( v -- )` then a newline |
+| `FAIL` | | `( string -- )` aborts with the message |
+| `TRAP` | | aborts: where the analysis found that execution cannot go on, which reaching would be a compiler bug |
+| `READB` | | `( -- u8 )` the next input byte; suspends while there is none, aborts once the input has ended |
+| `EOF` | | `( -- bool )` whether the input has ended; suspends while there is no input and it has not |
+| `WRITEB` | | `( u8 -- )` suspends while the output is full |
+| `YIELD` | | suspends |
+| `EXTERN` | `e` | calls C function `e` |
+
+An instruction that suspends leaves the machine as it found it, and runs
+again when the host resumes.
+
+## The host interface
+
+`runtime/t1k.h` declares it; a compiled program with prefix `prog` adds
+the context type `prog_ctx`, `prog_start_NAME` for each entry point and
+`prog_run` (with `--header`, in a header of their own).
+
+| Function | |
+| --- | --- |
+| `prog_start_NAME(ctx)` | resets the context, ports and user pointer included, to run the entry point `NAME` |
+| `prog_run(ctx)` | runs until the program ends (`T1K_DONE`), fails (`T1K_ERROR`) or suspends (`T1K_YIELD`) |
+| `t1k_wait(&ctx->vm)` | after `T1K_YIELD`: `T1K_WAIT_INPUT`, `T1K_WAIT_OUTPUT` or `T1K_WAIT_YIELD` |
+| `t1k_input(&ctx->vm, buf, len)` | the bytes `read-byte` reads next; the buffer must stay until they are read |
+| `t1k_input_end(&ctx->vm)` | no more input: `eof?` becomes true once the input is read |
+| `t1k_output(&ctx->vm, buf, cap)` | where output goes next; `t1k_output_len` says how much was written |
+| `t1k_error(&ctx->vm)` | the message of a failure |
+| `ctx->vm.user` | a pointer for the host, passed to every `extern` function |
+| `t1k_heap(&ctx->vm, buf, size)` | the heap of a program that allocates (`runtime/t1k.c`) |
+| `t1k_heap_used`, `t1k_heap_collections` | what the heap holds, and how often it was collected |
+
+A failed program stays failed until it is started again. Nothing in the
+runtime allocates or calls the C library beyond `memcpy`, `memset` and
+`strlen`; the hosted `main` of `--main` uses standard I/O, gives a program
+that allocates a heap of `--heap` bytes, and with `T1K_STATS` set in the
+environment, reports on the heap when the program ends.
+
+An `extern` function receives the user pointer, then its parameters in
+order: `uint8_t` for `bool`, the `intN_t` of the target's `int` width for
+`int`, the exact-width types for the modular ones, and `void *` for a
+reference (a structure as laid out in the generated C, an array as a
+`t1k_array`). It returns its result, or `void` without one, or stores
+several through pointers after the parameters.
+
+## The heap
+
+A program that allocates (`NEW`, `AMAKE`, `SCAT`, `TOSTR`, `TNAME`) needs
+`runtime/t1k.c` and a region from its host, `t1k_heap`. Allocation that
+fails even after a collection aborts the program with "out of memory".
+
+The collector is precise and does not move objects, since compiled code
+holds pointers into them (a view's data, an embedded instance):
+
+- **Blocks.** The region holds a bitmap with one bit per 8-byte granule
+  saying where blocks start, the mark stack, then the blocks: a 16-byte
+  header (size, whether it is in use or marked, and the descriptor of what
+  it holds) and its contents, one instance or the storage of an array's
+  elements. Allocation is first fit in a list of free blocks; a collection
+  frees what is unmarked and merges free neighbours. A pointer anywhere
+  into a block finds its start through the bitmap.
+- **Roots.** Every cell of the object stack is a reference, the word stack
+  holds none, and every function's entry lists its frame's reference slots
+  and instances, so the roots are exact. Static data is read-only and
+  never points into the heap.
+- **Marking.** Each descriptor lists its reference slots and embedded
+  instances, and an array type its elements. The mark stack is fixed; when
+  it overflows, the collector scans the heap for marked blocks whose
+  children are not, until there are none, so marking a long list never
+  exhausts the C stack.
+
+An instruction that allocates keeps its operands on the object stack until
+it is done, so that a collection in the middle sees them.

@@ -13,9 +13,11 @@ def ref (t : TypeId) (r : Region) : AVal := { ty := t, region := r }
   (ASet.empty.insert (ref 15 .static)).insert (ref 20 .heap)
 #guard ((ASet.ofType TypeId.int).insert { ty := TypeId.int }).vals.size == 1
 
--- Joining: union, but restricted types merge only with themselves.
-#guard (ASet.join (ASet.ofType TypeId.int) (ASet.single (ref 20 .heap))).toOption.map (·.vals.size) ==
-  some 2
+-- Joining: union, but restricted types (booleans and integers, `std::int`
+-- included) merge only with themselves.
+#guard (ASet.join (ASet.single (ref 15 .static)) (ASet.single (ref 20 .heap))).toOption.map
+  (·.vals.size) == some 2
+#guard (ASet.join (ASet.ofType TypeId.int) (ASet.single (ref 20 .heap))).toOption.isNone
 #guard (ASet.join (ASet.ofType u8) (ASet.ofType u8)).toOption == some (ASet.ofType u8)
 #guard (ASet.join (ASet.ofType u8) (ASet.ofType TypeId.bool)).toOption.isNone
 #guard (ASet.join (ASet.ofType u8) (ASet.ofType TypeId.int)).toOption.isNone

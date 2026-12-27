@@ -102,12 +102,18 @@ theorem runFor_steps : ∀ (n : Nat) (m m' : Machine), m.runFor n = .ok m' → S
     · cases h; exact .refl m
     · rename_i hh
       split at h
-      · rename_i m'' hs
-        exact .step (by simpa using hh) hs (runFor_steps n m'' m' h)
-      · cases h
+      · cases h; exact .refl m
+      · split at h
+        · rename_i m'' hs
+          exact .step (by simpa using hh) hs (runFor_steps n m'' m' h)
+        · cases h
 
 /-- A run that halts stays halted: the transition relation stops there. -/
 theorem runFor_halted {m : Machine} (h : m.halted = true) (n : Nat) : m.runFor n = .ok m := by
+  cases n <;> simp [runFor, h]
+
+/-- A machine waiting for input does not move until the host supplies some. -/
+theorem runFor_waiting {m : Machine} (h : m.waiting = true) (n : Nat) : m.runFor n = .ok m := by
   cases n <;> simp [runFor, h]
 
 end Machine

@@ -23,14 +23,15 @@ ABI*) stays small.
 
 ## 1. Decisions
 
-These were settled with the user on 2026-10-30. Changing them needs a new
-discussion, not a quiet edit.
+These were settled with the user on 2026-10-30, the last two rows when the
+VM was started. Changing them needs a new discussion, not a quiet edit.
 
 | Question | Decision |
 | --- | --- |
 | Memory model | T1's allocation points become **inferred regions**, with arenas, a read-only capability and copyable plain-data structures, **plus a law of exclusivity** for borrows of places (section 4) |
 | Code generation | **Both** a token-threaded C VM and direct C, **the VM first**; both consume the same analysis |
-| `std::int` | **Target width, checked**: the width is a parameter of the semantics (default 32); every operation aborts on overflow; interpretation uses the target's width |
+| `std::int` | **Target width, checked**: the width is a parameter of the semantics (default 32); every operation aborts on overflow; interpretation uses the target's width. **Stored like the modular types** (a full-width machine integer, never in the same slot as an object), not as T1's tagged reference |
+| Embedding the VM | **`yield`, `extern` and ports**: a kernel word suspends the coroutine; C functions are declared from T1K and called without blocking; byte ports read and write buffers the host supplies, suspending when they are empty or full. **The host owns the context**, whose size the analysis fixes |
 | Proofs | **Executable specification plus key theorems**: the pure machine is the interpreter; a denotational semantics of the compiled core with an adequacy proof; dispatch, sub-typing, lattice and termination lemmas; analysis soundness proved incrementally |
 
 ## 2. Architecture
@@ -131,6 +132,13 @@ T1K is T1 with the following changes. Each one has a conformance test.
   range is −2^(w−1) to 2^(w−1)−1, and every operation that leaves it
   aborts. Interpretation uses the same `w`, so a constant computed at
   compile time fits the target by construction.
+- `std::int` is a *restricted* type, like `bool` and the modular types:
+  compiled code stores it as a machine integer of `w` bits, so it never
+  shares a slot with objects (the analysis rejects the merge), and `int`
+  fields, locals and array elements start at 0 instead of uninitialized.
+  T1 stored it as a tagged reference, which merges freely with objects
+  but cannot be 32 bits wide with 32-bit pointers, and gives C a shifted
+  word in every `int` field.
 - Modular integers are bit vectors (`BitVec` in the semantics). Signed
   `/` and `%` truncate toward zero and wrap: `MIN -1 /` is `MIN` and
   `MIN -1 %` is 0. Division by zero aborts.
@@ -148,6 +156,12 @@ T1K is T1 with the following changes. Each one has a conformance test.
   slides) and the word `subtype ( sub super -- )`.
 - The `x*` accessors (array view over an embedded array, or over a local
   array) exist.
+- Each accessor's name is completed where its structure is defined, as if
+  written there. The bootstrap completed the element's name and decorated
+  that, so a field named like an imported word (`name`) put `->name` and
+  `name?` in the imported namespace, unexported and unreachable. Now
+  `name` is an overload of `std::name` on the structure, and `->name`,
+  `name?` and `Z->name` are in the current namespace.
 - `case`/`of`/`endof`/`endcase` keep the bootstrap's semantics (including
   the implicit `drop` in `endcase`), and the kernel adds `until`,
   `ifnot`, `do`-style counted loops, `tuck`, `nip`, `2dup` and the like.
@@ -322,20 +336,123 @@ Proved early, because the rest depends on them:
 
 ## 6. Code generation
 
-Both back ends start from the analysed call tree, merged per function as
-in T1 (nodes merge when their storage classes and call targets agree).
+Both back ends start from the analysed call tree. Generated code needs no
+run-time library beyond one C header, and nothing from the host but the
+memory it is given.
 
-1. **Threaded VM** (first). Token-threaded bytecode with 7-bit varint
-   operands, as the bootstrap planned, plus a small C runtime: a VM loop
-   with the data and return stacks in one context struct, sized by the
-   analysis. The VM can stop at any instruction boundary, so a module is a
-   resumable coroutine: an input primitive with no data available saves
-   the context and returns to C. Static data is emitted as `const` C
-   initialisers with the layouts of T1 (header word, then elements in
-   order, with C alignment).
-2. **Direct C** (later). One C function per merged node, with stack slots
-   as C locals. Faster and larger; coroutines need a state-machine
-   transform, so this back end is for code that does not suspend.
+### 6.1 Representation
+
+Every abstract slot (stack entry, local, field, element) has a *storage
+class*, fixed by the analysis: one restricted type (`bool`, `int`, `u8`
+... `i64`), or *reference*. Restricted values are machine integers of
+their width (`bool` is a byte, 0 or 1; `int` the smallest of 8, 16, 32 or
+64 bits that holds `w`). References are pointers.
+
+An object starts with a header word, a pointer to its type descriptor,
+followed by its elements in declaration order, each at its natural
+alignment: fields, embedded instances (inline, with their own header, so
+that a reference to one is an ordinary reference), and embedded arrays
+(inline elements). An array instance is a view: header, pointer to the
+first element, length; the pointer is null while the view is
+uninitialized. An uninitialized reference field or element is a null
+pointer, which T1K code never sees: reading one aborts. Type descriptors
+are objects too (of type `std::type`), so a `std::type` value is a
+pointer like any other.
+
+Layouts are computed by the compiler from the `Target` record and checked
+by the C compiler with static assertions, so a `Target` that does not match
+the C ABI is a compile-time error rather than a corrupted heap. Objects
+created at interpretation time and reachable from compiled code become
+`const` C initializers of those layouts (ROM).
+
+### 6.2 The threaded VM
+
+The VM is a loop over bytecode: one-byte opcodes, operands as 7-bit
+varints (as the bootstrap planned), relative jumps, and calls by function
+index through a table that gives each compiled function's entry point and
+frame. Its state:
+
+- **Two data stacks.** The *object stack* holds references, the *word
+  stack* 32-bit cells (64-bit values take two). The generator knows the
+  storage class of every slot, so a stack word such as `swap` becomes one
+  permutation per stack (or nothing, when it exchanges a reference and an
+  integer), and a garbage collector will find every reference on the
+  object stack without stack maps.
+- **A return stack** of return addresses and frame pointers, and a
+  **frame stack**. Each compiled function has a fixed frame (its locals,
+  local instances and local arrays), zeroed when it is entered, after
+  which the headers of its instances are written.
+- The **sizes** of all four are bounds computed from the call tree: the
+  deepest stack of any state, the depth of the tree, and the largest sum
+  of frame sizes along a path. A compiled program therefore needs a
+  context of fixed size, known when it is compiled.
+
+The call tree has a node per call path; **merging** turns it back into
+functions. Nodes of the same function whose generated code is identical
+(same storage classes, same callees, same offsets) share one compiled
+function. T1 also merged nodes at the price of new run-time dispatch;
+T1K does not, for now, so merging never makes code slower.
+
+**Run-time dispatch** remains where the analysis found several object
+types for one slot: a call with several targets, or an accessor whose
+offset depends on the type (extension). Both compile to a *type case* on
+the object's header, nested when several arguments matter. The analysis
+tracks exact run-time types, so a type case compares descriptors and never
+walks the sub-type graph.
+
+**Run-time checks** are the ones section 5 leaves: bounds, uninitialized
+fields and elements, `int` overflow, division by zero, arena exhaustion,
+`fail`. A failed check stops the coroutine for good with a message; the
+host may start it again.
+
+### 6.3 Embedding
+
+The compiler writes one C file per program. It includes `runtime/t1k.h`,
+the VM loop and its helpers, which is shared by both implementations like
+`kern.t1`: the generated part is only data (bytecode, descriptors, static
+objects, tables) and the context's sizes. For an entry point `main` and
+the prefix `prog`, the host sees:
+
+```c
+prog_ctx ctx;                         /* fixed size; anywhere */
+prog_start_main(&ctx);                /* or another entry point */
+t1k_input(&ctx.vm, buf, len);         /* the bytes read-byte will see */
+t1k_output(&ctx.vm, out, cap);        /* where write-byte and print go */
+switch (prog_run(&ctx)) {             /* T1K_DONE, T1K_YIELD, T1K_ERROR */
+...
+}
+```
+
+The coroutine suspends at instruction boundaries only, when it runs:
+
+- `yield`, which returns `T1K_YIELD` to the host;
+- `read-byte` on an empty input, or `write-byte` on a full output: the
+  instruction runs again when the host resumes, after supplying input or
+  draining output;
+- `print`, whose bytes drain through the output, suspending while it is
+  full.
+
+C functions are declared from T1K with `extern`, giving the C name and a
+signature of restricted types and references; they are called directly,
+must not block (they return a status for T1K code to wait on with
+`yield`), and do not exist during interpretation. In the interpreter, the
+ports are standard input and output, so a program that only uses ports
+runs unchanged in both.
+
+A program that allocates on the heap (`new`, `make`, string
+concatenation in compiled code) gets its heap region from the host when
+it starts. A precise, non-moving mark-and-sweep collector in
+`runtime/t1k.c` reclaims it: the two data stacks and per-function frame
+maps give exact roots, descriptors give exact object maps, and nothing
+moves because compiled code holds pointers into objects (`docs/vm.md`,
+"The heap").
+
+### 6.4 Direct C
+
+Later: one C function per merged node, with stack slots as C locals.
+Faster and larger; coroutines need a state-machine transform, so this back
+end is for code that does not suspend. It shares everything above but the
+bytecode.
 
 Target parameters (pointer size and alignment, `int` width, heap on or
 off, stack limits) are one `Target` record, shared by the analysis, the
@@ -352,6 +469,6 @@ Each step is a series of small commits with tests.
 | 3. `kern.t1`: the bootstrap kernel, the syntax moved out of the natives, stack words, counted loops, strings, lists | done; maps, byte buffers and formatting next |
 | 4. Examples and a conformance suite run by Buck | done (`examples/`, `conformance/`) |
 | 5. Flow analysis with regions, then exclusivity (`t1k --analyze`) | done; read-only views, `freeze`, arenas and `copy` next |
-| 6. Threaded VM back end and C runtime, then direct C | next |
+| 6. Threaded VM back end and C runtime, then direct C | VM done, with the heap and its collector (`docs/vm.md`); direct C next |
 | 7. Semantics: first lemmas (`T1k.Semantics.Basic`), then denotation, adequacy, the rest of section 5, soundness | started |
 | 8. The self-hosted compiler ([selfhost.md](selfhost.md)) | planned |

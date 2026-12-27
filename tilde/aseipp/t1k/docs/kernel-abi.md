@@ -107,6 +107,20 @@ Registered when an array type `A` of element type `E` is created:
 | `to-string` | object | `( v -- string )` what `print` would write | yes |
 | `DEBUG` | | `( -- )` prints the stack | yes |
 
+## Ports
+
+The coroutine's interface to its host (design.md, section 6.3). In the
+interpreter the input port is standard input and the output port standard
+output; a compiled program's host supplies buffers, and the words that
+cannot proceed suspend the program until it has.
+
+| Name | Params | Effect | Exported |
+| --- | --- | --- | --- |
+| `read-byte` | | `( -- u8 )` the next input byte; waits for input, aborts once the input has ended | yes |
+| `eof?` | | `( -- bool )` whether the input has ended; waits until there is input or the host has ended it | yes |
+| `write-byte` | u8 | `( b -- )` | yes |
+| `yield` | | `( -- )` suspends, returning control to the host; nothing in the interpreter | yes |
+
 ## The interpreter
 
 These are what the kernel builds the syntax with. Tokens are strings: a
@@ -139,7 +153,7 @@ contents, a character constant is `` ` `` followed by the character.
 | `do-local` | string | `( name -- bool )` compiles the accessor `name` if it exists |
 | `start-struct` | string | `( name -- )` opens a structure and makes it current |
 | `end-struct` | bool | `( exported -- )` |
-| `add-struct-element` | string bool (object array) | `( name embedded elements -- )` elements: a type, or a count and a type |
+| `add-struct-element` | string bool (object array) | `( name embedded elements -- )` elements: a type, or a count and a type; `name` as written, each accessor's name being completed (aliases, then the current namespace) like any name written here |
 | `add-struct-extend` | type | `( base -- )` |
 | `add-struct-super` | type | `( super -- )` |
 | `set-namespace` | string | `( ns -- )` |
@@ -153,4 +167,5 @@ contents, a character constant is `` ` `` followed by the character.
 | `concat` | (object array) (object array) | `( a b -- a++b )` |
 | `check-type-elements` | (object array) | `( elements -- bool )` true when a type reference is complete |
 | `to-type-element` | string | `( tok -- int-or-type )` |
+| `add-extern` | string (object array) (object array) string | `( name params results c-name -- )` registers `name` as the C function `c-name` (the kernel's `extern`) |
 | `depth` | | `( -- n )` |

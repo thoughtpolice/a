@@ -51,6 +51,7 @@ inductive Native
   | setNamespace | importNamespace | addAlias | exportName
   | isQualified | rawName | namespaceOf | findType
   | concatObjects | checkTypeElements | toTypeElement
+  | addExtern
   | depth | debugStack
   deriving Inhabited, Repr, DecidableEq
 
@@ -94,6 +95,11 @@ inductive Prim
   | arrClear (t : TypeId) | arrIsEltInit (t : TypeId) | arrRef (t : TypeId)
   -- Strings, errors and output.
   | strConcat | fail | print | println | toString | typeOf | isSubtype
+  -- The ports and suspension (`docs/design.md`, section 6.3).
+  | readByte | atEof | writeByte | yield
+  /-- A C function declared with `extern`, by its index in
+  `Machine.externs`, taking `arity` values. -/
+  | callExtern (i : Nat) (arity : Nat)
   -- Locals of automatic contexts. They outlive each run of their context's
   -- code, so they live in heap chunks: one slot for a variable, one slot per
   -- element for an array.

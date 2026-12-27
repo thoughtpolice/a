@@ -146,19 +146,14 @@ def addAlias (raw dest : String) : M Unit := do
 /-- Adds the current export list of a namespace to the aliases. -/
 def importNamespace (ns : String) : M Unit := do
   let some el := (← get).exports[ns]? | fail s!"no export list for namespace {ns}"
-  for q in el do
-    let raw := Name.raw q
-    let i ← interp
-    match i.aliases[raw]? with
-    | none => setInterp { i with aliases := i.aliases.insert raw { dest := some q, explicit := false } }
-    | some a =>
-      if a.dest == some q || a.explicit then pure ()
-      else setInterp { i with aliases := i.aliases.insert raw { a with dest := none } }
+  let i ← interp
+  unless i.imports.contains ns do setInterp { i with imports := i.imports.push ns }
+  for q in el do importAlias q
 
 def setNamespace (ns : String) : M Unit := do
   if Name.isQualified ns then fail s!"not a namespace: {ns}"
   let i ← interp
-  setInterp { i with ns, aliases := {} }
+  setInterp { i with ns, aliases := {}, imports := #[] }
   if (← get).exports.contains "std" then importNamespace "std"
 
 /-! ## Locals -/
@@ -445,16 +440,25 @@ def native (n : Native) : M Unit := do
   | .addStructElement => do
     let elems ← arrayValues (← popRef)
     let embed ← popBool
-    let name ← popString
+    let raw ← popString
     let t ← curStruct
-    match elems with
-    | #[.type ty] =>
-      onTypes fun ts => if embed then ts.addEmbed t name ty else ts.addField t name ty
-    | #[.int n, .type ty] =>
-      if n ≤ 0 then fail "array size must be positive"
-      onTypes fun ts =>
-        if embed then ts.addEmbeds t name n.toNat ty else ts.addFields t name n.toNat ty
-    | _ => fail "invalid type reference"
+    let kind ← match elems with
+      | #[.type ty] => pure (if embed then EltKind.embed ty false else .field ty)
+      | #[.int n, .type ty] =>
+        if n ≤ 0 then fail "array size must be positive"
+        pure (if embed then EltKind.embeds n.toNat ty else .fields n.toNat ty)
+      | _ => fail "invalid type reference"
+    -- Each accessor's name is completed here, as written: a field `name`
+    -- adds a getter to the imported `std::name` and defines `->name` in the
+    -- current namespace. A qualified name, or a literal string, decorates
+    -- its own namespace.
+    let literal := raw.startsWith "\""
+    let raw := if literal then (raw.drop 1).toString else raw
+    let name ← if literal then pure raw else completeName raw
+    let accessors ← if literal || Name.isQualified raw then pure #[]
+      else kind.decorations.toArray.mapM fun (pre, suf) => do
+        return (pre, suf, ← completeName (pre ++ raw ++ suf))
+    onTypes (·.addElt t { name, kind, accessors })
   | .addStructExtend => do
     let base ← popType
     let t ← curStruct
@@ -485,6 +489,23 @@ def native (n : Native) : M Unit := do
     let a ← arrayValues (← popRef)
     push (← newObjectArray (a ++ b))
   | .checkTypeElements => push (.bool (← checkTypeElements (← arrayValues (← popRef))))
+  | .addExtern => do
+    let cname ← popString
+    let types (vs : Array Value) : M (Array TypeId) := vs.mapM fun
+      | .type t => pure t
+      | _ => fail "extern: expected types"
+    let results ← types (← arrayValues (← popRef))
+    let params ← types (← arrayValues (← popRef))
+    let name ← popString
+    unless cname.length > 0 && cname.all (fun c => c.isAlphanum || c == '_') &&
+        !(cname.front.isDigit) do
+      fail s!"extern {name}: {cname} is not a C identifier"
+    for t in results do
+      unless t == TypeId.bool || t == TypeId.int || (TypeId.kind? t).isSome do
+        fail s!"extern {name}: results must be booleans or integers"
+    let i := (← get).externs.size
+    modify fun m => { m with externs := m.externs.push { name, params, results, cname } }
+    discard <| register name params (.prim name (.callExtern i params.size))
   | .toTypeElement => push (← typeElement (← popToken))
   | .depth => push (.int (← depth))
   | .debugStack => do
@@ -586,21 +607,23 @@ namespace Machine
 
 def halted (m : Machine) : Bool := m.frames.isEmpty
 
-/-- The transition function: one opcode. -/
+/-- The transition function: one opcode. An opcode that waits for input
+leaves the machine as it was, flagged `waiting`. -/
 def step (m : Machine) : Except Err Machine :=
   match M.stepM.run m with
-  | .ok (_, m') => .ok m'
+  | .ok (_, m') => .ok (if m'.waiting then { m with waiting := true } else m')
   | .error msg =>
     .error { msg, file := m.interp.file, pos := m.interp.pos,
              trace := (m.frames.toList.reverse.map (·.name)).filter (· != "<interpreter>") }
 
-/-- Runs at most `fuel` steps; stops early once halted. On an error, also
-returns the machine as it was before the failing step, whose output has not
-been taken yet. -/
+/-- Runs at most `fuel` steps; stops early once halted or waiting for
+input. On an error, also returns the machine as it was before the failing
+step, whose output has not been taken yet. -/
 def runFor (m : Machine) : Nat → Except (Err × Machine) Machine
   | 0 => .ok m
   | fuel + 1 =>
     if m.halted then .ok m
+    else if m.waiting then .ok m
     else match m.step with
       | .ok m' => m'.runFor fuel
       | .error e => .error (e, m)
@@ -617,6 +640,15 @@ def beginSource (m : Machine) (file : String) (src : ByteArray) : Except Err Mac
 /-- Takes the pending output. -/
 def takeOut (m : Machine) : ByteArray × Machine :=
   (m.out, { m with out := .empty })
+
+/-- Supplies input, dropping what was read, and lets a waiting machine run
+again. -/
+def feed (m : Machine) (b : ByteArray) : Machine :=
+  { m with input := m.input.extract m.inPos m.input.size ++ b, inPos := 0, waiting := false }
+
+/-- Tells the machine no more input will come. -/
+def endInput (m : Machine) : Machine :=
+  { m with inEnd := true, waiting := false }
 
 end Machine
 

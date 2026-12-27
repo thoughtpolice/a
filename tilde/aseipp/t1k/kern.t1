@@ -248,7 +248,7 @@
         case
             "end" of end-struct ret endof
             "&&" of parse-single-type add-struct-extend endof
-            complete-name parse-type add-struct-element
+            parse-type add-struct-element
             0
         endcase
         next-token
@@ -304,6 +304,38 @@
         dup "end" = if drop ret then
         parse-type define-typed-local
     again ;
+
+# ----------------------------------------------------------------------------
+# C functions
+#
+#   extern NAME ( T ... -- R ... ) "c_name"
+#
+# declares NAME, taking values of types T (the last on top) and leaving
+# results of types R, as the C function c_name, which compiled code calls
+# (design.md, section 6.3). Results are booleans or integers. The C
+# function gets the host's user pointer first, then the parameters (a
+# reference as a pointer to the object, whose layout the generated C
+# describes), and returns the result, or void without one, or stores
+# several through pointers after the parameters. It must not block, and
+# must not keep a reference past the call. NAME exists only in compiled
+# code: calling it while interpreting aborts.
+
+# ( stop -- types ) Parses types up to the token stop.
+: extern-types (string)
+    ->{ stop }
+    0 (object array) new make
+    begin next-token dup stop <> while
+        parse-type-next concat
+    repeat
+    drop ;
+
+: extern <export> ()
+    next-token complete-name ->{ name }
+    next-token "(" <> if "extern: expected ( after the name" fail then
+    "--" extern-types ->{ params }
+    ")" extern-types ->{ results }
+    next-token complete-name ->{ cname }
+    name params results cname add-extern ;
 
 # ----------------------------------------------------------------------------
 # Namespaces
@@ -454,11 +486,10 @@ struct any-list <export> end
     false end-struct
     n find-type drop ;
 
-# ( l -- ) Gives a new list its empty buffer and zero length.
+# ( l -- ) Gives a new list its empty buffer (its length starts at zero).
 : ready (any-list)
     ->{ l }
-    l buf& init? ifnot 0 l buf& make drop then
-    l len? ifnot 0 l ->len then ;
+    l buf& init? ifnot 0 l buf& make drop then ;
 
 # ( l -- n )
 : length <export> (any-list) dup ready len ;

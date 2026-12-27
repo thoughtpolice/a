@@ -53,6 +53,9 @@ structure Interp where
   builders : Array Builder := #[]
   ns : String := "def"
   aliases : Std.HashMap String Alias := {}
+  /-- The namespaces imported into the current one: a name they export
+  later becomes an alias at once. -/
+  imports : Array String := #[]
   /-- Structures being defined, innermost first. -/
   structs : List TypeId := []
   deriving Inhabited
@@ -65,6 +68,15 @@ structure Frame where
   arrays : Array Addr := #[]
   embeds : Array Addr := #[]
   deriving Inhabited
+
+/-- A C function that compiled code may call (`extern`). -/
+structure Extern where
+  name : String
+  params : Array TypeId
+  /-- Restricted types only: C cannot say which region an object is in. -/
+  results : Array TypeId
+  cname : String
+  deriving Inhabited, Repr
 
 structure Machine where
   target : Target := {}
@@ -81,6 +93,15 @@ structure Machine where
   interp : Interp := {}
   /-- Output not flushed yet. -/
   out : ByteArray := .empty
+  /-- The input port: bytes supplied so far, how many were read, and whether
+  the host has said no more will come. -/
+  input : ByteArray := .empty
+  inPos : Nat := 0
+  inEnd : Bool := false
+  /-- Set by a step that could not proceed for lack of input: the machine
+  is as it was before that step, which runs again once input is supplied. -/
+  waiting : Bool := false
+  externs : Array Extern := #[]
   /-- `(std::u8 std::array)` and `(std::object std::array)`. -/
   strType : TypeId := 0
   objArrayType : TypeId := 0
@@ -265,12 +286,28 @@ def register (name : String) (params : Array TypeId) (fn : Fn) (immediate := fal
 def registerPrim (name : String) (params : Array TypeId) (p : Prim) : M Unit := do
   discard <| register name params (.prim name p)
 
+/-- The alias an import gives a qualified name: its raw name, unless an
+explicit alias holds it; two imports giving different names make it
+ambiguous. -/
+def importAlias (q : String) : M Unit := do
+  let raw := Name.raw q
+  let i := (← get).interp
+  match i.aliases[raw]? with
+  | none =>
+    modify fun m => { m with interp := { i with aliases := i.aliases.insert raw { dest := some q, explicit := false } } }
+  | some a =>
+    unless a.dest == some q || a.explicit do
+      modify fun m => { m with interp := { i with aliases := i.aliases.insert raw { a with dest := none } } }
+
 /-- Adds a qualified name to the export list of its namespace. -/
 def exportName (name : String) : M Unit := do
   let some ns := Name.namespace? name | fail s!"cannot export unqualified name {name}"
-  modify fun m =>
-    let el := m.exports.getD ns #[]
-    if el.contains name then m else { m with exports := m.exports.insert ns (el.push name) }
+  let m ← get
+  let el := m.exports.getD ns #[]
+  unless el.contains name do
+    set { m with exports := m.exports.insert ns (el.push name) }
+    -- Imports are live: a namespace importing ns sees the name now.
+    if m.interp.imports.contains ns then importAlias name
 
 /-- The type of a name, created (named, not yet defined) if new, with its
 type function: a function of the same name that pushes the type. -/
@@ -317,11 +354,10 @@ def registerStructAccessors (t : TypeId) : M Unit := do
   let info := (← get).types.get t
   let int := TypeId.int
   for e in info.elts do
-    let n := e.name
-    let deco (pre suf : String) := Name.decorate pre n suf
+    let deco (pre suf : String) := e.accessor pre suf
     match e.kind with
     | .field ft =>
-      registerPrim n #[t] (.fieldGet t e.off)
+      registerPrim (deco "" "") #[t] (.fieldGet t e.off)
       registerPrim (deco "->" "") #[ft, t] (.fieldPut t e.off)
       registerPrim (deco "Z->" "") #[t] (.fieldClear t e.off (Slot.init ft))
       registerPrim (deco "" "?") #[t] (.fieldTest t e.off)
@@ -577,6 +613,8 @@ def runtime (p : Prim) : M Unit := do
   | .arrMake ty => do
     let (a, _) ← popArray ty
     let len ← popInt
+    -- Making instances closes their type, as new does.
+    if let .array e true := ((← get).types.get ty).kind then closeType e
     let ts := (← get).types
     heapU fun h => h.make ts a len
     push (.ref a)
@@ -626,6 +664,26 @@ def runtime (p : Prim) : M Unit := do
   | .isSubtype => do
     let sup ← popType; let sub ← popType
     push (.bool (← isSubtype sub sup))
+  | .readByte => do
+    let m ← get
+    if h : m.inPos < m.input.size then
+      set { m with inPos := m.inPos + 1 }
+      push (Value.ofInt .u8 m.input[m.inPos].toNat)
+    else if m.inEnd then fail "end of input"
+    else set { m with waiting := true }
+  | .atEof => do
+    let m ← get
+    if m.inPos < m.input.size then push (.bool false)
+    else if m.inEnd then push (.bool true)
+    else set { m with waiting := true }
+  | .writeByte => do
+    match ← pop with
+    | .word .u8 x => emit (ByteArray.mk #[x.toNat.toUInt8])
+    | _ => fail "write-byte needs a std::u8"
+  | .yield => pure ()
+  | .callExtern i _ => do
+    let n := ((← get).externs[i]?.map (·.name)).getD "?"
+    fail s!"{n} is a C function (extern): it only runs in compiled code"
   | .print => do emit (← render (← pop))
   | .println => do emit (← render (← pop)); emit "\n".toUTF8
   | .slotGet c name => do push (← readSlot (← chunkAt c)[0]! s!"local {name}")

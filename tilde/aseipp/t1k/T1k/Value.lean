@@ -171,10 +171,11 @@ end Value
 abbrev Slot := Option Value
 
 /-- The initial content of a slot declared with type `t`: booleans start
-false and modular integers zero; everything else, `std::int` included,
-starts uninitialized. -/
+false and integers (`std::int` and the modular types) zero, as compiled code
+stores them as machine integers; everything else starts uninitialized. -/
 def Slot.init (t : TypeId) : Slot :=
   if t == TypeId.bool then some (.bool false)
+  else if t == TypeId.int then some (.int 0)
   else match TypeId.kind? t with
     | some k => some (Value.ofInt k 0)
     | none => none

@@ -118,6 +118,37 @@ def State.join (a b : State) : Except String State := do
   let locals ← (a.locals.zip b.locals).mapM fun (x, y) => ASet.join x y
   return { stack, locals, uninit := (a.uninit.zip b.uninit).map fun (x, y) => x || y }
 
+/-- Resolves a call by name for every combination of argument types, and
+narrows the stack for each target. The code generator uses it too. -/
+def resolveCallIn (m : Machine) (name : String) (st : AStack) :
+    Except String (Array (FnId × AStack)) := do
+  let regs := m.registry.get name
+  if regs.isEmpty then throw s!"no such function: {name}"
+  let k := Nat.min (Dispatch.maxArity regs) st.length
+  let top := (st.take k).toArray.reverse   -- bottom first, as Dispatch wants
+  let combos : List (List TypeId) :=
+    top.toList.foldr (fun s acc => s.types.toList.flatMap fun t => acc.map (t :: ·)) [[]]
+  let mut targets : Array (FnId × Array (Array TypeId)) := #[]
+  for combo in combos do
+    let f ← Dispatch.resolve m.types name regs combo.toArray
+    let idx := targets.findIdx? (·.1 == f)
+    match idx with
+    | some i =>
+      let (_, sets) := targets[i]!
+      targets := targets.set! i (f, (sets.zip combo.toArray).map fun (s, t) =>
+        if s.contains t then s else s.push t)
+    | none => targets := targets.push (f, combo.toArray.map (#[·]))
+  return targets.map fun (f, sets) =>
+    -- sets[j] is for top[j]; the stack's slot i from the top is top[k-1-i].
+    let narrowed := (List.range st.length).map fun i =>
+      let s := st[i]!
+      if i < k then
+        let allowed := sets[k - 1 - i]!
+        ({ vals := s.vals.filter (allowed.contains ·.ty) } : ASet)
+      else s
+    (f, narrowed)
+
+
 namespace AM
 
 def types : AM Types := do return (← get).m.types
@@ -327,6 +358,16 @@ def needsHeap (what : String) : AM Unit := do
   unless (← get).m.target.heap do
     fail s!"{what} allocates on the heap, and the target has none"
 
+/-- A string made by compiled code: a heap array of bytes, whose view and
+elements are recorded like those of any array `make` fills. -/
+def newString (what : String) : AM ASet := do
+  needsHeap what
+  let t := (← get).m.strType
+  let u8 := TypeId.ofKind .u8
+  joinCell (.view t .heap) (.single { ty := t, region := .heap })
+  joinCell (.elems u8 .heap) (.ofType u8)
+  return .single { ty := t, region := .heap }
+
 /-- The instances an accessor of `owner` reaches from the values of `s`:
 each must extend `owner` unambiguously; the part keeps the region. -/
 def parts (s : ASet) (owner : TypeId) : AM (Array Region) := do
@@ -407,7 +448,7 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
       initObject t .heap
       out := out.insert { ty := t, region := .heap }
     return some (out :: r)
-  | .typeName | .toString => do needsHeap "building a string"; return some (ty (← get).m.strType :: (← popN 1 st))
+  | .typeName | .toString => return some ((← newString "building a string") :: (← popN 1 st))
   | .typeOf => do
     let (s, r) ← pop st
     return some ({ vals := (s.types.map fun t => ({ ty := TypeId.type, ofType := some t } : AVal)).qsort (· < ·) } :: r)
@@ -523,9 +564,16 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
     let (a, r) ← pop st; let (_, r) ← pop r
     discard <| parts a t
     return some (ty TypeId.bool :: r)
-  | .strConcat => do needsHeap "string concatenation"; return some (ty (← get).m.strType :: (← popN 2 st))
+  | .strConcat => return some ((← newString "string concatenation") :: (← popN 2 st))
   | .fail => return none
-  | .print | .println => return some (← popN 1 st)
+  | .print | .println | .writeByte => return some (← popN 1 st)
+  | .readByte => return some (ty (TypeId.ofKind .u8) :: st)
+  | .atEof => return some (ty TypeId.bool :: st)
+  | .yield => return some st
+  | .callExtern i arity => do
+    let some e := (← get).m.externs[i]? | fail "invalid extern"
+    let rest ← popN arity st
+    return some (e.results.toList.reverse.map ty ++ rest)
   | .slotGet .. | .slotPut .. | .chunkGet .. | .chunkPut .. | .chunkView .. =>
     fail "locals of an automatic context are not part of compiled code"
   | .interpStep .. | .nestedDone | .startFunction .. | .native _ =>
@@ -551,32 +599,7 @@ where
 /-- Resolves a call by name for every combination of argument types, and
 narrows the stack for each target. -/
 def resolveCall (name : String) (st : AStack) : AM (Array (FnId × AStack)) := do
-  let m := (← get).m
-  let regs := m.registry.get name
-  if regs.isEmpty then fail s!"no such function: {name}"
-  let k := Nat.min (Dispatch.maxArity regs) st.length
-  let top := (st.take k).toArray.reverse   -- bottom first, as Dispatch wants
-  let combos : List (List TypeId) :=
-    top.toList.foldr (fun s acc => s.types.toList.flatMap fun t => acc.map (t :: ·)) [[]]
-  let mut targets : Array (FnId × Array (Array TypeId)) := #[]
-  for combo in combos do
-    let f ← liftE (Dispatch.resolve m.types name regs combo.toArray)
-    let idx := targets.findIdx? (·.1 == f)
-    match idx with
-    | some i =>
-      let (_, sets) := targets[i]!
-      targets := targets.set! i (f, (sets.zip combo.toArray).map fun (s, t) =>
-        if s.contains t then s else s.push t)
-    | none => targets := targets.push (f, combo.toArray.map (#[·]))
-  return targets.map fun (f, sets) =>
-    -- sets[j] is for top[j]; the stack's slot i from the top is top[k-1-i].
-    let narrowed := (List.range st.length).map fun i =>
-      let s := st[i]!
-      if i < k then
-        let allowed := sets[k - 1 - i]!
-        ({ vals := s.vals.filter (allowed.contains ·.ty) } : ASet)
-      else s
-    (f, narrowed)
+  liftE (resolveCallIn (← get).m name st)
 
 /-- Processes one opcode of one node. -/
 def visit (n pc : Nat) : AM Unit := do
@@ -720,7 +743,7 @@ places.
 def Prim.consumes (st : AStack) : Prim → Nat
   | .dup | .drop | .bnot | .intUn _ | .wordUn .. | .wordCount .. | .conv .. | .new | .typeName
   | .toString | .typeOf | .fieldGet .. | .fieldClear .. | .fieldTest .. | .embedRef ..
-  | .arrIsInit _ | .arrLength _ | .fail | .print | .println => 1
+  | .arrIsInit _ | .arrLength _ | .fail | .print | .println | .writeByte => 1
   | .swap | .over | .eq | .ne | .band | .bor | .bxor | .beqv | .intBin _ | .intCmp _
   | .intShift _ | .intDivMod | .wordBin .. | .wordCmp .. | .wordShift .. | .wordDivMod _
   | .mulX _ | .mulH _ | .mulHL _ | .isSubtype | .fieldPut .. | .fieldsGet .. | .fieldsClear ..
@@ -728,6 +751,7 @@ def Prim.consumes (st : AStack) : Prim → Nat
   | .arrClear _ | .arrIsEltInit _ | .strConcat => 2
   | .rot | .nrot | .fieldsPut .. | .arrSubSelf _ | .arrPut _ => 3
   | .arrSub _ => 4
+  | .callExtern _ arity => arity
   | .pick | .roll =>
     match st.head?.map (·.vals.toList) with
     | some [v] => match v.lit with
@@ -777,13 +801,15 @@ def primWrites (s : AState) (stack : AStack) : Prim → List Region
     | .arrSubSelf _ => slotAt 0
     | .arrayView .. => slotAt 1
     | .arrPut t | .arrClear t => through t
+    -- A C function may write whatever it is given.
+    | .callExtern _ arity => (List.range arity).flatMap slotAt
     | _ => []
 
 /-- The primitives a call opcode may run, each with the stack it gets. -/
 def primTargets (s : AState) (op : Op) (stack : AStack) : List (Prim × AStack) :=
   let targets : Array (FnId × AStack) := match op with
-    | .call name => match StateT.run (AM.resolveCall name stack) s with
-      | .ok (ts, _) => ts
+    | .call name => match resolveCallIn s.m name stack with
+      | .ok ts => ts
       | .error _ => #[]
     | .callFn f => #[(f, stack)]
     | _ => #[]
@@ -857,6 +883,8 @@ def closeAll (m : Machine) : Except String Machine := do
 
 /-- What the analysis found. -/
 structure Result where
+  /-- The machine the program was analysed in, with every type closed. -/
+  m : Machine
   nodes : Array Node
   steps : Nat
   /-- The functions in the call tree. -/
@@ -881,6 +909,6 @@ def analyze (m : Machine) (entry : String) : Except String Result := do
   let (_, s) ← StateT.run go ({ m } : AState)
   checkExclusivity s
   let names := s.nodes.map (·.code.name) |>.toList.eraseDups.toArray
-  return { nodes := s.nodes, steps := s.steps, functions := names }
+  return { m := s.m, nodes := s.nodes, steps := s.steps, functions := names }
 
 end T1k.Analysis

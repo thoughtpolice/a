@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Strings made by compiled code are heap arrays like any other: their bytes
+# can be read back (the analysis once lost track of them, and with them
+# the rest of the function).
+
+: digits (int) to-string ->{ s } 0 ->{ sum }
+    s length 0 do i  sum i s @ ^int 48 - + ->sum  loop
+    sum ;
+
+: main ()
+    9075 digits println
+    "abc" "def" + ->{ t }  5 t @ println  t length println
+    point-name ->{ n }  n length println ;
+
+struct point x int end
+: point-name () point name ;
+main

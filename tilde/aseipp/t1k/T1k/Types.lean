@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: MIT AND Apache-2.0
 
 import Std.Data.HashMap
+import T1k.Name
 import T1k.Value
 
 /-!
@@ -56,14 +57,31 @@ inductive EltKind
   deriving DecidableEq, Repr, Inhabited
 
 structure Elt where
-  /-- The element's qualified name, which its accessors decorate. -/
+  /-- The element's qualified name. -/
   name : String
   kind : EltKind
   /-- Set when closing: the index of a field among the fields, of an embedded
   instance among the embedded instances, or of an array (of fields or of
   instances) among the arrays. -/
   off : Nat := 0
+  /-- The full name of each accessor, by prefix and suffix (`->` and `""`
+  for `->x`), as completed where the structure was defined. An accessor
+  missing here decorates `name`. -/
+  accessors : Array (String × String × String) := #[]
   deriving Repr, Inhabited
+
+/-- The prefixes and suffixes of the accessors of an element. -/
+def EltKind.decorations : EltKind → List (String × String)
+  | .field _ => [("", ""), ("->", ""), ("Z->", ""), ("", "?")]
+  | .embed _ _ => [("", "&")]
+  | .fields _ _ => [("", "@"), ("->", "@"), ("Z->", "@"), ("", "@?"), ("", "*")]
+  | .embeds _ _ => [("", "@&"), ("", "*")]
+
+/-- The name of the accessor of an element with a prefix and suffix. -/
+def Elt.accessor (e : Elt) (pre suf : String) : String :=
+  match e.accessors.find? fun (p, s, _) => p == pre && s == suf with
+  | some (_, _, n) => n
+  | none => Name.decorate pre e.name suf
 
 inductive TypeKind
   /-- `std::object`, `std::bool`, `std::int`, the modular types, `std::type`,

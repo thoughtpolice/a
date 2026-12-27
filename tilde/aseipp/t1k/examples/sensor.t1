@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Embedding a compiled program in a C application (examples/sensor-host.c).
+#
+# The program is a coroutine. It reads commands from its input port, asks
+# the host for readings through C functions declared with extern, and
+# writes reports to its output port. The host feeds the input a couple of
+# bytes at a time into a small output buffer, and the program suspends
+# whenever it has nothing to read or no room to write, resuming exactly
+# where it stopped.
+#
+# Commands: a digit 0 to 3 reads that channel, + and - turn the LED on and
+# off, anything else is ignored.
+#
+#   t1k --target p64 --compile main --prefix sensor \
+#       -o sensor.c --header sensor.h examples/sensor.t1
+#
+# The C functions only exist in compiled code, so this file does not call
+# main: interpreting it only defines the program.
+
+extern sensor-read ( u8 -- i32 ) "sensor_read"
+extern led ( bool -- ) "led_set"
+
+: report (u8 i32) ->{ ch v } "channel " print ch print ": " print v println ;
+
+: command (u8)
+    ->{ c }
+    c 48u8 >= c 51u8 <= and if
+        c 48u8 - dup sensor-read report
+    else c 43u8 = if
+        true led "led on" println
+    else c 45u8 = if
+        false led "led off" println
+    then then then ;
+
+: main ()
+    begin eof? not while read-byte command repeat
+    "done" println ;

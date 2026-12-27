@@ -16,7 +16,8 @@ end
 named new ->{ n }
 3 n ->x 4 n ->y "origin" n ->label
 n x println n y println n label println
-n tag println          # modular fields start at zero
-n x? println
-n Z->x n x? println    # cleared
+n tag println          # integer fields start at zero
+n label? println
+n Z->label n label? println    # cleared: uninitialized again
+5 n ->x n Z->x n x println     # an integer field clears to zero
 n point& y println     # the embedded point holds the fields

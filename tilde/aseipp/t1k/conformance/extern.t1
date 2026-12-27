@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# A C function declared with extern exists only in compiled code.
+extern beep ( int -- ) "beep"
+440 beep

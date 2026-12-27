@@ -28,7 +28,9 @@ for dir in "$@"; do
     status=0
     args=()
     if [ -f "$base.args" ]; then read -r -a args <"$base.args"; fi
-    "$bin" --kernel "$kernel" "${args[@]}" "$t" >"$tmp/out" 2>"$tmp/err" || status=$?
+    input=/dev/null
+    if [ -f "$base.in" ]; then input=$base.in; fi
+    "$bin" --kernel "$kernel" "${args[@]}" "$t" <"$input" >"$tmp/out" 2>"$tmp/err" || status=$?
     if [ -f "$base.err" ]; then
       want=$(head -n 1 "$base.err")
       if [ "$status" -eq 0 ] || ! grep -qF -- "$want" "$tmp/err"; then

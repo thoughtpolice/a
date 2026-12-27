@@ -24,5 +24,6 @@ open T1k
 #guard (Value.ofInt .u8 (-1)).basicToString == "255"
 #guard Slot.init TypeId.bool == some (.bool false)
 #guard Slot.init (TypeId.ofKind .u16) == some (Value.ofInt .u16 0)
-#guard Slot.init TypeId.int == none
+#guard Slot.init TypeId.int == some (.int 0)
+#guard Slot.init TypeId.object == none
 #guard Slot.init 99 == none

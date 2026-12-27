@@ -27,7 +27,7 @@ def setup : Except String (Types × TypeId × TypeId) := do
     let pb ← h.structOf ts o b
     return (o, pa.addr, pa.fields, pb.fields, pb.embeds.size, ← h.typeOf pa.addr)) with
   | .ok (o, ext, fields, bfields, ne, extType) =>
-    ext != o && fields == #[none] && bfields == #[some (Value.ofInt .u8 0)] && ne == 2 &&
+    ext != o && fields == #[some (.int 0)] && bfields == #[some (Value.ofInt .u8 0)] && ne == 2 &&
     extType == 14
   | .error _ => false
 

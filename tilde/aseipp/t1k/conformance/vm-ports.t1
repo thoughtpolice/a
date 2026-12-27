@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The ports, in both implementations: a filter from the input port (here,
+# vm-ports.in) to the output port, which upper-cases letters and counts
+# lines. It yields after each byte, which the host may use to run
+# something else.
+
+: upcase (u8) dup 97u8 >= over 122u8 <= and if 32u8 - then ;
+
+: main ()
+    0 ->{ lines }
+    begin eof? not while
+        read-byte dup 10u8 = if lines 1 + ->lines then
+        upcase write-byte
+        yield
+    repeat
+    lines println ;
+main

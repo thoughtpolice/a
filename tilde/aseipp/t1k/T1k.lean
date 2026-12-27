@@ -6,6 +6,11 @@ import T1k.Analysis.Flow
 import T1k.Arith
 import T1k.Code
 import T1k.Dispatch
+import T1k.Gen.Asm
+import T1k.Gen.Emit
+import T1k.Gen.Image
+import T1k.Gen.Layout
+import T1k.Gen.Select
 import T1k.Heap
 import T1k.Interp
 import T1k.Kernel

@@ -23,11 +23,11 @@ its value.
 A slot (a stack entry, a local, a field) holds a *set* of abstract values,
 the ones it may hold over all executions reaching that point. Sets are
 sorted arrays without duplicates, so that equal sets are equal arrays.
-Booleans and each modular type have their own storage size in compiled
-code, so a set holding one of them holds nothing else: joining it with
-anything different is the analysis error *forbidden merge*. (`std::int`
-is stored like a reference and merges freely.) The empty set means
-"nothing yet", which is also how the analysis says a slot is unreachable.
+Booleans, `std::int` and each modular type have their own storage size
+in compiled code (they are *restricted*), so a set holding one of them
+holds nothing else: joining it with anything different is the analysis
+error *forbidden merge*. The empty set means "nothing yet", which is also
+how the analysis says a slot is unreachable.
 
 Ported from `CCType.cs` of the T1 bootstrap (© 2019 Thomas Pornin, MIT;
 see `LICENSE-T1.md`).
@@ -64,9 +64,9 @@ instance : ToString Region where
     | .frame n k => s!"frame({n},{k})"
 
 /-- Whether values of this type need storage of their own: booleans and
-modular integers. -/
+integers. -/
 def restricted (t : TypeId) : Bool :=
-  t == TypeId.bool || (TypeId.kind? t).isSome
+  t == TypeId.bool || t == TypeId.int || (TypeId.kind? t).isSome
 
 /-- A set of abstract values, sorted, without duplicates. -/
 structure ASet where

@@ -1,0 +1,8 @@
+channel 0: 1
+led on
+channel 1: 102
+channel 2: 203
+led off
+channel 3: 304
+done
+host: 4 readings, LED off, 11 resumptions

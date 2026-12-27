@@ -119,6 +119,10 @@ def objectWords : M Unit := do
   exp "subtype?" #[ty, ty] .isSubtype
   exp "print" #[o] .print
   exp "println" #[o] .println
+  exp "read-byte" #[] .readByte
+  exp "eof?" #[] .atEof
+  exp "write-byte" #[TypeId.ofKind .u8] .writeByte
+  exp "yield" #[] .yield
 
 def interpreterWords : M Unit := do
   let str := (← get).strType
@@ -173,6 +177,7 @@ def interpreterWords : M Unit := do
   nat "concat" #[objs, objs] .concatObjects
   nat "check-type-elements" #[objs] .checkTypeElements
   nat "to-type-element" #[str] .toTypeElement
+  nat "add-extern" #[str, objs, objs, str] .addExtern
   nat "depth" #[] .depth
   exp "DEBUG" #[] (.native .debugStack)
 
