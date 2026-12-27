@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Conditional jumps are independent (the specification's example): y may
+# be read without having been written.
+: foo (bool) ->{ x } { y } x if 42 ->y then x if y println then ;
+: main () true foo ;

@@ -154,7 +154,7 @@ the transitive closure of the super-type edges. A depth-first search with
 the number of types as fuel, which bounds the length of any path in the
 DAG. -/
 def isSubtype (ts : Types) (a b : TypeId) : Bool :=
-  b == TypeId.object || go ts.infos.size [a] []
+  b == TypeId.object || go (ts.infos.size + 1) [a] []
 where
   go : Nat → List TypeId → List TypeId → Bool
     | 0, _, _ => false

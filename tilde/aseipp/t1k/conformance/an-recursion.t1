@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The call tree must be finite.
+: f (int) dup 0 > if 1 - f else drop then ;
+: main () 10 f ;

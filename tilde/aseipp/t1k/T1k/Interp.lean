@@ -196,18 +196,19 @@ def defineLocal (n : String) (ty : TypeId) : M Unit := do
 
 def defineLocalArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
   if len ≤ 0 then fail s!"invalid local array length {len}"
+  let aty ← arrayType ty false
   let b ← cur
   if b.auto then
     let c ← alloc (.chunk (Array.replicate len.toNat (Slot.init ty)))
     addLocal (n ++ "@") (.prim (.chunkGet c n))
     addLocal ("->" ++ n ++ "@") (.prim (.chunkPut c ty))
-    addLocal (n ++ "*") (.prim (.chunkView c))
+    addLocal (n ++ "*") (.prim (.chunkView c aty))
   else
     let a := b.arrays.size
     setCur { b with arrays := b.arrays.push { len := len.toNat, elem := ty, embedded := false } }
     addLocal (n ++ "@") (.getLocalIdx a)
     addLocal ("->" ++ n ++ "@") (.putLocalIdx a ty)
-    addLocal (n ++ "*") (.viewLocal a)
+    addLocal (n ++ "*") (.viewLocal a aty)
 
 def defineLocalEmbed (n : String) (ty : TypeId) : M Unit := do
   unless (← get).types.isEmbeddable ty do fail s!"cannot embed type {← typeName ty}"
@@ -223,18 +224,19 @@ def defineLocalEmbed (n : String) (ty : TypeId) : M Unit := do
 def defineLocalEmbedArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
   if len ≤ 0 then fail s!"invalid local array length {len}"
   unless (← get).types.isEmbeddable ty do fail s!"cannot embed type {← typeName ty}"
+  let aty ← arrayType ty true
   let b ← cur
   if b.auto then
     let mut refs : Array Slot := #[]
     for _ in [0:len.toNat] do refs := refs.push (some (.ref (← instantiate ty)))
     let c ← alloc (.chunk refs)
     addLocal (n ++ "@&") (.prim (.chunkGet c n))
-    addLocal (n ++ "*") (.prim (.chunkView c))
+    addLocal (n ++ "*") (.prim (.chunkView c aty))
   else
     let a := b.arrays.size
     setCur { b with arrays := b.arrays.push { len := len.toNat, elem := ty, embedded := true } }
     addLocal (n ++ "@&") (.refLocalIdx a)
-    addLocal (n ++ "*") (.viewLocal a)
+    addLocal (n ++ "*") (.viewLocal a aty)
 
 /-! ## Nested interpreters and function definitions -/
 
@@ -543,9 +545,9 @@ def exec (op : Op) : M Unit := do
     let c ← localChunk a
     let j ← chunkIndex c (← popInt)
     push (← readSlot (← chunkAt c)[j]! "local instance")
-  | .viewLocal a => do
+  | .viewLocal a aty => do
     let c ← localChunk a
-    let dst ← popRef
+    let (dst, _) ← popArray aty
     heapU fun h => h.viewChunk dst c
   | .jump t => do let f ← topFrame; setTopFrame { f with ip := t }
   | .jumpIf t => do

@@ -6,11 +6,14 @@ import T1k
 /-!
 # t1k
 
-    t1k [--kernel FILE] [--int-bits N] FILE...
+    t1k [--kernel FILE] [--int-bits N] [--no-heap] [--analyze NAME]... FILE...
 
 Interprets the kernel, then each file in turn. The kernel is `--kernel`,
 else `$T1K_KERNEL`, else `kern.t1` beside the executable or in
-`../share/t1k/` from it.
+`../share/t1k/` from it. Then, for each `--analyze NAME`, runs the flow
+analysis from the function NAME (qualified with `def` if it has no
+namespace), as compiling it would, for a target with a heap unless
+`--no-heap`.
 
 This is the only place with effects: the machine itself is a pure function,
 and this loop runs it, a batch of steps at a time, printing its output in
@@ -22,15 +25,19 @@ open T1k
 structure Options where
   kernel : Option System.FilePath := none
   intBits : Nat := 32
+  heap : Bool := true
+  analyze : List String := []
   files : List System.FilePath := []
 
 def usage : IO UInt32 := do
-  IO.eprintln "usage: t1k [--kernel FILE] [--int-bits N] FILE..."
+  IO.eprintln "usage: t1k [--kernel FILE] [--int-bits N] [--no-heap] [--analyze NAME]... FILE..."
   return 2
 
 def parseArgs : List String → Options → Except String Options
-  | [], o => .ok { o with files := o.files.reverse }
+  | [], o => .ok { o with files := o.files.reverse, analyze := o.analyze.reverse }
   | "--kernel" :: f :: rest, o => parseArgs rest { o with kernel := some f }
+  | "--no-heap" :: rest, o => parseArgs rest { o with heap := false }
+  | "--analyze" :: n :: rest, o => parseArgs rest { o with analyze := n :: o.analyze }
   | "--int-bits" :: n :: rest, o =>
     match n.toNat? with
     | some b => if 2 ≤ b && b ≤ 64 then parseArgs rest { o with intBits := b }
@@ -77,11 +84,16 @@ def main (args : List String) : IO UInt32 := do
   | .ok o =>
     if o.files.isEmpty then return ← usage
     let kernel ← findKernel o
-    let some m := (Machine.boot { intBits := o.intBits }).toOption
+    let some m := (Machine.boot { intBits := o.intBits, heap := o.heap }).toOption
       | IO.eprintln "kernel initialization failed"; return 1
     let mut m := m
     for f in kernel :: o.files do
       match ← runFile m f with
       | .ok m' => m := m'
       | .error e => IO.eprintln s!"error: {e}"; return 1
+    for n in o.analyze do
+      let entry := if Name.isQualified n then n else Name.qualify "def" n
+      match Analysis.analyze m entry with
+      | .ok r => IO.println s!"{entry}: accepted ({r.functions.size} functions, {r.nodes.size} call nodes)"
+      | .error e => IO.eprintln s!"error: analysis of {entry}: {e}"; return 1
     return 0

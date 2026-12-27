@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Fletcher-16. Modular integer types wrap around and never fail, and there
+# are no implicit conversions: bytes become u16 with ^u16.
+
+# ( s -- sum )
+: fletcher16 (string)
+    ->{ s }
+    0u16 0u16 ->{ a b }
+    s length 0 do i
+        i s @ ^u16 a + 255u16 % ->a
+        b a + 255u16 % ->b
+    loop
+    b 8 << a or ;
+
+: main ()
+    "abcde" fletcher16 println
+    "abcdef" fletcher16 println
+    "abcdefgh" fletcher16 println ;
+
+main

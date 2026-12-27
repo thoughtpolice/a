@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Booleans and modular integers only merge with themselves.
+: main () true if 1u8 else 2i8 then drop ;

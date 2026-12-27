@@ -9,6 +9,8 @@ depot.lean.library(
     name = "t1k-lib",
     srcs = [
         "T1k.lean",
+        "T1k/Analysis/Domain.lean",
+        "T1k/Analysis/Flow.lean",
         "T1k/Arith.lean",
         "T1k/Code.lean",
         "T1k/Dispatch.lean",
@@ -19,6 +21,7 @@ depot.lean.library(
         "T1k/Literal.lean",
         "T1k/Machine.lean",
         "T1k/Name.lean",
+        "T1k/Semantics/Basic.lean",
         "T1k/Types.lean",
         "T1k/Value.lean",
     ],
@@ -43,6 +46,7 @@ depot.lean.test(
         "Tests/Arith.lean",
         "Tests/Code.lean",
         "Tests/Dispatch.lean",
+        "Tests/Domain.lean",
         "Tests/Heap.lean",
         "Tests/Interp.lean",
         "Tests/Lexer.lean",
@@ -65,15 +69,20 @@ depot.export_file(
 
 depot.filegroup(
     name = "conformance-files",
-    srcs = glob(["conformance/*"]),
+    srcs = glob([
+        "conformance/*",
+        "examples/*",
+    ]),
 )
 
-# The language, end to end: each conformance/NAME.t1 run by t1k with the
-# kernel, its output compared with NAME.out (or its error with NAME.err).
+# The language, end to end: each conformance/NAME.t1 and examples/NAME.t1
+# run by t1k with the kernel, its output compared with NAME.out (or its
+# error with NAME.err).
 depot.command_test(
     name = "conformance",
     script = """
         files="$(location :conformance-files)"
-        "$files/conformance/run.sh" "$(exe :t1k)" "$(location :kern)" "$files/conformance"
+        "$files/conformance/run.sh" "$(exe :t1k)" "$(location :kern)" \\
+            "$files/conformance" "$files/examples"
     """,
 )

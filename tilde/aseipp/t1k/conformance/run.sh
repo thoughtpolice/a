@@ -8,7 +8,8 @@
 #
 # For every NAME.t1 in each DIR, the expected standard output is NAME.out.
 # If NAME.err exists, the program must fail, and its standard error must
-# contain the first line of NAME.err.
+# contain the first line of NAME.err. If NAME.args exists, its words are
+# passed to t1k before the file (--analyze main, say).
 set -euo pipefail
 
 bin=$1
@@ -25,7 +26,9 @@ for dir in "$@"; do
     count=$((count + 1))
     base=${t%.t1}
     status=0
-    "$bin" --kernel "$kernel" "$t" >"$tmp/out" 2>"$tmp/err" || status=$?
+    args=()
+    if [ -f "$base.args" ]; then read -r -a args <"$base.args"; fi
+    "$bin" --kernel "$kernel" "${args[@]}" "$t" >"$tmp/out" 2>"$tmp/err" || status=$?
     if [ -f "$base.err" ]; then
       want=$(head -n 1 "$base.err")
       if [ "$status" -eq 0 ] || ! grep -qF -- "$want" "$tmp/err"; then

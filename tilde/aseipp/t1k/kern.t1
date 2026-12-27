@@ -521,7 +521,8 @@ struct any-list <export> end
 # Metaprogramming
 #
 # The natives that immediate functions build code with, exported so that
-# programs can define their own syntax.
+# programs can define their own syntax (see examples/syntax.t1): reading
+# tokens, compiling constants and calls, the control-flow stack, locals.
 
 export next-token
 export pushback-token
@@ -531,3 +532,20 @@ export literal
 export compile-call
 export interpret-name
 export run-interpreter
+export define-local
+export define-local-array
+export define-local-embed
+export define-local-embed-array
+export do-local
+export cs-ahead
+export cs-ahead-if
+export cs-ahead-ifnot
+export cs-resolve
+export cs-mark
+export cs-again
+export cs-again-if
+export cs-again-ifnot
+export cs-roll
+export cs-pick
+export cs-drop
+export compile-ret

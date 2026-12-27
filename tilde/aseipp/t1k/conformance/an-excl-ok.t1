@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Exclusivity: a function may write what it is given, through one argument;
+# copies of the reference left further down the stack do not count.
+struct box v int end
+: incr (box) dup v 1 + swap ->v ;
+: copy-v (box box) ->{ dst src } src v dst ->v ;
+: main ()
+    local a && box b && box end
+    1 a& ->v 2 b& ->v
+    a& incr a& dup incr drop
+    a& b& copy-v
+    b& v println ;

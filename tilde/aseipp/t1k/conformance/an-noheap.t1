@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Without a heap, compiled code cannot allocate.
+: main () (u8 array) new drop ;

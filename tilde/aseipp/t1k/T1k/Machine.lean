@@ -333,11 +333,11 @@ def registerStructAccessors (t : TypeId) : M Unit := do
       registerPrim (deco "Z->" "@") #[int, t] (.fieldsClear t e.off (Slot.init ft))
       registerPrim (deco "" "@?") #[int, t] (.fieldsTest t e.off)
       let aty ← arrayType ft false
-      registerPrim (deco "" "*") #[aty, t] (.arrayView t e.off)
+      registerPrim (deco "" "*") #[aty, t] (.arrayView t e.off aty)
     | .embeds _ et =>
       registerPrim (deco "" "@&") #[int, t] (.embedsRef t e.off)
       let aty ← arrayType et true
-      registerPrim (deco "" "*") #[aty, t] (.arrayView t e.off)
+      registerPrim (deco "" "*") #[aty, t] (.arrayView t e.off aty)
 
 /-- Closes a type (and what it embeds), registering accessors. -/
 def closeType (t : TypeId) : M Unit := do
@@ -570,9 +570,9 @@ def runtime (p : Prim) : M Unit := do
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
     push (← readSlot (← chunkAt c)[j]! "embedded instance")
-  | .arrayView owner arr => do
+  | .arrayView owner arr aty => do
     let p ← parts owner
-    let dst ← popRef
+    let (dst, _) ← popArray aty
     heapU fun h => h.viewChunk dst p.arrays[arr]!
   | .arrMake ty => do
     let (a, _) ← popArray ty
@@ -641,8 +641,8 @@ def runtime (p : Prim) : M Unit := do
     let v ← pop
     needsWrite v ty "a local array"
     chunkSet c j (some v)
-  | .chunkView c => do
-    let dst ← popRef
+  | .chunkView c aty => do
+    let (dst, _) ← popArray aty
     heapU fun h => h.viewChunk dst c
   | _ => fail "interpreter primitive outside the interpreter"
 

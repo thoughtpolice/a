@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Every call must resolve.
+: main () 1 2u8 + drop ;

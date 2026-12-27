@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Stack depths must agree where paths meet.
+: main () true if 1 then ;

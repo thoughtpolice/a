@@ -52,6 +52,9 @@ t1k --kernel tilde/aseipp/t1k/kern.t1 program.t1
 
 `t1k` finds the kernel through `--kernel`, `$T1K_KERNEL`, or beside the
 executable. `--int-bits N` sets the width of `std::int` (default 32).
+`--analyze NAME` runs the compiler's flow analysis from the function NAME
+after interpretation, and `--no-heap` analyses for a target without a
+heap. The examples start with [examples/hello.t1](examples/hello.t1).
 
 Tests:
 
@@ -71,10 +74,10 @@ output).
 | Values and arithmetic (`int` checked at the target's width, modular types as bit vectors) | done |
 | Types: structures, embedding, extension, arrays as views, sub-typing | done |
 | Multiple dispatch | done |
-| Interpreter (a pure transition system), native kernel, `kern.t1` | done |
-| Flow analysis, regions, exclusivity | next |
-| Threaded-code C back end, then direct C | planned |
-| Denotational semantics and proofs | planned |
+| Interpreter (a pure transition system), native kernel, `kern.t1` with lists | done |
+| Flow analysis: dispatch, initialization, regions and escapes, read-only constants, exclusivity (`t1k --analyze main`) | done |
+| Threaded-code C back end, then direct C | next |
+| Formal semantics: first theorems (`T1k/Semantics/`); denotation and adequacy | started |
 | Self-hosted compiler | planned |
 
 ## Layout
@@ -86,6 +89,7 @@ output).
 | `kern.t1` | the kernel |
 | `Tests/` | Lean unit tests |
 | `conformance/` | T1K programs and their expected output |
+| `examples/` | commented example programs, also checked by the conformance test |
 | `docs/` | design documents |
 
 Parts of T1K are derived from the T1 bootstrap and kernel, © 2019 Thomas

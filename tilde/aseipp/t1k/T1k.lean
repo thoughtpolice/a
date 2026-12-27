@@ -1,6 +1,8 @@
 -- SPDX-FileCopyrightText: © 2026 Austin Seipp
 -- SPDX-License-Identifier: Apache-2.0
 
+import T1k.Analysis.Domain
+import T1k.Analysis.Flow
 import T1k.Arith
 import T1k.Code
 import T1k.Dispatch
@@ -11,6 +13,7 @@ import T1k.Lexer
 import T1k.Literal
 import T1k.Machine
 import T1k.Name
+import T1k.Semantics.Basic
 import T1k.Types
 import T1k.Value
 

@@ -87,7 +87,7 @@ inductive Prim
   | fieldsTest (owner : TypeId) (arr : Nat)
   | embedsRef (owner : TypeId) (arr : Nat)
   /-- `x*`: makes an array instance a view of an embedded array. -/
-  | arrayView (owner : TypeId) (arr : Nat)
+  | arrayView (owner : TypeId) (arr : Nat) (aty : TypeId)
   -- Array accessors, by array type.
   | arrMake (t : TypeId) | arrSub (t : TypeId) | arrSubSelf (t : TypeId)
   | arrIsInit (t : TypeId) | arrLength (t : TypeId) | arrGet (t : TypeId) | arrPut (t : TypeId)
@@ -99,7 +99,7 @@ inductive Prim
   -- element for an array.
   | slotGet (c : Addr) (name : String) | slotPut (c : Addr) (ty : TypeId)
   | chunkGet (c : Addr) (name : String) | chunkPut (c : Addr) (ty : TypeId)
-  | chunkView (c : Addr)
+  | chunkView (c : Addr) (aty : TypeId)
   -- The interpreter.
   /-- One step of the interpreter loop of builder `level`, which stops at
   token `stop` (`none`: at the end of the source). -/
@@ -124,8 +124,8 @@ inductive Op
   | refLocal (i : Nat)
   /-- A reference to an instance of local instance array `a`, by popped index. -/
   | refLocalIdx (a : Nat)
-  /-- `x*` on local array `a`. -/
-  | viewLocal (a : Nat)
+  /-- `x*` on local array `a`, viewed as array type `aty`. -/
+  | viewLocal (a : Nat) (aty : TypeId)
   | jump (target : Nat)
   | jumpIf (target : Nat)
   | jumpIfNot (target : Nat)

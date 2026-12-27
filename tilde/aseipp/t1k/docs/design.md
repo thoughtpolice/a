@@ -152,11 +152,30 @@ T1K is T1 with the following changes. Each one has a conformance test.
   the implicit `drop` in `endcase`), and the kernel adds `until`,
   `ifnot`, `do`-style counted loops, `tuck`, `nip`, `2dup` and the like.
 
+### Library
+
+- Growable lists `(T list)` are created by `list`, in the kernel. They are
+  not sub-types of `(T array)` as T1 planned: making them so would make
+  every array and list function ambiguous on lists. They are sub-types of
+  `any-list`, the operations are written once on it, and `items` gives an
+  array view of the elements.
+- `x*` checks that the array it initializes has the element type of the
+  storage it is made to view.
+
 ### Semantics fixes
 
 All run-time defects of the bootstrap are fixed (review section 4): typed
 buffers start at zero, `Z->@` clears, `@?` honours view offsets,
 `run-interpreter` stops at its argument.
+
+### The analysis
+
+- Local *variables* are proved initialized before they are read, as in T1.
+  Elements of local *arrays* are checked when read, like array elements
+  and fields: the bootstrap's attempt to prove them initialized was unsound
+  (defect 17), and a sound proof would have to reason about indices.
+- `pick` and `roll` need a constant depth in compiled code (the analysis
+  tracks integer constants), since the shape of the stack must be known.
 
 ## 4. Memory model: regions and exclusivity
 
@@ -326,15 +345,13 @@ layout computation and the arena accounting in the interpreter.
 
 Each step is a series of small commits with tests.
 
-1. Documents (this one, the review).
-2. Lean core: names, lexer, literals, values, arithmetic, types, heap,
-   dispatch, code, machine, natives, interpreter loop, driver.
-3. `kern.t1`: the bootstrap kernel, then the syntax moved out of the
-   natives, then the expanded library (control flow, locals, strings,
-   arrays, lists, maps, formatting), each word documented.
-4. Examples and a conformance suite run by Buck.
-5. Flow analysis with regions and capabilities, then exclusivity.
-6. Threaded VM back end and C runtime, then direct C.
-7. Semantics: denotation, adequacy, the lemmas of section 5, then
-   soundness.
-8. The self-hosted compiler ([selfhost.md](selfhost.md)).
+| Step | State |
+| --- | --- |
+| 1. Documents (this one, the review, the kernel ABI, the self-hosting plan) | done |
+| 2. Lean core: names, lexer, literals, values, arithmetic, types, heap, dispatch, code, machine, natives, interpreter loop, driver | done |
+| 3. `kern.t1`: the bootstrap kernel, the syntax moved out of the natives, stack words, counted loops, strings, lists | done; maps, byte buffers and formatting next |
+| 4. Examples and a conformance suite run by Buck | done (`examples/`, `conformance/`) |
+| 5. Flow analysis with regions, then exclusivity (`t1k --analyze`) | done; read-only views, `freeze`, arenas and `copy` next |
+| 6. Threaded VM back end and C runtime, then direct C | next |
+| 7. Semantics: first lemmas (`T1k.Semantics.Basic`), then denotation, adequacy, the rest of section 5, soundness | started |
+| 8. The self-hosted compiler ([selfhost.md](selfhost.md)) | planned |
