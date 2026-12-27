@@ -145,8 +145,15 @@ def ofKind : IntKind → TypeId
 /-- The number of basic types. -/
 def basicCount : Nat := 12
 
+/-- The kind of a modular type, the inverse of `ofKind`. -/
 def kind? (t : TypeId) : Option IntKind :=
-  IntKind.all.find? (ofKind · == t)
+  match t with
+  | 4 => some .u8 | 5 => some .u16 | 6 => some .u32 | 7 => some .u64
+  | 8 => some .i8 | 9 => some .i16 | 10 => some .i32 | 11 => some .i64
+  | _ => none
+
+theorem kind?_ofKind (k : IntKind) : kind? (ofKind k) = some k := by
+  cases k <;> rfl
 
 end TypeId
 
@@ -166,6 +173,16 @@ namespace Value
 /-- A modular integer from any integer, reduced modulo 2^width. -/
 def ofInt (k : IntKind) (n : Int) : Value :=
   .word k (BitVec.ofInt k.width n)
+
+/-- A byte as a `std::u8`, without the reduction `ofInt` computes. -/
+def ofByte (b : UInt8) : Value :=
+  .word .u8 b.toBitVec
+
+theorem ofByte_eq (b : UInt8) : ofByte b = ofInt .u8 b.toNat := by
+  simp [ofByte, ofInt, IntKind.width]
+
+/-- A boolean. Both are constants, so that pushing one allocates nothing. -/
+@[inline] def ofBool (b : Bool) : Value := if b then .bool true else .bool false
 
 /-- The value with a read-only capability, if it is a reference. -/
 def readonly : Value → Value

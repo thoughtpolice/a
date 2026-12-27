@@ -130,8 +130,9 @@ def cStringPieces (s : String) (width : Nat) : List String := Id.run do
 /-- A C string literal. -/
 def cString (s : String) : String := " ".intercalate (cStringPieces s 1000)
 
-/-- Text for inside a comment. -/
-def cComment (s : String) : String := s.replace "*/" "*\\/"
+/-- Text for inside a C comment: neither `*/`, which would end it, nor
+`/*`, which compilers warn about. -/
+def cComment (s : String) : String := (s.replace "*/" "*\\/").replace "/*" "/\\*"
 
 def plural (n : Nat) (word : String) : String :=
   s!"{n} {word}" ++ (if n == 1 then "" else "s")

@@ -196,19 +196,31 @@ theorem foldl_insert_of_subset (s : ASet) (vs : List AVal) (h : ∀ v ∈ vs, s.
     rw [insert_of_contains (h v (by simp))]
     exact ih fun w hw => h w (by simp [hw])
 
+/-- A sorted array adds nothing to itself. -/
+theorem extraFrom_self (a : Array AVal) : ∀ (n i : Nat), a.size - i = n → extraFrom a a i i = 0 := by
+  intro n
+  induction n with
+  | zero =>
+    intro i h
+    have hi : ¬ i < a.size := by omega
+    rw [extraFrom]
+    simp [hi]
+    omega
+  | succ n ih =>
+    intro i h
+    have hi : i < a.size := by omega
+    rw [extraFrom]
+    simp only [hi, dite_true, beq_self_eq_true, ite_true]
+    exact ih (i + 1) (by omega)
+
 /-- Joining a set with itself changes nothing. -/
 theorem join_self (ts : Types) (s : ASet) : join ts s s = .ok s := by
-  have hsub : ∀ v ∈ s.vals.toList, s.contains v = true := fun v hv => by
-    simp only [contains, Array.contains_iff_mem]
-    exact Array.mem_toList_iff.mp hv
-  have hf : s.vals.foldl insert s = s := by
-    rw [← Array.foldl_toList]
-    exact foldl_insert_of_subset _ _ hsub
+  have he0 : extraFrom s.vals s.vals 0 0 = 0 := extraFrom_self s.vals s.vals.size 0 (by omega)
   unfold join
   by_cases he : s.isEmpty
   · simp only [he, ↓reduceIte]
     rfl
-  · cases hr : s.restrictedType? <;> simp [he, hr, hf] <;> rfl
+  · cases hr : s.restrictedType? <;> simp [he, hr, he0] <;> rfl
 
 end Analysis.ASet
 

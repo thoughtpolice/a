@@ -134,7 +134,7 @@ def registrations (m : Machine) : Std.HashMap FnId String := Id.run do
   return names
 
 def op (m : Machine) (names : Std.HashMap FnId String) : Op → DumpM String
-  | .call n => return s!"call {n}"
+  | .call n _ => return s!"call {n}"
   | .callFn f => return s!"callfn {names.getD f s!"#{f}"}"
   | .const v => return s!"const {← value m v}"
   | .getLocal i => return s!"getlocal {i}"

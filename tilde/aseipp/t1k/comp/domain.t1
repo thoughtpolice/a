@@ -81,7 +81,7 @@ end
 : av-region-text (aval) ->{ v } v rk v ra v rb region-text ;
 
 # Whether values of a type need storage of their own: booleans, integers.
-: restricted? (int) ->{ t } t t-bool = t t-int = or t type-ik 0 >= or ;
+: restricted? (int) ->{ t } t t-bool >= t t-i64 <= and t t-type <> and ;
 
 # ----------------------------------------------------------------------------
 # Sets
@@ -137,7 +137,12 @@ end
 # ( s -- t ) The restricted type of a set, or -1.
 : as-restricted ((aval array))
     ->{ s }
-    s length 0 do i  i s @ aty restricted? if i s @ aty ret then  loop
+    # Sorted by type first: past the restricted types' numbers, none follows.
+    s length 0 do i
+        i s @ aty ->{ t }
+        t restricted? if t ret then
+        t t-i64 > if -1 ret then
+    loop
     -1 ;
 
 # ( s -- types ) The types of a set, each once, in order.
@@ -164,8 +169,15 @@ end
 
 # ( a b ts -- s grew msg ) The union, whether it holds more than a, or the
 # forbidden-merge error. Not grown, it is a itself.
+#
+# Most joins meet the set already there, or one holding the same values,
+# since values are never changed and so are shared. = on arrays compares
+# their elements, and on structures references: when it holds, both sets
+# hold the same values, the union is a, and a set never conflicts with
+# itself. It costs a fraction of a merge, which compares field by field.
 : as-join-grew ((aval array) (aval array) types)
     ->{ a b ts }
+    a b = if a false "" ret then
     b length 0 = if a false "" ret then
     a length 0 = if b true "" ret then
     a as-restricted ->{ x }  b as-restricted ->{ y }
@@ -205,9 +217,11 @@ end
     repeat
     out true ;
 
-# ( a b ts -- s msg ) The union, or the forbidden-merge error.
+# ( a b ts -- s msg ) The union, or the forbidden-merge error; the same
+# values are a at once, as above.
 : as-join ((aval array) (aval array) types)
     ->{ a b ts }
+    a b = if a "" ret then
     a length 0 = if b "" ret then
     b length 0 = if a "" ret then
     a as-restricted ->{ x }  b as-restricted ->{ y }

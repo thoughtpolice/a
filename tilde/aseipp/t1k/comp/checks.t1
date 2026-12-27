@@ -62,25 +62,27 @@
     n (int array) new make ->{ mark }
     1 0 mark ->@
     (int list) new ->{ post }
-    (int list) new ->{ tn }  (int list) new ->{ tj }
-    0 tn push  0 tj push
+    # The walk's stack: each node, the next of its calls, and its calls in
+    # order, sorted once.
+    (int list) new ->{ tn }  (int list) new ->{ tj }  ((int list) list) new ->{ tc }
+    0 tn push  0 tj push  0 a anode-of calls-sorted tc push
     begin tn length 0 > while
         tn length 1 - ->{ top }
         top tn @ ->{ i }  top tj @ ->{ j }
         i a anode-of ->{ x }
-        x calls-sorted ->{ cs }
+        top tc @ ->{ cs }
         j cs length < if
             j 1 + top tj ->@
             j cs @ x ch-node @ ->{ k }
             k a anode-of stale ifnot
                 k mark @ 0 = if
-                    1 k mark ->@  k tn push  0 tj push
+                    1 k mark ->@  k tn push  0 tj push  k a anode-of calls-sorted tc push
                 else k mark @ 1 = if
                     post "unbounded recursion through " k a anode-of acode bname + " (the call graph must be acyclic)" + ret
                 then then
             then
         else
-            2 i mark ->@  i post push  tn pop drop  tj pop drop
+            2 i mark ->@  i post push  tn pop drop  tj pop drop  tc pop drop
         then
     repeat
     (int list) new ->{ out }

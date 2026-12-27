@@ -141,7 +141,10 @@ structure AState where
   point go through, so that what they report depends on the program only,
   not on how a hash map orders its keys. -/
   cellOrder : Array Key := #[]
-  readers : Std.HashMap Key (Array (NodeId × Nat)) := {}
+  /-- The readers of each cell, in the order they first read it, and as a
+  set: a cell of a large program has thousands, which the array alone
+  would scan on every read. -/
+  readers : Std.HashMap Key (Array (NodeId × Nat) × Std.HashSet (NodeId × Nat)) := {}
   queue : Array (NodeId × Nat) := #[]
   queued : Std.HashSet (NodeId × Nat) := {}
   walked : Std.HashSet Addr := {}
@@ -263,7 +266,7 @@ def primText (m : Machine) (p : Prim) : String :=
 /-- An opcode, for messages: as the code dump writes it, which another
 implementation can write too. -/
 def opText (m : Machine) : Op → String
-  | .call n => s!"call {n}"
+  | .call n _ => s!"call {n}"
   | .callFn f => s!"callfn {(m.fns[f]?.map Fn.name).getD "?"}"
   | .const v => s!"const {valueText m v}"
   | .getLocal i => s!"getlocal {i}"
@@ -337,10 +340,13 @@ def outlivesM (a b : Region) : AM Bool := do
 /-! ## The abstract heap -/
 
 def readCell (k : Key) (reader : NodeId × Nat) : AM ASet := do
-  unless ((← get).readers.getD k #[]).contains reader do
+  let known := match (← get).readers.get? k with
+    | some (_, set) => set.contains reader
+    | none => false
+  unless known do
     modify fun s => { s with readers := s.readers.alter k fun
-      | some rs => some (rs.push reader)
-      | none => some #[reader] }
+      | some (rs, set) => some (rs.push reader, set.insert reader)
+      | none => some (#[reader], ({} : Std.HashSet (NodeId × Nat)).insert reader) }
   return (← get).cells.getD k {}
 
 def joinCell (k : Key) (v : ASet) : AM Unit := do
@@ -350,7 +356,8 @@ def joinCell (k : Key) (v : ASet) : AM Unit := do
   if new != old then
     let order := if s.cells.contains k then s.cellOrder else s.cellOrder.push k
     set { s with cells := s.cells.insert k new, cellOrder := order }
-    for (n, pc) in s.readers.getD k #[] do enqueue n pc
+    if let some (rs, _) := s.readers.get? k then
+      for (n, pc) in rs do enqueue n pc
 
 /-- The element type of an array type. -/
 def elemOf (t : TypeId) : AM TypeId := do
@@ -500,7 +507,7 @@ def keyOf (keepLits : Bool) (s : ASet) : ASet :=
 /-- Whether code uses `pick` or `roll`. -/
 def usesPick (c : Code) : Bool :=
   c.ops.any fun
-    | .call "std::pick" | .call "std::roll" | .prim .pick | .prim .roll => true
+    | .call "std::pick" _ | .call "std::roll" _ | .prim .pick | .prim .roll => true
     | _ => false
 
 /-- The node that analyses `f` (code `c`) for a call from opcode `pc` of
@@ -1012,7 +1019,7 @@ def visit (n pc : Nat) : AM Unit := do
       for (c, cpc) in x.sites do enqueue c cpc
   | .prim p => do
     if let some r ← prim n pc st.stack p then next r
-  | .call name => do
+  | .call name _ => do
     -- Dispatch looks at as many slots as the longest parameter list: those
     -- the callers keep, too, when they may give them.
     let need := Dispatch.maxArity ((← get).m.registry.get name)
@@ -1200,7 +1207,7 @@ def primWrites (s : AState) (stack : AStack) : Prim → List Region
 /-- The primitives a call opcode may run, each with the stack it gets. -/
 def primTargets (s : AState) (op : Op) (stack : AStack) : List (Prim × AStack) :=
   let targets : Array (FnId × AStack) := match op with
-    | .call name => match resolveCallIn s.m name stack with
+    | .call name _ => match resolveCallIn s.m name stack with
       | .ok ts => ts
       | .error _ => #[]
     | .callFn f => #[(f, stack)]
@@ -1213,7 +1220,7 @@ def primTargets (s : AState) (op : Op) (stack : AStack) : List (Prim × AStack) 
 def writes (s : AState) (st : State) (n : NodeId) (code : Code) (op : Op) : List Region :=
   match op with
   | .prim p => primWrites s st.stack p
-  | .call _ | .callFn _ => (primTargets s op st.stack).flatMap fun (p, stack) => primWrites s stack p
+  | .call .. | .callFn _ => (primTargets s op st.stack).flatMap fun (p, stack) => primWrites s stack p
   | .viewLocal _ _ => (st.stack[0]?.map places).getD []
   | .putLocalIdx a _ => [.frame n (code.embedTypes.size + a)]
   | _ => []
@@ -1238,7 +1245,7 @@ def checkExclusivity (s : AState) (order : Array NodeId) : Except String Unit :=
         | .putLocal .. | .getLocalIdx _ | .refLocalIdx _ | .viewLocal .. | .jumpIf _
         | .jumpIfNot _ => 1
         | .putLocalIdx .. => 2
-        | .call _ | .callFn _ =>
+        | .call .. | .callFn _ =>
           let codeUse := (x.children.filter (·.1.1 == pc)).foldl
             (fun acc (_, k) => Nat.max acc cons[k]!) 0
           (primTargets s op st.stack).foldl (fun acc (p, stack) =>
@@ -1368,7 +1375,7 @@ def checkFreeze (s : AState) (order : Array NodeId) : Except String Unit := do
   let isFreeze (op : Op) (st : State) : Bool := match op with
     | .prim .freeze => true
     -- Only `std::freeze` may resolve to it: names are qualified.
-    | .call "std::freeze" | .callFn _ =>
+    | .call "std::freeze" _ | .callFn _ =>
       (primTargets s op st.stack).any fun (p, _) => (p matches .freeze)
     | _ => false
   let mut freezes : Array (NodeId × Nat) := #[]

@@ -223,7 +223,11 @@ end
     ->{ x n pc a }
     x a cell-of ->{ c }
     n pc pack ->{ me }
-    me c rset @? ifnot  me c creaders push  true me c rset ->@  then
+    # Most reads repeat the last reader's, which is then not looked up.
+    c creaders ->{ rs }
+    rs length ->{ m }
+    m 0 > if m 1 - rs @ me = if c cset ret then then
+    me c rset @? ifnot  me rs push  true me c rset ->@  then
     c cset ;
 
 : join-cell (ckey (aval array) an)
@@ -451,6 +455,10 @@ end
 : key-of (bool (aval array))
     ->{ keep s }
     keep if s ret then
+    # Without constants, it is the set as it is.
+    false ->{ lits }
+    s length 0 do i  i s @ haslit if  true ->lits  s length ->i  then  loop
+    lits ifnot s ret then
     as-empty ->{ out }
     s length 0 do i
         i s @ ->{ v }
@@ -506,6 +514,8 @@ end
                 cur a anode-of ->{ y }
                 y afn f = if cnt 1 + ->cnt then
                 y site-n ->cur
+            else
+                a nodes length 1 + ->i
             then
         loop
         cnt 5 >= if
@@ -524,7 +534,7 @@ end
     k a anode-of ->{ kx }
     false ->{ known }
     kx sites-n length 0 do i
-        i kx sites-n @ n = i kx sites-pc @ pc = and if true ->known then
+        i kx sites-n @ n = i kx sites-pc @ pc = and if  true ->known  kx sites-n length ->i  then
     loop
     known ifnot  n kx sites-n push  pc kx sites-pc push  then
     n a anode-of ->{ nx }
@@ -1133,6 +1143,45 @@ struct targets
     tstack (((aval array) array) list)
 end
 
+# ( f combo w -- fn msg ) What a call of f resolves to for these argument
+# types, bottom first, as the machine caches it (resolve).
+: resolve-combo (fname (int array) world)
+    ->{ fnr combo w }
+    combo length ->{ k }
+    k 4 <= w wtypes tcount 32767 < and ->{ cacheable }
+    0 ->{ key }
+    cacheable if
+        w stamp ->{ st0 }
+        fnr stamp st0 <> if  fnr cache clear  st0 fnr ->stamp  then
+        k 0 do i  key 32768 * i combo @ 1 + + ->key  loop
+        -1 key fnr cache get-or ->{ hit }
+        hit 0 >= if hit "" ret then
+    then
+    fnr combo w wtypes resolve-call ->{ f msg }
+    msg length 0 > if f msg ret then
+    cacheable if f key fnr cache ->@ then
+    f "" ;
+
+# ( s ts -- s' ) The values of s whose type is one of ts, in order (spec's
+# filter): s itself when none is left out.
+: as-only ((aval array) (int list))
+    ->{ s ts }
+    0 ->{ n }
+    s length 0 do i
+        i s @ aty ->{ t }
+        ts length 0 do m  m ts @ t = if  n 1 + ->n  ts length ->m  then  loop
+    loop
+    n s length = if s ret then
+    n (aval array) new make ->{ out }
+    0 ->n
+    s length 0 do i
+        i s @ aty ->t
+        ts length 0 do m
+            m ts @ t = if  i s @ n out ->@  n 1 + ->n  ts length ->m  then
+        loop
+    loop
+    out ;
+
 # ( f st w -- targets msg ) Resolves a call of f for every combination of
 # the types its arguments may have (spec's resolveCallIn).
 : resolve-targets (fname ((aval array) array) world)
@@ -1140,6 +1189,23 @@ end
     targets new ->{ out }  (int list) new out ->tfn  (((aval array) array) list) new out ->tstack
     fnr regs length 0 = if out "no such function: " fnr name + ret then
     fnr arity st length min ->{ k }
+    # Most calls see one type in each slot: one combination, one target, and
+    # nothing to narrow (a set's values are sorted by type first).
+    true ->{ single }
+    k 0 do i
+        i st @ ->{ sl }
+        sl length 0 = if false ->single else
+            0 sl @ aty  sl length 1 - sl @ aty <> if false ->single then
+        then
+    loop
+    single if
+        k (int array) new make ->{ one }
+        k 0 do i  0 k 1 - i - st @ @ aty i one ->@  loop
+        fnr one w resolve-combo ->{ f1 m1 }
+        m1 length 0 > if out m1 ret then
+        f1 out tfn push  st out tstack push
+        out "" ret
+    then
     # The types of each of the top k slots, bottom first.
     ((int list) list) new ->{ tys }
     k 0 do i  k 1 - i - st @ as-types tys push  loop
@@ -1153,21 +1219,8 @@ end
         begin
             k (int array) new make ->{ combo }
             k 0 do i  i digits @ i tys @ @ i combo ->@  loop
-            # What the call resolves to, as the machine caches it (resolve).
-            k 4 <= w wtypes tcount 32767 < and ->{ cacheable }
-            0 ->{ key }
-            cacheable if
-                w stamp ->{ st0 }
-                fnr stamp st0 <> if  fnr cache clear  st0 fnr ->stamp  then
-                k 0 do i  key 32768 * i combo @ 1 + + ->key  loop
-            then
-            -1 ->{ f }  "" ->{ msg }
-            cacheable if -1 key fnr cache get-or ->f then
-            f 0 < if
-                fnr combo w wtypes resolve-call ->[ f msg ]
-                msg length 0 > if out msg ret then
-                cacheable if f key fnr cache ->@ then
-            then
+            fnr combo w resolve-combo ->{ f msg }
+            msg length 0 > if out msg ret then
             -1 ->{ at }
             fns length 0 do i  i fns @ f = if i ->at then  loop
             at 0 < if
@@ -1192,20 +1245,16 @@ end
             done not
         until
     then
+    # One target: every type of each slot leads to it, so narrowing keeps
+    # the stack as it is.
+    fns length 1 = if  0 fns @ out tfn push  st out tstack push  out "" ret  then
     fns length 0 do q
         q fns @ out tfn push
         st length ((aval array) array) new make ->{ nar }
         st length 0 do i
             i st @ ->{ s }
             i k < if
-                q k * k 1 - i - + sets @ ->{ allowed }
-                as-empty ->{ f2 }
-                s length 0 do j
-                    false ->{ ok }
-                    allowed length 0 do m  m allowed @ j s @ aty = if true ->ok then  loop
-                    ok if f2 j s @ as-insert ->f2 then
-                loop
-                f2 i nar ->@
+                s q k * k 1 - i - + sets @ as-only i nar ->@
             else
                 s i nar ->@
             then

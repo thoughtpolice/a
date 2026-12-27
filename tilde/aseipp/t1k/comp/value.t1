@@ -60,6 +60,7 @@
 : t-int <immediate> () 2 literal ;
 : t-type <immediate> () 3 literal ;
 : t-u8 <immediate> () 4 literal ;
+: t-i64 <immediate> () 11 literal ;
 
 # ( k -- t ) The type of a value of kind k, but a reference.
 : kind-type (u8)

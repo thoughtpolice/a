@@ -21,12 +21,13 @@ run, the heap, the type and function registries, the export lists, the
 interpreter's own state (source streams, function builders, current
 namespace and aliases) and the output not yet flushed.
 
-A frame holds its code, its instruction pointer and its locals: variables,
-local arrays (as heap chunks, so that `x*` can view them) and local
-instances. Calling a function pushes a frame; nothing in this module calls
-a function directly, so `step` stays a plain, non-recursive function. When
-a primitive has to call something (the interpreter running an immediate
-function), it pushes a frame that does.
+A frame holds its code, where it resumes and its locals: variables, local
+arrays (as heap chunks, so that `x*` can view them) and local instances.
+The running frame's code and instruction pointer are also the machine's,
+where steps read and move them. Calling a function pushes a frame; nothing
+in this module calls a function directly, so `step` stays a plain,
+non-recursive function. When a primitive has to call something (the
+interpreter running an immediate function), it pushes a frame that does.
 
 Ported from `CPU.cs` and the run-time part of `Kernel.cs` of the T1
 bootstrap (© 2019 Thomas Pornin, MIT; see `LICENSE-T1.md`).
@@ -64,6 +65,8 @@ structure Interp where
 structure Frame where
   name : String
   ops : Array Op
+  /-- Where the frame resumes once the frames above it return. The running
+  frame's instruction pointer is the machine's (`Machine.ip`). -/
   ip : Nat := 0
   locals : Array Slot := #[]
   arrays : Array Addr := #[]
@@ -81,26 +84,24 @@ structure Extern where
   cname : String
   deriving Inhabited, Repr
 
-/-- What `M.resolve` knows of a name: the longest parameter list of its
-registrations, and the function a call resolved to for each list of types it
-looked at. -/
+/-- What `M.resolve` knows of a name, while the machine's stamp is `stamp`
+(`Machine.stamp`): the longest parameter list of its registrations, and the
+function a call resolved to for each list of types it looked at, by their
+key (`Heap.typesKey`). The default stamp, 0, is never a machine's. -/
 structure Resolved where
-  arity : Nat
-  fns : Std.HashMap (Array TypeId) FnId := {}
+  stamp : Nat := 0
+  arity : Nat := 0
+  fns : Std.HashMap Nat FnId := {}
   deriving Inhabited
 
-structure Machine where
+/-- The parts of the machine that most steps only read (`Machine`). -/
+structure MachineBase where
   target : Target := {}
   types : Types := Types.init
-  heap : Heap := {}
   fns : Array Fn := #[]
   registry : Registry := {}
   /-- Export list of each namespace, in the order names were exported. -/
   exports : Std.HashMap String (Array String) := {}
-  stack : Array Value := #[]
-  /-- Base of each nested stack, innermost first. -/
-  marks : List Nat := []
-  frames : Array Frame := #[]
   interp : Interp := {}
   /-- Output not flushed yet. -/
   out : ByteArray := .empty
@@ -126,20 +127,44 @@ structure Machine where
   /-- `(std::u8 std::array)` and `(std::object std::array)`. -/
   strType : TypeId := 0
   objArrayType : TypeId := 0
-  /-- Resolutions made by `M.resolve`, by name: each is what
-  `Dispatch.resolve` gives while `dispatchStamp` holds (`Machine.stamp`). -/
-  dispatch : Std.HashMap String Resolved := {}
-  dispatchStamp : Nat := 0
+  /-- The index of each name compiled into a call (`M.callOp`). -/
+  nameIds : Std.HashMap String Nat := {}
+  /-- Resolutions made by `M.resolve`, by name index: each is what
+  `Dispatch.resolve` gives while its stamp is the machine's. -/
+  dispatch : Array Resolved := #[]
   /-- How many times each function was called, when the driver measures
   what the tests cover (`--coverage`); `none` otherwise. -/
   calls : Option (Std.HashMap FnId Nat) := none
   deriving Inhabited
 
+/-- The machine: the parts that steps write, and the rest. Where compiled
+code reads a structure before updating it in place, the update counts a
+reference to every field and back; the fields steps write are kept apart
+from the many they do not, so that this costs a few fields, not all. -/
+structure Machine extends MachineBase where
+  heap : Heap := {}
+  stack : Array Value := #[]
+  /-- Base of each nested stack, innermost first. -/
+  marks : List Nat := []
+  frames : Array Frame := #[]
+  /-- The running frame's code and instruction pointer, which a step reads
+  and moves here, without touching the frame (`M.pushFrame`, `M.popFrame`):
+  empty and 0 without frames. -/
+  code : Array Op := #[]
+  ip : Nat := 0
+  deriving Inhabited
+
 /-- How many registrations, types and sub-typing edges there are, together:
 each only grows, so their sum changes whenever one of them does, and with it
 what dispatch may resolve a call to. -/
-def Machine.stamp (m : Machine) : Nat :=
+@[inline] def Machine.stamp (m : Machine) : Nat :=
   m.registry.count + m.types.infos.size + m.types.edges
+
+/-- Where the current (innermost) stack starts. -/
+@[inline] def Machine.base (m : Machine) : Nat :=
+  match m.marks with
+  | b :: _ => b
+  | [] => 0
 
 /-- Machine operations: errors over state. A failed operation's machine is
 not used, except to say where it stopped: the token it read last, or the
@@ -169,7 +194,7 @@ def fail {α : Type} (msg : String) : M α := throw msg
 /-! ## The stack -/
 
 @[inline] def base : M Nat := do
-  return (← get).marks.head?.getD 0
+  return (← get).base
 
 /-- Depth of the current (innermost) stack. -/
 @[inline] def depth : M Nat := do
@@ -180,10 +205,7 @@ def fail {α : Type} (msg : String) : M α := throw msg
 
 @[inline] def pop : M Value := do
   if (← depth) == 0 then fail "stack underflow"
-  let m ← get
-  let v := m.stack.back!
-  set { m with stack := m.stack.pop }
-  return v
+  modifyGet fun m => (m.stack.back!, { m with stack := m.stack.pop })
 
 /-- The value at depth `n` (0 is the top). -/
 @[inline] def peek (n : Nat) : M Value := do
@@ -470,19 +492,49 @@ def instantiate (t : TypeId) : M Addr := do
   | some f => return f
   | none => fail "no frame"
 
-@[inline] def setTopFrame (f : Frame) : M Unit :=
-  modify fun m => { m with frames := m.frames.pop.push f }
+/-- The top frame updated by `g`, in place: the frame is taken out of the
+array first, so that the reference `g` updates is its only one.
+(`Array.modify` reads the frame before it takes it out, and the compiled
+code then finds it shared, and copies it.) -/
+@[inline] def Frames.modifyTop (frs : Array Frame) (g : Frame → Frame) : Array Frame :=
+  if h : 0 < frs.size then
+    let (f, frs) := frs.swapAt (frs.size - 1) default (by omega)
+    frs.set! (frs.size - 1) (g f)
+  else frs
+
+/-- Local `i` of the running frame set to `v`. -/
+@[noinline] def Frames.setLocal (frs : Array Frame) (i : Nat) (v : Value) : Array Frame :=
+  Frames.modifyTop frs fun f => { f with locals := f.locals.set! i (some v) }
+
+/-- The top frame resuming at `ip`. -/
+@[noinline] def Frames.setIp (frs : Array Frame) (ip : Nat) : Array Frame :=
+  Frames.modifyTop frs fun f => { f with ip }
+
+@[inline] def jumpTo (ip : Nat) : M Unit := modify fun m => { m with ip }
+
+/-- Runs frame `f` next: the running frame keeps where it resumes. -/
+def pushFrame (f : Frame) : M Unit :=
+  modify fun m => { m with frames := (Frames.setIp m.frames m.ip).push f, code := f.ops, ip := f.ip }
+
+/-- Ends the running frame; the one below resumes. -/
+def popFrame : M Unit :=
+  modify fun m =>
+    let frames := m.frames.pop
+    match frames.back? with
+    | some f => { m with frames, code := f.ops, ip := f.ip }
+    | none => { m with frames, code := #[], ip := 0 }
 
 /-- Suspends the step running a primitive that needs input, before it has
 changed anything: the opcode that called the primitive (the step advanced
 past it, nothing else) runs again once input is supplied. The machine is
 the one the step started from, flagged `waiting`. -/
 def waitForInput : M Unit := do
-  let f ← topFrame
-  setTopFrame { f with ip := f.ip - 1 }
+  modify fun m => { m with ip := m.ip - 1 }
   modify fun m => { m with waiting := true }
 
-/-- Enters a function of code: a new frame with fresh locals. -/
+/-- Enters a function of code: a new frame with fresh locals. Most functions
+have no local arrays or instances, and get the empty array for them rather
+than a new one. -/
 def enterCode (c : Code) : M Unit := do
   let mut arrays : Array Addr := #[]
   for la in c.arrays do
@@ -490,16 +542,21 @@ def enterCode (c : Code) : M Unit := do
         (List.range la.len).toArray.mapM fun _ => do return some (.ref (← instantiate la.elem) false)
       else pure #[]
     arrays := arrays.push (← alloc (if la.embedded then .chunk slots else Heap.newChunk la.elem la.len))
-  let embeds ← c.embedTypes.mapM instantiate
-  let f : Frame := { name := c.name, ops := c.ops, locals := c.localTypes.map Slot.init, arrays,
-                     arrayNames := c.arrays.map (·.name), embeds }
-  modify fun m => { m with frames := m.frames.push f }
+  let embeds ← if c.embedTypes.isEmpty then pure #[] else c.embedTypes.mapM instantiate
+  pushFrame { name := c.name, ops := c.ops, locals := c.localTypes.map Slot.init, arrays,
+              arrayNames := if c.arrays.isEmpty then #[] else c.arrays.map (·.name), embeds }
 
-/-- Counts a call of `f`, when calls are counted. -/
-@[inline] def countCall (f : FnId) : M Unit :=
-  modify fun m => match m.calls with
-    | none => m
-    | some c => { m with calls := some (c.insert f (c.getD f 0 + 1)) }
+/-- The machine with a call of `f` counted, if calls are counted. -/
+@[noinline] def _root_.T1k.Machine.countCall (m : Machine) (f : FnId) : Machine :=
+  match m.calls with
+  | none => m
+  | some c => { m with calls := some (c.insert f (c.getD f 0 + 1)) }
+
+/-- Counts a call of `f`, when calls are counted. The update is out of line,
+so that a call compiles to a test of `calls` alone: inlined, its rebuilding
+of the machine takes every field out and back on every call. -/
+@[inline] def countCall (f : FnId) : M Unit := do
+  if (← get).calls.isSome then modify (·.countCall f)
 
 /-- Arranges for a function to run next: its frame for code, a frame that
 runs it for a primitive. -/
@@ -507,32 +564,62 @@ def invoke (f : FnId) : M Unit := do
   match (← get).fns[f]? with
   | some (.code c) => countCall f; enterCode c
   | some (.prim n _) =>
-    let fr : Frame := { name := n, ops := #[.callFn f, .ret] }
-    modify fun m => { m with frames := m.frames.push fr }
+    pushFrame { name := n, ops := #[.callFn f, .ret] }
   | none => fail s!"invalid function {f}"
 
-/-- Resolves a call through dispatch. -/
-def resolve (name : String) : M FnId := do
+/-- The call of a name: its index, given when it is first compiled into a
+call, with an empty dispatch cache. -/
+def callOp (name : String) : M Op := do
+  let i ← modifyGet fun m =>
+    match m.nameIds[name]? with
+    | some i => (i, m)
+    | none =>
+      let i := m.nameIds.size
+      (i, { m with nameIds := m.nameIds.insert name i, dispatch := m.dispatch.push {} })
+  return .call name i
+
+/-- The function the dispatch cache holds for a call of name index `id`
+on the machine's stack, or `m.fns.size`, which is no function, if it holds
+none. A resolution made before stands while nothing it depends on changed
+(the stamp); it is found by the key of the types, read off the stack in
+place. Nothing here allocates, so neither does a call the cache knows. -/
+@[inline] def _root_.T1k.Machine.cachedCall (m : Machine) (id : Nat) : FnId :=
+  match m.dispatch[id]? with
+  | some r =>
+    if r.stamp == m.stamp then
+      let n := Nat.min r.arity (m.stack.size - m.base)
+      match m.heap.typesKey m.stack (m.types.infos.size + 1) (m.stack.size - n) 1 with
+      | 0 => m.fns.size
+      | key => r.fns.getD key m.fns.size
+    else m.fns.size
+  | none => m.fns.size
+
+/-- Resolves a call through dispatch, and remembers the resolution. -/
+def dispatchCall (name : String) (id : Nat) : M FnId := do
   let m ← get
-  -- A resolution made before stands while nothing it depends on changed.
   let stamp := m.stamp
-  let known := if stamp == m.dispatchStamp then m.dispatch[name]? else none
-  let arity := match known with
-    | some r => r.arity
+  let arity := match m.dispatch[id]? with
+    | some r => if r.stamp == stamp then r.arity else Dispatch.maxArity (m.registry.get name)
     | none => Dispatch.maxArity (m.registry.get name)
   let n := Nat.min arity (← depth)
   let mut tys : Array TypeId := #[]
   for i in [0:n] do
     tys := tys.push (← typeOf (← peek (n - 1 - i)))
-  if let some r := known then
-    if let some f := r.fns[tys]? then return f
   let f ← liftE (Dispatch.resolve m.types name (m.registry.get name) tys)
+  -- Every value has a type (typeOf did not fail), so the key is not 0.
+  let key := m.heap.typesKey m.stack (m.types.infos.size + 1) (m.stack.size - n) 1
   modify fun m =>
-    let cache := if stamp == m.dispatchStamp then m.dispatch else {}
-    let r := cache[name]?.getD { arity }
-    { m with dispatch := cache.insert name { r with fns := r.fns.insert tys f },
-             dispatchStamp := stamp }
+    { m with dispatch := m.dispatch.modify id fun r =>
+        let r : Resolved := if r.stamp == stamp then r else { stamp, arity }
+        { r with fns := r.fns.insert key f } }
   return f
+
+/-- Resolves a call through dispatch: from the cache (`Machine.cachedCall`)
+if it knows the call, by `dispatchCall` if not. -/
+@[inline] def resolve (name : String) (id : Nat) : M FnId := do
+  let m ← get
+  let f := m.cachedCall id
+  if f < m.fns.size then return f else dispatchCall name id
 
 /-! ## Run-time primitives -/
 
@@ -632,18 +719,18 @@ def runtime (p : Prim) : M Unit := do
     let n ← popInt
     if n < 0 then fail "negative roll depth"
     roll n.toNat
-  | .eq => do let b ← pop; let a ← pop; push (.bool (a.same b))
-  | .ne => do let b ← pop; let a ← pop; push (.bool !(a.same b))
-  | .bnot => do push (.bool !(← popBool))
-  | .band => do let b ← popBool; let a ← popBool; push (.bool (a && b))
-  | .bor => do let b ← popBool; let a ← popBool; push (.bool (a || b))
-  | .bxor => do let b ← popBool; let a ← popBool; push (.bool (a != b))
-  | .beqv => do let b ← popBool; let a ← popBool; push (.bool (a == b))
+  | .eq => do let b ← pop; let a ← pop; push (.ofBool (a.same b))
+  | .ne => do let b ← pop; let a ← pop; push (.ofBool !(a.same b))
+  | .bnot => do push (.ofBool !(← popBool))
+  | .band => do let b ← popBool; let a ← popBool; push (.ofBool (a && b))
+  | .bor => do let b ← popBool; let a ← popBool; push (.ofBool (a || b))
+  | .bxor => do let b ← popBool; let a ← popBool; push (.ofBool (a != b))
+  | .beqv => do let b ← popBool; let a ← popBool; push (.ofBool (a == b))
   | .intBin op => do
     let b ← popInt; let a ← popInt
     push (.int (← liftE (Arith.intBin t op a b)))
   | .intUn op => do push (.int (← liftE (Arith.intUn t op (← popInt))))
-  | .intCmp op => do let b ← popInt; let a ← popInt; push (.bool (op.eval a b))
+  | .intCmp op => do let b ← popInt; let a ← popInt; push (.ofBool (op.eval a b))
   | .intShift op => do
     let n ← popInt; let a ← popInt
     push (.int (← liftE (Arith.intShift t op a n)))
@@ -655,7 +742,7 @@ def runtime (p : Prim) : M Unit := do
     let b ← popWord k; let a ← popWord k
     push (.word k (← liftE (Arith.bin k op a b)))
   | .wordUn k op => do push (.word k (Arith.un k op (← popWord k)))
-  | .wordCmp k op => do let b ← popWord k; let a ← popWord k; push (.bool (Arith.cmp k op a b))
+  | .wordCmp k op => do let b ← popWord k; let a ← popWord k; push (.ofBool (Arith.cmp k op a b))
   | .wordShift k op => do
     let n ← popInt; let a ← popWord k
     push (.word k (← liftE (Arith.shift k op a n)))
@@ -717,7 +804,7 @@ def runtime (p : Prim) : M Unit := do
     heapU fun h => h.setField a off init
   | .fieldTest owner off => do
     let p ← parts owner
-    push (.bool (p.fields[off]?.getD none).isSome)
+    push (.ofBool (p.fields[off]?.getD none).isSome)
   | .embedRef owner off => do
     let p ← parts owner
     push (.ref p.embeds[off]! p.ro)
@@ -744,7 +831,7 @@ def runtime (p : Prim) : M Unit := do
     let p ← parts owner
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
-    push (.bool (← slotAt c j).isSome)
+    push (.ofBool (← slotAt c j).isSome)
   | .embedsRef owner arr => do
     let p ← parts owner
     let c := p.arrays[arr]!
@@ -792,7 +879,7 @@ def runtime (p : Prim) : M Unit := do
     needRw d.eltRo
     let ts := (← get).types
     heapU fun h => h.copyElems ts ty sv dv s.eltRo
-  | .arrIsInit ty => do push (.bool (← popArray ty).view.isSome)
+  | .arrIsInit ty => do push (.ofBool (← popArray ty).view.isSome)
   | .arrLength ty => do
     let v ← liftE (Heap.view (← popArray ty).view)
     push (.int v.len)
@@ -818,7 +905,7 @@ def runtime (p : Prim) : M Unit := do
   | .arrIsEltInit ty => do
     let v ← liftE (Heap.view (← popArray ty).view)
     let i ← popInt
-    push (.bool (← liftE ((← getHeap).getElem v i)).isSome)
+    push (.ofBool (← liftE ((← getHeap).getElem v i)).isSome)
   | .arrRef ty => do
     let a ← popArray ty
     let v ← liftE (Heap.view a.view)
@@ -832,7 +919,7 @@ def runtime (p : Prim) : M Unit := do
   | .typeOf => do push (.type (← typeOf (← pop)))
   | .isSubtype => do
     let sup ← popType; let sub ← popType
-    push (.bool (← isSubtype sub sup))
+    push (.ofBool (← isSubtype sub sup))
   | .readByte => do
     let m ← get
     if h : m.inPos < m.input.size then
@@ -843,8 +930,8 @@ def runtime (p : Prim) : M Unit := do
     else waitForInput
   | .atEof => do
     let m ← get
-    if m.inPos < m.input.size then push (.bool false)
-    else if m.inEnd then push (.bool true)
+    if m.inPos < m.input.size then push (.ofBool false)
+    else if m.inEnd then push (.ofBool true)
     else waitForInput
   | .writeByte => do
     match ← pop with
@@ -858,7 +945,7 @@ def runtime (p : Prim) : M Unit := do
   | .exit => do
     let n ← popInt
     unless 0 ≤ n && n ≤ 255 do fail s!"exit status {n} out of range (0 to 255)"
-    modify fun m => { m with exitStatus := some n.toNat, frames := #[] }
+    modify fun m => { m with exitStatus := some n.toNat, frames := #[], code := #[], ip := 0 }
   | .callExtern i _ => do
     let n := ((← get).externs[i]?.map (·.name)).getD "?"
     fail s!"{n} is a C function (extern): it only runs in compiled code"
@@ -897,5 +984,190 @@ def runtime (p : Prim) : M Unit := do
   | _ => fail "interpreter primitive outside the interpreter"
 
 end M
+
+/-! ## Fast paths
+
+The most frequent primitives, done by pops and pushes, are several updates
+of the machine in a row, which the compiled code turns into a rebuilding of
+the machine, at the cost of dozens of reference counts and an allocation.
+`Machine.fast` does them in one update of the stack instead, reading their
+arguments in place, when they are there, of the types expected, and give no
+error. Otherwise it leaves the machine as it is, for `M.runtime`, which
+also reports the errors. Each case computes what `M.runtime`'s does. -/
+
+/-- The element at position `j` of the chunk at `c`, if it is initialized
+(`Heap.slotAt`, `M.readSlot`). -/
+@[inline] def Heap.initElem? (h : Heap) (c : Addr) (j : Nat) : Option Value :=
+  match h.objs[c]? with
+  | some (.chunk s) => s[j]?.getD none
+  | some (.bytes b) => if hj : j < b.size then some (Value.ofByte b[j]) else none
+  | _ => none
+
+/-- What a fast path makes of the top of the stack: a value pushed, the top
+value dropped, the value replacing the top one or two values, or nothing
+where `M.runtime` is to do the primitive. -/
+inductive Fast
+  | general
+  | push (v : Value)
+  | drop
+  | top1 (v : Value)
+  | top2 (v : Value)
+
+/-- The fast path of primitive `p` on machine `m`, which it only reads: the
+update is the caller's, so that the update is all the compiled code sees. -/
+@[inline] def Machine.fast (p : Prim) (m : Machine) : Fast :=
+  let s := m.stack
+  let n := s.size
+  let d := n - m.base
+  let r1 (v : Value) : Fast := .top1 v
+  let r2 (v : Value) : Fast := .top2 v
+  let no : Fast := .general
+  let t := m.target
+  match p with
+  | .dup => if 1 ≤ d then .push s[n - 1]! else no
+  | .over => if 2 ≤ d then .push s[n - 2]! else no
+  | .drop => if 1 ≤ d then .drop else no
+  | .eq => if 2 ≤ d then r2 (.ofBool (s[n - 2]!.same s[n - 1]!)) else no
+  | .ne => if 2 ≤ d then r2 (.ofBool !(s[n - 2]!.same s[n - 1]!)) else no
+  | .pick =>
+    if 1 ≤ d then
+      match s[n - 1]! with
+      | .int k => if 0 ≤ k && k.toNat + 1 < d then r1 s[n - 2 - k.toNat]! else no
+      | _ => no
+    else no
+  | .bnot => if 1 ≤ d then (match s[n - 1]! with | .bool a => r1 (.ofBool !a) | _ => no) else no
+  | .band | .bor | .bxor | .beqv =>
+    if 2 ≤ d then
+      match s[n - 2]!, s[n - 1]! with
+      | .bool a, .bool b =>
+        r2 (.ofBool (match p with
+          | .band => a && b | .bor => a || b | .bxor => a != b | _ => a == b))
+      | _, _ => no
+    else no
+  | .intBin op =>
+    if 2 ≤ d then
+      match s[n - 2]!, s[n - 1]! with
+      | .int a, .int b => match Arith.intBin t op a b with
+        | .ok r => r2 (.int r)
+        | .error _ => no
+      | _, _ => no
+    else no
+  | .intCmp op =>
+    if 2 ≤ d then
+      match s[n - 2]!, s[n - 1]! with
+      | .int a, .int b => r2 (.ofBool (op.eval a b))
+      | _, _ => no
+    else no
+  | .intUn op =>
+    if 1 ≤ d then
+      match s[n - 1]! with
+      | .int a => match Arith.intUn t op a with
+        | .ok r => r1 (.int r)
+        | .error _ => no
+      | _ => no
+    else no
+  | .intShift op =>
+    if 2 ≤ d then
+      match s[n - 2]!, s[n - 1]! with
+      | .int a, .int c => match Arith.intShift t op a c with
+        | .ok r => r2 (.int r)
+        | .error _ => no
+      | _, _ => no
+    else no
+  | .wordBin k op =>
+    if 2 ≤ d then
+      match s[n - 2]!, s[n - 1]! with
+      | .word ka a, .word kb b =>
+        if ha : ka = k then if hb : kb = k then
+          match Arith.bin k op (ha ▸ a) (hb ▸ b) with
+          | .ok r => r2 (.word k r)
+          | .error _ => no
+        else no else no
+      | _, _ => no
+    else no
+  | .wordCmp k op =>
+    if 2 ≤ d then
+      match s[n - 2]!, s[n - 1]! with
+      | .word ka a, .word kb b =>
+        if ha : ka = k then if hb : kb = k then r2 (.ofBool (Arith.cmp k op (ha ▸ a) (hb ▸ b)))
+        else no else no
+      | _, _ => no
+    else no
+  | .wordShift k op =>
+    if 2 ≤ d then
+      match s[n - 2]!, s[n - 1]! with
+      | .word ka a, .int c =>
+        if ha : ka = k then
+          match Arith.shift k op (ha ▸ a) c with
+          | .ok r => r2 (.word k r)
+          | .error _ => no
+        else no
+      | _, _ => no
+    else no
+  | .fieldGet owner off =>
+    if 1 ≤ d then
+      match s[n - 1]! with
+      | .ref a ro => match m.heap.objs[a]? with
+        | some (.struct ty fields _ _) =>
+          if ty == owner then
+            match fields[off]? with
+            | some (some v) => r1 (v.through ro)
+            | _ => no
+          else no
+        | _ => no
+      | _ => no
+    else no
+  | .fieldTest owner off =>
+    if 1 ≤ d then
+      match s[n - 1]! with
+      | .ref a _ => match m.heap.objs[a]? with
+        | some (.struct ty fields _ _) =>
+          if ty == owner then r1 (.ofBool (fields[off]?.getD none).isSome) else no
+        | _ => no
+      | _ => no
+    else no
+  | .embedRef owner off =>
+    if 1 ≤ d then
+      match s[n - 1]! with
+      | .ref a ro => match m.heap.objs[a]? with
+        | some (.struct ty _ embeds _) =>
+          if ty == owner then
+            match embeds[off]? with
+            | some e => r1 (.ref e ro)
+            | none => no
+          else no
+        | _ => no
+      | _ => no
+    else no
+  | .arrLength ty =>
+    if 1 ≤ d then
+      match s[n - 1]! with
+      | .ref a _ => match m.heap.objs[a]? with
+        | some (.array at' (some v)) => if at' == ty then r1 (.int v.len) else no
+        | _ => no
+      | _ => no
+    else no
+  | .arrIsInit ty =>
+    if 1 ≤ d then
+      match s[n - 1]! with
+      | .ref a _ => match m.heap.objs[a]? with
+        | some (.array at' v) => if at' == ty then r1 (.ofBool v.isSome) else no
+        | _ => no
+      | _ => no
+    else no
+  | .arrGet ty =>
+    if 2 ≤ d then
+      match s[n - 2]!, s[n - 1]! with
+      | .int i, .ref a ro => match m.heap.objs[a]? with
+        | some (.array at' (some v)) =>
+          if at' == ty && 0 ≤ i && i < v.len then
+            match m.heap.initElem? v.chunk (v.off + i.toNat) with
+            | some x => r2 (x.through (ro || v.ro))
+            | none => no
+          else no
+        | _ => no
+      | _, _ => no
+    else no
+  | _ => no
 
 end T1k

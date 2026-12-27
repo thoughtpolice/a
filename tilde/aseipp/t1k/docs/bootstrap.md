@@ -199,6 +199,119 @@ this order, each step checked against spec before the next:
 4. **Stage 0 and the fixed point.** An interpreter runs the compiler,
    which compiles the core, and the result does the same: the minimum the
    bootstrap needs. Then spec drops its compiler.
+
+   Measured on 2026-11-02, before t1kc has a code generator. Analysing
+   t1kc is most of stage 0's work; every run below finds the same call
+   graph (2750 call nodes, 10918 made, 881871 opcode visits):
+
+   | Run | Time | Peak memory |
+   | --- | --- | --- |
+   | spec analysing t1kc | 13.6 s | 191 MB |
+   | spec compiling t1kc to C | 15.9 s | 208 MB |
+   | compiled t1kc analysing t1kc (406 s before the register VM and the new collectors) | 9.7 s | 336 MB |
+   | compiled t1kc interpreting t1kc running `hello` (was 129 s) | 5.5 s | 26 MB |
+   | spec interpreting t1kc running `hello` | 5.3 s | 41 MB |
+   | compiled t1kc interpreting t1kc analysing t1kc | 2538 s | 1.6 GB |
+   | spec interpreting t1kc analysing t1kc | 2588 s | 1.3 GB |
+
+   - **Against the budget,** stage 0 needs 43 minutes for the analysis
+     alone, where it has 15 in all; memory fits.
+   - **Generator:** in spec, it takes about a fifth as long as the analysis.
+     If t1kc's costs the same share, stage 0 needs about 50 minutes.
+   - **A cheaper measure:** either interpreter runs t1kc about 260 times
+     slower than t1kc runs compiled. Stage 0 fits the budget once the
+     compiled t1kc compiles itself in about 3 seconds, which is quicker
+     to measure.
+   - **Where the time went:** in the compiled t1kc analysing itself,
+     operations on sets of abstract values took more than half of the
+     9.4 billion VM instructions. Most of those came from one place:
+     `resolve-targets` narrowed each slot's set to a call target's types
+     by inserting the values one at a time, and each insert compared
+     against the set and copied it.
+
+   Two rounds on t1kc's analysis followed the same day. They took out
+   that insertion and three walks that went further than spec's, and
+   they skip work on calls with one target:
+
+   | Run | Before | After the rounds | With `=` on joins |
+   | --- | --- | --- | --- |
+   | compiled t1kc analysing t1kc | 9.7 s, 9.4 billion VM instructions | 5.5 s, 5.2 billion | 5.0 s, 4.5 billion |
+   | spec interpreting t1kc analysing t1kc | 2588 s | 1350 s, 1.1 GB | 1200 s, 1.1 GB |
+
+   The last column ends a join at once when both sets hold the same
+   abstract values. Values are never changed, so they are shared, and
+   `=` on arrays compares the elements, which on structures compares
+   references. On `search.t1` that ends 77% of joins, and takes 7% of
+   the interpreted steps. A kernel test of identity, which would compare
+   the arrays themselves, would save at most another 2% there, and would
+   let programs see whether literals and views are shared; it was left
+   out.
+
+   That left stage 0 at about 25 minutes with a generator, 1.6 times the
+   budget. Spec's interpreter was then made faster, for every program it
+   runs:
+
+   | Run | Before | First round | Second round |
+   | --- | --- | --- | --- |
+   | spec interpreting t1kc checking `search.t1` | 23.4 s | 10.8 s | 7.5 s |
+   | spec interpreting t1kc analysing t1kc (stage 0) | 1200 s, 1.1 GB | 561 s, 1.1 GB | 380 s, 1.1 GB |
+
+   Its compiled code spent most of its time counting references and
+   allocating, not interpreting. The first round:
+   - **The machine** is split in two: the fields that steps write (the
+     heap, the stack, the frames, and the running frame's code and
+     instruction pointer), and the rest. Where Lean's compiled code reads
+     a structure and then updates it, it counts a reference to every field
+     and back: with 22 fields, 44 counts per update, several updates per
+     step.
+   - **Frames:** a step moved the instruction pointer by copying the top
+     frame, and writing a local copied the locals too. The running frame's
+     code and instruction pointer are now the machine's, saved in the frame
+     when it calls, and a frame is taken out of its array before it is
+     updated.
+   - **Calls:** a call opcode carries its name's index, the dispatch cache
+     is an array by that index, and the argument types are read off the
+     stack into one integer key instead of a list hashed on every call.
+   - **Accessors** read an instance once when it is of the accessor's own
+     type, the usual case, and reading a byte of a string no longer
+     computes 2^8.
+
+   The second round:
+   - **Calls the cache knows** allocate nothing: the cache is read by a
+     pure, inlined function, with no result object, and the counting of
+     calls for coverage, an update of the machine's base on every call even
+     when off, is out of line.
+   - **The loop** no longer builds an `Except` per step (`advance` is
+     inlined into `runFor`).
+   - **The frequent primitives** (stack words, `=`, arithmetic and
+     comparisons, booleans, field and array reads) have fast paths
+     (`Machine.fast`): their arguments are read in place and the result
+     written in one update of the stack. As pops and pushes, they were
+     several updates in a row, which the compiled code rebuilt the machine
+     for.
+
+   Changes the profile pointed at but the clock did not reward were left
+   out: interning small integers, searching a name's first keys in order
+   before its map, a single update for conditional jumps, inlining the
+   opcode dispatch into the loop (slower). So were slots without an
+   `Option` (a slot as its value, uninitialized as the null reference): a
+   write then allocates nothing, but the run took 3% more instructions,
+   and no less time.
+
+   Stage 0 would now need about 8 minutes with a generator, the
+   generator's share estimated as before: within the budget. What is left
+   is spread out:
+   - **Merging sets:** comparisons of abstract values and merges of
+     sets remain a large part: the joins whose sets hold equal values
+     that are distinct objects (another 11% of joins on `search.t1`),
+     and the sets that grow.
+   - **Maps:** map lookups, mostly a cell's key and its readers, for
+     every array read.
+   - **The interpreter itself:** it runs at about four instructions a
+     cycle, so what is left is instructions, not memory. About a fifth of
+     its time is still allocation and freeing, which starts with the result
+     object of the state monad that each step returns. Reading the argument
+     types for dispatch is another tenth.
 5. **Toward the image** ([system.md](system.md), "Images, step by step"):
    - the REPL and interactive worlds;
    - exported natives and their glue;

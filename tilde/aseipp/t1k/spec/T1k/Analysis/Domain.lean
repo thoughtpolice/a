@@ -125,6 +125,33 @@ def through (ro : Bool) (s : ASet) : ASet := if ro then s.readonly else s
 def restrictedType? (s : ASet) : Option TypeId :=
   s.vals.find? (restricted ·.ty) |>.map (·.ty)
 
+/-- The union of two sorted arrays from `i` and `j` on, after `acc`, in
+one pass: where `b` holds a value `a` does not, it goes before the first
+greater one, as `insert` would put it; inserting `b`'s values one at a
+time into `a` costs a comparison with each of `a`'s for every one. -/
+def mergeFrom (a b : Array AVal) (i j : Nat) (acc : Array AVal) : Array AVal :=
+  if hi : i < a.size then
+    if hj : j < b.size then
+      if a[i] == b[j] then mergeFrom a b (i + 1) (j + 1) (acc.push a[i])
+      else if a[i] < b[j] then mergeFrom a b (i + 1) j (acc.push a[i])
+      else mergeFrom a b i (j + 1) (acc.push b[j])
+    else mergeFrom a b (i + 1) j (acc.push a[i])
+  else if hj : j < b.size then mergeFrom a b i (j + 1) (acc.push b[j])
+  else acc
+termination_by (a.size - i) + (b.size - j)
+
+/-- How many values of the sorted array `b` from `j` on the sorted array
+`a` from `i` on does not hold: what their union adds to `a`. -/
+def extraFrom (a b : Array AVal) (i j : Nat) : Nat :=
+  if hi : i < a.size then
+    if hj : j < b.size then
+      if a[i] == b[j] then extraFrom a b (i + 1) (j + 1)
+      else if a[i] < b[j] then extraFrom a b (i + 1) j
+      else extraFrom a b i (j + 1) + 1
+    else 0
+  else b.size - j
+termination_by (a.size - i) + (b.size - j)
+
 /-- The union of two sets, or the forbidden-merge error, which names the
 types (`ts`). -/
 def join (ts : Types) (a b : ASet) : Except String ASet := do
@@ -137,7 +164,10 @@ def join (ts : Types) (a b : ASet) : Except String ASet := do
   | some x, none => throw s!"forbidden merge of restricted type {ts.name x} with {names b}"
   | none, some y => throw s!"forbidden merge of restricted type {ts.name y} with {names a}"
   | none, none => pure ()
-  return b.vals.foldl insert a
+  -- Most joins add nothing: those allocate nothing either.
+  let extra := extraFrom a.vals b.vals 0 0
+  if extra == 0 then return a
+  return { vals := mergeFrom a.vals b.vals 0 0 (Array.mkEmpty (a.vals.size + extra)) }
 
 /-- Keeps the values whose type is `t` or a sub-type of it. -/
 def filterSub (ts : Types) (s : ASet) (t : TypeId) : ASet :=

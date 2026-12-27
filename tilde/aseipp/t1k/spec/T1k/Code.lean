@@ -143,7 +143,10 @@ def accessorOwner? : Prim → Option TypeId
 end Prim
 
 inductive Op
-  | call (name : String)
+  /-- A call through dispatch. `id` is the name's index in the machine that
+  built the code (`M.callOp`), which keeps its dispatch cache by it; nothing
+  else looks at it. -/
+  | call (name : String) (id : Nat)
   | const (v : Value)
   | getLocal (i : Nat)
   /-- Writes local `i`, whose declared type is `ty` (`std::object` if untyped). -/

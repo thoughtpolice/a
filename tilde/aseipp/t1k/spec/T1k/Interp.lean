@@ -314,10 +314,6 @@ def defineLocalEmbedArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
 def loopFrame (level : Nat) (stop : Option String) : Frame :=
   { name := "<interpreter>", ops := #[.prim (.interpStep level stop), .jump 0] }
 
-def pushFrame (f : Frame) : M Unit := modify fun m => { m with frames := m.frames.push f }
-
-def popFrame : M Unit := modify fun m => { m with frames := m.frames.pop }
-
 /-- Starts a nested interpreter stopping at `stop`, with a private stack;
 `after` runs once it stops. -/
 def startNested (stop : String) (after : Prim) : M Unit := do
@@ -409,7 +405,7 @@ where
       let q ← completeName w
       match (← get).registry.immediate? q with
       | some f => invoke f
-      | none => append (.call q)
+      | none => append (← callOp q)
 
 /-! ## The kernel natives -/
 
@@ -446,15 +442,15 @@ def native (n : Native) : M Unit := do
     push (← newString q.toUTF8)
   | .parseConstant => do
     match ← constOf (← popToken) with
-    | some v => push v; push (.bool true)
-    | none => push (.bool false)
+    | some v => push v; push (.ofBool true)
+    | none => push (.ofBool false)
   | .literal => append (.const (← pop))
-  | .compileCall => append (.call (← popString))
+  | .compileCall => append (← callOp (← popString))
   | .interpretName => do
     let q ← popString
     match (← get).registry.immediate? q with
     | some f => invoke f
-    | none => append (.call q)
+    | none => append (← callOp q)
   | .runInterpreter => startNested (← popString) .nestedDone
   | .forward => do
     let op ← jumpKind (← popInt) 0
@@ -482,8 +478,8 @@ def native (n : Native) : M Unit := do
     | _ => fail "invalid type reference"
   | .doLocal => do
     match ← lookupLocal (← popString) with
-    | some op => append op; push (.bool true)
-    | none => push (.bool false)
+    | some op => append op; push (.ofBool true)
+    | none => push (.ofBool false)
   | .startStruct => do
     let t ← typeNamed (← popString)
     onTypes (·.open t)
@@ -530,8 +526,8 @@ def native (n : Native) : M Unit := do
     exportName (← completeName n)
   | .findType => do
     match (← get).types.lookup? (← popString) with
-    | some t => push (.type t); push (.bool true)
-    | none => push (.bool false)
+    | some t => push (.type t); push (.ofBool true)
+    | none => push (.ofBool false)
   | .addExtern => do
     let cname ← popString
     let types (vs : Array Value) : M (Array TypeId) := vs.mapM fun
@@ -551,7 +547,7 @@ def native (n : Native) : M Unit := do
     discard <| register name params (.prim name (.callExtern i params.size))
   | .typeNamed => push (.type (← typeNamed (← popString)))
   | .depth => push (.int (← depth))
-  | .isCompiling => push (.bool (← get).compiling)
+  | .isCompiling => push (.ofBool (← get).compiling)
   | .addEntry => do
     let n ← popString
     unless (← get).entryPoints.contains n do
@@ -566,16 +562,22 @@ def native (n : Native) : M Unit := do
 
 /-! ## The transition function -/
 
-def execPrim (p : Prim) : M Unit :=
-  match p with
-  | .interpStep level stop => interpStep level stop
-  | .nestedDone => do push (← newObjectArray (← popMark))
-  | .startFunction name imm exp => startFunction name imm exp
-  | .native n => native n
-  | p => runtime p
+def execPrim (p : Prim) : M Unit := do
+  match (← get).fast p with
+  | .push v => modify fun m => { m with stack := m.stack.push v }
+  | .drop => modify fun m => { m with stack := m.stack.pop }
+  | .top1 v => modify fun m => { m with stack := m.stack.pop.push v }
+  | .top2 v => modify fun m => { m with stack := m.stack.pop.pop.push v }
+  | .general =>
+    match p with
+    | .interpStep level stop => interpStep level stop
+    | .nestedDone => do push (← newObjectArray (← popMark))
+    | .startFunction name imm exp => startFunction name imm exp
+    | .native n => native n
+    | p => runtime p
 
 /-- Runs a function: a frame for code, at once for a primitive. -/
-def callFn (f : FnId) : M Unit := do
+@[inline] def callFn (f : FnId) : M Unit := do
   countCall f
   match (← get).fns[f]? with
   | some (.code c) => enterCode c
@@ -589,7 +591,7 @@ def localChunk (a : Nat) : M Addr := do
 
 def exec (op : Op) : M Unit := do
   match op with
-  | .call name => callFn (← resolve name)
+  | .call name id => callFn (← resolve name id)
   | .callFn f => callFn f
   | .const v => push v
   | .getLocal i => do
@@ -598,8 +600,7 @@ def exec (op : Op) : M Unit := do
   | .putLocal i ty => do
     let v ← pop
     needsWrite v ty "a local variable"
-    let f ← topFrame
-    setTopFrame { f with locals := f.locals.set! i (some v) }
+    modify fun m => { m with frames := Frames.setLocal m.frames i v }
   | .getLocalIdx a => do
     let c ← localChunk a
     let j ← chunkIndex c (← popInt)
@@ -621,22 +622,25 @@ def exec (op : Op) : M Unit := do
     let dst ← popArray aty
     needRw dst.ro
     heapU fun h => h.viewChunk dst.addr c
-  | .jump t => do let f ← topFrame; setTopFrame { f with ip := t }
+  | .jump t => jumpTo t
   | .jumpIf t => do
-    if ← popBool then let f ← topFrame; setTopFrame { f with ip := t }
+    if ← popBool then jumpTo t
   | .jumpIfNot t => do
-    unless ← popBool do let f ← topFrame; setTopFrame { f with ip := t }
+    unless ← popBool do jumpTo t
   | .ret => popFrame
   | .prim p => execPrim p
 
 /-- Executes the next opcode of the top frame. -/
 def stepM : M Unit := do
-  let f ← topFrame
-  match f.ops[f.ip]? with
-  | none => fail "execution fell off the end of a function"
-  | some op =>
-    setTopFrame { f with ip := f.ip + 1 }
-    exec op
+  -- The instruction pointer moves first, alone, which compiles to an update
+  -- in place of that one field.
+  let ip ← modifyGet fun m => (m.ip, { m with ip := m.ip + 1 })
+  let m ← get
+  match m.code[ip]? with
+  | some op => exec op
+  | none =>
+    if m.frames.isEmpty then fail "no frame"
+    else fail "execution fell off the end of a function"
 
 end M
 
@@ -656,13 +660,13 @@ instance : ToString Err where
 
 namespace Machine
 
-def halted (m : Machine) : Bool := m.frames.isEmpty
+@[inline] def halted (m : Machine) : Bool := m.frames.isEmpty
 
 /-- One opcode; on an error, also the machine the failed opcode left, which
 is only good for its output (`runFor`). The machine before the step is not
 kept, so that every part of it is updated in place: an opcode that waits for
 input changes nothing but `waiting` (`M.waitForInput`). -/
-def advance (m : Machine) : Except (Err × Machine) Machine :=
+@[inline] def advance (m : Machine) : Except (Err × Machine) Machine :=
   match M.stepM.run m with
   | .ok _ m' => .ok m'
   | .error msg m' =>
@@ -696,7 +700,8 @@ def runFor (m : Machine) : Nat → Except (Err × Machine) Machine
 frame. Functions, types and export lists carry over between sources. -/
 def beginSource (m : Machine) (file : String) (src : ByteArray) : Except Err Machine :=
   let i : Interp := { sources := [Lexer.ofBytes file src], file, builders := #[{ auto := true, name := "<top level>" }] }
-  match (M.setNamespace "def").run { m with interp := i, frames := #[M.loopFrame 0 none] } with
+  let f := M.loopFrame 0 none
+  match (M.setNamespace "def").run { m with interp := i, frames := #[f], code := f.ops, ip := f.ip } with
   | .ok _ m' => .ok m'
   | .error msg _ => .error { msg, file, pos := {}, trace := [] }
 

@@ -116,7 +116,7 @@ def slotAt (h : Heap) (c : Addr) (j : Nat) : Except String Slot :=
   | some (.chunk s) => match s[j]? with
     | some x => .ok x
     | none => .error "invalid chunk index"
-  | some (.bytes b) => if h : j < b.size then .ok (some (Value.ofInt .u8 b[j].toNat))
+  | some (.bytes b) => if h : j < b.size then .ok (some (Value.ofByte b[j]))
                        else .error "invalid chunk index"
   | _ => .error "invalid chunk"
 
@@ -171,6 +171,32 @@ def valueType (h : Heap) (v : Value) : Except String TypeId :=
   | none => match v with
     | .ref a _ => h.typeOf a
     | _ => .error "unreachable"
+
+/-- The type of a value plus one, or 0 where `valueType` fails (a reference
+to no object), without building an `Except`. -/
+@[inline] def typeCode (h : Heap) (v : Value) : Nat :=
+  match v with
+  | .bool _ => TypeId.bool + 1
+  | .int _ => TypeId.int + 1
+  | .word k _ => TypeId.ofKind k + 1
+  | .type _ => TypeId.type + 1
+  | .ref a _ =>
+    match h.objs[a]? with
+    | some (.struct t ..) | some (.array t _) | some (.arena t _) => t + 1
+    | _ => 0
+
+/-- The key of the types of the values of `s` from index `i` up, given
+`k` for those below `i` (1 for none): each type plus one (`typeCode`) is a
+digit in base `b`, which must exceed every type, after a leading 1, so that
+lists of different lengths have different keys too. 0 if a value has no
+type. -/
+def typesKey (h : Heap) (s : Array Value) (b i k : Nat) : Nat :=
+  if hi : i < s.size then
+    match h.typeCode s[i] with
+    | 0 => 0
+    | c => typesKey h s b (i + 1) (k * b + c)
+  else k
+termination_by s.size - i
 
 /-! ## Instances -/
 
@@ -238,23 +264,36 @@ structure Parts where
   /-- Whether the instance was reached through a read-only reference. -/
   ro : Bool := false
 
-/-- The structure instance holding the elements of `target` in `a`. -/
-def structOf (ts : Types) (h : Heap) (a : Addr) (target : TypeId) : Except String Parts := do
-  let a ← h.findExtended ts a target
-  match ← h.get a with
-  | .struct _ fields embeds arrays => return { addr := a, fields, embeds, arrays }
-  | _ => throw s!"accessor of type {ts.name target} applied to a non-structure"
+/-- The structure instance holding the elements of `target` in `a`. An
+instance of `target` itself, the usual case, is read once. -/
+def structOf (ts : Types) (h : Heap) (a : Addr) (target : TypeId) : Except String Parts :=
+  match h.objs[a]? with
+  | some (.struct t fields embeds arrays) =>
+    if t == target then .ok { addr := a, fields, embeds, arrays } else extended
+  | _ => extended
+where
+  extended : Except String Parts := do
+    let a ← h.findExtended ts a target
+    match ← h.get a with
+    | .struct _ fields embeds arrays => return { addr := a, fields, embeds, arrays }
+    | _ => throw s!"accessor of type {ts.name target} applied to a non-structure"
 
 /-! ## Arrays -/
 
 /-- The array instance holding the elements of array type `target` in `a`
-(arrays can be extended like structures), with its view. -/
+(arrays can be extended like structures), with its view. An instance of
+`target` itself, the usual case, is read once. -/
 def arrayOf (ts : Types) (h : Heap) (a : Addr) (target : TypeId) :
-    Except String (Addr × Option View) := do
-  let a ← h.findExtended ts a target
-  match ← h.get a with
-  | .array _ v => return (a, v)
-  | _ => throw s!"array accessor of type {ts.name target} applied to a non-array"
+    Except String (Addr × Option View) :=
+  match h.objs[a]? with
+  | some (.array t v) => if t == target then .ok (a, v) else extended
+  | _ => extended
+where
+  extended : Except String (Addr × Option View) := do
+    let a ← h.findExtended ts a target
+    match ← h.get a with
+    | .array _ v => return (a, v)
+    | _ => throw s!"array accessor of type {ts.name target} applied to a non-array"
 
 def view (v : Option View) : Except String View :=
   match v with

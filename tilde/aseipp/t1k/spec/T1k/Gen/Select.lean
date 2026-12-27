@@ -492,7 +492,7 @@ def selCall (ctx : NodeCtx) (pc : Nat) (op : Op) (st : AStack) : GenM (Array Ins
   let m := (← get).m
   match op with
   | .callFn f => callOne ctx pc f st
-  | .call name =>
+  | .call name _ =>
     match (← liftE (resolveCallIn m name st)).toList with
     | [(f, stack)] => callOne ctx pc f stack
     | _ =>
@@ -537,7 +537,7 @@ def selOp (ctx : NodeCtx) (pc : Nat) (st : State) (op : Op) : GenM (Array Instr)
   | .jumpIfNot t => return #[.jump .jz t]
   | .ret => return #[.op .ret []]
   | .prim p => selPrim p st.stack
-  | .call _ | .callFn _ => selCall ctx pc op st.stack
+  | .call .. | .callFn _ => selCall ctx pc op st.stack
 
 /-- The frame of a node. A local has a slot in each window whose class
 some value it holds, at some point of the node, has (`LocalSlots`). -/
