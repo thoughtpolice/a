@@ -10,7 +10,7 @@ import T1k
         [--analyze NAME]... [--check] [--stats] [--analysis-limit N]
         [--dump tokens|code|analysis]
         [-o FILE] [-c] [--compile NAME]... [--header FILE] [--prefix P]
-        [--heap N] [--cc CC] [--runtime DIR] [--collect-every N]
+        [--cc CC] [--runtime DIR] [--collect-every N]
         FILE...
 
 Interprets the kernel, then each file in turn. The kernel is `--kernel`,
@@ -36,10 +36,11 @@ standalone C source if FILE ends in `.c` (`docs/design.md`, section 6.3;
 the runtime is part of it), to an object file if it ends in `.o`, to an
 executable otherwise. Its entry points are those `--compile` names, else
 those the script declared with `start`, else `main`. The program has a C
-`main` that runs the first entry point on standard input and output, with
-a heap of `--heap` bytes (default 1 MiB) if it allocates; `-c` leaves it
-out, for a C host that drives the program through `P_start_NAME`, `P_run`
-and `P_heap` (the prefix P is `--prefix`, default `prog`), and without
+`main` that runs the first entry point on standard input and output, and
+if it allocates, gives it a heap that sizes itself (`docs/gc.md`); `-c`
+leaves it out, for a C host that drives the program through
+`P_start_NAME`, `P_run`, `P_heap` (which chooses its heap) and `P_stop`
+(the prefix P is `--prefix`, default `prog`), and without
 `-o`, writes the object file named after the last source. `--header` also
 writes the declarations such a host includes, standalone as well.
 
@@ -84,7 +85,6 @@ structure Options where
   compile : List String := []
   output : Option System.FilePath := none
   header : Option System.FilePath := none
-  heapSize : Nat := 1048576
   cPrefix : String := "prog"
   /-- `-c`: no C `main`. -/
   noMain : Bool := false
@@ -99,7 +99,7 @@ def usage : IO UInt32 := do
   IO.eprintln "           [--analyze NAME]... [--check] [--stats] [--analysis-limit N]"
   IO.eprintln "           [--dump tokens|code|analysis]"
   IO.eprintln "           [-o FILE.c|FILE.o|FILE] [-c] [--compile NAME]..."
-  IO.eprintln "           [--header FILE] [--prefix P] [--heap N] [--cc CC] [--runtime DIR]"
+  IO.eprintln "           [--header FILE] [--prefix P] [--cc CC] [--runtime DIR]"
   IO.eprintln "           [--collect-every N]"
   IO.eprintln "           FILE..."
   return 2
@@ -135,10 +135,6 @@ def parseArgs : List String → Options → Except String Options
   | "--compile" :: n :: rest, o => parseArgs rest { o with compile := n :: o.compile }
   | "-o" :: f :: rest, o => parseArgs rest { o with output := some f }
   | "--header" :: f :: rest, o => parseArgs rest { o with header := some f }
-  | "--heap" :: n :: rest, o =>
-    match n.toNat? with
-    | some b => parseArgs rest { o with heapSize := b }
-    | none => .error s!"--heap needs a number of bytes, got {n}"
   | "--prefix" :: p :: rest, o => parseArgs rest { o with cPrefix := p }
   | "-c" :: rest, o => parseArgs rest { o with noMain := true }
   | "--cc" :: c :: rest, o => parseArgs rest { o with cc := some c }
@@ -173,7 +169,7 @@ def kernelFiles (k : System.FilePath) : IO (List System.FilePath) := do
   if fs.isEmpty then throw <| IO.userError s!"the kernel directory {k} holds no .t1 files"
   return (fs.map (·.path)).toList
 
-/-- The directory holding the runtime: `t1k.h`, `heap.c`, `vm.c`. -/
+/-- The directory holding the runtime: `t1k.h`, `gc_portable.c`, `gc_c4.c`, `vm.c`. -/
 def findRuntime (o : Options) (kernel : System.FilePath) : IO System.FilePath := do
   if let some d := o.runtime then return d
   if let some d ← IO.getEnv "T1K_RUNTIME" then return d
@@ -187,7 +183,7 @@ def findRuntime (o : Options) (kernel : System.FilePath) : IO System.FilePath :=
   for c in [some (kdir / ".." / "rt"), some kdir, exe.parent.map (· / ".." / "share" / "t1k" / "rt")] do
     if let some d := c then
       if ← (d / "t1k.h").pathExists then return d
-  throw <| IO.userError "cannot find the runtime (t1k.h, heap.c, vm.c): pass --runtime DIR or set T1K_RUNTIME"
+  throw <| IO.userError "cannot find the runtime (t1k.h, gc_portable.c, gc_c4.c, vm.c): pass --runtime DIR or set T1K_RUNTIME"
 
 /-- The C compiler, a command line split on spaces as `make` takes `$CC`. -/
 def ccCommand (o : Options) : IO (Option (String × List String)) := do
@@ -404,9 +400,10 @@ def run (o : Options) (cov : CoverageRef) : IO UInt32 := do
     let rtDir ← try findRuntime o kernel
       catch e => IO.eprintln s!"error: {e}"; return 2
     let rt := Gen.Runtime.ofFiles (← IO.FS.readFile (rtDir / "t1k.h"))
-      (← IO.FS.readFile (rtDir / "heap.c")) (← IO.FS.readFile (rtDir / "vm.c"))
+      (← IO.FS.readFile (rtDir / "gc_portable.c")) (← IO.FS.readFile (rtDir / "gc_c4.c"))
+      (← IO.FS.readFile (rtDir / "vm.c"))
     let opts : Gen.EmitOptions :=
-      { cPrefix := o.cPrefix, cMain := !o.noMain, heapSize := o.heapSize,
+      { cPrefix := o.cPrefix, cMain := !o.noMain,
         fileName := if ext == some "c" then out.fileName else none }
     let c ← match Gen.emit p opts rt with
       | .ok c => pure c

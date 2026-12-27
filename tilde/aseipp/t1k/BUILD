@@ -49,6 +49,9 @@ depot.cxx_genrule(
 
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 
+# ThreadSanitizer, for the collector's thread and the program (docs/gc.md).
+TSAN = ["-O1", "-fsanitize=thread"]
+
 # The implementations the tests run on, with what each can do, as lit
 # features: run (interpret a script), analyze (--analyze, --check), compile
 # (-o and the rest), dump (--dump, docs/dumps.md). A test that needs more
@@ -113,6 +116,16 @@ depot.command_alias(
     args = ["$(exe :t1k)", "$(location :bench-files)/tests/bench"],
 )
 
+# gcbench, the collectors' benchmark in C (bench/gcbench.c), and
+# bench/gcbench.sh, which runs it over workloads and tabulates.
+depot.cxx_binary(
+    name = "gcbench",
+    srcs = ["bench/gcbench.c"],
+    headers = glob(["rt/*.h", "rt/*.c"]),
+    header_namespace = "",
+    compiler_flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"],
+)
+
 # fuzz, for `buck2 run :fuzz -- FIRST COUNT`: differential fuzzing of
 # spec interpreting, spec's compiled code and t1kc, on the programs of
 # fuzz/gen.t1 for COUNT seeds from FIRST (fuzz/fuzz.sh); the test
@@ -152,7 +165,9 @@ INTERP_EXE = "sh $(location :interp-exe) %t1k -o %t"
 # is a lit test whose RUN: lines say how it runs and FileCheck directives
 # what it prints (see tests/README.md). %t1k is the implementation; %{exe}
 # compiles the test to the executable %t, and %{exe-san} does too with the
-# sanitizers, which also trap on any use of what the collector freed.
+# sanitizers, which also trap on any use of what the collector freed;
+# %{exe-tsan} with ThreadSanitizer, which reports any race between the
+# program and the collector's thread.
 [
     depot.filecheck.lit(
         name = impl + "-tests",
@@ -166,6 +181,7 @@ INTERP_EXE = "sh $(location :interp-exe) %t1k -o %t"
             "cc": "$(location :cc) -Wall -Wextra -Werror",
             "exe": "%t1k --cc '%{cc}' -o %t" if "compile" in features else INTERP_EXE,
             "exe-san": "%t1k --cc '%{cc} -g " + " ".join(SANITIZE) + "' -o %t" if "compile" in features else INTERP_EXE,
+            "exe-tsan": "%t1k --cc '%{cc} -g " + " ".join(TSAN) + "' -o %t" if "compile" in features else INTERP_EXE,
         },
         features = [impl] + features,
         # A source that ends inside a string, without a final newline.

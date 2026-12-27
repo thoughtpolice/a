@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: %t1k %s | FileCheck %s --match-full-lines
-# RUN: %{exe} --heap 8388608 %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
 
 # interp-text: the cost of building text, as a compiler writing C does:
 # byte buffers, formatting, conversions, string comparison and hashing.

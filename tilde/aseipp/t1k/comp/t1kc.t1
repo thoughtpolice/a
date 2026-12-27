@@ -84,8 +84,6 @@ end
             i 2 + ->i
         else w "--no-heap" = if
             false tg ->heap?  i 1 + ->i
-        else w "--heap" = if
-            i 2 + ->i
         else w "--kernel" = if
             arg o ->okernel  i 2 + ->i
         else w "--check" = if
@@ -103,7 +101,7 @@ end
             o ->olimit  i 2 + ->i
         else
             "unknown option " w + bad-options
-        then then then then then then then then then then then then then
+        then then then then then then then then then then then then
     repeat
     o ;
 

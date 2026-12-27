@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: %t1k %s | FileCheck %s --match-full-lines
-# RUN: %{exe-san} %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} %s && env T1K_GC_STRESS=1 %t | FileCheck %s --match-full-lines && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t | FileCheck %s --match-full-lines
 
 # The words that only read a list or a map work through a read-only
 # reference: they take one that has no storage yet for an empty one,

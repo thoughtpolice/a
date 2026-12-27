@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --cc '%{cc}' -c --prefix gc --compile main -o %t.o --header %T/gc-embed.h %S/gc.t1 >/dev/null
+# RUN: %{cc} -std=c11 -I%T %S/gc-embed.c %t.o -o %t
+# RUN: env T1K_GC_STRESS=1 %t | FileCheck %s --match-full-lines
+# RUN: %t1k --cc '%{cc} -g -O1 -fsanitize=thread' -c --prefix gc --compile main -o %t-tsan.o %S/gc.t1 >/dev/null
+# RUN: %{cc} -g -O1 -fsanitize=thread -std=c11 -I%T %S/gc-embed.c %t-tsan.o -o %t-tsan
+# RUN: env T1K_GC_STRESS=1 %t-tsan | FileCheck %s --match-full-lines
+# REQUIRES: compile
+# CHECK: 199990000
+# CHECK-NEXT: 60
+# CHECK-NEXT: 124750
+# CHECK-NEXT: 44850
+# CHECK-NEXT: host: the same output: yes
+# CHECK-NEXT: host: collected: yes, yes
+# CHECK-NEXT: host: limits: 32 MiB, more
+# CHECK-NEXT: host: started again: the same
+
+# tests/vm/gc.t1 embedded in a C host (tests/vm/gc-embed.c), twice at
+# once: each context has a heap of the system's memory, with its own
+# collector's threads (docs/gc.md); the host caps one, reads what both
+# went through, ends them, and starts one again. With T1K_GC_STRESS both
+# collect at every allocation, and again with ThreadSanitizer.

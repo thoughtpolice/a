@@ -58,8 +58,8 @@ buck2 build depot-tilde//aseipp/t1k/comp:t1kc
 builds t1kc with spec's compiler for now. spec interprets the kernel and
 then t1kc's sources, in the order `BUILD` lists them, and compiles `main`
 to one C file (`:stage0-c`), which the C++ toolchain compiles. t1kc's
-`std::int` is 64 bits, and its heap 64 MiB: the world of the kernel alone
-takes 8 MB.
+`std::int` is 64 bits, and its heap sizes itself
+([docs/gc.md](../docs/gc.md)): the world of the kernel alone takes 8 MB.
 
 ## Input and output
 
@@ -86,7 +86,7 @@ each source as a header line and its bytes, then a line `@@`:
 
 The `.t1` sources are interpreted in order: the kernel's (those in the
 directory of `--kernel`, by default `kernel`), then the program's. The
-runtime's sources (`rt/t1k.h`, `rt/heap.c`, `rt/vm.c`, which the C embeds)
+runtime's sources (`rt/t1k.h`, `rt/gc_portable.c`, `rt/gc_c4.c`, `rt/vm.c`, which the C embeds)
 will be recognized by name. With `--run`, t1kc interprets the program
 rather than compiling it, and what follows `@@` is the program's standard
 input; t1kc's default target is a 64-bit machine, where spec's is the one

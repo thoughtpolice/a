@@ -450,10 +450,12 @@ created at interpretation time and reachable from compiled code become
 
 ### 6.2 The threaded VM
 
-The VM is a loop over bytecode: one-byte opcodes, operands as 7-bit
-varints (as the bootstrap planned), relative jumps, and calls by function
-index through a table that gives each compiled function's entry point and
-frame. Its state:
+The VM runs bytecode: one-byte opcodes, operands as 7-bit varints (as
+the bootstrap planned), relative jumps, and calls by function index
+through a table that gives each compiled function's entry point and
+frame. Each instruction is a C function that ends with a guaranteed tail
+call of the next instruction's (`musttail`), so that the instruction
+pointer and the stacks stay in registers (vm.md, "Running"). Its state:
 
 - **Two data stacks.** The *object stack* holds references, the *word
   stack* 32-bit cells (64-bit values take two). The generator knows the
@@ -492,8 +494,10 @@ host may start it again.
 ### 6.3 Embedding
 
 The compiler writes one standalone C file per program, which holds the
-runtime: `rt/t1k.h` (types and host interface), `rt/heap.c` (the
-heap) and `rt/vm.c` (the VM loop), shared by both implementations like
+runtime: `rt/t1k.h` (types and host interface), `rt/gc_portable.c`
+(the collector of a region the host gives), `rt/gc_c4.c` (the concurrent
+collector of the system's memory) and `rt/vm.c` (the VM loop), shared by
+both implementations like
 the kernel, all static, so that the file needs
 nothing else and links with anything, two programs included. The file is
 meant to be read: names come from the program, strings are literals,
@@ -535,12 +539,15 @@ ports are standard input and output, so a program that only uses ports
 runs unchanged in both.
 
 A program that allocates on the heap (`new`, `make`, string
-concatenation in compiled code) gets its heap region from the host when
-it starts. A precise, non-moving mark-and-sweep collector in
-`rt/heap.c` reclaims it: the two data stacks and per-function frame
-maps give exact roots, descriptors give exact object maps, and nothing
-moves because compiled code holds pointers into objects (`docs/vm.md`,
-"The heap").
+concatenation in compiled code) has the heap its host chose: a region it
+gives, which a generational portable collector manages without needing
+anything of the system (`rt/gc_portable.c`), or the system's memory,
+which a concurrent collector maps and compacts with threads of its own
+while the program runs (`rt/gc_c4.c`, Linux), sized from its cgroup. Both
+take exact roots from the two data stacks and per-function frame maps,
+and exact object maps from descriptors, and move objects, updating every
+pointer into one, interior ones (a view's data, an embedded instance)
+included (`docs/gc.md`, `docs/vm.md` "The heap").
 
 ### 6.4 Direct C
 

@@ -3,7 +3,7 @@
 
 # RUN: %t1k %s | FileCheck %s --match-full-lines --strict-whitespace
 # RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines --strict-whitespace
-# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines --strict-whitespace
+# RUN: %{exe-san} --compile main %s && env T1K_GC_STRESS=1 %t | FileCheck %s --match-full-lines --strict-whitespace && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t | FileCheck %s --match-full-lines --strict-whitespace
 # CHECK:ff
 # CHECK-NEXT:0a
 # CHECK-NEXT:ff

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: %t1k %s | FileCheck %s --match-full-lines
-# RUN: %{exe} --heap 8388608 %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
 
 # interp-alloc: the cost of objects. Builds a linked list of structures, then
 # walks it, reading and writing their fields, many times over: allocation,

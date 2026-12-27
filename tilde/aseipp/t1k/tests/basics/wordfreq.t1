@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# RUN: %t1k --heap 65536 %s < %S/wordfreq.in | diff %S/wordfreq.out -
-# RUN: %{exe} --heap 65536 %s && %t < %S/wordfreq.in | diff %S/wordfreq.out -
-# RUN: %{exe-san} --heap 65536 %s && %t < %S/wordfreq.in | diff %S/wordfreq.out -
+# RUN: %t1k %s < %S/wordfreq.in | diff %S/wordfreq.out -
+# RUN: %{exe} %s && %t < %S/wordfreq.in | diff %S/wordfreq.out -
+# RUN: %{exe-san} %s && env T1K_GC_STRESS=1 %t < %S/wordfreq.in | diff %S/wordfreq.out - && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t < %S/wordfreq.in | diff %S/wordfreq.out -
+# RUN: %{exe-tsan} %s && env T1K_GC_STRESS=1 %t < %S/wordfreq.in | diff %S/wordfreq.out -
 
 # Word frequencies: reads a text from the input port, counts its words, and
 # prints the most frequent ones.

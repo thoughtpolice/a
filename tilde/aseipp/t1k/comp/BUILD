@@ -29,13 +29,14 @@ SRCS = [
 
 # Stage 0: spec's t1k compiles t1kc to one C file. Stage 1, t1kc compiling
 # the same sources, must write the same file (docs/selfhost.md,
-# "Bootstrapping"). t1kc's std::int is 64 bits; its heap holds the world
-# it interprets, which the kernel alone makes 8 MB.
+# "Bootstrapping"). t1kc's std::int is 64 bits; its heap, which sizes
+# itself (docs/gc.md), holds the world it interprets, which the kernel
+# alone makes 8 MB.
 depot.genrule(
     name = "stage0-c",
     srcs = SRCS,
     out = "t1kc.c",
-    cmd = "$(exe //aseipp/t1k:t1k) --target p64 --int-bits 64 --heap 67108864 -o $OUT " +
+    cmd = "$(exe //aseipp/t1k:t1k) --target p64 --int-bits 64 -o $OUT " +
           " ".join(["$SRCDIR/" + s for s in SRCS]) + " >/dev/null",
 )
 

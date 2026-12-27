@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --cc '%{cc}' -c --prefix gc --compile main -o %t.o --header %T/gc-host.h %S/gc.t1 >/dev/null
+# RUN: %{cc} -std=c11 -I%T %S/gc-host.c %t.o -o %t
+# RUN: %t | FileCheck %s --match-full-lines
+# REQUIRES: compile
+# CHECK: 199990000
+# CHECK-NEXT: 60
+# CHECK-NEXT: 124750
+# CHECK-NEXT: 44850
+# CHECK-NEXT: host: collected the young generation often, all of it too
+# CHECK-NEXT: host: another heap: refused
+
+# tests/vm/gc.t1 in a C host that gives it a region of 64 KiB to allocate
+# in (tests/vm/gc-host.c), which the portable collector manages
+# (rt/gc_portable.c, docs/gc.md): generational, it collects the young
+# generation often, and the whole heap too, checking it each time.

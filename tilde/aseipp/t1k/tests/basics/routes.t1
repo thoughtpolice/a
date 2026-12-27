@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# RUN: %t1k --heap 16384 %s < %S/routes.in | diff %S/routes.out -
-# RUN: %{exe} --heap 16384 %s && %t < %S/routes.in | diff %S/routes.out -
-# RUN: %{exe-san} --heap 16384 %s && %t < %S/routes.in | diff %S/routes.out -
+# RUN: %t1k %s < %S/routes.in | diff %S/routes.out -
+# RUN: %{exe} %s && %t < %S/routes.in | diff %S/routes.out -
+# RUN: %{exe-san} %s && env T1K_GC_STRESS=1 %t < %S/routes.in | diff %S/routes.out - && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t < %S/routes.in | diff %S/routes.out -
+# RUN: %{exe-tsan} %s && env T1K_GC_STRESS=1 %t < %S/routes.in | diff %S/routes.out -
 
 # Shortest routes: reads a road network and questions from the input port,
 # and answers each question with the shortest route, by Dijkstra's

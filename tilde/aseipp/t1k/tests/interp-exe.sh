@@ -8,7 +8,9 @@
 # (README.md, "Implementations"): writes OUT, an executable that interprets
 # the program with T1K and the same arguments, less those only a compiler
 # takes, on its standard input and output. A test that compiles a program
-# and runs it then checks the interpreter a second time.
+# and runs it then checks the interpreter a second time. What the test
+# asks of the compiled program's collector (T1K_GC_STRESS, T1K_GC_MODE,
+# docs/gc.md) is not asked of the interpreter's own.
 set -eu
 
 abs() {
@@ -40,5 +42,5 @@ if [ -z "$out" ]; then
     echo "interp-exe.sh: no -o OUT" >&2
     exit 2
 fi
-printf "#!/bin/sh\nexec '%s'%s\n" "$t1k" "$args" >"$out"
+printf "#!/bin/sh\nunset T1K_GC_STRESS T1K_GC_VERIFY T1K_GC_MODE\nexec '%s'%s\n" "$t1k" "$args" >"$out"
 chmod +x "$out"

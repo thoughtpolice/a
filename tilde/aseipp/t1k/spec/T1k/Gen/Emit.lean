@@ -7,11 +7,14 @@ import T1k.Gen.Select
 # Writing a compiled program as C
 
 A compiled program becomes one standalone C file (`docs/design.md`,
-section 6.3), which holds the runtime (`rt/t1k.h`, `rt/heap.c` and
-`rt/vm.c`, whose text the caller supplies), all of it static, so
-that it needs nothing else and links with anything. In order:
+section 6.3), which holds the runtime (`rt/t1k.h`, `rt/gc_portable.c`,
+`rt/gc_c4.c` and `rt/vm.c`, whose text the caller supplies), all of it
+static, so that it needs nothing else and links with anything. In order:
 
-1. a banner, then the runtime's types and host interface, and its heap;
+1. a banner, then the runtime's types and host interface, with what the
+   collectors share, and for a program that allocates, the collectors:
+   the portable one, in a region the host gives, and the concurrent one,
+   in the system's memory, on Linux (`docs/gc.md`);
 2. the program: its configuration and opcode macros, a C structure per
    structure type (with static assertions that the C compiler lays it out
    as `T1k.Gen.Layout` did for the target), the bytecode as a commented
@@ -23,7 +26,9 @@ that it needs nothing else and links with anything. In order:
 typedef struct { t1k_vm vm; ... } prog_ctx;
 void prog_start_main(prog_ctx *ctx);
 int prog_run(prog_ctx *ctx);
-void prog_heap(prog_ctx *ctx, void *buf, size_t size);
+int prog_heap(prog_ctx *ctx, const t1k_heap_config *config);
+void prog_heap_stats(prog_ctx *ctx, t1k_heap_stats *stats);
+void prog_stop(prog_ctx *ctx);
 ```
 
 With `cMain` set, the file also gets a C `main` that runs the first entry
@@ -43,22 +48,24 @@ namespace T1k.Gen
 
 /-! ## Text -/
 
-/-- The runtime's text: its three files, and its SPDX lines, which a C
+/-- The runtime's text: its four files, and its SPDX lines, which a C
 file states once rather than per file. -/
 structure Runtime where
   types : String
-  heap : String
+  portable : String
+  c4 : String
   vm : String
   license : List String
   deriving Inhabited
 
-/-- The runtime from the text of `t1k.h`, `heap.c` and `vm.c`. -/
-def Runtime.ofFiles (header heap vm : String) : Runtime :=
+/-- The runtime from the text of `t1k.h`, `gc_portable.c`, `gc_c4.c` and
+`vm.c`. -/
+def Runtime.ofFiles (header portable c4 vm : String) : Runtime :=
   let spdx (l : String) : Bool := l.startsWith "// SPDX-"
   let body (s : String) : String :=
     let lines := (s.splitOn "\n").filter (!spdx ·)
     "\n".intercalate (lines.dropWhile (·.trimAscii.isEmpty))
-  { types := body header, heap := body heap, vm := body vm,
+  { types := body header, portable := body portable, c4 := body c4, vm := body vm,
     license := ((header.splitOn "\n").filter spdx).map (·.drop 3 |>.toString) }
 
 /-- What the host interface is called, whether to add a C `main`, and what
@@ -66,8 +73,6 @@ the banner says. -/
 structure EmitOptions where
   cPrefix : String := "prog"
   cMain : Bool := false
-  /-- The heap of the C `main`, in bytes, for a program that allocates. -/
-  heapSize : Nat := 1048576
   /-- The name of the C file, for the banner. -/
   fileName : Option String := none
   deriving Inhabited
@@ -679,7 +684,10 @@ typedef struct \{
 /-- The prototypes of the host interface and of the externs. -/
 def protos (w : Writer) (pre : String) : List String :=
   w.p.entries.toList.map (fun (name, _) => s!"void {pre}_start_{cIdent name}({pre}_ctx *ctx);") ++
-  [s!"int {pre}_run({pre}_ctx *ctx);", s!"void {pre}_heap({pre}_ctx *ctx, void *buf, size_t size);"] ++
+  [s!"int {pre}_run({pre}_ctx *ctx);",
+   s!"int {pre}_heap({pre}_ctx *ctx, const t1k_heap_config *config);",
+   s!"void {pre}_heap_stats({pre}_ctx *ctx, t1k_heap_stats *stats);",
+   s!"void {pre}_stop({pre}_ctx *ctx);"] ++
   w.usedExterns.map fun (_, e) => s!"{w.externProto e};"
 
 end Writer
@@ -748,18 +756,30 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
   out := out.push "#if defined __GNUC__\n\
     /* What of the runtime a program does not use is not worth a warning. */\n\
     #pragma GCC diagnostic ignored \"-Wunused-function\"\n#endif"
-  -- The runtime's types and heap.
-  out := out.push (runtimeNote rt "The T1K runtime (rt/t1k.h, rt/heap.c, rt/vm.c).")
+  -- The runtime's types, with what the collectors share (T1K_RUNTIME),
+  -- and a program that allocates has both collectors: the portable one,
+  -- and on Linux the concurrent one (unless T1K_NO_C4, which tests the
+  -- other alone), which needs the C library's system interface.
+  let allocates := [Opc.new, .amake, .scat, .tostr].any p.used.contains
+  out := out.push (runtimeNote rt (if allocates
+    then "The T1K runtime (rt/t1k.h, rt/gc_portable.c, rt/gc_c4.c, rt/vm.c)."
+    else "The T1K runtime (rt/t1k.h, rt/vm.c)."))
+  out := out.push ("/* The runtime's own part of t1k.h. */\n#define T1K_RUNTIME 1" ++
+    (if allocates then "\n/* The concurrent collector (rt/gc_c4.c), on Linux's interface. */\n\
+      #if defined __linux__ && !defined T1K_NO_C4\n\
+      #ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n#define T1K_C4 1\n#endif" else ""))
   out := out.push rt.types
-  out := out.push rt.heap
+  if allocates then
+    out := out.push rt.portable
+    out := out.push rt.c4
   -- The program.
   out := out.push (heading "The program.")
   let mut config := #[("T1K_INT_BITS", toString tg.intBits),
     ("T1K_STRING_TYPE", toString (← w.typeIdx p.m.strType))]
   if opts.cMain then
     config := config.push ("T1K_HOSTED", "1")
-    if [Opc.new, .amake, .scat, .tostr].any p.used.contains then
-      config := config.push ("T1K_HOSTED_HEAP", toString opts.heapSize)
+  if allocates then
+    config := config.push ("T1K_ALLOCATES", "1")
   let cw := config.foldl (fun n (k, _) => Nat.max n k.length) 0
   out := out.push ("/* What the VM needs to know of the program. */\n" ++
     "\n".intercalate (config.toList.map fun (k, v) => s!"#define {padTo k cw} {v}"))
@@ -893,7 +913,13 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
   let externs := w.usedExterns
   unless externs.isEmpty do
     out := out.push "static void t1k_extern_call(t1k_vm *vm, uint32_t e);"
-  -- The VM.
+  -- The VM: a function per instruction the program uses, defined by the
+  -- runtime, in a table by opcode, through which each calls the next.
+  let opFn (o : Opc) : String := s!"t1k_op_{o.name.toLower}"
+  out := out.push ("/* The instructions the program uses: a function each (rt/vm.c), by opcode. */\n" ++
+    String.join (p.used.toList.map fun o => s!"static t1k_op {opFn o};\n") ++
+    s!"static t1k_op *const t1k_ops[{p.used.size}] = \{\n" ++
+    String.join (p.used.toList.map fun o => s!"\t{opFn o},\n") ++ "};")
   out := out.push rt.vm
   -- The host interface.
   out := out.push (heading "The host interface.")
@@ -906,8 +932,11 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
     out := out.push (s!"void\n{pre}_start_{cIdent name}({pre}_ctx *ctx)\n\{\n" ++
       s!"\tt1k_start(&ctx->vm, ctx->os, ctx->ws, ctx->rs, ctx->fs, {f});\t/* {cComment name} */\n}")
   out := out.push s!"int\n{pre}_run({pre}_ctx *ctx)\n\{\n\treturn t1k_run(&ctx->vm);\n}"
-  out := out.push s!"void\n{pre}_heap({pre}_ctx *ctx, void *buf, size_t size)\n\{\n\
-    \tt1k_heap(&ctx->vm, buf, size);\n}"
+  out := out.push s!"int\n{pre}_heap({pre}_ctx *ctx, const t1k_heap_config *config)\n\{\n\
+    \treturn t1k_heap_choose(&ctx->vm, config);\n}"
+  out := out.push s!"void\n{pre}_heap_stats({pre}_ctx *ctx, t1k_heap_stats *stats)\n\{\n\
+    \tt1k_heap_report(&ctx->vm, stats);\n}"
+  out := out.push s!"void\n{pre}_stop({pre}_ctx *ctx)\n\{\n\tt1k_stop(&ctx->vm);\n}"
   if opts.cMain then
     let some (name, _) := p.entries[0]? | throw "no entry point"
     out := out.push s!"int\nmain(void)\n\{\n\tstatic {pre}_ctx ctx;\n\n\

@@ -23,7 +23,8 @@ behaviour, so any disagreement between implementations is a bug.
   compiles too.
 - [`fuzz.sh`](fuzz.sh) runs it for a range of seeds, and compares, on each
   program, spec interpreting, spec's compiled code (sanitized too, if
-  asked), and t1kc interpreting. They must print the same, end with the
+  asked, and then collecting at every allocation), and t1kc
+  interpreting. They must print the same, end with the
   same status, and report the same error.
 
 ```

@@ -4,15 +4,19 @@
 /*
  * The runtime of T1K's threaded VM (docs/vm.md, docs/design.md section 6).
  *
- * The runtime is three files, which t1k makes part of every C file it
+ * The runtime is four files, which t1k makes part of every C file it
  * writes: this header (the types and the host interface, which a program's
- * own header repeats for its host), heap.c (the heap and its collector),
- * then, after the program's tables, vm.c (the VM loop, with only the
- * opcodes the program uses). All of it is static in the program.
+ * own header repeats for its host, and, in the C file only, T1K_RUNTIME,
+ * what the collectors share: the blocks of the heap, arenas, walking what
+ * objects refer to); for a program that allocates, its collectors,
+ * gc_portable.c (in a block of memory the host gives, needing nothing of
+ * the system) and gc_c4.c (concurrent, in memory it maps, on Linux,
+ * docs/gc.md); then, after the program's tables, vm.c (the VM loop, with
+ * only the opcodes the program uses). All of it is static in the program.
  *
- * The runtime needs nothing from the C library but memcpy, memset and
- * strlen, and never allocates: the host provides the context, whose size
- * the compiler computed, and for a program that allocates, the heap.
+ * The runtime with the portable collector needs nothing from the C
+ * library but memcpy, memset and strlen, and never allocates: the host
+ * provides the context, whose size the compiler computed, and the block.
  */
 
 #ifndef T1K_H
@@ -51,7 +55,7 @@ enum { T1K_KIND_STRUCT = 0, T1K_KIND_ARRAY = 1, T1K_KIND_OTHER = 2, T1K_KIND_ARE
 /*
  * An arena, a local instance: its header, the bytes it has handed out,
  * then its bytes from T1K_ARENA_DATA on, which hold blocks laid out as the
- * heap's (heap.c), so that the collector can walk them.
+ * heap's (t1k_block), so that the collectors can walk them.
  */
 #define T1K_ARENA_DATA ((sizeof(void *) + 4 + 7) / 8 * 8)
 
@@ -122,22 +126,85 @@ typedef union {
 	void *p;
 } t1k_cell;
 
-/* The heap (heap.c). */
-typedef struct t1k_block t1k_block;
+/*
+ * The heap of a program that allocates, which its host chooses before it
+ * runs (prefix_heap): a region of memory it gives, which the portable
+ * collector manages (gc_portable.c), needing nothing of the system; or
+ * the system's memory, which the concurrent collector maps and manages
+ * with threads of its own (gc_c4.c, Linux), at most limit bytes (0: as
+ * much as the process may use, from its cgroup).
+ */
+enum { T1K_HEAP_NONE = 0, T1K_HEAP_REGION = 1, T1K_HEAP_SYSTEM = 2 };
+
+/* The region is zero already (from calloc, or fresh from the system), so
+ * that the portable collector need not clear its tables in it, which
+ * would touch some 5% of it at once. For tests: check the heap after
+ * every collection; collect at every allocation (the portable collector;
+ * the other reads T1K_GC_* from its environment). */
+enum { T1K_HEAP_ZEROED = 4, T1K_HEAP_VERIFY = 1, T1K_HEAP_STRESS = 2 };
 
 typedef struct {
-	unsigned char *lo, *hi;	/* the blocks */
-	unsigned char *starts;	/* a bit per granule: where blocks start */
-	t1k_block **stack;	/* the mark stack */
+	int kind;		/* T1K_HEAP_REGION or T1K_HEAP_SYSTEM */
+	void *buf;		/* the region, and its size */
+	size_t size;
+	size_t limit;		/* the system's: the most the heap may hold */
+	unsigned flags;		/* T1K_HEAP_ZEROED, T1K_HEAP_VERIFY, T1K_HEAP_STRESS */
+} t1k_heap_config;
+
+/* What prefix_heap returns: the heap is chosen; the kind is not in this
+ * program (the concurrent collector off Linux) or the system refused it;
+ * the region is too small; the program has a heap already. */
+enum { T1K_HEAP_OK = 0, T1K_HEAP_UNAVAILABLE = 1, T1K_HEAP_TOO_SMALL = 2, T1K_HEAP_CHOSEN = 3 };
+
+/* What a program's heap has been through (prefix_heap_stats). */
+typedef struct {
+	size_t collections;	/* collections (cycles) started */
+	size_t minor;		/* of them, of the young generation alone */
+	size_t live;		/* bytes live after the last that marked */
+	size_t in_use;		/* bytes of memory the heap holds */
+	size_t limit;		/* what it may hold */
+	size_t moved;		/* bytes moved, in all */
+	size_t pauses;		/* times the program was stopped */
+	uint64_t pause_ns;	/* for how long, in all (0 without a clock) */
+	uint64_t pause_max_ns;	/* and at most */
+	size_t stalls;		/* allocations that waited for a cycle */
+	uint64_t stall_ns;	/* for how long, in all */
+	unsigned workers;	/* the collector's threads */
+} t1k_heap_stats;
+
+/*
+ * The portable collector's heap (gc_portable.c), in the region: an old
+ * generation from lo up to old_top, then free memory, then the young one
+ * from young to hi: eden, where the program allocates up to eden_top, and
+ * two survivor spaces of surv_size bytes, the one in use (from) filled to
+ * from_top. Beside it, in the region too: where blocks start and which
+ * are live (a bit per granule), what a full collection counts to compact,
+ * for each card of the old generation (64 granules) the block its first
+ * granule is in, the mark stack, and a byte per card the program may have
+ * stored a reference to the young generation in, which the VM's write
+ * barrier sets for any address from card_base on, card_len bytes.
+ */
+typedef struct {
+	unsigned char *lo, *hi;
+	unsigned char *old_top, *young, *eden_top, *eden_end;
+	unsigned char *surv[2];
+	size_t surv_size;
+	int from;
+	unsigned char *from_top;
+	uint64_t *starts, *marks;
+	uint32_t *prefix, *first;
+	unsigned char **stack;
 	size_t stack_cap, stack_len;
 	int overflow;
-	t1k_block *free;
-	size_t used;		/* bytes in blocks in use */
-	size_t since;		/* bytes allocated since the last collection */
-	size_t budget;		/* what since may reach before the next one */
-	size_t collections;
-	size_t rescans;		/* heap scans after the mark stack overflowed */
-} t1k_heap_state;
+	unsigned char *cards, *card_base;
+	size_t card_len;
+	unsigned flags;
+	size_t ticks;
+	size_t collections, minor, moved, live, rescans;
+} t1k_portable;
+
+/* The concurrent collector's heap (gc_c4.c, docs/gc.md). */
+typedef struct t1k_c4 t1k_c4;
 
 typedef struct {
 	/* The ports. */
@@ -158,7 +225,20 @@ typedef struct {
 	const t1k_fn *fns;
 	uint32_t fn;
 
-	t1k_heap_state heap;
+	/*
+	 * The heap the host chose (T1K_HEAP_*): the portable collector's, or
+	 * the concurrent one's, with what its write and load barriers and
+	 * safepoints ask of the VM: whether it marks, so that the program logs
+	 * what it overwrites; whether objects move, so that it forwards old
+	 * addresses it reads; whether it wants the program to stop at its
+	 * next call or backward jump.
+	 */
+	int heap_kind;
+	t1k_portable portable;
+	t1k_c4 *c4;
+	int marking;
+	int relocating;
+	int safepoint;
 
 	int status;
 	int wait;
@@ -185,9 +265,18 @@ typedef struct {
 } t1k_vm;
 
 /*
- * The host interface. t1k_start (in the implementation, called by the
- * program's prefix_start_name) resets the machine, ports and user pointer
- * included; set them after it.
+ * An instruction of the VM: a function that runs it, given the instruction
+ * pointer after its opcode and the stacks, and ends by calling the next
+ * instruction's (vm.c). The program's file lists those it uses, by opcode,
+ * in t1k_ops.
+ */
+typedef int t1k_op(t1k_vm *vm, const uint8_t *p, void **os, uint32_t *ws);
+
+/*
+ * The host interface. A context starts zeroed (static, or cleared). t1k_start
+ * (in the implementation, called by the program's prefix_start_name) resets
+ * the machine, ports and user pointer included; set them after it. The heap
+ * is not reset: chosen once (prefix_heap), it lasts until prefix_stop.
  */
 
 /* The bytes read-byte reads next; the buffer must stay until they are read. */
@@ -262,23 +351,280 @@ t1k_wait(const t1k_vm *vm)
 	return vm->wait;
 }
 
+#ifdef T1K_RUNTIME
+/* ------------------------------------------------------------------ */
+/* What the collectors share (in the program's C file only) */
+
 /*
- * The heap, for a program that allocates, is heap.c's: t1k_heap gives it a
- * region (the host calls the program's prefix_heap after starting it),
- * t1k_alloc allocates, t1k_collect collects.
+ * Under AddressSanitizer, what a collector frees or leaves behind is
+ * poisoned, so that a program touching it traps at once.
  */
+#if defined __SANITIZE_ADDRESS__
+#define T1K_ASAN 1
+#elif defined __has_feature
+#if __has_feature(address_sanitizer)
+#define T1K_ASAN 1
+#endif
+#endif
+#ifdef T1K_ASAN
+/*
+ * AddressSanitizer's interface (sanitizer/asan_interface.h), declared here
+ * because not every compiler that links its runtime has the header on its
+ * include path.
+ */
+void __asan_poison_memory_region(void const volatile *addr, size_t size);
+void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
+#define poison(p, n) __asan_poison_memory_region((p), (n))
+#define unpoison(p, n) __asan_unpoison_memory_region((p), (n))
+#else
+#define poison(p, n) ((void)(p), (void)(n))
+#define unpoison(p, n) ((void)(p), (void)(n))
+#endif
 
-/* Bytes in use, and collections so far. */
+/*
+ * A block of the heap: a 16-byte header, then its contents, one instance
+ * or the storage of an array's elements. The header says the block's size
+ * in granules of 8 bytes, the header included; its flags and, for
+ * storage, the number of elements; and its descriptor (or, in a copy a
+ * collector left behind, where the block went). Any pointer into a block
+ * keeps it alive, and a collector finds its start by a bitmap with a bit
+ * per granule.
+ */
+#define T1K_GRANULE 8
+#define T1K_HDR 16
+/* The cards of the portable collector's write barrier: 512 bytes each. */
+#define T1K_CARD_SHIFT 9
+
+enum {
+	T1K_USED = 1,
+	T1K_FORWARDED = 2,	/* a copy left behind: u.to says where it went */
+	T1K_STORAGE = 4
+};
+
+typedef struct t1k_block {
+	uint32_t size;
+	uint32_t info;		/* the flags, then the element count */
+	union {
+		const t1k_type *type;
+		unsigned char *to;
+	} u;
+} t1k_block;
+
 static inline size_t
-t1k_heap_used(const t1k_vm *vm)
+t1k_granules(size_t bytes)
 {
-	return vm->heap.used;
+	return (bytes + T1K_GRANULE - 1) / T1K_GRANULE;
 }
 
-static inline size_t
-t1k_heap_collections(const t1k_vm *vm)
+/* The bits [a, b) of a word, 0 <= a <= b <= 64. */
+static inline uint64_t
+t1k_mask(unsigned a, unsigned b)
 {
-	return vm->heap.collections;
+	uint64_t hi = b >= 64 ? ~(uint64_t)0 : (((uint64_t)1 << b) - 1);
+	uint64_t lo = a >= 64 ? ~(uint64_t)0 : (((uint64_t)1 << a) - 1);
+
+	return hi & ~lo;
 }
+
+static inline int
+t1k_bit(const uint64_t *m, size_t i)
+{
+	return (int)((m[i / 64] >> (i % 64)) & 1);
+}
+
+/* The last bit set in m at or before i, and at or after stop, a multiple
+ * of 64; (size_t)-1 if none. */
+static inline size_t
+t1k_last_bit(const uint64_t *m, size_t i, size_t stop)
+{
+	size_t w;
+
+	for (w = i / 64;; w--) {
+		uint64_t x = __atomic_load_n(&m[w], __ATOMIC_RELAXED);
+
+		if (w == i / 64) {
+			x &= t1k_mask(0, (unsigned)(i % 64) + 1);
+		}
+		if (x) {
+			return w * 64 + 63 - (size_t)__builtin_clzll(x);
+		}
+		if (w * 64 <= stop) {
+			return (size_t)-1;
+		}
+	}
+}
+
+/*
+ * Allocates bytes of contents in an arena, a local instance (above): a
+ * block laid out as the heap's, after those the arena holds already, so
+ * that the collectors can walk them; the arena is in a frame, zeroed when
+ * its function was entered, and never reuses its bytes, so the contents
+ * are zero. Null when the arena has no room left.
+ */
+static inline void *
+t1k_arena_alloc(unsigned char *arena, const t1k_type *type, uint32_t count, uint64_t bytes,
+    int storage)
+{
+	const t1k_type *d;
+	uint32_t used;
+	uint64_t cap, need;
+	t1k_block *b;
+
+	memcpy(&d, arena, sizeof d);
+	memcpy(&used, arena + sizeof(void *), sizeof used);
+	cap = d->size - T1K_ARENA_DATA;
+	if (bytes > cap) {
+		return 0;
+	}
+	need = T1K_HDR + t1k_granules((size_t)bytes) * T1K_GRANULE;
+	if (need > cap - used) {
+		return 0;
+	}
+	b = (t1k_block *)(void *)(arena + T1K_ARENA_DATA + used);
+	b->size = (uint32_t)(need / T1K_GRANULE);
+	b->info = T1K_USED | (storage ? T1K_STORAGE : 0) | (count << 3);
+	b->u.type = type;
+	used += (uint32_t)need;
+	memcpy(arena + sizeof(void *), &used, sizeof used);
+	return (unsigned char *)b + T1K_HDR;
+}
+
+/*
+ * What objects refer to, given to a visitor with the collector's context:
+ * the address of each reference slot. An instance's: an array view's
+ * data, a structure's slots and those of the instances it embeds, the
+ * blocks an arena holds; a block's; the roots: the object stack, every
+ * frame (its slots, instances and arenas), and print's pending output,
+ * which may be a string's bytes.
+ */
+typedef void t1k_visit(void *cx, unsigned char *slot);
+
+static inline void t1k_refs_block(void *cx, t1k_block *b, t1k_visit *f);
+
+static inline void
+t1k_refs_spans(void *cx, unsigned char *p, const t1k_span *s, uint32_t n, t1k_visit *f)
+{
+	uint32_t i, j;
+
+	for (i = 0; i < n; i++) {
+		for (j = 0; j < s[i].count; j++) {
+			f(cx, p + s[i].off + (size_t)j * s[i].stride);
+		}
+	}
+}
+
+static inline void
+t1k_refs_instance(void *cx, unsigned char *p, const t1k_type *d, t1k_visit *f)
+{
+	uint32_t i, j;
+
+	if (d->kind == T1K_KIND_ARRAY) {
+		f(cx, p + offsetof(t1k_array, data));
+		return;
+	}
+	if (d->kind == T1K_KIND_ARENA) {
+		unsigned char *b = p + T1K_ARENA_DATA;
+		uint32_t used;
+
+		memcpy(&used, p + sizeof(void *), sizeof used);
+		while (b < p + T1K_ARENA_DATA + used) {
+			t1k_refs_block(cx, (t1k_block *)(void *)b, f);
+			b += (size_t)((t1k_block *)(void *)b)->size * T1K_GRANULE;
+		}
+		return;
+	}
+	t1k_refs_spans(cx, p, d->spans, d->nspans, f);
+	for (i = 0; i < d->ninits; i++) {
+		const t1k_init *e = &d->inits[i];
+
+		for (j = 0; j < e->count; j++) {
+			t1k_refs_instance(cx, p + e->off + (size_t)j * e->stride, e->type, f);
+		}
+	}
+}
+
+static inline void
+t1k_refs_block(void *cx, t1k_block *b, t1k_visit *f)
+{
+	unsigned char *p = (unsigned char *)b + T1K_HDR;
+	const t1k_type *d = b->u.type;
+	uint32_t count = b->info >> 3, i;
+
+	if (!(b->info & T1K_STORAGE)) {
+		t1k_refs_instance(cx, p, d, f);
+	} else if (d->eflags & T1K_ELEM_REFS) {
+		for (i = 0; i < count; i++) {
+			f(cx, p + (size_t)i * sizeof(void *));
+		}
+	} else if (d->eflags & T1K_ELEM_INSTANCES) {
+		for (i = 0; i < count; i++) {
+			t1k_refs_instance(cx, p + (size_t)i * d->esize, d->elem, f);
+		}
+	}
+}
+
+/* A block's references between two addresses (the visitor filters those
+ * of an instance): of large array storage, only the elements there. */
+static inline void
+t1k_refs_block_in(void *cx, t1k_block *b, unsigned char *lo, unsigned char *hi, t1k_visit *f)
+{
+	unsigned char *p = (unsigned char *)b + T1K_HDR;
+	const t1k_type *d = b->u.type;
+	size_t count = b->info >> 3, size, i, i0, i1;
+
+	if (!(b->info & T1K_STORAGE)) {
+		t1k_refs_instance(cx, p, d, f);
+		return;
+	}
+	if (!(d->eflags & (T1K_ELEM_REFS | T1K_ELEM_INSTANCES))) {
+		return;
+	}
+	size = d->eflags & T1K_ELEM_REFS ? sizeof(void *) : d->esize;
+	i0 = lo > p ? (size_t)(lo - p) / size : 0;
+	i1 = hi > p ? ((size_t)(hi - p) + size - 1) / size : 0;
+	i1 = i1 > count ? count : i1;
+	for (i = i0; i < i1; i++) {
+		if (d->eflags & T1K_ELEM_REFS) {
+			f(cx, p + i * sizeof(void *));
+		} else {
+			t1k_refs_instance(cx, p + i * d->esize, d->elem, f);
+		}
+	}
+}
+
+static inline void
+t1k_refs_frame(void *cx, t1k_vm *vm, uint32_t fn, uint32_t fp, t1k_visit *f)
+{
+	const t1k_fn *e = &vm->fns[fn];
+	unsigned char *base = vm->fs + fp;
+	uint32_t i, j;
+
+	t1k_refs_spans(cx, base, e->spans, e->nspans, f);
+	for (i = 0; i < e->ninits; i++) {
+		const t1k_init *x = &e->inits[i];
+
+		for (j = 0; j < x->count; j++) {
+			t1k_refs_instance(cx, base + x->off + (size_t)j * x->stride, x->type, f);
+		}
+	}
+}
+
+static inline void
+t1k_refs_roots(void *cx, t1k_vm *vm, t1k_visit *f)
+{
+	uint32_t i;
+
+	for (i = 0; i < vm->osp; i++) {
+		f(cx, (unsigned char *)&vm->os[i]);
+	}
+	t1k_refs_frame(cx, vm, vm->fn, vm->fp, f);
+	for (i = 0; i < vm->rsp; i++) {
+		t1k_refs_frame(cx, vm, vm->rs[i].fn, vm->rs[i].fp, f);
+	}
+	if (vm->pend_len) {
+		f(cx, (unsigned char *)&vm->pend);
+	}
+}
+#endif /* T1K_RUNTIME */
 
 #endif /* T1K_H */

@@ -22,7 +22,7 @@ line that the implementation must accept:
 
 | Capability | Command line |
 | --- | --- |
-| `run` | `t1k [--int-bits N] [--target T] [--heap N] [--no-heap] FILE...`: interprets the files |
+| `run` | `t1k [--int-bits N] [--target T] [--no-heap] FILE...`: interprets the files |
 | `analyze` | also `--analyze NAME` (interpret, then analyse from NAME and report) and `--check` (interpret as compiling would, analyse the entry points, report) |
 | `compile` | also `-o FILE`, `--compile NAME`, `-c`, `--header FILE`, `--prefix P`, `--cc CC` |
 | `dump` | also `--dump tokens`, `--dump code` and `--dump analysis`, the canonical forms of [docs/dumps.md](../docs/dumps.md) |
@@ -63,7 +63,8 @@ gap removes its line.
 | --- | --- |
 | `%t1k` | the implementation, with the kernel and runtime; it takes spec's `t1k` arguments, as its capabilities allow |
 | `%{exe}` | `%t1k` compiling to the executable `%t` with the C++ toolchain's C compiler, its warnings errors: `%{exe} --compile main %s && %t` |
-| `%{exe-san}` | the same with AddressSanitizer and UndefinedBehaviorSanitizer |
+| `%{exe-san}` | the same with AddressSanitizer and UndefinedBehaviorSanitizer; run with `env T1K_GC_STRESS=1 %t`, the program collects at every allocation and checks its heap ([docs/gc.md](../docs/gc.md)), and again with `T1K_GC_MODE=portable`, with the portable collector |
+| `%{exe-tsan}` | the same with ThreadSanitizer, for races between the program and the collector's thread |
 | `%{cc}` | that C compiler, with the same warnings, for a C host |
 | `%s` `%S` `%t` `%T` | lit's: the test, its directory, a temporary file, a temporary directory |
 
@@ -116,7 +117,10 @@ main
 
 The interpreter is the specification, and compiled code must agree with
 it: compile every program that can be (`%{exe}`), and those that allocate
-with the sanitizers too (`%{exe-san}`).
+with the sanitizers too (`%{exe-san}`), collecting at every allocation
+with each collector;
+those that stress the collector, with ThreadSanitizer as well
+(`%{exe-tsan}`).
 
 ## Layout
 

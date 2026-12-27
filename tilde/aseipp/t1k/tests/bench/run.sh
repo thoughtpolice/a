@@ -43,7 +43,7 @@ failed() {
 for b in interp-loop interp-alloc interp-collections interp-text; do
     measure "$b" "$t1k" "$dir/$b.t1"
 done
-measure search "$t1k" --heap 49152 "$dir/search.t1" <"$dir/search.in"
+measure search "$t1k" "$dir/search.t1" <"$dir/search.in"
 measure "search --check" "$t1k" --check "$dir/search.t1"
 "$t1k" --check --stats "$dir/search.t1" 2>&1 >/dev/null | sed 's/^/  /'
 for graph in "4 3" "5 3" "6 3" "7 3" "5 4" "6 4"; do

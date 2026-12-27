@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# RUN: %t1k --heap 49152 %s < %S/search.in | diff %S/search.out -
-# RUN: %{exe} --heap 49152 %s && %t < %S/search.in | diff %S/search.out -
-# RUN: %{exe-san} --heap 49152 %s && %t < %S/search.in | diff %S/search.out -
+# RUN: %t1k %s < %S/search.in | diff %S/search.out -
+# RUN: %{exe} %s && %t < %S/search.in | diff %S/search.out -
+# RUN: %{exe-san} %s && env T1K_GC_STRESS=1 %t < %S/search.in | diff %S/search.out - && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t < %S/search.in | diff %S/search.out -
+# RUN: %{exe-tsan} %s && env T1K_GC_STRESS=1 %t < %S/search.in | diff %S/search.out -
 
 # search: a recursive line searcher in the manner of grep and ripgrep,
 # written to measure the T1K implementation.

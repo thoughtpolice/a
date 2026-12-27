@@ -1,18 +1,27 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# RUN: %t1k --heap 65536 %s | FileCheck %s --match-full-lines
-# RUN: %{exe} --heap 65536 --compile main %s && %t | FileCheck %s --match-full-lines
-# RUN: %{exe-san} --heap 65536 --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && env T1K_GC_STRESS=1 %t | FileCheck %s --match-full-lines && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t | FileCheck %s --match-full-lines
+# RUN: %{exe-tsan} --compile main %s && env T1K_GC_STRESS=1 %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && env T1K_GC_STRESS=1 T1K_GC_MODE=marking %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && env T1K_GC_STRESS=1 T1K_GC_MODE=stopped %t | FileCheck %s --match-full-lines
 # CHECK: 199990000
 # CHECK-NEXT: 60
 # CHECK-NEXT: 124750
 # CHECK-NEXT: 44850
 
-# The collector, compiled for the VM with a 64 KiB heap (--heap): about
-# a megabyte of garbage is reclaimed while a list of 500 nodes and an array
-# of 300 objects stay reachable. The array has more elements than the small
-# heap's mark stack holds, so marking it overflows and rescans.
+# The collector: about a megabyte of garbage is reclaimed while a list of
+# 500 nodes and an array of 300 objects stay reachable. Compiled, the
+# program has the system's memory with the concurrent collector
+# (rt/gc_c4.c, docs/gc.md); with the sanitizers, it collects at every
+# allocation (T1K_GC_STRESS), each time moving what it keeps and checking
+# every reference: while it runs, again without moving objects while it
+# runs, and without the collector's thread, and with the portable
+# collector (T1K_GC_MODE). tests/vm/gc-host.t1 runs it in a host that
+# gives it a small region (rt/gc_portable.c), and tests/vm/gc-embed.t1
+# twice in one host.
 
 struct node value int next node end
 

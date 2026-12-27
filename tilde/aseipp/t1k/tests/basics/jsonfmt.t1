@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# RUN: %t1k --heap 6144 %s < %S/jsonfmt.in | diff %S/jsonfmt.out -
-# RUN: %{exe} --heap 6144 %s && %t < %S/jsonfmt.in | diff %S/jsonfmt.out -
-# RUN: %{exe-san} --heap 6144 %s && %t < %S/jsonfmt.in | diff %S/jsonfmt.out -
+# RUN: %t1k %s < %S/jsonfmt.in | diff %S/jsonfmt.out -
+# RUN: %{exe} %s && %t < %S/jsonfmt.in | diff %S/jsonfmt.out -
+# RUN: %{exe-san} %s && env T1K_GC_STRESS=1 %t < %S/jsonfmt.in | diff %S/jsonfmt.out - && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t < %S/jsonfmt.in | diff %S/jsonfmt.out -
+# RUN: %{exe-tsan} %s && env T1K_GC_STRESS=1 %t < %S/jsonfmt.in | diff %S/jsonfmt.out -
 
 # A streaming JSON formatter: reads JSON from the input port and writes it
 # back indented, two spaces a level, checking that brackets match; then

@@ -88,8 +88,9 @@ cc host.c sensor.o -o host                  # a C program that drives it
 
 The entry point is the one the script names (it ends with `start main`,
 which runs `main` when the script is only interpreted), or `--compile`'s.
-Every C file holds the runtime (`rt/t1k.h`, `heap.c`, `vm.c`), all of
-it static, so it needs nothing else and links with anything; objects and
+Every C file holds the runtime (`rt/t1k.h`, `vm.c`, and for a program
+that allocates, the collectors `gc_portable.c` and `gc_c4.c`), all of it
+static, so it needs nothing else and links with anything; objects and
 executables come from it through the C compiler (`--cc`, else `$CC`, else
 `cc`). Without `-c`, the program has a `main` that runs it on standard
 input and output; with it, `--header` and `--prefix` give the interface a
@@ -160,7 +161,7 @@ compiler. Everything else here is shared by both.
 | `comp/` | the self-hosted compiler, `t1kc`, compiled by spec: it interprets so far, and passes the suite as an implementation that can run (see its README) |
 | `fuzz/` | the differential fuzzer: a generator of programs, in T1K, and a harness comparing the implementations on them (see its README) |
 | `kernel/` | the kernel, which both implementations run before every program, in T1K: its files are interpreted in the order of their names (see its README) |
-| `rt/` | the C runtime, which t1k makes part of every C file it writes: `t1k.h` (types and host interface), `heap.c` (the heap and its collector), `vm.c` (the VM loop); it moves under `comp/` once comp compiles itself |
+| `rt/` | the C runtime, which t1k makes part of every C file it writes: `t1k.h` (types and host interface), `gc_portable.c` (the collector of a region a host gives: generational, needing nothing of the system), `gc_c4.c` (the concurrent collector of the system's memory, on Linux: [docs/gc.md](docs/gc.md)), `vm.c` (the VM loop); it moves under `comp/` once comp compiles itself |
 | `tests/` | the tests both implementations must pass, T1K programs with their expected output; among them `basics/`, the commented examples, and `bench/`, programs that measure the implementation |
 | `docs/` | design documents |
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: %t1k %s | FileCheck %s --match-full-lines
-# RUN: %{exe} --heap 8388608 %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
 
 # interp-collections: the cost of the kernel's collections, which are T1K
 # code: growable lists, hash maps keyed by strings and by integers, sorted

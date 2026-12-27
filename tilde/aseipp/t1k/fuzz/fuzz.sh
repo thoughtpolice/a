@@ -14,7 +14,9 @@
 # - spec and t1kc analyse it (--check), and must say the same;
 #
 # SPEC and T1KC are commands, split on spaces, as CC and SAN-CC are;
-# - with SAN-CC, spec compiles it again with the sanitizers, and it runs.
+# - with SAN-CC, spec compiles it again with the sanitizers, and it runs,
+#   collecting at every allocation (T1K_GC_STRESS, docs/gc.md), with the
+#   portable collector for odd seeds and the concurrent one for even.
 #
 # All must print the same, end with the same status, and report the same
 # error: its message, without the position and functions the interpreters
@@ -118,7 +120,11 @@ while [ "$seed" -lt "$last" ]; do
     cmp -s "$d/spec.err" "$d/t1kc.err" || fail="$fail error(t1kc)"
     if [ -n "$sancc" ] && [ -z "$fail" ]; then
         if $spec --cc "$sancc" -o "$d/prog-san" "$d/prog.t1" >/dev/null 2>&1; then
-            "$d/prog-san" >"$d/san.out" 2>"$d/san.err" </dev/null
+            # Odd seeds take the portable collector, even ones the
+            # concurrent one.
+            mode=
+            [ $((seed % 2)) = 1 ] && mode=portable
+            T1K_GC_STRESS=1 T1K_GC_MODE=$mode "$d/prog-san" >"$d/san.out" 2>"$d/san.err" </dev/null
             echo $? >"$d/san.status"
             cmp -s "$d/spec.out" "$d/san.out" || fail="$fail output(sanitized)"
             [ "$(norm "$d/spec.err")" = "$(norm "$d/san.err")" ] || fail="$fail error(sanitized)"

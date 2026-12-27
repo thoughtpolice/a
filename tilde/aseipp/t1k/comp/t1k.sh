@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 #
-#   t1k.sh T1KC KERNEL [--int-bits N] [--target T] [--heap N] [--no-heap]
+#   t1k.sh T1KC KERNEL [--int-bits N] [--target T] [--no-heap]
 #          [--check] [--analyze NAME]... [--compile NAME]... [--stats] [--progress]
 #          [--analysis-limit N] [--dump tokens|code|analysis] FILE...
 #
@@ -19,7 +19,7 @@ opts=--run
 files=
 while [ $# -gt 0 ]; do
     case $1 in
-    --int-bits | --target | --heap | --analyze | --compile | --analysis-limit)
+    --int-bits | --target | --analyze | --compile | --analysis-limit)
         opts="$opts $1 $2"; shift 2 ;;
     --no-heap | --check | --stats | --progress) opts="$opts $1"; shift ;;
     --dump) opts="--dump $2 ${opts#--run}"; shift 2 ;;

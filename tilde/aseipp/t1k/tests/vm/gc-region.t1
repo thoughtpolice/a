@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --cc '%{cc} -DT1K_NO_C4' --compile main -o %t %S/gc.t1 >/dev/null
+# RUN: %t | FileCheck %S/gc.t1 --match-full-lines
+# REQUIRES: compile
+
+# tests/vm/gc.t1 compiled without the concurrent collector (T1K_NO_C4, as
+# on systems other than Linux): the hosted main gives it a region of the
+# C library's, which the portable collector manages (rt/gc_portable.c).

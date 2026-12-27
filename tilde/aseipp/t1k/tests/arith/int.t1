@@ -3,10 +3,10 @@
 
 # RUN: %t1k --int-bits 16 %s | FileCheck %s --match-full-lines
 # RUN: %{exe} --int-bits 16 --compile main %s && %t | FileCheck %s --match-full-lines
-# RUN: %{exe-san} --int-bits 16 --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --int-bits 16 --compile main %s && env T1K_GC_STRESS=1 %t | FileCheck %s --match-full-lines && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t | FileCheck %s --match-full-lines
 # RUN: %t1k --int-bits 64 %s | FileCheck %s --match-full-lines
 # RUN: %{exe} --int-bits 64 --compile main %s && %t | FileCheck %s --match-full-lines
-# RUN: %{exe-san} --int-bits 64 --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --int-bits 64 --compile main %s && env T1K_GC_STRESS=1 %t | FileCheck %s --match-full-lines && env T1K_GC_STRESS=1 T1K_GC_MODE=portable %t | FileCheck %s --match-full-lines
 
 # std::int of 16 bits (--int-bits 16): 32767 is its largest value, its
 # bitwise operations act on 16-bit two's complement, << of zero is zero

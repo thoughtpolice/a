@@ -455,7 +455,7 @@ which makes the oracle simpler than Csmith's.
    - `Layout` moves to `T1k/Layout.lean`, because the machine imports it
      for arena accounting.
    - Select, Asm, Image and Emit go, and so do spec's `-o`, `--compile`,
-     `--header`, `--prefix`, `--heap`, `--cc` and `--runtime`.
+     `--header`, `--prefix`, `--cc` and `--runtime`.
    - `--target` and `--int-bits` stay, because they are semantics.
 3. **`docs/interpreter.md`** says what a bootstrap interpreter implements:
    - the lexer, the machine and the natives;

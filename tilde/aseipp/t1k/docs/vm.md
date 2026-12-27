@@ -17,7 +17,24 @@ relative to the end of its instruction.
 
 Opcode numbers are per program: the generated C defines `T1K_OP_name` for
 each opcode the program uses, numbered from 0 in the order of the table
-below, and the runtime compiles only those cases.
+below, and the runtime compiles only those instructions.
+
+## Running
+
+Each instruction is a C function of the runtime, `t1k_op_name`, which
+runs it and ends by calling the function of the next instruction through
+`t1k_ops`, the table by opcode that the generated C holds for the
+instructions the program uses. Those calls are tail calls, which
+`__attribute__((musttail))` guarantees (clang 13, GCC 15 and later): the C
+stack never grows, every instruction has an indirect jump of its own, which
+branch prediction tells apart, and what each needs stays in registers, the
+instruction pointer and the stacks, as the functions' arguments
+([Haberman](https://blog.reverberate.org/2021/04/21/musttail-efficient-interpreters.html)).
+`vm->pc` is written only when the program stops: when it suspends, at the
+instruction to run when it resumes (the same one, for an instruction that
+cannot proceed); when it fails, at the instruction that failed. A C
+compiler without `musttail` gets the same functions, each returning to a
+loop that calls the next.
 
 ## State
 
@@ -130,11 +147,13 @@ again when the host resumes.
 
 ## The host interface
 
-`rt/t1k.h` declares it, and every C file t1k writes holds that,
-`rt/heap.c` and `rt/vm.c`, all static; a compiled program with prefix
+`rt/t1k.h` declares it, and every C file t1k writes holds that and
+`rt/vm.c` (and the collectors, `rt/gc_portable.c` and `rt/gc_c4.c`, for
+a program that allocates), all static; a compiled program with prefix
 `prog` adds the context type `prog_ctx`, `prog_start_NAME` for each entry
-point, `prog_run` and `prog_heap` (with `--header`, in a standalone header
-for a host in another C file).
+point, `prog_run`, `prog_heap`, `prog_heap_stats` and `prog_stop` (with
+`--header`, in a standalone header for a host in another C file). A
+context starts zeroed (static, or cleared).
 
 | Function | |
 | --- | --- |
@@ -148,15 +167,19 @@ for a host in another C file).
 | `t1k_exit_status(&ctx->vm)` | after `T1K_DONE`: the status the program gave `exit`, else 0; the hosted `main` exits with it |
 | `t1k_error(&ctx->vm)` | the message of a failure, the interpreter's for the same error (the C file's `t1k_notes` say, by offset, what each instruction that may read a missing reference reads) |
 | `ctx->vm.user` | a pointer for the host, passed to every `extern` function |
-| `prog_heap(ctx, buf, size)` | the heap of a program that allocates, after starting it (`rt/heap.c`) |
-| `t1k_heap_used`, `t1k_heap_collections` | what the heap holds, and how often it was collected |
+| `prog_heap(ctx, &config)` | chooses the heap of a program that allocates, after starting it and before it runs, once: `T1K_HEAP_REGION`, a region of memory the host gives (`.buf`, `.size`; `.flags` `T1K_HEAP_ZEROED` if it is zero already, as from `calloc`, which spares clearing the collector's tables, some 5% of it), which the portable collector manages; or `T1K_HEAP_SYSTEM`, the system's memory, which the concurrent collector maps (Linux), at most `.limit` bytes (0: what the process may use). Returns `T1K_HEAP_OK`, or why not: `T1K_HEAP_UNAVAILABLE`, `T1K_HEAP_TOO_SMALL`, `T1K_HEAP_CHOSEN` |
+| `prog_heap_stats(ctx, &stats)` | what the heap has been through (`t1k_heap_stats`: collections and how many of the young generation alone, bytes live, in use and moved, the limit, pauses and their time, stalls, the collector's threads) |
+| `prog_stop(ctx)` | ends the heap: the concurrent collector's threads end and its memory goes back; the host may then give the program another, and start it again |
 
-A failed program stays failed until it is started again. Nothing in the
-runtime allocates or calls the C library beyond `memcpy`, `memset` and
-`strlen`; the `main` of a program compiled without `-c` uses standard I/O,
-gives a program
-that allocates a heap of `--heap` bytes, and with `T1K_STATS` set in the
-environment, reports on the heap when the program ends.
+A failed program stays failed until it is started again; one that
+allocates with no heap fails with "no heap". With the portable
+collector, nothing in the runtime allocates or calls the C library
+beyond `memcpy`, `memset` and `strlen`. The `main` of a program compiled
+without `-c` uses standard I/O, gives a program that allocates the
+system's memory with the concurrent collector on Linux (else a region of
+the C library's, which `T1K_GC_MODE=portable` also asks for), and with
+`T1K_STATS` set in the environment, reports on the heap when the program
+ends.
 
 An `extern` function receives the user pointer, then its parameters in
 order: `uint8_t` for `bool`, the `intN_t` of the target's `int` width for
@@ -167,37 +190,41 @@ several through pointers after the parameters.
 
 ## The heap
 
-A program that allocates (`NEW`, `AMAKE`, `SCAT`, `TOSTR`) needs
-a region from its host, `prog_heap`. The heap is collected once the
-program has allocated as much since the last collection as that one left
-live (1 MiB at least), so that collecting costs in proportion to
-allocating and the memory a program touches stays a few times what it
-keeps alive, whatever the size of its region; and again when an
-allocation finds no room. Allocation that fails even after a collection
-aborts the program with "out of memory".
+A program that allocates (`NEW`, `AMAKE`, `SCAT`, `TOSTR`) has the heap
+its host chose ([gc.md](gc.md) describes both collectors):
 
-The collector is precise and does not move objects, since compiled code
-holds pointers into them (a view's data, an embedded instance):
+- **A region the host gives**, managed by the portable collector
+  (`rt/gc_portable.c`), which needs nothing of the system, no threads and
+  no C library, and runs in the allocation that needs it: generational, a
+  copying young generation and an old one compacted by sliding, as Java's
+  serial collector.
+- **The system's memory**, managed by the concurrent collector
+  (`rt/gc_c4.c`, Linux): regions of address space it maps, sized from the
+  cgroup, marked and compacted by threads of its own while the program
+  runs, with pauses of well under a millisecond.
 
-- **Blocks.** The region holds a bitmap with one bit per 8-byte granule
-  saying where blocks start, the mark stack, then the blocks: a 16-byte
-  header (size, whether it is in use or marked, and the descriptor of what
-  it holds) and its contents, one instance or the storage of an array's
-  elements. Allocation is first fit in a list of free blocks; a collection
-  frees what is unmarked and merges free neighbours. A pointer anywhere
-  into a block finds its start through the bitmap.
+Both are precise, and both move objects:
+
+- **Blocks.** A block is a 16-byte header (its size in granules of 8
+  bytes, its flags and element count, and its descriptor) and its
+  contents, one instance or the storage of an array's elements, laid out
+  as `t1k.h` says for both. A bitmap with a bit per granule says where
+  blocks start, so that a pointer anywhere into a block, as a view's data
+  or an embedded instance is, finds it and moves with it.
 - **Roots.** Every cell of the object stack is a reference, the word stack
   holds none, and every function's entry lists its frame's reference slots
   and instances, so the roots are exact. Static data is read-only and
   never points into the heap.
-- **Marking.** Each descriptor lists its reference slots and embedded
-  instances, and an array type its elements. The mark stack is fixed; when
-  it overflows, the collector scans the heap for marked blocks whose
-  children are not, until there are none, so marking a long list never
-  exhausts the C stack.
+- **Barriers.** Every reference the VM stores in memory goes through one
+  place (`T1K_OVERWRITE`), which marks the portable collector's cards and
+  logs for the concurrent one's marking; every one it reads, through
+  another (`t1k_load_ref`), the concurrent collector's load barrier.
 
 An instruction that allocates keeps its operands on the object stack until
-it is done, so that a collection in the middle sees them.
+it is done, so that a collection in the middle sees them, and reads them
+from there again after the allocation, since a collection may move them.
+Allocation that fails even after a collection aborts the program with
+"out of memory".
 
 **Arenas.** An arena is a local instance of a frame: a header, the number
 of bytes it has handed out (32 bits), then its bytes from
@@ -206,11 +233,10 @@ block from them laid out as the heap's, the 16-byte header then the
 contents rounded up to 8 bytes, and the interpreter charges the same, so
 that both run out at the same point. An arena is never collected: its
 blocks die with the frame. But they may hold references to the heap, so
-the collector walks the blocks of every arena in the frames it scans
+the collectors walk the blocks of every arena in the frames they scan
 (their descriptors have the kind `T1K_KIND_ARENA`), as roots.
 
-Since nothing moves, free space can end up in pieces too small for a large
-request (a table or list doubling) while their total would do: give the
-heap room, some three times the most the program keeps alive. The
-examples run with small heaps (`--heap` in their `RUN:` lines) so that
-the tests collect.
+[tests/vm/gc-host.t1](../tests/vm/gc-host.t1) runs a program in a host
+that gives it a small region, and
+[tests/vm/gc-embed.t1](../tests/vm/gc-embed.t1) two at once with the
+system's memory.
