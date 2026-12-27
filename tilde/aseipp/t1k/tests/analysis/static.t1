@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: write to an element of (std::u8 std::array) of a static object
+
+# Constants are read-only in compiled code.
+: main () 65u8 0 "abc" ->@ ;

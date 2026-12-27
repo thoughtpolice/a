@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: overflow in conversion of 2147483648 to std::int
+
+# ^int aborts when the value does not fit std::int: 0x80000000u32 is one
+# more than the largest int of 32 bits.
+
+: convert (u32) ^int println ;
+: main () 0x80000000u32 convert ;
+start main

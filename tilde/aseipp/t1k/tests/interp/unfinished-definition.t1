@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: unfinished definition or control structure at end of source
+
+# The source ends inside a definition.
+: f () 1

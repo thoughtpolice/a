@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: index 3 out of bounds (length 2)
+
+# So are a local array's.
+: get (int) local xs 2 int end  xs@ println ;
+: main () 3 get ;
+start main

@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+# CHECK: origin
+# CHECK-NEXT: 4
+# CHECK-NEXT: true
+# CHECK-NEXT: hello, world!
+# CHECK-NEXT: 42/-7/true
+# CHECK-NEXT: <def::point>
+# CHECK-NEXT: def::named
+# CHECK-NEXT: false
+# CHECK-NEXT: 5
+# CHECK-NEXT: 0
+# CHECK-NEXT: 9
+# CHECK-NEXT: 9
+# CHECK-NEXT: 4
+# CHECK-NEXT: 3
+# CHECK-NEXT: c
+# CHECK-NEXT: c
+# CHECK-NEXT: 2
+
+# The heap, compiled for the VM: new, make, strings and lists.
+
+struct point x int y int end
+struct named label string at point end
+
+: greet (string) "hello, " swap + "!" + ;
+
+: points (int)
+    ->{ n }
+    (point array&) new ->{ a }  n a make drop
+    n 0 do i  i i a @& ->x  i i * i a @& ->y  loop
+    a ;
+
+: main ()
+    point new ->{ p }  3 p ->x  4 p ->y
+    named new ->{ q }  "origin" q ->label  p q ->at
+    q label println  q at y println  q at? println
+
+    "world" greet println
+    42 to-string "/" + -7i8 to-string + "/" + true to-string + println
+    p to-string println
+    q type-of name println
+
+    (int array) new ->{ v }  v init? println
+    5 v make drop  v length println  0 v @ println
+    9 2 v ->@  2 v @ println
+    4 points ->{ ps }  3 ps @& y println  ps length println
+
+    (string list) new ->{ l }
+    "a" l push  "b" l push  "c" l push
+    l length println  2 l @ println
+    l pop println  l length println ;
+main

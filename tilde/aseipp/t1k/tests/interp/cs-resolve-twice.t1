@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: jump resolved twice
+
+# A copy of an origin, made with cs-pick, cannot resolve the jump again.
+: copy <immediate> () 0 cs-pick ;
+: f () true if copy then then ;

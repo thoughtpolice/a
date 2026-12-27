@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: duplicate registration of def::f with types: <nothing>
+
+# An immediate function is registered with no types, so it takes the place
+# of a function without parameters.
+struct A end
+struct B <sub> A end
+: f (A) drop ;
+: f (B) drop ;
+: f <immediate> () ;
+: f () ;

@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Bitwise operations and bit counts of the modular types; a count is an
+# int. The operands are parameters, so that compiled code computes them at
+# run time.
+
+: and. (object object) and println ;
+: eqv. (object object) eqv println ;
+: popcount. (object) popcount println ;
+: clz. (object) clz println ;
+: ctz. (object) ctz println ;
+
+: main ()
+    0xF0u8 0x3Cu8 and.      # CHECK: 48
+    0xF0u8 0x3Cu8 eqv.      # CHECK-NEXT: 51
+    0xF1u8 popcount.        # CHECK-NEXT: 5
+    0u32 clz.               # CHECK-NEXT: 32
+    0x100u16 ctz.           # CHECK-NEXT: 8
+    -1i8 clz.               # CHECK-NEXT: 0
+    ;
+main

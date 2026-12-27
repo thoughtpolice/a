@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --analyze main %s | FileCheck %s --match-full-lines --check-prefixes=CHECK,ANALYZE
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# The merges the analysis accepts where paths meet.
+
+# A restricted type with itself.
+: same (bool) if 1u8 else 2u8 then println ;
+
+# References, whatever their types and regions: a static string and a heap
+# instance, which the call after the merge resolves for each.
+struct A end
+: show (string) println ;
+: show (A) drop "an A" println ;
+: refs (bool) if "a string" else A new then show ;
+
+# Anything with nothing yet: the local y, which one path has not written,
+# takes the u8 of the other.
+: later (bool) { y } if 3u8 ->y then 4u8 ->y y println ;
+
+: main ()
+    true same false same            # CHECK: 1
+                                    # CHECK-NEXT: 2
+    true refs false refs            # CHECK-NEXT: a string
+                                    # CHECK-NEXT: an A
+    true later false later ;        # CHECK-NEXT: 4
+                                    # CHECK-NEXT: 4
+main
+# ANALYZE-NEXT: def::main: accepted ({{.*}})

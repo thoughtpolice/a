@@ -1,6 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-(int list) new ->{ l }
-1 l push
-1 l @

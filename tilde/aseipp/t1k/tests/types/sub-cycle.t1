@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: sub-typing cycle: def::c is already a sub-type of def::a
+
+# Sub-typing has no cycles: c is below a, so a cannot go below c.
+struct a end
+struct b <sub> a end
+struct c <sub> b end
+a c subtype

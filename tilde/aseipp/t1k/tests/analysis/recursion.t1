@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: unbounded recursion through def::f
+
+# The call tree must be finite.
+: f (int) dup 0 > if 1 - f else drop then ;
+: main () 10 f ;

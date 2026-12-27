@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | diff %S/hello.out -
+
+# The basics. Code is postfix: arguments first, then the function.
+"Hello, world!" println
+
+# A function: its name, the types it is registered under (here, one int on
+# top of the stack), then its body, up to ;.
+: square (int) dup * ;
+12 square println
+
+# Locals: ->{ a b } pops two values into new locals a and b.
+: hypot2 (int int) ->{ a b } a square b square + ;
+3 4 hypot2 println
+
+# Control flow works anywhere, the top level included.
+: fizzbuzz (int)
+    ->{ n }
+    n 15 % 0 = if "FizzBuzz" ret then
+    n 3 % 0 = if "Fizz" ret then
+    n 5 % 0 = if "Buzz" ret then
+    n to-string ;
+16 1 do i i fizzbuzz print i 15 < if " " print then loop nl

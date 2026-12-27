@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# CHECK: 0
+# CHECK-NEXT: 3
+# CHECK-NEXT: 2
+# CHECK-NEXT: 10
+# CHECK-NEXT: 3
+# CHECK-NEXT: 2
+# CHECK-NEXT: 22
+# CHECK-NEXT: 32
+# CHECK-NEXT: 22
+# CHECK-NEXT: 19
+# CHECK-NEXT: (std::int std::list)
+# CHECK-NEXT: 2
+# CHECK-NEXT: b
+# CHECK-NEXT: 0
+
+# Growable lists, defined in the kernel by metaprogramming.
+(int list) new ->{ l }
+l length println
+1 l push 2 l push 3 l push
+l length println
+1 l @ println
+10 0 l ->@ 0 l @ println
+l pop println
+l length println
+20 0 do i i l push loop
+l length println
+l capacity println
+l items length println
+21 l items @ println
+(int list) name println
+(string list) new ->{ s }
+"a" s push "b" s push
+s items length println
+1 s @ println
+s clear s length println

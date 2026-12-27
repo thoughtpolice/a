@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+
+# const reads the next token and prints what parse-constant makes of it:
+# the type and value of a constant, or "name" and the token (immediate).
+: const <immediate> ()
+    next-token ->{ tok }
+    tok parse-constant if
+        dup type-of name print " " print println
+    else
+        "name " tok + println
+    then ;
+
+# A word is a number only if it starts with a digit, or with + or - then a
+# digit, and every other word but true and false is a name.
+const dup     # CHECK: name dup
+const ->x     # CHECK-NEXT: name ->x
+const -       # CHECK-NEXT: name -
+const +x      # CHECK-NEXT: name +x
+const u8      # CHECK-NEXT: name u8
+const x1      # CHECK-NEXT: name x1
+
+# A character constant is a constant, punctuation a name.
+const `a      # CHECK-NEXT: std::u8 97
+const (       # CHECK-NEXT: name (

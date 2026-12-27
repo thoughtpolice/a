@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --int-bits 16 %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} --int-bits 16 %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: std::int overflow (32768)
+
+# << on std::int aborts when the result does not fit: 1 15 << is 32768,
+# beyond the largest int of 16 bits.
+
+: shift (int int) << println ;
+: main () 1 15 shift ;
+start main

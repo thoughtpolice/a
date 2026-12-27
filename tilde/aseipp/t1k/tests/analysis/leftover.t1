@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: leaves 1 value(s) on the stack
+
+# The entry point must leave the stack empty.
+: main () 1 ;

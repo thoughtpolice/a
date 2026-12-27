@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: basic type std::u8 cannot become a sub-type of def::a
+
+# Nor is a modular type a sub-type of anything but std::object.
+struct a end
+u8 a subtype

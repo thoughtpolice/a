@@ -1,6 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# Lists keep their element type: a string does not go into an int list.
-(int list) new ->{ l }
-"x" l push

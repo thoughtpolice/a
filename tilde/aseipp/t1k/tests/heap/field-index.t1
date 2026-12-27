@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: index 5 out of bounds (length 3)
+
+# An embedded array's indices are bounded by its length.
+struct cells buf 3 int end
+: get (int cells) buf@ println ;
+: main () 5 cells new get ;
+start main

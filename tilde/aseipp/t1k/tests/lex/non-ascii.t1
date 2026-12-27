@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: forbidden source byte 0xc3
+
+# Bytes above 0x7E may appear in literal strings and comments (é), nowhere
+# else.
+é println

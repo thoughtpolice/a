@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# A literal string must end before the source does, which here ends without
+# a newline. (ab does nothing.)
+: ab () ;
+# CHECK: :[[#@LINE+2]]:6: unfinished literal string
+ab
+  "cd

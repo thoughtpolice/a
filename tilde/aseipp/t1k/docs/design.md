@@ -11,15 +11,16 @@ details where the specification is silent, wrong, or dated. Read
 
 There are, and will stay, two implementations that agree exactly:
 
-1. **The Lean implementation** (this package), which is also the
+1. **The Lean implementation** ([`comp0/`](../comp0)), which is also the
    language's formal semantics.
-2. **The self-hosted implementation**, written in T1K and compiled by
-   the first one ([selfhost.md](selfhost.md), planned).
+2. **The self-hosted implementation** ([`comp1/`](../comp1)), written in
+   T1K and compiled by the first one ([selfhost.md](selfhost.md),
+   planned).
 
-Both run the same kernel, [`kern.t1`](../kern.t1), and the same
-conformance suite. Whatever can be written in T1K belongs in the kernel,
-so that the native part each implementation must provide (the *kernel
-ABI*) stays small.
+Both run the same kernel, [`kern.t1`](../core/kern.t1), and pass the same
+tests ([`tests/`](../tests)). Whatever can be written in T1K belongs in
+the kernel, so that the native part each implementation must provide (the
+*kernel ABI*) stays small.
 
 ## 1. Decisions
 
@@ -117,7 +118,7 @@ every native with its stack effect. It is the contract between the two implement
 
 ## 3. Language changes from T1
 
-T1K is T1 with the following changes. Each one has a conformance test.
+T1K is T1 with the following changes. Each one has a test in `tests/`.
 
 ### Lexical
 
@@ -424,9 +425,9 @@ host may start it again.
 ### 6.3 Embedding
 
 The compiler writes one standalone C file per program, which holds the
-runtime: `runtime/t1k.h` (types and host interface), `runtime/heap.c`
-(the heap) and `runtime/vm.c` (the VM loop), shared by both
-implementations like `kern.t1`, all static, so that the file needs
+runtime: `core/t1k.h` (types and host interface), `core/heap.c` (the
+heap) and `core/vm.c` (the VM loop), shared by both implementations like
+`core/kern.t1`, all static, so that the file needs
 nothing else and links with anything, two programs included. The file is
 meant to be read: names come from the program, strings are literals,
 tables use designated initializers, and the bytecode is a commented
@@ -469,7 +470,7 @@ runs unchanged in both.
 A program that allocates on the heap (`new`, `make`, string
 concatenation in compiled code) gets its heap region from the host when
 it starts. A precise, non-moving mark-and-sweep collector in
-`runtime/heap.c` reclaims it: the two data stacks and per-function frame
+`core/heap.c` reclaims it: the two data stacks and per-function frame
 maps give exact roots, descriptors give exact object maps, and nothing
 moves because compiled code holds pointers into objects (`docs/vm.md`,
 "The heap").
@@ -494,7 +495,7 @@ Each step is a series of small commits with tests.
 | 1. Documents (this one, the review, the kernel ABI, the self-hosting plan) | done |
 | 2. Lean core: names, lexer, literals, values, arithmetic, types, heap, dispatch, code, machine, natives, interpreter loop, driver | done |
 | 3. `kern.t1`: the bootstrap kernel, the syntax moved out of the natives, stack words, counted loops, strings, lists, byte buffers, hash and sorted maps, sorting, formatting | done |
-| 4. Examples and a conformance suite run by Buck | done (`examples/`, `conformance/`) |
+| 4. Examples and a conformance suite run by Buck | done (`tests/`) |
 | 5. Flow analysis with regions, then exclusivity (`t1k --analyze`) | done; read-only views, `freeze`, arenas and `copy` next |
 | 6. Threaded VM back end and C runtime, then direct C | VM done, with the heap and its collector (`docs/vm.md`); direct C next |
 | 7. Semantics: first lemmas (`T1k.Semantics.Basic`), then denotation, adequacy, the rest of section 5, soundness | started |

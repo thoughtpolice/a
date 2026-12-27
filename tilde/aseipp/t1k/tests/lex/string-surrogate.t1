@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# \u names a code point, and a surrogate is not one.
+"\uD800"  # CHECK: :[[#@LINE]]:2: invalid \u escape

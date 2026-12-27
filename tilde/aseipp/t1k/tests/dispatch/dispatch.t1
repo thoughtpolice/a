@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# CHECK: foo AB
+# CHECK-NEXT: foo BA
+# CHECK-NEXT: foo BB
+
+# Dispatch uses the run-time types of all arguments (NorthSec 2019): Java
+# would print "foo BA" for the last call.
+struct A end
+struct B <sub> A end
+: foo (A A) "foo AA" println ;
+: foo (A B) "foo AB" println ;
+: foo (B A) "foo BA" println ;
+: foo (B B) "foo BB" println ;
+A new B new foo
+B new A new foo
+B new B new ->{ x y }
+x y foo

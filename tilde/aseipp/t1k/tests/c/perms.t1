@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %s
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=DROPS
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=NONE
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=MIXED
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=NIP
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=LABEL
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=OVER
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefixes=CELLS,INT32
+# RUN: %t1k --target p32 --int-bits 64 -o %t.c %s
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefixes=CELLS,INT64
+# RUN: %t1k %s | FileCheck %s --match-full-lines --check-prefix=OUT
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines --check-prefix=OUT
+
+# Stack words compile to permutations of the object stack (OPERM) or the
+# word stack (WPERM), whose comments give their stack effects, counted in
+# cells. Consecutive permutations of one stack are composed into one, and
+# vanish when they amount to nothing; a label that a jump reaches keeps
+# the two sides apart.
+
+# Two drops are one.
+: drops (object object) drop drop ;
+# DROPS-LABEL: /* def::drops */
+# DROPS-NEXT:  [[#]], 2, 0, /* [[#]] OPERM ( a b -- ) */
+# DROPS-NEXT:  [[#]], /* [[#]] RET */
+
+# dup then drop, swap then swap, over then drop: nothing.
+: dupdrop (int) dup drop println ;
+: swaps (int int) swap swap println println ;
+: overdrop (int int) over drop println println ;
+# NONE-LABEL: /* def::overdrop */
+# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
+# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
+# NONE-NEXT:  [[#]], /* [[#]] RET */
+# NONE-LABEL: /* def::swaps */
+# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
+# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
+# NONE-NEXT:  [[#]], /* [[#]] RET */
+# NONE-LABEL: /* def::dupdrop */
+# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
+# NONE-NEXT:  [[#]], /* [[#]] RET */
+
+# Different stacks are not merged.
+: mixed (object int) drop drop ;
+# MIXED-LABEL: /* def::mixed */
+# MIXED-NEXT:  [[#]], 1, 0, /* [[#]] WPERM ( a -- ) */
+# MIXED-NEXT:  [[#]], 1, 0, /* [[#]] OPERM ( a -- ) */
+
+# swap then drop is one permutation...
+: swap-drop (object object) swap drop ;
+# NIP-LABEL: /* def::swap-drop */
+# NIP-NEXT:  [[#]], 2, 1, 1, /* [[#]] OPERM ( a b -- b ) */
+# NIP-NEXT:  [[#]], /* [[#]] RET */
+
+# ...unless a jump reaches the drop.
+: maybe-nip (object object bool) if swap then drop ;
+# LABEL-LABEL: /* def::maybe-nip */
+# LABEL-NEXT:  [[#]], [[#]], /* [[#]] JZ [[#DROP:]] */
+# LABEL-NEXT:  [[#]], 2, 2, 1, 0, /* [[#]] OPERM ( a b -- b a ) */
+# LABEL-NEXT:  [[#]], 1, 0, /* [[#DROP]] OPERM ( a -- ) */
+
+: ov (int int) over println println println ;
+# OVER-LABEL: /* def::ov */
+# OVER-NEXT:  [[#]], 2, 3, 0, 1, 0, /* [[#]] WPERM ( a b -- a b a ) */
+
+# A u64 is two cells of the word stack on 32-bit targets; so is std::int
+# when it has 64 bits.
+: dup64 (u64) dup println println ;
+: dupint (int) dup println println ;
+# CELLS-LABEL: /* def::dupint */
+# INT32-NEXT:  [[#]], 1, 2, 0, 0, /* [[#]] WPERM ( a -- a a ) */
+# INT64-NEXT:  [[#]], 2, 4, 0, 1, 0, 1, /* [[#]] WPERM ( a b -- a b a b ) */
+# CELLS-LABEL: /* def::dup64 */
+# CELLS-NEXT:  [[#]], 2, 4, 0, 1, 0, 1, /* [[#]] WPERM ( a b -- a b a b ) */
+
+: main ()
+    "x" "y" drops  1 dupdrop  1 2 swaps  1 2 overdrop  "z" 3 mixed
+    "p" "q" swap-drop println  "p" "q" true maybe-nip println  "p" "q" false maybe-nip println
+    1 2 ov  5u64 dup64  6 dupint ;
+start main
+
+# OUT:      1
+# OUT-NEXT: 2
+# OUT-NEXT: 1
+# OUT-NEXT: 2
+# OUT-NEXT: 1
+# OUT-NEXT: q
+# OUT-NEXT: q
+# OUT-NEXT: p
+# OUT-NEXT: 1
+# OUT-NEXT: 2
+# OUT-NEXT: 1
+# OUT-NEXT: 5
+# OUT-NEXT: 5
+# OUT-NEXT: 6
+# OUT-NEXT: 6

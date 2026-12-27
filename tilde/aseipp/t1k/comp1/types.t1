@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The type registry: structures, closing, extension paths, sub-typing
+# (comp0's T1k.Types), in growable lists and hash maps. Not written yet.

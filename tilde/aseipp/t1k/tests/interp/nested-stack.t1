@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+
+# A nested interpreter has a stack of its own: it does not see the 1 below
+# it, and what it leaves comes back as an array.
+1 "]" run-interpreter 2 depth println ]    # CHECK: 1
+->{ a }
+a length println                    # CHECK-NEXT: 1
+0 a @ println                       # CHECK-NEXT: 2
+depth println                       # CHECK-NEXT: 1
+println                             # CHECK-NEXT: 1

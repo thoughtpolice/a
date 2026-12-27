@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Extension embeds the base and makes a sub-type of it, so the base's
+# accessors work on the extension through its embedded instance. D extends
+# B and C, which both extend A: D has two A parts, so A's accessors are
+# ambiguous on a D (ext-ambiguous.t1), but each reaches its own A through
+# B or C.
+struct A x int end
+struct B bx int && A end
+struct C && A end
+struct D && B && C end
+
+: main ()
+    A new ->{ a }  4 a ->x
+    a x println                     # CHECK: 4
+    B new ->{ b }  5 b ->x
+    b x println                     # CHECK-NEXT: 5
+    b A& x println                  # CHECK-NEXT: 5
+    b A& type-of name println       # CHECK-NEXT: def::A
+    D new ->{ d }  1 d ->bx  2 d B& ->x  3 d C& ->x
+    d bx println                    # CHECK-NEXT: 1
+    d B& bx println                 # CHECK-NEXT: 1
+    d B& x println                  # CHECK-NEXT: 2
+    d C& x println                  # CHECK-NEXT: 3
+    d B& A& x println               # CHECK-NEXT: 2
+    d C& A& x println               # CHECK-NEXT: 3
+    D A subtype? println            # CHECK-NEXT: true
+    A B subtype? println            # CHECK-NEXT: false
+    ;
+main

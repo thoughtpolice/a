@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: reading uninitialized element 1 of local array xs
+
+# And of a local array.
+: main () local xs 2 string end  1 xs@ println ;
+start main

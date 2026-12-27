@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: embedding cycle through type def::a
+
+# Structures that embed each other would be infinite: the cycle is found
+# when they close.
+struct a x && b end
+struct b y && a end
+a close

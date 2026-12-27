@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --int-bits 64 %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} --int-bits 64 %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: std::int overflow (-85070591730234615856620279821087277056)
+
+# The exact result of a 64-bit std::int, which may need twice as many bits:
+# here (2^63 - 1) * -2^63.
+: multiply (int int) * println ;
+: main () 9223372036854775807 -9223372036854775808 multiply ;
+start main

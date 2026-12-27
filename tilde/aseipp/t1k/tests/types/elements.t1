@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Every kind of element in one structure: fields, an array of fields, an
+# embedded instance, an array of embedded instances and a field holding an
+# instance. Each element has storage of its own. Closing foo also closes
+# bar, which it embeds, registering bar's accessors (close-embedded.t1).
+struct bar y int end
+struct foo
+    x int
+    v 12 u8
+    q && bar
+    b && 5 bar
+    z bar
+end
+foo close
+
+: main ()
+    foo new ->{ f }
+    1 f ->x  7u8 11 f ->v@  2 f q& ->y  3 4 f b@& ->y
+    bar new ->{ r }  5 r ->y  r f ->z
+    f x println                     # CHECK: 1
+    0 f v@ println                  # CHECK-NEXT: 0
+    11 f v@ println                 # CHECK-NEXT: 7
+    f q& y println                  # CHECK-NEXT: 2
+    0 f b@& y println               # CHECK-NEXT: 0
+    4 f b@& y println               # CHECK-NEXT: 3
+    f z y println                   # CHECK-NEXT: 5
+    f z r = println                 # CHECK-NEXT: true
+    f q& r = println                # CHECK-NEXT: false
+    (u8 array) new ->{ va }  va f v*  va length println     # CHECK-NEXT: 12
+    (bar array&) new ->{ ba }  ba f b*  ba length println   # CHECK-NEXT: 5
+    ;
+main

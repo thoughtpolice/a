@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# An array is a view of storage: sub makes another view of part of it,
+# x* a view of an array embedded in a structure, and a string is a view of
+# bytes. Writes through one view show through every other.
+struct S buf 3 u8 end
+
+: main ()
+    4 (u8 array) new make ->{ a }
+    7u8 2 a ->@
+    (u8 array) new ->{ v }  1 3 a v sub
+    v length println                # CHECK: 3
+    1 v @ println                   # CHECK-NEXT: 7
+    0 a @ println                   # CHECK-NEXT: 0
+    9u8 0 v ->@
+    1 a @ println                   # CHECK-NEXT: 9
+
+    S new ->{ s }
+    (u8 array) new ->{ w }  w s buf*
+    w length println                # CHECK-NEXT: 3
+    9u8 1 w ->@
+    1 s buf@ println                # CHECK-NEXT: 9
+    5u8 2 s ->buf@
+    2 w @ println                   # CHECK-NEXT: 5
+
+    "héllo" ->{ t }
+    t println                       # CHECK-NEXT: héllo
+    t length println                # CHECK-NEXT: 6
+    0 t @ println                   # CHECK-NEXT: 104
+    1 t @ println                   # CHECK-NEXT: 195
+    2 t @ println                   # CHECK-NEXT: 169
+    t type-of name println          # CHECK-NEXT: (std::u8 std::array)
+    ;
+main

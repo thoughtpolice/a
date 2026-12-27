@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# A backslash ending a line continues the string at the next line's ",
+# which only blanks (bytes up to 0x20) may precede.
+# CHECK: :[[#@LINE+2]]:3: invalid line continuation in literal string
+"a\
+  x"

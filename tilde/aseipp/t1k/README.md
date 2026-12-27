@@ -43,9 +43,9 @@ input or output and resumes where it stopped.
 - [docs/vm.md](docs/vm.md): the threaded VM's instructions and its host
   interface.
 - [docs/selfhost.md](docs/selfhost.md): the plan for the self-hosted
-  compiler.
-- [kern.t1](kern.t1): the kernel, in T1K: every word a program sees, with
-  its documentation.
+  compiler, in [comp1](comp1).
+- [core/kern.t1](core/kern.t1): the kernel, in T1K: every word a program
+  sees, with its documentation.
 
 ## Using it
 
@@ -54,56 +54,57 @@ buck2 run depot-tilde//aseipp/t1k:t1k -- program.t1
 ```
 
 Through Buck the kernel and runtime come with it. Built on its own
-(`:t1k-bin`), `t1k` finds the kernel through `--kernel`, `$T1K_KERNEL`, or
+(`comp0:t1k-bin`), `t1k` finds the kernel through `--kernel`, `$T1K_KERNEL`, or
 beside the executable, and the runtime through `--runtime`, `$T1K_RUNTIME`,
 or beside the kernel. `--int-bits N` sets the width of `std::int` (default 32).
 `--analyze NAME` runs the compiler's flow analysis from the function NAME
 after interpretation, and `--no-heap` analyses for a target without a
-heap. The examples start with [examples/hello.t1](examples/hello.t1).
+heap. The examples start with [tests/basics/hello.t1](tests/basics/hello.t1).
 
 Compiling works like a C compiler, `-o` choosing what to write by its
 extension:
 
 ```
-t1k -o wordfreq examples/wordfreq.t1        # an executable
-./wordfreq < examples/wordfreq.in
+t1k -o wordfreq tests/basics/wordfreq.t1    # an executable
+./wordfreq < tests/basics/wordfreq.in
 
-t1k -o wordfreq.c examples/wordfreq.t1      # one C file, standalone
+t1k -o wordfreq.c tests/basics/wordfreq.t1  # one C file, standalone
 cc wordfreq.c -o wordfreq                   # nothing else to compile
 
-t1k -c -o sensor.o --header sensor.h examples/sensor.t1   # no main
+t1k -c -o sensor.o --header sensor.h tests/basics/sensor.t1   # no main
 cc host.c sensor.o -o host                  # a C program that drives it
 ```
 
 The entry point is the one the script names (it ends with `start main`,
 which runs `main` when the script is only interpreted), or `--compile`'s.
-Every C file holds the runtime (`runtime/t1k.h`, `heap.c`, `vm.c`), all of
+Every C file holds the runtime (`core/t1k.h`, `heap.c`, `vm.c`), all of
 it static, so it needs nothing else and links with anything; objects and
 executables come from it through the C compiler (`--cc`, else `$CC`, else
 `cc`). Without `-c`, the program has a `main` that runs it on standard
 input and output; with it, `--header` and `--prefix` give the interface a
 C host uses to drive the coroutine itself, as
-[examples/sensor-host.c](examples/sensor-host.c) does. The target is this
+[tests/basics/sensor-host.c](tests/basics/sensor-host.c) does. The target is this
 machine unless `--target` names another (its pointer size and alignments
 must be the C compiler's, which static assertions check).
 
-The [examples](examples/) run both ways, with the same output:
+The examples, in [tests/basics](tests/basics/), run both ways, with the
+same output:
 
 | Example | |
 | --- | --- |
-| [hello](examples/hello.t1), [shapes](examples/shapes.t1), [syntax](examples/syntax.t1) | first steps, multiple dispatch, new syntax from the kernel's words |
-| [ring](examples/ring.t1), [checksum](examples/checksum.t1) | no heap: a ring buffer in a local instance, Fletcher-16 |
-| [wordfreq](examples/wordfreq.t1) | counts the words of its input: buffers, a hash map, sorting by a `<` of its own |
-| [jsonfmt](examples/jsonfmt.t1) | a streaming JSON formatter that never holds the document: a coroutine over its input |
-| [routes](examples/routes.t1) | shortest routes by Dijkstra's algorithm: structures embedding lists, a hash map, a binary heap |
-| [sensor](examples/sensor.t1) | a coroutine embedded in a C program ([sensor-host.c](examples/sensor-host.c)), with `extern` |
+| [hello](tests/basics/hello.t1), [shapes](tests/basics/shapes.t1), [syntax](tests/basics/syntax.t1) | first steps, multiple dispatch, new syntax from the kernel's words |
+| [ring](tests/basics/ring.t1), [checksum](tests/basics/checksum.t1) | no heap: a ring buffer in a local instance, Fletcher-16 |
+| [wordfreq](tests/basics/wordfreq.t1) | counts the words of its input: buffers, a hash map, sorting by a `<` of its own |
+| [jsonfmt](tests/basics/jsonfmt.t1) | a streaming JSON formatter that never holds the document: a coroutine over its input |
+| [routes](tests/basics/routes.t1) | shortest routes by Dijkstra's algorithm: structures embedding lists, a hash map, a binary heap |
+| [sensor](tests/basics/sensor.t1) | a coroutine embedded in a C program ([sensor-host.c](tests/basics/sensor-host.c)), with `extern` |
 
-[bench/search.t1](bench/search.t1) is a larger program, written to measure
-the implementation: a line searcher in the manner of grep and ripgrep, with
-its own regular expression engine (a Pike VM), Boyer-Moore-Horspool for
-fixed strings, globs, file types, and ripgrep's output formats, over a
-source tree held in memory. Its test input covers each option; on real text
-it agrees with ripgrep.
+[tests/bench/search.t1](tests/bench/search.t1) is a larger program,
+written to measure the implementation: a line searcher in the manner of
+grep and ripgrep, with its own regular expression engine (a Pike VM),
+Boyer-Moore-Horspool for fixed strings, globs, file types, and ripgrep's
+output formats, over a source tree held in memory. Its test input covers
+each option; on real text it agrees with ripgrep.
 
 Tests:
 
@@ -111,14 +112,14 @@ Tests:
 buck2 test depot-tilde//aseipp/t1k/...
 ```
 
-runs the Lean unit tests (`Tests/`, checked while elaborating), the
-conformance suite (`conformance/`, programs run by `t1k` with their expected
-output), the same programs compiled for the VM where they can be (the
-`vm-*` ones and the examples, whose output must be the interpreter's), the
-programs that allocate again under AddressSanitizer (which also traps on
-any use of what the collector freed), the embedding example, and examples
-built by `t1k -o` with the C++ toolchain's compiler (the embedding example
-as an object file, made with `-c`).
+runs the shared tests with comp0 (`:comp0-tests`): the programs in
+[tests/](tests/README.md), the examples and benchmarks among them, each a
+lit test whose `RUN:` lines run it with `t1k`, interpreted and, where it can
+be, compiled to an executable by `t1k -o` (also with AddressSanitizer,
+which traps on any use of what the collector freed, for those that
+allocate), and whose FileCheck directives give its output. It also runs
+comp0's Lean unit tests (`comp0/Tests/`, checked while elaborating), for
+what no program can observe, and comp1's stage 0.
 
 ## Status
 
@@ -132,21 +133,21 @@ as an object file, made with `-c`).
 | Flow analysis: dispatch, initialization, regions and escapes, read-only constants, exclusivity (`t1k --analyze main`) | done |
 | Threaded VM: C runtime, run-time dispatch, static data, ports, `extern`, the heap and a precise collector | done |
 | Direct C back end | next |
-| Formal semantics: first theorems (`T1k/Semantics/`); denotation and adequacy | started |
-| Self-hosted compiler | planned |
+| Formal semantics: first theorems (`comp0/T1k/Semantics/`); denotation and adequacy | started |
+| Self-hosted compiler (`comp1/`: the modules' files and stage 0's build, nothing in them yet) | planned |
 
 ## Layout
 
+T1K has two implementations, which run the same kernel and runtime and
+must agree on every program: comp0, in Lean, and comp1, the self-hosted
+compiler. Everything else here is shared by both.
+
 | Path | Contents |
 | --- | --- |
-| `T1k/` | the Lean implementation, one module per concern (see design.md, section 2.2) |
-| `runtime/` | the C runtime, which t1k makes part of every C file it writes: `t1k.h` (types and host interface), `heap.c` (the heap and its collector), `vm.c` (the VM loop) |
-| `Main.lean` | the `t1k` command |
-| `kern.t1` | the kernel |
-| `Tests/` | Lean unit tests |
-| `conformance/` | T1K programs and their expected output |
-| `examples/` | commented example programs, also checked by the conformance test |
-| `bench/` | programs that measure the implementation, also checked by the conformance test |
+| `comp0/` | the Lean implementation: `T1k/`, one module per concern (see design.md, section 2.2); `Main.lean`, the `t1k` command; `Tests/`, its unit tests |
+| `comp1/` | the self-hosted compiler, `t1kc`, compiled by comp0 (not written yet; see its README) |
+| `core/` | what both implementations run: `kern.t1`, the kernel; and the C runtime, which t1k makes part of every C file it writes: `t1k.h` (types and host interface), `heap.c` (the heap and its collector), `vm.c` (the VM loop) |
+| `tests/` | the tests both implementations must pass, T1K programs with their expected output; among them `basics/`, the commented examples, and `bench/`, programs that measure the implementation |
 | `docs/` | design documents |
 
 Parts of T1K are derived from the T1 bootstrap and kernel, © 2019 Thomas

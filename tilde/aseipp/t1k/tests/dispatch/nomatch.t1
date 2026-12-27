@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: no matching function for call std::+ on: std::int std::u8
+
+# No implicit conversions: adding an int and a u8 does not dispatch.
+1 2u8 +

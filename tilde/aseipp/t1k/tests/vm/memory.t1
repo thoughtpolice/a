@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# CHECK: 3
+# CHECK-NEXT: 4
+# CHECK-NEXT: 7
+# CHECK-NEXT: static
+# CHECK-NEXT: 25
+# CHECK-NEXT: 0
+# CHECK-NEXT: 500
+# CHECK-NEXT: 9
+# CHECK-NEXT: true
+# CHECK-NEXT: 169
+# CHECK-NEXT: false
+# CHECK-NEXT: local
+# CHECK-NEXT: true
+# CHECK-NEXT: false
+# CHECK-NEXT: 8
+# CHECK-NEXT: 10
+# CHECK-NEXT: 20
+# CHECK-NEXT: 0
+# CHECK-NEXT: 6
+# CHECK-NEXT: 0
+# CHECK-NEXT: <def::pixel>
+# CHECK-NEXT: def::pixel
+# CHECK-NEXT: false
+# CHECK-NEXT: 8
+# CHECK-NEXT: 65
+# CHECK-NEXT: true
+# CHECK-NEXT: cde
+# CHECK-NEXT: 3
+# CHECK-NEXT: 99
+# CHECK-NEXT: d
+# CHECK-NEXT: true
+# CHECK-NEXT: false
+
+# Structures, arrays, views and static data, compiled for the VM.
+
+struct point x int y int end
+struct pixel
+    && point
+    color u8
+    label string
+    tags 3 u16
+    corners && 2 point
+end
+
+: norm2 (point) ->{ p } p x p x * p y p y * + ;
+
+# A static instance, built while interpreting: ( ... ) compiles what it
+# leaves as a constant.
+: origin ()
+    ( pixel new  3 over ->x  4 over ->y  7u8 over ->color  "static" over ->label
+      500u16 1 2 pick ->tags@  9 0 2 pick corners@& ->x ) ;
+
+: show (pixel)
+    ->{ p }
+    p x println  p y println  p color println  p label println
+    p norm2 println                 # an accessor of point, through the extension
+    0 p tags@ println  1 p tags@ println
+    0 p corners@& x println
+    p label? println ;
+
+: frames ()
+    local q && pixel  n 4 u32  v && 3 point end
+    5 q& ->x  12 q& ->y  9u8 q& ->color
+    q& norm2 println
+    q& label? println
+    "local" q& ->label  q& label println  q& label? println
+    q& Z->label  q& label? println
+    8 1 q& corners@& ->x  1 q& corners@& x println
+    10u32 0 ->n@  20u32 3 ->n@  0 n@ println  3 n@ println  1 n@ println
+    6 1 v@& ->x  1 v@& x println  2 v@& y println
+    q& println
+    pixel println ;
+
+: views ()
+    local buf 8 u8  w && (u8 array)  r && (u8 array) end
+    w& init? println
+    w& buf*  w& length println
+    65u8 2 w& ->@  2 buf@ println  2 w& @? println
+    # A view of static storage is read-only (the analysis tracks what each
+    # view may designate, so this one stays apart from w).
+    2 3 "abcdef" r& sub  r& println  r& length println  0 r& @ println
+    1 1 r& subself  r& println
+    "abc" "abc" = println  "abc" "abd" = println ;
+
+: main () origin show frames views ;
+main

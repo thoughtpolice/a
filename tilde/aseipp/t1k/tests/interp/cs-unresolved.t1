@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: cannot finish def::f: unresolved jump
+
+# Nor with a forward jump that was never resolved, even when the
+# control-flow stack no longer holds it.
+: forget <immediate> () cs-drop ;
+: f () true if 1 forget ;

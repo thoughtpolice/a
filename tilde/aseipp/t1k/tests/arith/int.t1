@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --int-bits 16 %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --int-bits 16 --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --int-bits 16 --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %t1k --int-bits 64 %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --int-bits 64 --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --int-bits 64 --compile main %s && %t | FileCheck %s --match-full-lines
+
+# std::int of 16 bits (--int-bits 16): 32767 is its largest value, its
+# bitwise operations act on 16-bit two's complement, << of zero is zero
+# whatever the count, and >> is arithmetic, filling with the sign once the
+# count reaches the width. A 64-bit int, which compiled code keeps in two
+# cells, gives the same results. The operands are parameters, so that
+# compiled code computes them at run time.
+
+: +. (int int) + println ;
+: xor. (int int) xor println ;
+: not. (int) not println ;
+: <<. (int int) << println ;
+: >>. (int int) >> println ;
+
+: main ()
+    32766 1 +.          # CHECK: 32767
+    -1 0x00FF xor.      # CHECK-NEXT: -256
+    0 not.              # CHECK-NEXT: -1
+    1 14 <<.            # CHECK-NEXT: 16384
+    0 1000 <<.          # CHECK-NEXT: 0
+    -5 1 >>.            # CHECK-NEXT: -3
+    -5 99 >>.           # CHECK-NEXT: -1
+    ;
+main

@@ -1,0 +1,1146 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --heap 49152 %s < %S/search.in | diff %S/search.out -
+# RUN: %{exe} --heap 49152 %s && %t < %S/search.in | diff %S/search.out -
+# RUN: %{exe-san} --heap 49152 %s && %t < %S/search.in | diff %S/search.out -
+
+# search: a recursive line searcher in the manner of grep and ripgrep,
+# written to measure the T1K implementation.
+#
+#   t1k tests/bench/search.t1 < tests/bench/search.in
+#
+# The input is a list of searches, one command line each, then an empty
+# line, then a source tree in an archive: each file is a header line
+# "@ SIZE PATH" followed by exactly SIZE bytes. Every search runs over the
+# whole tree, which stays in memory, and prints what it finds as a
+# terminal-less ripgrep would. Lines starting with # among the searches are
+# comments.
+#
+# A command line holds options and a pattern, then optionally directories
+# to search in, split as a shell would ('...', "...", \):
+#
+#   -i  ignore case       -w  whole words      -x  whole lines
+#   -F  fixed strings     -v  invert           -o  only the matches
+#   -n  line numbers      -c  counts           -l  file names only
+#   -a  binary files too  -e PATTERN (repeatable: any of them)
+#   -m NUM  at most NUM matching lines per file
+#   -g GLOB  only matching paths; !GLOB excludes (repeatable)
+#   -t TYPE, -T TYPE  only, or not, files of a type (c, rust, py, ...)
+#   --no-heading  path:line on each line rather than a heading per file
+#   --top NUM  the NUM most frequent matches, with their counts, instead
+#              of the matching lines
+#   --stats  totals at the end
+#
+# With -o, -c counts matches rather than lines, as ripgrep does.
+#
+# Patterns are regular expressions over bytes: literals, ., [...] and
+# [^...] with ranges, \d \w \s and their complements \D \W \S, \b and \B,
+# ^ and $ (the line's ends), groups (...) and (?:...), |, and the
+# quantifiers * + ? {m} {m,} {m,n}, each lazy when followed by ?. They
+# compile to a Pike VM, Thompson's construction run over the line with one
+# thread per instruction: linear time, leftmost-first matches like Perl's.
+# A search for one fixed string uses the Boyer-Moore-Horspool algorithm
+# instead; globs compile to regular expressions too.
+#
+# Compiled code may not recurse, so nothing here does: the parser keeps its
+# open groups in a list, and the VM follows jumps with a stack of its own.
+# The program is written the way a program usually is rather than for
+# speed, so that the implementation's speed is what it measures: there is
+# dispatch on the matcher's type for each line, generic calls in the
+# kernel's hash maps and sorting, garbage for each printed line, and a
+# large heap that stays alive.
+
+# ----------------------------------------------------------------------------
+# Bytes
+
+: lower (u8) ->{ c } c `A >= c `Z <= and if c 32u8 + else c then ;
+: upper (u8) ->{ c } c `a >= c `z <= and if c 32u8 - else c then ;
+: letter? (u8) lower ->{ c } c `a >= c `z <= and ;
+: digit? (u8) ->{ c } c `0 >= c `9 <= and ;
+: word-byte? (u8) ->{ c } c letter? c digit? or c `_ = or ;
+: blank? (u8) ->{ c } c 32u8 = c 9u8 = or c 13u8 = or c 11u8 = or c 12u8 = or ;
+: hex-digit? (u8) lower ->{ c } c digit? c `a >= c `f <= and or ;
+: hex-value (u8) lower ->{ c } c digit? if c `0 - ^int else c `a - ^int 10 + then ;
+
+# ( c -- s ) A string of one byte.
+: byte-string (u8) ->{ c } buffer new ->{ b } c b push b to-string ;
+
+# ( c s -- bool ) Whether s holds the byte c.
+: has-byte? (u8 string)
+    ->{ c s }
+    false ->{ r }
+    s length 0 do i  i s @ c = if true ->r then  loop
+    r ;
+
+# ( off len s -- view ) Part of s, without copying.
+: slice (int int (u8 array)) ->{ off len s } string new ->{ v } off len s v sub v ;
+
+# ( a z d -- view ) The bytes from a to z (excluded).
+: span (int int (u8 array)) ->{ a z d } a z a - d slice ;
+
+# ----------------------------------------------------------------------------
+# The matching machine
+#
+# A program is an array of instructions; jumps are relative to the
+# instruction, so that fragments of programs are position-independent and
+# combine by concatenation. Each thread of the VM is an instruction and
+# the position where its match started.
+
+: op-byte () 0 ;        # accepts c1 or c2
+: op-set () 1 ;         # accepts the bytes flagged in accept
+: op-any () 2 ;         # accepts any byte
+: op-split () 3 ;       # goes on at to1 and, with lower priority, at to2
+: op-jump () 4 ;        # goes on at to1
+: op-bol () 5 ;         # holds at the start of the line
+: op-eol () 6 ;         # holds at its end
+: op-word () 7 ;        # holds at a word boundary
+: op-not-word () 8 ;    # holds elsewhere
+: op-match () 9 ;       # a match
+
+struct inst
+    op int
+    c1 u8 c2 u8
+    to1 int to2 int
+    accept (bool array)
+end
+
+: inst-of (int) ->{ o } inst new ->{ n } o n ->op n ;
+: one (inst) ->{ n } (inst list) new ->{ f } n f push f ;
+: byte-frag (u8 u8) ->{ x y } op-byte inst-of ->{ n } x n ->c1 y n ->c2 n one ;
+: set-frag ((bool array)) ->{ s } op-set inst-of ->{ n } s n ->accept n one ;
+: op-frag (int) inst-of one ;
+: jump-inst (int) ->{ d } op-jump inst-of ->{ n } d n ->to1 n ;
+: split-inst (int int) ->{ d1 d2 } op-split inst-of ->{ n } d1 n ->to1 d2 n ->to2 n ;
+
+# ( src dst -- ) Appends the instructions of src to dst.
+: add-all ((inst list) (inst list)) ->{ src dst } src length 0 do i  i src @ dst push  loop ;
+
+# ( a b -- a|b )
+: alt-frag ((inst list) (inst list))
+    ->{ x y }
+    (inst list) new ->{ f }
+    1 x length 2 + split-inst f push
+    x f add-all
+    y length 1 + jump-inst f push
+    y f add-all
+    f ;
+
+# ( a greedy -- a* )
+: star-frag ((inst list) bool)
+    ->{ x greedy }
+    (inst list) new ->{ f }
+    x length 2 + ->{ out }
+    greedy if 1 out else out 1 then split-inst f push
+    x f add-all
+    x length 1 + neg jump-inst f push
+    f ;
+
+# ( a greedy -- a+ )
+: plus-frag ((inst list) bool)
+    ->{ x greedy }
+    (inst list) new ->{ f }
+    x f add-all
+    x length neg ->{ back }
+    greedy if back 1 else 1 back then split-inst f push
+    f ;
+
+# ( a greedy -- a? )
+: quest-frag ((inst list) bool)
+    ->{ x greedy }
+    (inst list) new ->{ f }
+    x length 1 + ->{ out }
+    greedy if 1 out else out 1 then split-inst f push
+    x f add-all
+    f ;
+
+# ( a min max greedy -- a{min,max} ) max -1 is no bound. The copies of a
+# share its instructions, which never change.
+: repeat-frag ((inst list) int int bool)
+    ->{ x least most greedy }
+    (inst list) new ->{ f }
+    least 0 do i  x f add-all  loop
+    most 0 < if
+        x greedy star-frag f add-all
+    else
+        x greedy quest-frag ->{ q }
+        most least - 0 do j  q f add-all  loop
+    then
+    f ;
+
+# ----------------------------------------------------------------------------
+# Byte sets: 256 flags.
+
+: new-set () 256 (bool array) new make ;
+: set-range (u8 u8 (bool array)) ->{ lo hi s } hi ^int 1 + lo ^int do i  true i s ->@  loop ;
+: add-set ((bool array) (bool array)) ->{ src dst } 256 0 do i  i src @ if true i dst ->@ then  loop ;
+: invert-set ((bool array)) ->{ s } 256 0 do i  i s @ not i s ->@  loop ;
+
+# ( s -- ) Adds the other case of every letter in s.
+: fold-set ((bool array))
+    ->{ s }
+    26 0 do i
+        `a ^int i + `A ^int i + ->{ lc uc }
+        lc s @ uc s @ or ->{ either }
+        either lc s ->@  either uc s ->@
+    loop ;
+
+# ( c -- bool ) Whether \c is a class: d, w, s, D, W or S.
+: class-escape? (u8) lower ->{ k } k `d = k `w = or k `s = or ;
+
+# ( c -- set ) The class \c.
+: class-escape (u8)
+    ->{ c }
+    new-set ->{ s }
+    c lower ->{ k }
+    k `d = if `0 `9 s set-range then
+    k `w = if `a `z s set-range  `A `Z s set-range  `0 `9 s set-range  true 95 s ->@ then
+    k `s = if 9u8 13u8 s set-range  true 32 s ->@ then
+    c upper c = if s invert-set then
+    s ;
+
+# ( c -- byte ) The byte an escape stands for: \n, \t, \r, or c itself.
+: escaped-byte (u8)
+    ->{ c }
+    c `n = if 10u8 ret then
+    c `t = if 9u8 ret then
+    c `r = if 13u8 ret then
+    c ;
+
+# ----------------------------------------------------------------------------
+# Parsing regular expressions
+#
+# One pass over the pattern, building fragments as it goes. Each open group
+# is a level: the alternatives already read, and the atoms of the one being
+# read, kept apart so that a quantifier applies to the last atom only.
+
+struct level
+    alts && ((inst list) list)
+    seq && ((inst list) list)
+end
+
+struct parser
+    pat string
+    ppos int
+    pfold bool                  # ignoring case
+    levels && (level list)      # the open groups, innermost last
+    perr string                 # the first syntax error, if any
+end
+
+: more? (parser) ->{ p } p ppos p pat length < ;
+: peek (parser) ->{ p } p more? if p ppos p pat @ else 0u8 then ;
+: advance (parser) ->{ p } p ppos 1 + p ->ppos ;
+: next-byte (parser) ->{ p } p peek p advance ;
+: syntax-error (string parser) ->{ msg p } p perr? ifnot msg p ->perr then ;
+: innermost (parser) ->{ p } p levels& length 1 - p levels& @ ;
+: atom ((inst list) parser) ->{ f p } f p innermost seq& push ;
+
+# ( c p -- ) A literal byte: either case of a letter when ignoring case.
+: literal-atom (u8 parser)
+    ->{ c p }
+    p pfold c letter? and if c lower c upper else c c then byte-frag p atom ;
+
+# ( p -- byte ) The two hexadecimal digits of \xHH.
+: hex-escape (parser)
+    ->{ p }
+    0 ->{ v }
+    2 0 do i
+        p peek hex-digit? ifnot "bad \\x escape" p syntax-error 0u8 ret then
+        v 16 * p next-byte hex-value + ->v
+    loop
+    v ^u8 ;
+
+# ( p -- byte ) The byte of an escape in a class, its backslash read.
+: class-byte (parser)
+    ->{ p }
+    p more? ifnot "trailing backslash" p syntax-error 0u8 ret then
+    p next-byte ->{ e }
+    e `x = if p hex-escape else e escaped-byte then ;
+
+# ( p -- ) An escape outside classes, its backslash read.
+: escape (parser)
+    ->{ p }
+    p more? ifnot "trailing backslash" p syntax-error ret then
+    p next-byte ->{ c }
+    c class-escape? if c class-escape set-frag p atom ret then
+    c `b = if op-word op-frag p atom ret then
+    c `B = if op-not-word op-frag p atom ret then
+    c `x = if p hex-escape p literal-atom ret then
+    c escaped-byte p literal-atom ;
+
+# ( p -- ) A class, [...] or [^...], its [ read. A ] first is a member.
+: class (parser)
+    ->{ p }
+    new-set ->{ s }
+    p peek `^ = ->{ negated }
+    negated if p advance then
+    true ->{ first }
+    begin
+        p more? ifnot "unclosed [" p syntax-error ret then
+        p peek `] <> first or
+    while
+        false ->first
+        p next-byte ->{ c }
+        c `\\ = if p peek class-escape? else false then if
+            p next-byte class-escape s add-set
+        else
+            c `\\ = if p class-byte ->c then
+            c ->{ hi }
+            # A range, unless the - is last.
+            p peek `- = if
+                p ppos 1 + p pat length < if p ppos 1 + p pat @ `] <> else false then
+            else false then if
+                p advance
+                p next-byte ->hi
+                hi `\\ = if p class-byte ->hi then
+                hi c < if "bad range in a class" p syntax-error ret then
+            then
+            c hi s set-range
+        then
+    repeat
+    p advance
+    p pfold if s fold-set then
+    negated if s invert-set then
+    s set-frag p atom ;
+
+# ( min max p -- ) Repeats the last atom min to max times (max -1: no
+# bound); lazily if a ? follows.
+: quantify (int int parser)
+    ->{ least most p }
+    p innermost seq& ->{ atoms }
+    atoms length 0 = if "nothing to repeat" p syntax-error ret then
+    true ->{ greedy }
+    p peek `? = if false ->greedy p advance then
+    atoms pop ->{ x }
+    least 0 = most 0 < and if x greedy star-frag
+    else least 1 = most 0 < and if x greedy plus-frag
+    else least 0 = most 1 = and if x greedy quest-frag
+    else x least most greedy repeat-frag then then then
+    atoms push ;
+
+# ( p -- n ) A decimal count, or -1 if there is no digit.
+: digits (parser)
+    ->{ p }
+    -1 ->{ n }
+    begin p peek digit? while
+        n 0 max 10 * p next-byte `0 - ^int + 100000 min ->n
+    repeat
+    n ;
+
+# ( p -- ) After {: a count {m}, {m,} or {m,n}, or else a literal {.
+: brace (parser)
+    ->{ p }
+    p ppos ->{ back }
+    p digits ->{ least }
+    least 0 < if back p ->ppos `{ p literal-atom ret then
+    least ->{ most }
+    p peek `, = if p advance p digits ->most then
+    p peek `} = ifnot back p ->ppos `{ p literal-atom ret then
+    p advance
+    most 0 >= most least < and if "bad repetition {m,n}" p syntax-error ret then
+    least 1000 > most 1000 > or if "repetition count over 1000" p syntax-error ret then
+    least most p quantify ;
+
+# ( p -- ) After (: a group, or (?:...), the same here.
+: open-group (parser)
+    ->{ p }
+    p peek `? = if
+        p advance
+        p peek `: = ifnot "unsupported group (?" p syntax-error ret then
+        p advance
+    then
+    level new p levels& push ;
+
+# ( atoms -- f ) The atoms in sequence.
+: seq-frag (((inst list) list))
+    ->{ atoms }
+    (inst list) new ->{ f }
+    atoms length 0 do i  i atoms @ f add-all  loop
+    f ;
+
+# ( lv -- f ) A level's alternatives, the one being read last.
+: level-frag (level)
+    ->{ lv }
+    lv seq& seq-frag lv alts& push
+    lv alts& ->{ choices }
+    choices length 1 - ->{ k }
+    k choices @ ->{ f }
+    begin k 0 > while
+        k 1 - ->k
+        k choices @ f alt-frag ->f
+    repeat
+    f ;
+
+: next-alt (parser) innermost ->{ lv } lv seq& seq-frag lv alts& push  lv seq& clear ;
+
+: close-group (parser)
+    ->{ p }
+    p levels& length 1 = if "unmatched )" p syntax-error ret then
+    p levels& pop level-frag p atom ;
+
+# ( pattern fold -- p ) Parses a pattern; p perr tells whether it failed.
+: parse-regex (string bool)
+    ->{ s fold }
+    parser new ->{ p }
+    s p ->pat  fold p ->pfold
+    level new p levels& push
+    begin p more? p perr? not and while
+        p next-byte
+        case
+            `( of p open-group endof
+            `) of p close-group endof
+            `| of p next-alt endof
+            `* of 0 -1 p quantify endof
+            `+ of 1 -1 p quantify endof
+            `? of 0 1 p quantify endof
+            `{ of p brace endof
+            `[ of p class endof
+            `. of op-any op-frag p atom endof
+            `^ of op-bol op-frag p atom endof
+            `$ of op-eol op-frag p atom endof
+            `\\ of p escape endof
+            dup p literal-atom
+        endcase
+    repeat
+    p levels& length 1 > if "missing )" p syntax-error then
+    p ;
+
+# ----------------------------------------------------------------------------
+# Matchers
+#
+# A matcher searches one line of a text at a time: find ( from m -- found )
+# looks for the leftmost match starting at or after from, and leaves its
+# bounds in mstart and mend. Without need-end, the first match found will
+# do, its end unknown, which is all that most searches need.
+
+struct matcher
+    text (u8 array)
+    left int right int      # the line: text[left, right)
+    mstart int mend int
+    need-end bool
+end
+
+# ( pos m -- bool ) Whether pos is between a word byte and something else.
+: boundary? (int matcher)
+    ->{ pos m }
+    pos m left > if pos 1 - m text @ word-byte? else false then
+    pos m right < if pos m text @ word-byte? else false then
+    <> ;
+
+struct threads
+    tpc (int array)         # the instructions, in priority order
+    tat (int array)         # where their matches started
+    tcount int
+end
+
+: new-threads (int)
+    ->{ size }
+    threads new ->{ t }
+    size (int array) new make t ->tpc
+    size (int array) new make t ->tat
+    t ;
+
+: push-thread (int int threads)
+    ->{ pc at tl }
+    tl tcount ->{ k }
+    pc k tl tpc ->@  at k tl tat ->@
+    k 1 + tl ->tcount ;
+
+struct pike && matcher
+    code (inst array)
+    seen (int array)        # per instruction, the step that last listed it
+    gen int                 # the step
+    cur threads nxt threads
+    stack (int array)
+    starts (bool array)     # the bytes a match can start with
+    skippable bool          # whether to skip to those
+end
+
+# ( m -- ) Works out the bytes a match can start with, following jumps,
+# splits and assertions (as if they held) from the first instruction. A
+# match that can be empty or start with any byte turns skipping off.
+: compute-starts (pike)
+    ->{ m }
+    m code ->{ prog }
+    new-set ->{ firsts }
+    prog length (bool array) new make ->{ visited }
+    true ->{ useful }
+    m stack ->{ stk }
+    0 0 stk ->@  1 ->{ sp }
+    begin sp 0 > while
+        sp 1 - ->sp
+        sp stk @ ->{ pc }
+        pc visited @ ifnot
+            true pc visited ->@
+            pc prog @ ->{ ins }
+            ins op ->{ o }
+            o op-byte = if true ins c1 ^int firsts ->@  true ins c2 ^int firsts ->@ then
+            o op-set = if ins accept firsts add-set then
+            o op-any = o op-match = or if false ->useful then
+            o op-jump = if pc ins to1 + sp stk ->@  sp 1 + ->sp then
+            o op-split = if
+                pc ins to1 + sp stk ->@  pc ins to2 + sp 1 + stk ->@  sp 2 + ->sp
+            then
+            o op-bol >= o op-not-word <= and if pc 1 + sp stk ->@  sp 1 + ->sp then
+        then
+    repeat
+    firsts m ->starts  useful m ->skippable ;
+
+# ( f -- m ) The machine running a fragment, then a match.
+: new-pike ((inst list))
+    ->{ f }
+    op-match inst-of f push
+    pike new ->{ m }
+    f items m ->code
+    f length ->{ size }
+    size (int array) new make m ->seen
+    size 2 * 2 + (int array) new make m ->stack
+    size new-threads m ->cur
+    size new-threads m ->nxt
+    m compute-starts
+    m ;
+
+# ( pc at pos tl m -- ) Adds to tl the threads that reach, from pc, an
+# instruction that reads a byte or matches, through jumps, splits and the
+# assertions that hold at pos: in priority order, and each instruction at
+# most once a step.
+: add-thread (int int int threads pike)
+    ->{ pc0 at pos tl m }
+    m code ->{ prog }  m seen ->{ marks }  m stack ->{ stk }  m gen ->{ g }
+    pc0 0 stk ->@  1 ->{ sp }
+    begin sp 0 > while
+        sp 1 - ->sp
+        sp stk @ ->{ pc }
+        pc marks @ g <> if
+            g pc marks ->@
+            pc prog @ ->{ ins }
+            ins op
+            case
+                op-jump of pc ins to1 + sp stk ->@  sp 1 + ->sp endof
+                op-split of
+                    # The preferred branch on top.
+                    pc ins to2 + sp stk ->@  pc ins to1 + sp 1 + stk ->@  sp 2 + ->sp
+                endof
+                op-bol of pos m left = if pc 1 + sp stk ->@  sp 1 + ->sp then endof
+                op-eol of pos m right = if pc 1 + sp stk ->@  sp 1 + ->sp then endof
+                op-word of pos m boundary? if pc 1 + sp stk ->@  sp 1 + ->sp then endof
+                op-not-word of pos m boundary? ifnot pc 1 + sp stk ->@  sp 1 + ->sp then endof
+                pc at tl push-thread
+            endcase
+        then
+    repeat ;
+
+# ( c ins -- bool ) Whether an instruction that reads a byte accepts c.
+: accepts? (u8 inst)
+    ->{ c ins }
+    ins op ->{ o }
+    o op-byte = if c ins c1 = c ins c2 = or ret then
+    o op-set = if c ^int ins accept @ ret then
+    o op-any = ;
+
+# ( m -- ) Clears the steps, before the counter could overflow.
+: reset-marks (pike)
+    ->{ m }
+    m seen ->{ marks }
+    marks length 0 do i  0 i marks ->@  loop
+    0 m ->gen ;
+
+: find (int pike)
+    ->{ from m }
+    m gen 1000000000 > if m reset-marks then
+    m code ->{ prog }  m text ->{ d }  m right ->{ hi }
+    m starts ->{ firsts }  m skippable ->{ can-skip }
+    m cur m nxt ->{ cl nl }
+    0 cl ->tcount
+    m gen 1 + m ->gen
+    false ->{ found }
+    from ->{ pos }
+    true ->{ going }
+    begin going while
+        # A new thread at pos, the least preferred, until there is a match.
+        found not if
+            cl tcount 0 = can-skip and if
+                begin pos hi < if pos d @ ^int firsts @ not else false then while
+                    pos 1 + ->pos
+                repeat
+                pos hi = if false ret then
+            then
+            0 pos pos cl m add-thread
+        then
+        # Every thread steps over the byte at pos, in order.
+        m gen 1 + m ->gen
+        0 nl ->tcount
+        pos hi < ->{ more }
+        more if pos d @ else 0u8 then ->{ c }
+        0 ->{ t }
+        begin t cl tcount < while
+            t cl tpc @ ->{ pc }
+            pc prog @ ->{ ins }
+            ins op op-match = if
+                true ->found
+                t cl tat @ m ->mstart  pos m ->mend
+                m need-end ifnot true ret then
+                # The threads after this one are less preferred.
+                cl tcount ->t
+            else
+                more if c ins accepts? if pc 1 + t cl tat @ pos 1 + nl m add-thread then then
+                t 1 + ->t
+            then
+        repeat
+        cl nl ->[ nl cl ]
+        pos 1 + ->pos
+        cl tcount 0 >  found not pos hi <= and  or ->going
+    repeat
+    found ;
+
+# Boyer-Moore-Horspool: the window moves by the distance from its last
+# byte's last occurrence in the needle to the needle's end.
+struct horspool && matcher
+    needle (u8 array)       # lower case when ignoring case
+    shift (int array)       # per byte
+    lfold bool
+end
+
+: new-horspool (string bool)
+    ->{ s fold }
+    horspool new ->{ m }
+    s length ->{ len }
+    len (u8 array) new make ->{ nd }
+    len 0 do i  i s @ fold if lower then i nd ->@  loop
+    256 (int array) new make ->{ sh }
+    256 0 do j  len j sh ->@  loop
+    len 1 - 0 do k  len 1 - k -  k nd @ ^int sh ->@  loop
+    nd m ->needle  sh m ->shift  fold m ->lfold
+    m ;
+
+: find (int horspool)
+    ->{ from m }
+    m needle ->{ nd }  m shift ->{ sh }  m text ->{ d }  m lfold ->{ fold }
+    nd length ->{ len }
+    len 0 = if from m ->mstart from m ->mend true ret then
+    from ->{ pos }
+    m right len - ->{ last }
+    begin pos last <= while
+        len 1 - ->{ k }
+        begin k 0 >= if pos k + d @ fold if lower then k nd @ = else false then while
+            k 1 - ->k
+        repeat
+        k 0 < if pos m ->mstart  pos len + m ->mend  true ret then
+        pos len + 1 - d @ fold if lower then ^int sh @ pos + ->pos
+    repeat
+    false ;
+
+# ----------------------------------------------------------------------------
+# Globs, compiled to regular expressions as ripgrep does
+
+: meta? (u8) "\\.+*?()|[]{}^$" has-byte? ;
+
+# ( s -- pattern ) A regular expression matching s literally.
+: regex-escape (string)
+    ->{ s }
+    buffer new ->{ b }
+    s length 0 do i  i s @ ->{ c }  c meta? if `\\ b push then  c b push  loop
+    b to-string ;
+
+# ( glob -- pattern ) The regular expression for a glob, over whole paths:
+# * and ? within a directory, ** across them, {a,b} either, [...] as is.
+# A glob without / matches a file name in any directory.
+: glob-regex (string)
+    ->{ g }
+    buffer new ->{ b }
+    `/ g has-byte? if "^" else "(?:^|/)" then b append
+    0 0 ->{ k braces }
+    begin k g length < while
+        k g @ ->{ c }
+        k 1 + ->k
+        c `* = if
+            k g length < if k g @ `* = else false then if
+                k 1 + ->k
+                k g length < if k g @ `/ = else false then if
+                    "(?:.*/)?" b append  k 1 + ->k
+                else ".*" b append then
+            else "[^/]*" b append then
+        else c `? = if "[^/]" b append
+        else c `{ = if "(?:" b append  braces 1 + ->braces
+        else c `} = braces 0 > and if ")" b append  braces 1 - ->braces
+        else c `, = braces 0 > and if "|" b append
+        else c `[ = if
+            `[ b push
+            k g length < if k g @ `! = else false then if `^ b push  k 1 + ->k then
+            begin k g length < if k g @ `] <> else false then while k g @ b push  k 1 + ->k repeat
+            `] b push  k 1 + ->k
+        else
+            c meta? if `\\ b push then  c b push
+        then then then then then then
+    repeat
+    "$" b append
+    b to-string ;
+
+# ( path m -- bool )
+: path-match? (string pike) ->{ s m } s m ->text  0 m ->left  s length m ->right  0 m find ;
+
+# ( t -- globs ) The globs of a file type, separated by spaces; empty if
+# the type is unknown.
+: type-globs (string)
+    ->{ t }
+    t "c" = if "*.c *.h" ret then
+    t "rust" = if "*.rs" ret then
+    t "py" = if "*.py" ret then
+    t "js" = if "*.js *.ts" ret then
+    t "md" = if "*.md *.markdown" ret then
+    t "sh" = if "*.sh" ret then
+    t "json" = if "*.json" ret then
+    t "toml" = if "*.toml" ret then
+    t "log" = if "*.log" ret then
+    t "txt" = if "*.txt" ret then
+    "" ;
+
+# ----------------------------------------------------------------------------
+# Searches
+
+struct tally-entry token string times int end
+
+# More frequent first, then in byte order.
+: < (tally-entry tally-entry)
+    ->{ x y }
+    x times y times >  x times y times =  x token y token <  and  or ;
+
+struct query
+    cmdline string
+    patterns && (string list)
+    fixed bool icase bool word bool whole-line bool invert bool
+    counts bool names bool only bool numbers bool binaries bool
+    flat bool stats bool
+    max-count int                   # -1: no limit
+    top int                         # 0: no tally
+    incs && (pike list) excs && (pike list)         # globs
+    tincs && (pike list) texcs && (pike list)       # file types
+    dirs && (string list)
+    engine matcher
+    qerr string
+    # What was found.
+    nmatches int nlines int nfiles int nsearched int nbytes int nheadings int
+    tally && (string int map)
+end
+
+: query-error (string query) ->{ msg q } q qerr? ifnot msg q ->qerr then ;
+
+# ( pattern fold q -- m ) The machine for a regular expression. On a syntax
+# error, the query records it and the machine is for the empty pattern.
+: compile-regex (string bool query)
+    ->{ s fold q }
+    s fold parse-regex ->{ p }
+    p perr? if
+        "regex: " p perr + q query-error
+        (inst list) new
+    else
+        0 p levels& @ level-frag
+    then
+    dup length 20000 > if "regex: pattern too large" q query-error drop (inst list) new then
+    new-pike ;
+
+: add-glob (string query)
+    ->{ g q }
+    g length 0 > if 0 g @ `! = else false then ->{ exclude }
+    exclude if 1 g length 1 - g slice ->g then
+    g glob-regex false q compile-regex
+    exclude if q excs& else q incs& then push ;
+
+: add-type (string bool query)
+    ->{ t include q }
+    # The globs are split into copies: views of the literal would be
+    # views of read-only memory.
+    t type-globs split-args ->{ globs }
+    globs length 0 = if "unknown file type: " t + q query-error ret then
+    globs length 0 do i
+        i globs @ glob-regex false q compile-regex
+        include if q tincs& else q texcs& then push
+    loop ;
+
+# ( s q -- n ) A count; records an error unless s is one.
+: to-count (string query)
+    ->{ s q }
+    s length 0 = if "a number was expected" q query-error 0 ret then
+    0 ->{ n }
+    s length 0 do i
+        i s @ ->{ c }
+        c digit? if n 10 * c `0 - ^int + 1000000 min ->n
+        else "not a number: " s + q query-error then
+    loop
+    n ;
+
+: flag (u8 query)
+    ->{ c q }
+    c case
+        `i of true q ->icase endof
+        `F of true q ->fixed endof
+        `w of true q ->word endof
+        `x of true q ->whole-line endof
+        `v of true q ->invert endof
+        `c of true q ->counts endof
+        `l of true q ->names endof
+        `o of true q ->only endof
+        `n of true q ->numbers endof
+        `a of true q ->binaries endof
+        dup byte-string "unknown option -" swap + q query-error
+    endcase ;
+
+# ( c v q -- ) An option with a value.
+: option-value (u8 string query)
+    ->{ c v q }
+    c `e = if v q patterns& push ret then
+    c `g = if v q add-glob ret then
+    c `t = if v true q add-type ret then
+    c `T = if v false q add-type ret then
+    c `m = if v q to-count q ->max-count ret then ;
+
+# ( k args q -- v k' ) The word at k, the value of an option.
+: option-arg (int (string list) query)
+    ->{ k args q }
+    k args length < if k args @ k 1 +
+    else "an option is missing its value" q query-error 0 string new make k then ;
+
+# ( a k args q -- k' ) A word of short options, such as -in or -e PATTERN
+# (or -ePATTERN). k is the index of the next word, and so is k'.
+: short-options (string int (string list) query)
+    ->{ a k args q }
+    1 ->{ j }
+    begin j a length < while
+        j a @ ->{ c }
+        j 1 + ->j
+        c "egtTm" has-byte? if
+            j a length < if
+                j a length j - a slice
+                a length ->j
+            else
+                k args q option-arg ->k
+            then
+            ->{ v }
+            c v q option-value
+        else
+            c q flag
+        then
+    repeat
+    k ;
+
+: long-option (string int (string list) query)
+    ->{ a k args q }
+    a "--no-heading" = if true q ->flat k ret then
+    a "--stats" = if true q ->stats k ret then
+    a "--top" = if
+        k args q option-arg ->{ v n }
+        v q to-count q ->top
+        n ret
+    then
+    "unknown option " a + q query-error
+    k ;
+
+# ( s -- args ) The words of a command line, split as a shell would:
+# '...' keeps every byte, "..." every byte but \" and \\, and a backslash
+# elsewhere keeps the next byte.
+: split-args (string)
+    ->{ s }
+    (string list) new ->{ args }
+    buffer new ->{ w }
+    false ->{ inword }
+    0 ->{ k }
+    begin k s length < while
+        k s @ ->{ c }
+        k 1 + ->k
+        c blank? if
+            inword if w to-string args push  w clear  false ->inword then
+        else
+            true ->inword
+            c `' = if
+                begin k s length < if k s @ `' <> else false then while
+                    k s @ w push  k 1 + ->k
+                repeat
+                k 1 + ->k
+            else c `" = if
+                begin k s length < if k s @ `" <> else false then while
+                    k s @ ->{ d }
+                    k 1 + s length < if k 1 + s @ else 0u8 then ->{ e }
+                    d `\\ = e `" = e `\\ = or and if
+                        e w push  k 2 + ->k
+                    else
+                        d w push  k 1 + ->k
+                    then
+                repeat
+                k 1 + ->k
+            else c `\\ = k s length < and if
+                k s @ w push  k 1 + ->k
+            else
+                c w push
+            then then then
+        then
+    repeat
+    inword if w to-string args push then
+    args ;
+
+: parse-options (query)
+    ->{ q }
+    q cmdline split-args ->{ args }
+    (string list) new ->{ positional }
+    false ->{ rest }
+    0 ->{ k }
+    begin k args length < q qerr? not and while
+        k args @ ->{ a }
+        k 1 + ->k
+        rest not a length 1 > and if 0 a @ `- = else false then if
+            a "--" = if true ->rest
+            else 1 a @ `- = if a k args q long-option ->k
+            else a k args q short-options ->k then then
+        else
+            a positional push
+        then
+    repeat
+    q patterns& length 0 = if
+        positional length 0 = if "no pattern" q query-error ret then
+        0 positional remove-at q patterns& push
+    then
+    positional length 0 do i  i positional @ q dirs& push  loop ;
+
+# ( q -- ) The matcher of a query: Horspool for one fixed string, the VM
+# for the rest, all patterns as alternatives in one expression.
+: build-engine (query)
+    ->{ q }
+    q patterns& ->{ pats }
+    q fixed pats length 1 = and q word not and q whole-line not and if
+        0 pats @ q icase new-horspool q ->engine
+        ret
+    then
+    buffer new ->{ b }
+    q whole-line if "^(?:" b append then
+    q word if "\\b(?:" b append then
+    pats length 0 do i
+        i 0 > if "|" b append then
+        "(?:" b append
+        i pats @ q fixed if regex-escape then b append
+        ")" b append
+    loop
+    q word if ")\\b" b append then
+    q whole-line if ")$" b append then
+    b to-string q icase q compile-regex q ->engine ;
+
+: new-query (string)
+    ->{ s }
+    query new ->{ q }
+    s q ->cmdline
+    -1 q ->max-count
+    q parse-options
+    q qerr? ifnot q build-engine then
+    q ;
+
+# ( path ms -- bool ) Whether any of the machines matches the path.
+: any-match? (string (pike list))
+    ->{ s ms }
+    false ->{ r }
+    ms length 0 do i  r ifnot s i ms @ path-match? ->r then  loop
+    r ;
+
+# ( path dir -- bool ) Whether the path is in the directory (or is it).
+: under? (string string)
+    ->{ s dir }
+    dir length s length > if false ret then
+    true ->{ same }
+    dir length 0 do i  i s @ i dir @ <> if false ->same then  loop
+    same ifnot false ret then
+    dir length s length = if true ret then
+    dir length s @ `/ =  dir length 1 - dir @ `/ =  or ;
+
+: path-ok? (string query)
+    ->{ s q }
+    q incs& length 0 > if s q incs& any-match? ifnot false ret then then
+    s q excs& any-match? if false ret then
+    q tincs& length 0 > if s q tincs& any-match? ifnot false ret then then
+    s q texcs& any-match? if false ret then
+    q dirs& length 0 = if true ret then
+    false ->{ r }
+    q dirs& length 0 do i  s i q dirs& @ under? if true ->r then  loop
+    r ;
+
+# ----------------------------------------------------------------------------
+# The tree, and output
+
+struct file path string data (u8 array) binary bool end
+
+# ( b -- line ) A line of the input, without its newline, gathered in b.
+: read-line (buffer)
+    ->{ b }
+    b clear
+    0u8 ->{ c }
+    begin eof? if false else read-byte ->c  c 10u8 <> then while c b push repeat
+    b to-string ;
+
+# ( b -- lines ) The command lines of the searches, up to an empty line.
+: read-queries (buffer)
+    ->{ b }
+    (string list) new ->{ qs }
+    true ->{ going }
+    begin going while
+        eof? if
+            false ->going
+        else
+            b read-line ->{ s }
+            s length 0 = if false ->going
+            else 0 s @ `# <> if s qs push then then
+        then
+    repeat
+    qs ;
+
+# ( d -- bool ) Whether a file looks binary: a NUL in its first kilobyte.
+: binary? ((u8 array))
+    ->{ d }
+    d length 1024 min ->{ n }
+    0 ->{ k }
+    begin k n < if k d @ 0u8 <> else false then while k 1 + ->k repeat
+    k n < ;
+
+# ( b -- files ) The tree, from the rest of the input.
+: read-tree (buffer)
+    ->{ b }
+    (file list) new ->{ fs }
+    begin eof? not while
+        b read-line ->{ h }
+        h length 4 < if "bad file header: " h + fail then
+        0 h @ `@ <> 1 h @ 32u8 <> or if "bad file header: " h + fail then
+        2 0 ->{ k size }
+        begin k h length < if k h @ digit? else false then while
+            size 10 * k h @ `0 - ^int + ->size  k 1 + ->k
+        repeat
+        k 1 + ->k
+        k h length k - h slice ->{ s }
+        size (u8 array) new make ->{ d }
+        size 0 do i  read-byte i d ->@  loop
+        file new ->{ f }
+        s f ->path  d f ->data  d binary? f ->binary
+        f fs push
+    repeat
+    fs ;
+
+# ( f q -- ) The heading of a file's lines, after a blank line if another
+# came before.
+: heading (file query)
+    ->{ f q }
+    q nheadings 0 > if nl then
+    q nheadings 1 + q ->nheadings
+    f path println ;
+
+# ( a z ln f q -- ) Prints part of line ln of f, with its prefixes.
+: emit (int int int file query)
+    ->{ a z ln f q }
+    q flat if f path print ":" print then
+    q numbers if ln print ":" print then
+    a z f data span println ;
+
+# ( a z q -- ) Counts a match, for --top.
+: count-match (int int (u8 array) query)
+    ->{ a z d q }
+    a z d span to-string ->{ key }
+    0 key q tally& get-or 1 + key q tally& ->@ ;
+
+: search-file (file query)
+    ->{ f q }
+    f data ->{ d }
+    d length ->{ size }
+    q engine ->{ e }
+    d e ->text
+    q only q top 0 > or q invert not and ->{ spans }
+    spans e ->need-end
+    q counts q names or q top 0 > or not ->{ printing }
+    0 0 0 1 ->{ pos hits matches ln }
+    false false ->{ done headed }
+    begin pos size < done not and while
+        pos ->{ eol }
+        begin eol size < if eol d @ 10u8 <> else false then while eol 1 + ->eol repeat
+        pos e ->left  eol e ->right
+        false ->{ hit }
+        spans if
+            # Every match in the line, empty ones skipped.
+            pos ->{ from }
+            begin from eol <= if from e find else false then while
+                true ->hit
+                e mstart e mend ->{ ms me }
+                ms me < if
+                    matches 1 + ->matches
+                    q top 0 > if ms me d q count-match then
+                    printing if
+                        q flat headed or ifnot f q heading  true ->headed then
+                        ms me ln f q emit
+                    then
+                then
+                me ms > if me else ms 1 + then ->from
+            repeat
+        else
+            pos e find q invert <> ->hit
+            hit printing and if
+                q flat headed or ifnot f q heading  true ->headed then
+                pos eol ln f q emit
+            then
+        then
+        hit if hits 1 + ->hits then
+        q names hits 0 > and if true ->done then
+        q max-count 0 >= if hits q max-count >= if true ->done then then
+        eol 1 + ->pos
+        ln 1 + ->ln
+    repeat
+    q nsearched 1 + q ->nsearched
+    q nbytes size + q ->nbytes
+    q nmatches matches + q ->nmatches
+    hits 0 > if
+        q nfiles 1 + q ->nfiles
+        q nlines hits + q ->nlines
+        q top 0 = if
+            # With -o, as with ripgrep, -c counts the matches.
+            q counts if f path print ":" print q only if matches else hits then println
+            else q names if f path println then then
+        then
+    then ;
+
+: print-tally (query)
+    ->{ q }
+    q tally& ->{ t }
+    (tally-entry list) new ->{ es }
+    t capacity 0 do i
+        i t slot? if
+            tally-entry new ->{ e }
+            i t key-at e ->token  i t value-at e ->times
+            e es push
+        then
+    loop
+    es sort
+    es length q top min 0 do j
+        j es @ ->{ x }
+        x times x token format "{7} {}" println
+    loop ;
+
+: print-stats (query)
+    ->{ q }
+    q only q top 0 > or q invert not and if q nmatches format "{} matches" println then
+    q nlines format "{} matched lines" println
+    q nfiles format "{} files contained matches" println
+    q nsearched format "{} files searched" println
+    q nbytes format "{} bytes searched" println ;
+
+: run-query (query (file list))
+    ->{ q fs }
+    "$ search " print q cmdline println
+    q qerr? if "error: " print q qerr println nl ret then
+    fs length 0 do i
+        i fs @ ->{ f }
+        f path q path-ok? if
+            f binary q binaries not and ifnot f q search-file then
+        then
+    loop
+    q top 0 > if q print-tally then
+    q stats if q print-stats then
+    nl ;
+
+# Each search is compiled when its turn comes, so that only its machines
+# are alive while it runs.
+: main ()
+    buffer new ->{ b }
+    b read-queries ->{ qs }
+    b read-tree ->{ fs }
+    qs length 0 do i  i qs @ new-query fs run-query  loop ;
+start main

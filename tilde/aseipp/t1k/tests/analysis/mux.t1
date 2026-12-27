@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --analyze main %s | FileCheck %s --match-full-lines
+# CHECK: def::main: accepted (3 functions, 7 call nodes)
+
+# Paths meet with different types on the stack; the call after the merge
+# must resolve for each of them.
+struct A end struct B end
+: show (A) drop "A" println ;
+: show (B) drop "B" println ;
+: muxprint (object object bool) if drop else swap drop then show ;
+: main () A new B new true muxprint A new B new false muxprint ;

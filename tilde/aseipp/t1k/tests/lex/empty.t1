@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | count 0
+# RUN: %t1k /dev/null | count 0
+
+# A source of nothing but comments, like this one, holds no tokens, and
+# neither does an empty source: each is a program that does nothing.

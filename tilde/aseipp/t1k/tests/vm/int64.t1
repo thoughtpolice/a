@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --int-bits 64 %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --int-bits 64 --compile main %s && %t | FileCheck %s --match-full-lines
+# CHECK: 9223372036854775807
+# CHECK-NEXT: -9223372036854775808
+# CHECK-NEXT: 9000000000000000000
+# CHECK-NEXT: 4611686018427387904
+# CHECK-NEXT: -2
+# CHECK-NEXT: -1666666666
+# CHECK-NEXT: 9223372033963249500
+# CHECK-NEXT: 18446744073709551615
+# CHECK-NEXT: -2045911175
+# CHECK-NEXT: 4294967296
+# CHECK-NEXT: 1
+# CHECK-NEXT: 3000000000
+# CHECK-NEXT: 2
+# CHECK-NEXT: 9223372036854775807
+
+# A 64-bit std::int (--int-bits 64), which compiled
+# code keeps in two cells of the word stack.
+
+: wide (int) ->{ n } n 1 + n * ;
+
+: main ()
+    9223372036854775807 println
+    -9223372036854775808 println
+    3000000000 3000000000 * println
+    1 62 << println
+    -5000000000 3 /% println println
+    3037000499 wide println
+    -1 ^u64 println
+    123456789012345 ^i32 println
+    0xFFFFFFFFu32 ^int 1 + println
+    1 2 3000000000 rot println println println
+    4611686018427387903 2 * 1 + println ;
+main

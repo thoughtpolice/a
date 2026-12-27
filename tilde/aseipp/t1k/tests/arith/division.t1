@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Division of the modular types truncates toward zero, and the remainder
+# takes the sign of the dividend; /% computes both. The operands are
+# parameters, so that compiled code divides at run time.
+
+: /. (object object) / println ;
+: %. (object object) % println ;
+: /%. (object object) /% swap println println ;
+
+: main ()
+    -7i8 2i8 /.         # CHECK: -3
+    -7i8 2i8 %.         # CHECK-NEXT: -1
+    7i8 -2i8 %.         # CHECK-NEXT: 1
+    250u8 7u8 /.        # CHECK-NEXT: 35
+    -7i8 2i8 /%.        # CHECK-NEXT: -3
+                        # CHECK-NEXT: -1
+    ;
+main

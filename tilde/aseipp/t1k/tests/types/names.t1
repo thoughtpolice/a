@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# The basic types are in std. An array type is named after its element
+# type, created once (string is another name for the byte arrays) and a
+# sub-type of std::any-array, or of std::any-array& for an array of
+# embedded instances.
+struct p end
+
+: main ()
+    int name println                            # CHECK: std::int
+    i64 name println                            # CHECK-NEXT: std::i64
+    any-array& name println                     # CHECK-NEXT: std::any-array&
+    (u8 array) name println                     # CHECK-NEXT: (std::u8 std::array)
+    (p array&) name println                     # CHECK-NEXT: (def::p std::array&)
+    (u8 array) (u8 array) = println             # CHECK-NEXT: true
+    "abc" type-of (u8 array) = println          # CHECK-NEXT: true
+    string (u8 array) = println                 # CHECK-NEXT: true
+    (int array) (u8 array) = println            # CHECK-NEXT: false
+    (u8 array) any-array subtype? println       # CHECK-NEXT: true
+    (p array&) any-array& subtype? println      # CHECK-NEXT: true
+    (p array&) any-array subtype? println       # CHECK-NEXT: false
+    ;
+main

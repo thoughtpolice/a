@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: cannot reopen type def::bar
+
+# Elements are added only while a structure is open. Closing foo closed
+# bar, which it embeds, so bar takes no more elements.
+struct bar y int end
+struct foo q && bar end
+foo close
+struct bar w int end

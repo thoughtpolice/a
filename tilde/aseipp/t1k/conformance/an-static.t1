@@ -1,5 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# Constants are read-only in compiled code.
-: main () 65u8 0 "abc" ->@ ;

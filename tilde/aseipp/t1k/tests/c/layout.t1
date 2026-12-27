@@ -1,0 +1,163 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefixes=CHECK,P32
+# RUN: %t1k --target p64 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefixes=CHECK,P64
+# RUN: %t1k --target i386 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefix=I386
+# RUN: %t1k --target p32 --int-bits 16 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefix=INT16
+# RUN: %{exe} %s && %t | FileCheck %s --check-prefix=OUT
+
+# How compiled code stores values (design.md, section 6.1), as the C file
+# declares and asserts it: structures by C's rules after a header holding
+# their type, on 32-bit and 64-bit pointers (i386 aligns 64-bit integers to
+# 4 bytes); arrays as views; frames packed by decreasing alignment.
+
+# point has two int fields; named has a reference, extends point, then has
+# a u8 field and an embedded array of three u64; pair embeds two points as
+# an array; holder embeds an array instance, a view.
+struct point x int y int end
+struct named label object && point tag u8 w 3 u64 end
+struct pair ends && 2 point end
+struct holder buf && (u8 array) n int end
+struct placed b8 u8 b64 u64 b16 u16 end
+struct wide v u64 end
+struct flags f bool g bool end
+
+: frame (u8 u64 u16) ->{ x8 x64 x16 } x8 println x64 println x16 println ;
+
+: main ()
+    named new ->{ nm }  7 nm ->x  nm x println
+    pair new drop  holder new drop  placed new drop  wide new drop  flags new drop
+    2 (point array&) new make drop
+    2 (u8 array) new make drop
+    2 (point array) new make drop
+    1u8 2u64 3u16 frame ;
+start main
+
+# OUT:      7
+# OUT-NEXT: 1
+# OUT-NEXT: 2
+# OUT-NEXT: 3
+
+# An array instance: a header, a pointer and a length.
+# P32: _Static_assert(sizeof(void *) == 4 && sizeof(t1k_array) == 12,
+# P64: _Static_assert(sizeof(void *) == 8 && sizeof(t1k_array) == 24,
+
+# CHECK-LABEL: struct t1s_holder {
+# CHECK-NEXT:    const t1k_type *hdr;
+# CHECK-NEXT:    t1k_array buf;
+# P32: _Static_assert(sizeof(struct t1s_holder) == 20
+# P32-NEXT: && offsetof(struct t1s_holder, buf) == 4
+# P32-NEXT: && offsetof(struct t1s_holder, n) == 16,
+# P64: _Static_assert(sizeof(struct t1s_holder) == 40
+# P64-NEXT: && offsetof(struct t1s_holder, buf) == 8
+# P64-NEXT: && offsetof(struct t1s_holder, n) == 32,
+
+# C's rules: each field at its alignment, in order.
+# CHECK-LABEL: struct t1s_placed {
+# P32: _Static_assert(sizeof(struct t1s_placed) == 24
+# P32-NEXT: && offsetof(struct t1s_placed, b8) == 4
+# P32-NEXT: && offsetof(struct t1s_placed, b64) == 8
+# P32-NEXT: && offsetof(struct t1s_placed, b16) == 16,
+# P64: _Static_assert(sizeof(struct t1s_placed) == 32
+# P64-NEXT: && offsetof(struct t1s_placed, b8) == 8
+# P64-NEXT: && offsetof(struct t1s_placed, b64) == 16
+# P64-NEXT: && offsetof(struct t1s_placed, b16) == 24,
+
+# CHECK-LABEL: struct t1s_wide {
+# P32: _Static_assert(sizeof(struct t1s_wide) == 16
+# P32-NEXT: && offsetof(struct t1s_wide, v) == 8,
+# I386: _Static_assert(sizeof(struct t1s_wide) == 12
+# I386-NEXT: && offsetof(struct t1s_wide, v) == 4,
+
+# A boolean is a byte.
+# CHECK-LABEL: struct t1s_flags {
+# CHECK-NEXT:    const t1k_type *hdr;
+# CHECK-NEXT:    uint8_t f;
+# CHECK-NEXT:    uint8_t g;
+# P32: _Static_assert(sizeof(struct t1s_flags) == 8
+# P32-NEXT: && offsetof(struct t1s_flags, f) == 4
+# P32-NEXT: && offsetof(struct t1s_flags, g) == 5,
+
+# CHECK-LABEL: struct t1s_point {
+# CHECK-NEXT:    const t1k_type *hdr;
+# CHECK-NEXT:    int32_t x;
+# CHECK-NEXT:    int32_t y;
+# P32: _Static_assert(sizeof(struct t1s_point) == 12
+# P32-NEXT: && offsetof(struct t1s_point, x) == 4
+# P32-NEXT: && offsetof(struct t1s_point, y) == 8,
+# P64: _Static_assert(sizeof(struct t1s_point) == 16
+# P64-NEXT: && offsetof(struct t1s_point, x) == 8
+# P64-NEXT: && offsetof(struct t1s_point, y) == 12,
+
+# std::int is as wide as the target says.
+# INT16-LABEL: struct t1s_point {
+# INT16-NEXT:    const t1k_type *hdr;
+# INT16-NEXT:    int16_t x;
+# INT16-NEXT:    int16_t y;
+# INT16:      _Static_assert(sizeof(struct t1s_point) == 8
+# INT16-NEXT: && offsetof(struct t1s_point, x) == 4
+# INT16-NEXT: && offsetof(struct t1s_point, y) == 6,
+
+# The extension is an embedded point; w is aligned to 8.
+# CHECK-LABEL: struct t1s_named {
+# CHECK-NEXT:    const t1k_type *hdr;
+# CHECK-NEXT:    void *label;
+# CHECK-NEXT:    struct t1s_point point;
+# CHECK-NEXT:    uint8_t tag;
+# CHECK-NEXT:    uint64_t w[3];
+# P32: _Static_assert(sizeof(struct t1s_named) == 48
+# P32-NEXT: && offsetof(struct t1s_named, label) == 4
+# P32-NEXT: && offsetof(struct t1s_named, point) == 8
+# P32-NEXT: && offsetof(struct t1s_named, tag) == 20
+# P32-NEXT: && offsetof(struct t1s_named, w) == 24,
+# P64: _Static_assert(sizeof(struct t1s_named) == 64
+# P64-NEXT: && offsetof(struct t1s_named, label) == 8
+# P64-NEXT: && offsetof(struct t1s_named, point) == 16
+# P64-NEXT: && offsetof(struct t1s_named, tag) == 32
+# P64-NEXT: && offsetof(struct t1s_named, w) == 40,
+
+# CHECK-LABEL: struct t1s_pair {
+# CHECK-NEXT:    const t1k_type *hdr;
+# CHECK-NEXT:    struct t1s_point ends[2];
+# P32: _Static_assert(sizeof(struct t1s_pair) == 28
+# P32-NEXT: && offsetof(struct t1s_pair, ends) == 4,
+# P64: _Static_assert(sizeof(struct t1s_pair) == 40
+# P64-NEXT: && offsetof(struct t1s_pair, ends) == 8,
+
+# A frame: the u64 first, then the u16, then the u8.
+# CHECK-LABEL: /* def::frame */
+# CHECK-NEXT:  LPUT u16 8 */
+# CHECK-NEXT:  LPUT u64 0 */
+# CHECK-NEXT:  LPUT u8 10 */
+
+# x, through the extension: the point's offset plus x's.
+# CHECK-LABEL: /* def::main */
+# P32: FPUT int 12 */
+# P64: FPUT int 24 */
+
+# Embedded instances to create: named's point, pair's two points (one
+# point apart), holder's array.
+# CHECK-LABEL: static const t1k_init t1k_inits[3] = {
+# P32-NEXT: { .off = 8, .type = &t1k_types[[[#POINT:]]], .count = 1 },
+# P32-NEXT: { .off = 4, .type = &t1k_types[[[#POINT]]], .count = 2, .stride = 12 },
+# P32-NEXT: { .off = 4, .type = &t1k_types[[[#U8ARRAY:]]], .count = 1 },
+# P64-NEXT: { .off = 16, .type = &t1k_types[[[#POINT:]]], .count = 1 },
+# P64-NEXT: { .off = 8, .type = &t1k_types[[[#POINT]]], .count = 2, .stride = 16 },
+# P64-NEXT: { .off = 8, .type = &t1k_types[[[#U8ARRAY:]]], .count = 1 },
+
+# CHECK: { .code = 0, .frame = 16 }, /* def::frame */
+
+# Element sizes: instances, bytes, references.
+# P32: .kind = T1K_KIND_ARRAY, .size = 12, .esize = 12,
+# P32: .name = "(def::point std::array&)",
+# P32: .index = [[#U8ARRAY]], .kind = T1K_KIND_ARRAY, .size = 12, .esize = 1,
+# P32-NEXT: .name = "(std::u8 std::array)",
+# P32: .kind = T1K_KIND_ARRAY, .size = 12, .esize = 4,
+# P32-NEXT: .name = "(def::point std::array)",
+# P32: .index = [[#POINT]], .kind = T1K_KIND_STRUCT, .size = 12,
+# P32-NEXT: .name = "def::point",
+# P64: .kind = T1K_KIND_ARRAY, .size = 24, .esize = 16,
+# P64: .index = [[#U8ARRAY]], .kind = T1K_KIND_ARRAY, .size = 24, .esize = 1,
+# P64: .kind = T1K_KIND_ARRAY, .size = 24, .esize = 8,
+# P64: .index = [[#POINT]], .kind = T1K_KIND_STRUCT, .size = 16,

@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines --strict-whitespace
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines --strict-whitespace
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines --strict-whitespace
+# CHECK:ff
+# CHECK-NEXT:0a
+# CHECK-NEXT:ff
+# CHECK-NEXT:1234
+# CHECK-NEXT:ffff
+# CHECK-NEXT:deadbeef
+# CHECK-NEXT:fffffffe
+# CHECK-NEXT:0000000000000001
+# CHECK-NEXT:ffffffffffffffff
+# CHECK-NEXT:0
+# CHECK-NEXT:1a
+# CHECK-NEXT:-1a
+# CHECK-NEXT:7fffffff
+# CHECK-NEXT:-80000000
+# CHECK-NEXT:[   ab]
+# CHECK-NEXT:[ab   ]
+# CHECK-NEXT:[abcdef]
+# CHECK-NEXT:{-8} {5} {6x}
+# CHECK-NEXT:item0   |    7|     7|
+# CHECK-NEXT:item1   |   10|     a|
+# CHECK-NEXT:item2   |   13|     d|
+# CHECK-NEXT:item3   |   16|    10|
+# CHECK-NEXT:123
+# CHECK-NEXT:no placeholders
+# CHECK-NEXT:{literal} braces around 7
+# CHECK-NEXT:true yes
+
+# Formatting, in both implementations: hex, padding and format, whose
+# placeholders are read when the code is built.
+
+: hexes ()
+    255u8 hex println  10u8 hex println  -1i8 hex println
+    4660u16 hex println  -1i16 hex println
+    3735928559u32 hex println  -2i32 hex println
+    1u64 hex println  -1i64 hex println
+    0 hex println  26 hex println  -26 hex println  2147483647 hex println  -2147483648 hex println ;
+
+: pads ()
+    "[" "ab" 5 pad-left + "]" + println
+    "[" "ab" 5 pad-right + "]" + println
+    "[" "abcdef" 3 pad-left + "]" + println ;
+
+: table ()
+    "{-8} {5} {6x}" ->{ unused }   # an ordinary string, not a format
+    unused println
+    4 0 do i
+        i 3 * 7 + ->{ n }
+        "item" i to-string +  n  n format "{-8}|{5}|{6x}|" println
+    loop
+    1 2 3 format "{}{}{}" println
+    format "no placeholders" println
+    7 format "{{literal}} braces around {}" println
+    true "yes" format "{} {}" println ;
+
+: main () hexes pads table ;
+main

@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --heap 65536 %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --heap 65536 --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --heap 65536 --compile main %s && %t | FileCheck %s --match-full-lines
+# CHECK: 199990000
+# CHECK-NEXT: 60
+# CHECK-NEXT: 124750
+# CHECK-NEXT: 44850
+
+# The collector, compiled for the VM with a 64 KiB heap (--heap): about
+# a megabyte of garbage is reclaimed while a list of 500 nodes and an array
+# of 300 objects stay reachable. The array has more elements than the small
+# heap's mark stack holds, so marking it overflows and rescans.
+
+struct node value int next node end
+
+: chain (int)
+    ->{ n }
+    node new ->{ head }  0 head ->value
+    n 1 do i  node new ->{ c }  i c ->value  head c ->next  c ->head  loop
+    head ;
+
+: total (node)
+    ->{ p } p value ->{ s }
+    begin p next? while p next ->p  s p value + ->s repeat
+    s ;
+
+: churn (int)
+    ->{ n } 0 ->{ t }
+    n 0 do i  node new ->{ g }  i g ->value  t g value + ->t  loop
+    t ;
+
+: fill (int)
+    ->{ n }
+    (node array) new ->{ a }  n a make drop
+    n 0 do i  node new ->{ c }  i c ->value  c i a ->@  loop
+    a ;
+
+: sum-all ((node array))
+    ->{ a } 0 ->{ s }
+    a length 0 do i  s i a @ value + ->s  loop
+    s ;
+
+: strings (int)
+    ->{ n } "" ->{ s }
+    n 0 do i  s "ab" + ->s  s length 64 > if "" ->s then  loop
+    s length ;
+
+: main ()
+    500 chain ->{ l }
+    300 fill ->{ a }
+    20000 churn println
+    3000 strings println
+    l total println
+    a sum-all println ;
+main

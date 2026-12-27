@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# A literal string cannot hold a newline: write \n, or end the line with a
+# backslash to continue the string. (ab does nothing.)
+: ab () ;
+# CHECK: :[[#@LINE+1]]:7: newline in literal string
+ab "cd
+ef"

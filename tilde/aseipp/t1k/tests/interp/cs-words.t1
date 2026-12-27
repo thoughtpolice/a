@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Control structures built in immediate functions from the control-flow
+# natives, the way the kernel builds its own.
+: my-if <immediate> () cs-ahead-ifnot ;
+: my-else <immediate> () cs-ahead 1 cs-roll cs-resolve ;
+: my-then <immediate> () cs-resolve ;
+: my-begin <immediate> () cs-mark ;
+: my-while <immediate> () cs-ahead-ifnot 1 cs-roll ;
+: my-repeat <immediate> () cs-again cs-resolve ;
+: my-again <immediate> () cs-again ;
+: my-ret <immediate> () compile-ret ;
+
+# if ... else ... then runs one of its branches. Here the structure ends
+# the function, so the jump over the else branch goes to its end.
+: choose (bool) my-if "a" println my-else "b" println my-then ;
+
+# begin ... while ... repeat runs the condition, then the body as long as
+# it holds; the loop ends the function too.
+: count (int) ->{ n } 0 my-begin dup n < my-while dup print 1 + my-repeat ;
+
+# A function may end with ret, or with a loop that only ret leaves, or
+# have no code at all.
+: early () "early" println my-ret ;
+: first-square-over (int)
+    ->{ n } 1 my-begin dup dup * n > my-if my-ret my-then 1 + my-again ;
+: nothing () ;
+
+: main ()
+    true choose "after" println     # CHECK: a
+                                    # CHECK-NEXT: after
+    false choose "after" println    # CHECK-NEXT: b
+                                    # CHECK-NEXT: after
+    3 count " -> " print println    # CHECK-NEXT: 012 -> 3
+    0 count " -> " print println    # CHECK-NEXT: -> 0
+    early                           # CHECK-NEXT: early
+    50 first-square-over println    # CHECK-NEXT: 8
+    nothing "done" println ;        # CHECK-NEXT: done
+main

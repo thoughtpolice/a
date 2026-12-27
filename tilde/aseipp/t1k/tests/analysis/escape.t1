@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: may be returned from it
+
+# A reference to a local instance may not outlive its frame.
+struct box v int end
+: f () local b && box end b& ;
+: main () f drop ;

@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+
+# A token pushed back is read as the token it encodes, so reading the next
+# token and pushing it back changes nothing (reread, immediate), whatever
+# the kind of token.
+: reread <immediate> () next-token pushback-token ;
+: foo () "foo" println ;
+
+reread foo                  # CHECK: foo
+reread "a b" println        # CHECK-NEXT: a b
+reread `\` println          # CHECK-NEXT: 96
+reread ( 1 2 + ) println    # CHECK-NEXT: 3
+
+# The token " alone is the empty literal string.
+: empty <immediate> () "\"" pushback-token ;
+empty length println        # CHECK-NEXT: 0
+empty "" = println          # CHECK-NEXT: true

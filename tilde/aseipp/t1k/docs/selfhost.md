@@ -12,18 +12,23 @@ are maintained, run the same `kern.t1`, and must agree on every program
 
 A T1K compiler *interprets* its input before compiling it, so the
 self-hosted compiler contains a T1K interpreter as well as the analysis and
-the code generators. Concretely, it is a T1K program `t1kc.t1` whose entry
-point reads source files and writes C, structured module for module like
-the Lean implementation:
+the code generators. Concretely, it is a T1K program, `t1kc`, in
+[`comp1/`](../comp1), whose entry point (`t1kc.t1`) reads source files and
+writes C, structured module for module like the Lean implementation
+(comp0):
 
 | Lean module | T1K source | Notes |
 | --- | --- | --- |
-| `T1k.Name`, `T1k.Lexer`, `T1k.Literal` | `t1kc/lex.t1` | pure byte processing; the most direct port |
-| `T1k.Value`, `T1k.Arith` | `t1kc/value.t1` | values as a tagged structure; arithmetic through the kernel's natives |
-| `T1k.Types`, `T1k.Heap`, `T1k.Dispatch` | `t1kc/types.t1`, `t1kc/heap.t1`, `t1kc/dispatch.t1` | registries as growable lists and hash maps |
-| `T1k.Code`, `T1k.Machine`, `T1k.Interp` | `t1kc/machine.t1` | the transition system: `step` as a `case` on opcodes and primitives |
-| `T1k.Analysis.*` | `t1kc/analysis.t1` | worklist over the call tree |
-| `T1k.Gen.*` | `t1kc/gen.t1` | layouts, static data, threaded code, C |
+| `T1k.Name`, `T1k.Lexer`, `T1k.Literal` | `comp1/lex.t1` | pure byte processing; the most direct port |
+| `T1k.Value`, `T1k.Arith` | `comp1/value.t1` | values as a tagged structure; arithmetic through the kernel's natives |
+| `T1k.Types`, `T1k.Heap`, `T1k.Dispatch` | `comp1/types.t1`, `comp1/heap.t1`, `comp1/dispatch.t1` | registries as growable lists and hash maps |
+| `T1k.Code`, `T1k.Machine`, `T1k.Kernel`, `T1k.Interp` | `comp1/machine.t1` | the transition system: `step` as a `case` on opcodes and primitives |
+| `T1k.Analysis.*` | `comp1/analysis.t1` | worklist over the call tree |
+| `T1k.Gen.*` | `comp1/gen.t1` | layouts, static data, threaded code, C |
+| `Main` | `comp1/t1kc.t1` | the entry point |
+
+Those files exist, each saying what it will hold, and `comp1/BUILD`
+already builds stage 0 (below) from them.
 
 The Lean side was written with this port in mind, which is why it has no
 closures, no higher-order effects and no recursion that is not over a
@@ -72,9 +77,9 @@ implementations. Items 3 and 4 are natives, added to the kernel ABI.
 
 ## Bootstrapping
 
-1. **Stage 0**: the Lean `t1k` interprets `t1kc.t1` and compiles it to C,
-   giving the `t1kc` binary.
-2. **Stage 1**: `t1kc` compiles `t1kc.t1` again.
+1. **Stage 0**: comp0's `t1k` interprets t1kc's sources and compiles them
+   to C (`comp1:stage0-c`), giving the `t1kc` binary (`comp1:t1kc`).
+2. **Stage 1**: `t1kc` compiles its own sources again.
 3. The C of stage 0 and stage 1 must be identical (both implementations
    generate the same code for the same program). A difference is a bug in
    one of them, found by the same diff.
@@ -88,11 +93,13 @@ cached by Buck like any other build step.
 - **One kernel.** `kern.t1` is shared; the natives it uses are the kernel
   ABI, which both implement, and which grows only through
   `docs/kernel-abi.md`.
-- **One conformance suite.** Every program in `conformance/` runs on both,
-  with the same expected output. A Buck test per implementation, plus a
-  differential test that runs both on every example and compares.
+- **One test suite.** Every test in `tests/`, and every example and
+  benchmark, runs on both with the same expected output: a Buck test per
+  implementation (BUILD's `IMPLEMENTATIONS`, `comp0-tests` and then
+  `comp1-tests`), plus a differential test that runs both on every
+  example and compares.
 - **Golden output for the compiler.** For the compiler proper, both must
-  emit identical C for the conformance programs and for `t1kc.t1` itself.
+  emit identical C for the tests' programs and for t1kc itself.
 - **Change order.** A language change lands in the Lean implementation
   first (it is the specification, and its semantics proofs constrain the
   change), then in `t1kc`, in the same series of commits.
@@ -105,6 +112,7 @@ cached by Buck like any other build step.
    compiled at all.
 3. File and process natives in both implementations.
 4. `t1kc` module by module, in the table's order, each tested by running
-   it under the Lean interpreter against the same test vectors as the Lean
-   module (exported from the Lean unit tests as data).
+   it under the Lean interpreter against the shared tests of its area in
+   `tests/`, which hold what the Lean unit tests checked wherever a program
+   can observe it.
 5. Stage 0 and the fixed point.

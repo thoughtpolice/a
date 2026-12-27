@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: ambiguous call def::f on: def::A def::B; candidates:
+# CHECK-NEXT: std::object def::A
+# CHECK-NEXT: def::B
+
+# The longer registration is more precise only if the common part does not
+# say otherwise: on top of the stack, B is more precise than A.
+struct A end
+struct B <sub> A end
+: f (object A) drop drop ;
+: f (B) drop ;
+A new B new f

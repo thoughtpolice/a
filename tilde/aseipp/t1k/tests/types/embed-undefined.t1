@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: type def::c was referenced but never defined
+
+# Naming a type in a type reference creates it, but a structure cannot
+# close while a type it embeds was never defined.
+struct a x && c end
+a close

@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: basic type std::int cannot become a sub-type of def::a
+
+# A basic type is a sub-type of std::object only.
+struct a end
+int a subtype

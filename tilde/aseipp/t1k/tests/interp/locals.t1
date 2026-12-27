@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# CHECK: 3
+# CHECK-NEXT: 5
+# CHECK-NEXT: 0
+# CHECK-NEXT: 7
+# CHECK-NEXT: 4
+# CHECK-NEXT: 5
+# CHECK-NEXT: -10
+# CHECK-NEXT: 3
+
+# Typed locals, local arrays and instances, and array views of them.
+struct pt x int end
+: f ()
+    local
+        n int
+        buf 4 u8
+        p && pt
+    end
+    3 ->n n println
+    5u8 2 ->buf@ 2 buf@ println 0 buf@ println
+    7 p& ->x p& x println
+    (u8 array) new ->{ v }
+    v buf* v length println 2 v @ println
+    10 20 ->{ a b } a b - println
+    1 2 ->[ a b ] a b + println ;
+f

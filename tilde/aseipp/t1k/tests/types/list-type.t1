@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: no matching function for call std::->@ on: (std::u8 std::array) std::int (std::int std::array)
+
+# Lists keep their element type: a string does not go into an int list.
+(int list) new ->{ l }
+"x" l push

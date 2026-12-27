@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: control-flow stack: expected a destination, found an origin
+
+# again jumps back to a destination; if left an origin.
+: f () true if again ;

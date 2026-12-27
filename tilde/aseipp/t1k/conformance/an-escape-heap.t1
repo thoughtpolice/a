@@ -1,8 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# Nor may it be stored in an object that outlives the frame.
-struct cell v object end
-struct box v int end
-: f (cell) local b && box end b& swap ->v ;
-: main () cell new f ;

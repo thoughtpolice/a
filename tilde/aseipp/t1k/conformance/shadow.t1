@@ -1,9 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# A local named like a field hides the field's accessors: here ->km sets
-# the local, not the field. That is T1's rule, so it is no error, but the
-# interpreter warns.
-struct edge km int end
-: set-km (int edge) ->{ km e } km e ->km e ;
-5 edge new set-km km println

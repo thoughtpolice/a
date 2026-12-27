@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# An accessor's name decorates the raw part of its element's name and keeps
+# its namespace: the setter of a field def::x is def::->x, the clearer of an
+# array of fields def::x is def::Z->x@, wherever the structure is defined.
+namespace other
+struct one def::x int end
+struct many def::x 3 int end
+namespace def
+
+# An element named by a literal string keeps that name, unqualified: the
+# accessor of the embedded part "x" is x&. A word in the source would be
+# qualified, so x-ref compiles the call by name.
+struct part n int end
+struct whole "x" && part end
+: x-ref <immediate> () "x&" compile-call ;
+
+: main ()
+    other::one new ->{ a }
+    5 a def::->x  a def::x println          # CHECK: 5
+    other::many new ->{ b }
+    7 2 b def::->x@  2 b def::x@ println     # CHECK-NEXT: 7
+    2 b def::Z->x@  2 b def::x@ println      # CHECK-NEXT: 0
+    whole new ->{ w }
+    9 w x-ref ->n  w x-ref n println         # CHECK-NEXT: 9
+    ;
+main

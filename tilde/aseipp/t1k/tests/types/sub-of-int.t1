@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: type std::int cannot have sub-types
+
+# std::bool, std::int, std::type and the modular types have no sub-types.
+struct a end
+a int subtype

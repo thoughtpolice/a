@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --heap 16384 %s < %S/routes.in | diff %S/routes.out -
+# RUN: %{exe} --heap 16384 %s && %t < %S/routes.in | diff %S/routes.out -
+# RUN: %{exe-san} --heap 16384 %s && %t < %S/routes.in | diff %S/routes.out -
+
+# Shortest routes: reads a road network and questions from the input port,
+# and answers each question with the shortest route, by Dijkstra's
+# algorithm.
+#
+#   t1k tests/basics/routes.t1 < tests/basics/routes.in
+#
+# The input is words: "road A B km" adds a road both ways, "route A B"
+# asks for a route. Cities are numbered in a hash map from names, and each
+# holds its roads in an embedded list; the frontier of the search is a
+# binary heap of steps, ordered by < as defined on them. No recursion
+# anywhere: compiled code may not recurse, and the analysis checks it.
+
+struct edge to int km int end
+struct city
+    title string
+    roads && (edge list)
+    dist int        # -1 while unknown
+    prev int
+    done bool
+end
+struct step at int dist int end
+
+# The frontier's order: shorter first.
+: < (step step) ->{ a b } a dist b dist < ;
+
+# ( b -- word ) The next word of the input, gathered in the buffer: empty at
+# the end of the input.
+: next-word (buffer)
+    ->{ b }
+    b clear
+    0u8 ->{ c }
+    begin eof? if false else read-byte ->c true then while
+        c 32u8 > if c b push else b length 0 > if b to-string ret then then
+    repeat
+    b to-string ;
+
+# ( s -- n ) A decimal number; aborts on anything else.
+: to-int (string)
+    ->{ s } 0 ->{ n }
+    s length 0 = if "a number was expected" fail then
+    s length 0 do i
+        i s @ ->{ c }
+        c `0 < c `9 > or if "not a number: " s + fail then
+        n 10 * c `0 - ^int + ->n
+    loop
+    n ;
+
+# ( name index cities -- i ) The number of a city, added if new.
+: city-of (string (string int map) (city list))
+    ->{ name index cities }
+    name index @? if name index @ ret then
+    city new ->{ c }  name c ->title
+    cities length ->{ i }
+    c cities push  i name index ->@
+    i ;
+
+# ( from dest len cities -- ) A road one way. (Locals named like fields
+# would hide their accessors: a local km would make ->km its own setter.)
+: add-road (int int int (city list))
+    ->{ from dest len cities }
+    edge new ->{ e }  dest e ->to  len e ->km
+    e from cities @ roads& push ;
+
+# The frontier: a min-heap in a list.
+: heap-push (step (step list))
+    ->{ s h }
+    s h push
+    h length 1 - ->{ i }
+    begin i 0 > if i h @ i 1 - 2 / h @ < else false then while
+        i  i 1 - 2 / h swap-items
+        i 1 - 2 / ->i
+    repeat ;
+
+: heap-pop ((step list))
+    ->{ h }
+    0 h @ ->{ top }
+    h pop ->{ last }
+    h length 0 > if
+        last 0 h ->@
+        0 ->{ i }  h length ->{ n }
+        begin i 2 * 1 + n < while
+            i 2 * 1 + ->{ c }
+            c 1 + n < if c 1 + h @ c h @ < if c 1 + ->c then then
+            c h @ i h @ < if i c h swap-items c ->i else n ->i then
+        repeat
+    then
+    top ;
+
+: step-to (int int) ->{ where d } step new ->{ s } where s ->at d s ->dist s ;
+
+# ( origin target cities -- ) Prints the shortest route, or that there is
+# none.
+: route (int int (city list))
+    ->{ origin target cities }
+    cities length 0 do i
+        i cities @ ->{ c }  -1 c ->dist  -1 c ->prev  false c ->done
+    loop
+    0 origin cities @ ->dist
+    (step list) new ->{ frontier }
+    origin 0 step-to frontier heap-push
+    begin frontier length 0 > while
+        frontier heap-pop ->{ s }
+        s at cities @ ->{ here }
+        here done ifnot
+            true here ->done
+            here roads& length 0 do j
+                j here roads& @ ->{ e }
+                e to cities @ ->{ there }
+                here dist e km + ->{ d }
+                there done not  there dist 0 < d there dist < or  and if
+                    d there ->dist  s at there ->prev
+                    e to d step-to frontier heap-push
+                then
+            loop
+        then
+    repeat
+    target cities @ ->{ goal }
+    goal dist 0 < if
+        origin cities @ title print " to " print goal title print ": no route" println ret
+    then
+    # The route backwards, then printed forwards.
+    (string list) new ->{ path }
+    target ->{ k }
+    begin k 0 >= while  k cities @ title path push  k cities @ prev ->k  repeat
+    path length 0 do m
+        m 0 > if " -> " print then
+        path length 1 - m - path @ print
+    loop
+    ": " print goal dist print " km" println ;
+
+: main ()
+    (string int map) new ->{ index }
+    (city list) new ->{ cities }
+    buffer new ->{ b }
+    0 ->{ roads }
+    begin b next-word ->{ w }  w length 0 > while
+        w "road" = if
+            b next-word index cities city-of ->{ x }
+            b next-word index cities city-of ->{ y }
+            b next-word to-int ->{ len }
+            x y len cities add-road  y x len cities add-road
+            roads 1 + ->roads
+        else w "route" = if
+            b next-word index cities city-of
+            b next-word index cities city-of
+            cities route
+        else
+            "unknown command: " w + fail
+        then then
+    repeat
+    roads print " roads between " print cities length print " cities" println ;
+start main

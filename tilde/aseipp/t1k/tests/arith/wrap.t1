@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# The modular types wrap around, and min and the comparisons read their
+# bits as signed or unsigned by type. Each word below applies an operation
+# to its parameters and prints the result, so that compiled code computes
+# it at run time.
+
+: +. (object object) + println ;
+: -. (object object) - println ;
+: *. (object object) * println ;
+: neg. (object) neg println ;
+: --. (object) -- println ;
+: not. (object) not println ;
+: min. (object object) min println ;
+: <. (object object) < println ;
+: >=. (object object) >= println ;
+
+: main ()
+    127i8 1i8 +.            # CHECK: -128
+    0u16 1u16 -.            # CHECK-NEXT: 65535
+    65536i32 65536i32 *.    # CHECK-NEXT: 0
+    1u8 neg.                # CHECK-NEXT: 255
+    -128i8 neg.             # CHECK-NEXT: -128
+    0u32 --.                # CHECK-NEXT: 4294967295
+    0i16 not.               # CHECK-NEXT: -1
+    -1i8 1i8 min.           # CHECK-NEXT: -1
+    255u8 1u8 min.          # CHECK-NEXT: 1
+    -1i8 0i8 <.             # CHECK-NEXT: true
+    255u8 0u8 <.            # CHECK-NEXT: false
+    5u64 5u64 >=.           # CHECK-NEXT: true
+    ;
+main

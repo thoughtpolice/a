@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: std::int overflow (-2147483649)
+
+# -2147483648 is the smallest std::int of the default 32 bits.
+
+: subtract (int int) - println ;
+: main () -2147483648 1 subtract ;
+start main

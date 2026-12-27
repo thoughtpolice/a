@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines --strict-whitespace
+# CHECK:1
+# CHECK-NEXT:255
+# CHECK-NEXT:4
+# CHECK-NEXT:true
+# CHECK-NEXT:true
+# CHECK-NEXT:true
+# CHECK-NEXT:10
+# CHECK-NEXT:tab	here
+
+# Strings are byte arrays. \x is one raw byte (bootstrap defect 2); \U
+# takes six hexadecimal digits (defect 1).
+"\xff" length println
+0 "\xff" @ println
+"\U01F600" length println
+"caf\u00e9" "café" = println
+"a" "b" + "ab" = println
+"abc" "abd" <> println
+`\n println
+"tab\there" println

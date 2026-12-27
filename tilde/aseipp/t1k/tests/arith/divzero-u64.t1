@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: division by zero
+
+# Division by zero aborts on the modular types too, which wrap around
+# rather than overflow.
+
+: divide (u64 u64) / println ;
+: main () 5u64 0u64 divide ;
+start main

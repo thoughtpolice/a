@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %t1k --int-bits 64 %s | FileCheck %s --check-prefix=INT64 --match-full-lines
+# CHECK: value 2147483648 is out of range for std::int (32 bits)
+# INT64: 2147483648
+
+# The range of std::int is the target's: 32 bits by default, so 2^31 is an
+# error, unless std::int is wider.
+2147483648 println

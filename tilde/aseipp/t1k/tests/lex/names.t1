@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+
+# A name containing :: is qualified: the part before the first :: is its
+# namespace, and the rest, further :: included, its raw name. parts prints
+# whether a name is qualified, then its namespace and raw name in brackets
+# (none for the namespace of an unqualified name).
+: parts (string)
+    dup std::qualified? print " " print
+    dup std::namespace-of if "[" swap + "] " + print else "none " print then
+    "[" swap std::raw-name + "]" + println ;
+
+"def::foo" parts            # CHECK: true [def] [foo]
+"foo" parts                 # CHECK-NEXT: false none [foo]
+"std:::" parts              # CHECK-NEXT: true [std] [:]
+"a:::b" parts               # CHECK-NEXT: true [a] [:b]
+"a::b::c" parts             # CHECK-NEXT: true [a] [b::c]
+"::" parts                  # CHECK-NEXT: true [] []
+"std.io::println" parts     # CHECK-NEXT: true [std.io] [println]
+"->x" parts                 # CHECK-NEXT: false none [->x]
+
+# A word is qualified with the current namespace, def until another is set,
+# unless an alias names it.
+"x" complete-name println   # CHECK-NEXT: def::x
+
+# Split at the first ::, std::: is the function : of std, and a function
+# a:::b exported from a is :b where a is imported.
+std::: f () "f" println ;
+f                           # CHECK-NEXT: f
+namespace a
+: a:::b <export> () "a:::b" println ;
+namespace c
+import a
+:b                          # CHECK-NEXT: a:::b

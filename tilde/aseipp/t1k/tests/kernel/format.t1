@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines --strict-whitespace
+# CHECK:the 42 is answer
+# CHECK-NEXT:ff    |
+
+# format works at the top level too, where the code it builds runs at once.
+42 "answer" format "the {} is {}" println
+255 format "{-6x}|" println

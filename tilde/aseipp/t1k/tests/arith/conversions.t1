@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Conversions sign-extend a signed source, then reduce modulo 2^width;
+# a value prints as the integer its bits stand for by the signedness of
+# its type. The operands are parameters, so that compiled code converts
+# at run time.
+
+: ^i8. (object) ^i8 println ;
+: ^u8. (object) ^u8 println ;
+: ^int. (object) ^int println ;
+: =. (object object) = println ;
+
+: main ()
+    200u8 ^i8.              # CHECK: -56
+    0x1234i32 ^i8.          # CHECK-NEXT: 52
+    -5i8 ^int.              # CHECK-NEXT: -5
+    300 ^u8.                # CHECK-NEXT: 44
+    300 ^u8 44u8 =.         # CHECK-NEXT: true
+    -1 ^i8.                 # CHECK-NEXT: -1
+    -1 ^u8.                 # CHECK-NEXT: 255
+    ;
+main

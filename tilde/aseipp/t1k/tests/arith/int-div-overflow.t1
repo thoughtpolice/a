@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: std::int overflow (2147483648)
+
+# The quotient of the smallest std::int by -1 does not fit: it aborts,
+# where the modular types wrap around.
+
+: divide (int int) / println ;
+: main () -2147483648 -1 divide ;
+start main

@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --int-bits 16 %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} --int-bits 16 %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: negative shift count
+
+# A negative shift count aborts on std::int.
+
+: shift (int int) << println ;
+: main () 1 -1 shift ;
+start main

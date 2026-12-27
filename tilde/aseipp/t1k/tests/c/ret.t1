@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %s
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=EARLY
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=EMPTY
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=LOOP
+
+# A function's code ends with a RET only where the end can be reached: not
+# after a ret, nor after a jump back that nothing jumps past. A function
+# with no code is a RET. forever never returns, so this test only writes
+# the C.
+
+: early () 1 println ret ;
+# EARLY-LABEL: /* def::early */
+# EARLY-NEXT:  [[#]], [[#]], /* [[#]] LIT 1 */
+# EARLY-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
+# EARLY-NEXT:  [[#]], /* [[#]] RET */
+# EARLY-EMPTY:
+
+: nothing () ;
+# EMPTY-LABEL: /* def::nothing */
+# EMPTY-NEXT:  [[#]], /* [[#]] RET */
+# EMPTY-EMPTY:
+
+: forever () begin 1 println again ;
+# LOOP-LABEL: /* def::forever */
+# LOOP-NEXT:  [[#]], [[#]], /* [[#START:]] LIT 1 */
+# LOOP-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
+# LOOP-NEXT:  [[#]], [[#]], /* [[#]] JMP [[#START]] */
+# LOOP-EMPTY:
+
+: main () early nothing eof? if forever then ;
+start main

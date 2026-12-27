@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: cannot finish def::f: unclosed control structure
+
+# A definition cannot end with a control structure open: here the jump of
+# if is still on the control-flow stack.
+: f () true if 1 ;

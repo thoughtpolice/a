@@ -1,5 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# The entry point must leave the stack empty.
-: main () 1 ;

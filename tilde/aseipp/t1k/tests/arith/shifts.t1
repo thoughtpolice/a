@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Shifts and rotations of the modular types, by an int count: >> is
+# logical on unsigned types and arithmetic on signed ones, a count of at
+# least the width shifts every bit out, and rotations take the count
+# modulo the width. The operands are parameters, so that compiled code
+# shifts at run time.
+
+: <<. (object int) << println ;
+: >>. (object int) >> println ;
+: rotl. (object int) rotl println ;
+: rotr. (object int) rotr println ;
+
+: main ()
+    1u8 3 <<.               # CHECK: 8
+    1u8 7 <<.               # CHECK-NEXT: 128
+    1u8 8 <<.               # CHECK-NEXT: 0
+    -128i8 7 >>.            # CHECK-NEXT: -1
+    -128i8 100 >>.          # CHECK-NEXT: -1
+    64i8 100 >>.            # CHECK-NEXT: 0
+    0x81u8 1 rotr.          # CHECK-NEXT: 192
+    0x81u8 -1 rotl.         # CHECK-NEXT: 192
+    0x1234u16 20 rotl.      # CHECK-NEXT: 9025
+    ;
+main

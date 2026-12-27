@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# CHECK: a::f
+# CHECK-NEXT: a::g
+# CHECK-NEXT: b::f
+# CHECK-NEXT: a::f
+# CHECK-NEXT: a::g
+
+# Namespaces, imports and aliases. An explicit alias beats an import, and
+# redefining an alias identically is allowed (bootstrap defect 6).
+namespace a
+: f <export> () "a::f" println ;
+: g <export> () "a::g" println ;
+namespace b
+: f <export> () "b::f" println ;
+namespace c
+import a
+f g
+alias b::f
+f
+alias b::f
+a::f
+alias h a::g
+h

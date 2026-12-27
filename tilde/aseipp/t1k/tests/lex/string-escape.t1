@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# A backslash in a literal string starts one of the escapes \s \t \r \n
+# \' \` \" \\ \xHH \uHHHH \UHHHHHH, or ends the line; \q is none of them.
+: x () ;  # does nothing
+x "a\q"  # CHECK: :[[#@LINE]]:5: invalid escape in literal string (byte 113)

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: cannot add element def::e to type def::foo: cannot embed type std::int
+
+# Basic types have no instances to embed: an int is a field.
+struct foo
+    e && int
+end

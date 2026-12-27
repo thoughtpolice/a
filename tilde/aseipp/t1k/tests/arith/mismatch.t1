@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# The operands of an arithmetic operation have the same type: a modular
+# value and an int do not mix.
+1u8 1 +    # CHECK: :[[#@LINE]]:7: no matching function for call std::+ on: std::u8 std::int

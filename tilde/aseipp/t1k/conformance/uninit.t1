@@ -1,7 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# Reading an uninitialized field is an error: there is no null. (Fields of
-# booleans and integers start at false or zero instead.)
-struct cell v string end
-cell new v println

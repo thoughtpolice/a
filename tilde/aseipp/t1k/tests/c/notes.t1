@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %s && FileCheck %s --input-file %t.c --match-full-lines
+# RUN: %t1k %s | FileCheck %s --check-prefix=OUT --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --check-prefix=OUT --match-full-lines
+
+# An instruction that reads a reference may find none: compiled code then
+# stops with the interpreter's message, which names what was read. The C
+# file lists, by offset, what each such instruction reads: a field, an
+# embedded array, a local array. A field of an integer always holds one,
+# and gets no note.
+
+struct cells v string buf 3 string n int end
+
+: main ()
+    cells new ->{ c }
+    "a" c ->v  "b" 1 c ->buf@
+    c v println  1 c buf@ println  c n println
+    local xs 2 string end
+    "x" 0 ->xs@  0 xs@ println ;
+start main
+
+# OUT:      a
+# OUT-NEXT: b
+# OUT-NEXT: 0
+# OUT-NEXT: x
+
+# CHECK:      [[#]], [[#]], 4, /* [[#V:]] FGET ref 4 */
+# CHECK:      [[#]], [[#]], 8, 3, /* [[#BUF:]] XGET ref 8 [3] */
+# CHECK:      [[#]], [[#]], 20, /* [[#]] FGET int 20 */
+# CHECK:      [[#]], [[#]], 0, 2, /* [[#XS:]] XGET ref 0 [2] */
+# CHECK:      #define T1K_NOTES 3
+# CHECK-NEXT: static const t1k_note t1k_notes[3] = {
+# CHECK-NEXT: { .pc = [[#V]], .what = "field def::v" },
+# CHECK-NEXT: { .pc = [[#BUF]], .what = "field def::buf" },
+# CHECK-NEXT: { .pc = [[#XS]], .what = "local array xs" },
+# CHECK-NEXT: };

@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# The eight modular types. From a zero of each, kind. prints the type, its
+# width (the leading zeros of 0), all bits set (the maximum of an unsigned
+# type), the top bit alone (the minimum of a signed type) and one less
+# (the maximum of a signed type). A modular value never equals an int.
+
+: kind. (object) ->{ z }
+    z type-of print " " print
+    z clz ->{ width }
+    width print " " print
+    z not print " " print
+    z ++ width 1 - << dup print " " print
+    -- println ;
+
+: =. (object object) = println ;
+
+: main ()
+    0u8 kind.       # CHECK: std::u8 8 255 128 127
+    0u16 kind.      # CHECK-NEXT: std::u16 16 65535 32768 32767
+    0u32 kind.      # CHECK-NEXT: std::u32 32 4294967295 2147483648 2147483647
+    0u64 kind.      # CHECK-NEXT: std::u64 64 18446744073709551615 9223372036854775808 9223372036854775807
+    0i8 kind.       # CHECK-NEXT: std::i8 8 -1 -128 127
+    0i16 kind.      # CHECK-NEXT: std::i16 16 -1 -32768 32767
+    0i32 kind.      # CHECK-NEXT: std::i32 32 -1 -2147483648 2147483647
+    0i64 kind.      # CHECK-NEXT: std::i64 64 -1 -9223372036854775808 9223372036854775807
+    1i32 1i32 =.    # CHECK-NEXT: true
+    1 1i32 =.       # CHECK-NEXT: false
+    ;
+main

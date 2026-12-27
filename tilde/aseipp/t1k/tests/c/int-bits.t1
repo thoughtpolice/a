@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --int-bits 65 %s 2>&1 | FileCheck %s
+# RUN: not %t1k --int-bits 1 %s 2>&1 | FileCheck %s
+
+# std::int has between 2 and 64 bits, sign included.
+
+# CHECK: --int-bits must be between 2 and 64

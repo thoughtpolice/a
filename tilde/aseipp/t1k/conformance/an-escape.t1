@@ -1,7 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# A reference to a local instance may not outlive its frame.
-struct box v int end
-: f () local b && box end b& ;
-: main () f drop ;

@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: into a local variable of type std::int
+
+# A typed local only accepts values of its type.
+: f () local n int end "text" ->n ;
+f

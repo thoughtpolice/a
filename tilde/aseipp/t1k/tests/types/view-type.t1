@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: type (std::u8 std::array) does not extend type (std::int std::array)
+
+# x* only makes views of the matching array type: a byte array cannot
+# view an array of ints.
+: f () local a 4 int end (u8 array) new a* ;
+f

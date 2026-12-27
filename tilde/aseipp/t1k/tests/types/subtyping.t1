@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Sub-typing is reflexive and transitive, with std::object on top of every
+# type, the basic ones included. <sub> and subtype add the same edges, and
+# adding an edge that already holds changes nothing.
+struct a end
+struct b <sub> a end
+struct c end
+c b subtype
+c a subtype
+
+: main ()
+    c a subtype? println            # CHECK: true
+    c b subtype? println            # CHECK-NEXT: true
+    c c subtype? println            # CHECK-NEXT: true
+    a object subtype? println       # CHECK-NEXT: true
+    a c subtype? println            # CHECK-NEXT: false
+    b c subtype? println            # CHECK-NEXT: false
+    object a subtype? println       # CHECK-NEXT: false
+    int object subtype? println     # CHECK-NEXT: true
+    int int subtype? println        # CHECK-NEXT: true
+    u8 int subtype? println         # CHECK-NEXT: false
+    ;
+main

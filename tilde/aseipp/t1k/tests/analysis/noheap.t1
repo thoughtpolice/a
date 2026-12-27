@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --no-heap --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: allocates on the heap, and the target has none
+
+# Without a heap, compiled code cannot allocate.
+: main () (u8 array) new drop ;

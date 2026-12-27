@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# A loop over the stack: count prints 0 to 2 and drops its argument.
+: count (int) 0 begin dup 3 < while dup print 1 + repeat drop drop ;
+
+# A definition inside another one is registered while the outer one is
+# being built, and the outer one calls it.
+: outer () : inner () 5 println ; inner ;
+
+: main ()
+    9 count "" println              # CHECK: 012
+    outer                           # CHECK-NEXT: 5
+    inner ;                         # CHECK-NEXT: 5
+main

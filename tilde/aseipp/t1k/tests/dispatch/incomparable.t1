@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: ambiguous call def::f on: def::D; candidates:
+# CHECK-NEXT: def::B
+# CHECK-NEXT: def::C
+
+# Both registrations match a D, and neither is more precise than the other.
+struct A end
+struct B <sub> A end
+struct C <sub> A end
+struct D <sub> B <sub> C end
+: f (B) drop ;
+: f (C) drop ;
+D new f

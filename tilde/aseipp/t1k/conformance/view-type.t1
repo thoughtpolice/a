@@ -1,7 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# x* only makes views of the matching array type: a byte array cannot
-# view an array of ints.
-: f () local a 4 int end (u8 array) new a* ;
-f

@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: negative shift count
+
+# A negative shift count aborts on the modular types, though a rotation
+# takes any count.
+
+: shift (u8 int) << println ;
+: main () 1u8 -1 shift ;
+start main

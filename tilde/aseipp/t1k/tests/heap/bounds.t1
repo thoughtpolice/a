@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: array index 5 out of bounds (length 2)
+
+# An array's indices are bounded by its length.
+: main () 2 (u8 array) new make ->{ a }  5 a @ println ;
+start main

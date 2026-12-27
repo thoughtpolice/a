@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# CHECK: negative
+# CHECK-NEXT: zero
+# CHECK-NEXT: positive
+# CHECK-NEXT: 3210
+# CHECK-NEXT: 55
+# CHECK-NEXT: top-level if
+# CHECK-NEXT: top-level ifnot
+# CHECK-NEXT: one
+# CHECK-NEXT: three
+# CHECK-NEXT: lots
+
+# Control structures, inside functions and at the top level.
+: sign (int)
+    dup 0 < if drop "negative" ret then
+    0 = if "zero" else "positive" then ;
+-3 sign println 0 sign println 8 sign println
+
+: countdown (int)
+    begin dup print 1 - dup 0 < until drop "" println ;
+3 countdown
+
+: triangle (int)
+    ->{ n } 0 0 ->{ i sum }
+    begin i n < while i 1 + ->i sum i + ->sum repeat
+    sum ;
+10 triangle println
+
+true if "top-level if" println then
+false ifnot "top-level ifnot" println then
+
+: name-of (int)
+    case
+        1 of "one" endof
+        2 of "two" endof
+        3 of "three" endof
+        drop "lots" 0
+    endcase ;
+1 name-of println 3 name-of println 42 name-of println

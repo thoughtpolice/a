@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: reading uninitialized element 1 of field def::buf
+
+# So is reading an uninitialized element of an embedded array.
+struct cells buf 3 string end
+: main () cells new ->{ c }  1 c buf@ println ;
+start main

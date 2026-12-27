@@ -1,6 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# std::int is restricted too: compiled code stores it as a machine integer,
-# so it cannot share a slot with a reference.
-: main () true if 1 else "one" then drop ;

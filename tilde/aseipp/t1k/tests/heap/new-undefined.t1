@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: type def::T was referenced but never defined
+
+# A type that was only named, here as the type of a field, has no
+# structure to instantiate.
+struct S p T end
+T new

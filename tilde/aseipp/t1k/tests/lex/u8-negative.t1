@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: value -1 is out of range for std::u8
+
+# A constant of an unsigned type cannot be negative, even if its bits would
+# fit.
+-1u8 println

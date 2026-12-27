@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# \U names a code point, and there is none beyond U+10FFFF.
+"\U110000"  # CHECK: :[[#@LINE]]:2: invalid \U escape

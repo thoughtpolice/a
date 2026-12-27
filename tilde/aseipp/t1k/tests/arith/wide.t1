@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# Widening and high multiplications: *x returns the exact product in the
+# type of twice the width and the same signedness, *h the high half of
+# the product, and *hl the high half, then the low half as an unsigned
+# value. Each value is printed with its type. The operands are parameters,
+# so that compiled code multiplies at run time.
+
+: typed. (object) dup print " " print type-of println ;
+: *x. (object object) *x typed. ;
+: *h. (object object) *h typed. ;
+: *hl. (object object) *hl swap typed. typed. ;
+
+: main ()
+    200u8 200u8 *x.                 # CHECK: 40000 std::u16
+    -128i8 -128i8 *x.               # CHECK-NEXT: 16384 std::i16
+    65535u16 65535u16 *x.           # CHECK-NEXT: 4294836225 std::u32
+    -32768i16 -32768i16 *x.         # CHECK-NEXT: 1073741824 std::i32
+    4294967295u32 4294967295u32 *x. # CHECK-NEXT: 18446744065119617025 std::u64
+    -2147483648i32 -2147483648i32 *x.
+                                    # CHECK-NEXT: 4611686018427387904 std::i64
+    200u8 200u8 *h.                 # CHECK-NEXT: 156 std::u8
+    -128i8 127i8 *h.                # CHECK-NEXT: -64 std::i8
+    -1 ^u64 -1 ^u64 *h.             # CHECK-NEXT: 18446744073709551614 std::u64
+    200u8 200u8 *hl.                # CHECK-NEXT: 156 std::u8
+                                    # CHECK-NEXT: 64 std::u8
+    -1i8 1i8 *hl.                   # CHECK-NEXT: -1 std::i8
+                                    # CHECK-NEXT: 255 std::u8
+    ;
+main

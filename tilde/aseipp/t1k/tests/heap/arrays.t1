@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# CHECK: 0
+# CHECK-NEXT: 9
+# CHECK-NEXT: 0
+# CHECK-NEXT: 4
+# CHECK-NEXT: true
+# CHECK-NEXT: false
+# CHECK-NEXT: 2
+# CHECK-NEXT: true
+# CHECK-NEXT: false
+
+# Arrays are views; typed arrays start at zero (bootstrap defect 8), Z->@
+# clears (defect 10), and @? reads through a view's offset (defect 9).
+4 (u8 array) new make ->{ a }
+0 a @ println
+9u8 2 a ->@ 2 a @ println
+2 a Z->@ 2 a @ println
+a length println
+3 (object array) new make ->{ o }
+"x" 1 o ->@
+(object array) new ->{ v }
+1 2 o v sub
+0 v @? println
+1 v @? println
+v length println
+v init? println
+(object array) new init? println

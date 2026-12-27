@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: division by zero
+
+# The remainder of a division by zero aborts on the modular types too.
+
+: remainder (i32 i32) % println ;
+: main () 5i32 0i32 remainder ;
+start main

@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# The initial value of a field, local or array element: false for a
+# boolean, zero for an integer (std::int and the modular types), both
+# initialized; a reference (to an object or a structure) starts
+# uninitialized.
+
+struct other end
+struct cell
+    flag bool
+    word u16
+    count int
+    obj object
+    ref other
+end
+
+: fields (cell) ->{ c }
+    c flag println          # CHECK: false
+    c word println          # CHECK-NEXT: 0
+    c count println         # CHECK-NEXT: 0
+    c flag? println         # CHECK-NEXT: true
+    c word? println         # CHECK-NEXT: true
+    c count? println        # CHECK-NEXT: true
+    c obj? println          # CHECK-NEXT: false
+    c ref? println          # CHECK-NEXT: false
+    ;
+
+: locals ()
+    local b bool  w u16  n int end
+    b println               # CHECK-NEXT: false
+    w println               # CHECK-NEXT: 0
+    n println               # CHECK-NEXT: 0
+    ;
+
+: elements ()
+    2 (bool array) new make 1 swap @ println       # CHECK-NEXT: false
+    2 (u16 array) new make 1 swap @ println        # CHECK-NEXT: 0
+    2 (int array) new make 1 swap @ println        # CHECK-NEXT: 0
+    2 (object array) new make 1 swap @? println    # CHECK-NEXT: false
+    2 (other array) new make 1 swap @? println     # CHECK-NEXT: false
+    ;
+
+: main () cell new fields locals elements ;
+main

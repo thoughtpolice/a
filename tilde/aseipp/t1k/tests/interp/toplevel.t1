@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+
+# The top level runs each piece of code as soon as it is complete, that is
+# once every control structure in it is closed.
+1 2 + println                       # CHECK: 3
+true if 1 else 2 then println       # CHECK-NEXT: 1
+false if 1 else 2 then println      # CHECK-NEXT: 2
+
+# Until then the code waits: built, an immediate function, runs while the
+# code around it is being built, so it prints first.
+: built <immediate> () "built" println ;
+true if "ran" println built then
+# CHECK-NEXT: built
+# CHECK-NEXT: ran
+
+# The top level keeps its locals from one piece of code to the next.
+5 ->{ x }
+x 1 + println                       # CHECK-NEXT: 6
+
+# An immediate function runs while a definition is built, the others when
+# it runs.
+: shout <immediate> () "now" println ;
+: f () shout 1 println ;            # CHECK-NEXT: now
+f                                   # CHECK-NEXT: 1

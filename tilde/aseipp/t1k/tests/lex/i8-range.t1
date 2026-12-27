@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: value 128 is out of range for std::i8
+
+# A constant of a signed type must fit the signed range, even if its bits
+# would fit.
+128i8 println

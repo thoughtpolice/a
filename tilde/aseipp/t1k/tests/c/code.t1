@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %s
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=LITS
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=LOOP
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=LONG
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=CASE
+# RUN: %t1k %s | FileCheck %s --check-prefix=OUT --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --check-prefix=OUT --match-full-lines
+
+# The bytecode (docs/vm.md, "Encoding"), as the C file lists it: each
+# instruction's bytes, then its offset and what it does. Operands are
+# varints, 7-bit groups with the most significant first; literals and
+# jump displacements are zigzag-encoded, and a displacement counts from
+# the end of its instruction.
+
+struct A end
+struct B end
+: show (A) drop "A" println ;
+: show (B) drop "B" println ;
+
+# Literals at the edges of each varint length, which the VM must decode
+# back.
+: lits ()
+    0 println  -1 println  63 println  64 println  150 println
+    -64 println  -65 println  -2147483648 println  2147483647 println ;
+# OUT:      0
+# OUT-NEXT: -1
+# OUT-NEXT: 63
+# OUT-NEXT: 64
+# OUT-NEXT: 150
+# OUT-NEXT: -64
+# OUT-NEXT: -65
+# OUT-NEXT: -2147483648
+# OUT-NEXT: 2147483647
+
+# LITS: /* def::lits */
+# LITS:      [[#]], 0, /* [[#]] LIT 0 */
+# LITS:      [[#]], 1, /* [[#]] LIT -1 */
+# LITS:      [[#]], 126, /* [[#]] LIT 63 */
+# LITS:      [[#]], 129, 0, /* [[#]] LIT 64 */
+# LITS:      [[#]], 130, 44, /* [[#]] LIT 150 */
+# LITS:      [[#]], 127, /* [[#]] LIT -64 */
+# LITS:      [[#]], 129, 1, /* [[#]] LIT -65 */
+# LITS:      [[#]], 143, 255, 255, 255, 127, /* [[#]] LIT -2147483648 */
+# LITS:      [[#]], 143, 255, 255, 255, 126, /* [[#]] LIT 2147483647 */
+
+# A loop: the condition's jump forward over the body (6 bytes, zigzag 12),
+# and the jump back to the start (-17, zigzag 33).
+: back (int) begin dup 0 > while 1 - repeat drop ;
+
+# LOOP: /* def::back */
+# LOOP-NEXT: [[#]], 1, 2, 0, 0, /* [[#LOOP:]] WPERM ( a -- a a ) */
+# LOOP:      [[#]], 12, /* [[#]] JZ [[#EXIT:]] */
+# LOOP:      [[#]], 33, /* [[#]] JMP [[#LOOP]] */
+# LOOP-NEXT: [[#]], 1, 0, /* [[#EXIT]] WPERM ( a -- ) */
+
+# A jump over 80 bytes needs a displacement of two bytes (zigzag 160).
+: long (bool)
+    if
+        1 println 1 println 1 println 1 println 1 println
+        1 println 1 println 1 println 1 println 1 println
+        1 println 1 println 1 println 1 println 1 println
+        1 println 1 println 1 println 1 println 1 println
+    then ;
+
+# LONG: /* def::long */
+# LONG-NEXT: [[#]], 129, 32, /* [[#]] JZ [[#AFTER:]] */
+# LONG:      [[#]], /* [[#AFTER]] RET */
+
+# if ... else ... then: a jump to the else part if false, a jump over it at
+# the end of the true part. After it, the call dispatches on the type at
+# depth 0 with a type case: its depth, the number of types, then each type
+# and the displacement to its call.
+: pick-one (object object bool) if drop else swap drop then show ;
+
+# CASE: /* def::pick-one */
+# CASE-NEXT: [[#]], 10, /* [[#]] JZ [[#ELSE:]] */
+# CASE-NEXT: [[#]], 1, 0, /* [[#]] OPERM ( a -- ) */
+# CASE-NEXT: [[#]], 8, /* [[#]] JMP [[#END:]] */
+# CASE-NEXT: [[#]], 2, 1, 1, /* [[#ELSE]] OPERM ( a b -- b ) */
+# CASE-NEXT: [[#]], 0, 2, [[#]], 0, [[#]], 8, /* [[#END]] TCASE 0: def::A [[#CALLA:]], def::B [[#CALLB:]] */
+# CASE-NEXT: [[#]], [[#]], /* [[#CALLA]] CALL def::show */
+# CASE-NEXT: [[#]], [[#]], /* [[#]] JMP [[#]] */
+# CASE-NEXT: [[#]], [[#]], /* [[#CALLB]] CALL def::show */
+
+: main ()
+    lits  3 back  false long
+    A new B new true pick-one  A new B new false pick-one ;
+start main
+
+# OUT-NEXT: A
+# OUT-NEXT: B

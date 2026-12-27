@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | diff %S/shapes.out -
+
+# Object-oriented programming, T1 style. Sub-typing (<sub>) promises
+# behaviour; extension (&&) also embeds the base, so its fields come along.
+# Calls dispatch on the run-time types of all their arguments.
+
+struct shape end
+struct circle <sub> shape  r int  end
+struct rect <sub> shape  w int  h int  end
+struct square  && rect  end         # a square is a rect, fields and all
+
+: area (circle) r dup * 3 * ;       # integer pi
+: area (rect) dup w swap h * ;      # also squares, through the extension
+
+: circle-of (int) circle new ->{ c } c ->r c ;
+: rect-of (int int) rect new ->{ x } x ->h x ->w x ;
+: square-of (int) square new ->{ s } dup s ->w s ->h s ;
+
+# Every argument counts: this would need the visitor pattern in Java.
+: collide (circle circle) drop drop "circle/circle" ;
+: collide (rect rect) drop drop "rect/rect" ;
+: collide (circle rect) drop drop "circle/rect" ;
+: collide (rect circle) drop drop "rect/circle" ;
+
+2 circle-of area println
+3 4 rect-of area println
+5 square-of area println
+1 circle-of 2 circle-of collide println
+3 square-of 1 circle-of collide println
+1 circle-of 2 3 rect-of collide println

@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# ( v -- ) Prints the type of v, then v.
+: show (object) dup type-of name print " " print println ;
+
+: main ()
+    true show                        # CHECK: std::bool true
+
+    # A number is decimal, hexadecimal after 0x or 0X, or binary after 0b or
+    # 0B, with an optional sign. Without a suffix it is a std::int, whose
+    # range is the target's: 32 bits here (int-range.t1).
+    42 show                          # CHECK-NEXT: std::int 42
+    -42 show                         # CHECK-NEXT: std::int -42
+    +7 show                          # CHECK-NEXT: std::int 7
+    007 show                         # CHECK-NEXT: std::int 7
+    0x1F show                        # CHECK-NEXT: std::int 31
+    -0XfF show                       # CHECK-NEXT: std::int -255
+    0b1011 show                      # CHECK-NEXT: std::int 11
+    -2147483648 show                 # CHECK-NEXT: std::int -2147483648
+
+    # A suffix names a modular type, whose range the value must be in, read
+    # with the type's signedness.
+    255u8 show                       # CHECK-NEXT: std::u8 255
+    0xffu8 show                      # CHECK-NEXT: std::u8 255
+    -128i8 show                      # CHECK-NEXT: std::i8 -128
+    0x7fffffffffffffffi64 show       # CHECK-NEXT: std::i64 9223372036854775807
+    18446744073709551615u64 show     # CHECK-NEXT: std::u64 18446744073709551615
+
+    # A character constant is a std::u8: a printable ASCII character other
+    # than the backslash, or one of the escapes \s \t \r \n \' \` \" \\.
+    `a show                          # CHECK-NEXT: std::u8 97
+    `( show                          # CHECK-NEXT: std::u8 40
+    `\n show                         # CHECK-NEXT: std::u8 10
+    `\s show                         # CHECK-NEXT: std::u8 32
+    `\\ show                         # CHECK-NEXT: std::u8 92
+    `\` show                         # CHECK-NEXT: std::u8 96
+    ;
+main

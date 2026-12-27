@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# There is no type of twice 64 bits, so no *x on the 64-bit types.
+2u64 3u64 *x    # CHECK: :[[#@LINE]]:11: no matching function for call std::*x on: std::u64 std::u64

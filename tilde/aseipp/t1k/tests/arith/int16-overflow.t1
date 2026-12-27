@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --int-bits 16 %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} --int-bits 16 %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: std::int overflow (32768)
+
+# 32767 is the largest std::int of 16 bits.
+
+: add (int int) + println ;
+: main () 32767 1 add ;
+start main

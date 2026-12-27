@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --int-bits 16 %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: value 40000 is out of range for std::int (16 bits)
+
+# The range of std::int is the target's, which can be narrower than 32 bits.
+40000 println

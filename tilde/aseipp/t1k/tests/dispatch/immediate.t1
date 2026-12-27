@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+
+# An immediate function shares its name with other registrations, and the
+# interpreter runs it whenever it reads the name, whatever the stack holds.
+struct A end
+struct B <sub> A end
+: f (A) drop "f A" println ;
+: f (B) drop "f B" println ;
+: f <immediate> () "f immediate" println ;
+B new f                     # CHECK: f immediate
+: g () f ;                  # CHECK-NEXT: f immediate

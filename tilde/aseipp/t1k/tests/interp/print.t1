@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# println writes a value and a newline, print the value alone; a string is
+# written as its bytes, + concatenates two of them.
+: main ()
+    "hello" println                 # CHECK: hello
+    42u8 print
+    "foo" "bar" + println           # CHECK-NEXT: 42foobar
+    42 print ;                      # CHECK-NEXT: 42
+main

@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: std::int overflow (shift)
+
+# << by the width of std::int or more aborts, whatever the value (but 0).
+: shift (int int) << println ;
+: main () 1 32 shift ;
+start main

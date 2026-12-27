@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: name f is ambiguous
+
+# Two imports of the same raw name make it ambiguous, an error only when it
+# is used (bootstrap defect 7).
+namespace a
+: f <export> () ;
+namespace b
+: f <export> () ;
+namespace c
+import a
+import b
+f

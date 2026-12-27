@@ -4,8 +4,8 @@
 # The threaded VM
 
 The instruction set of T1K's first back end, the contract between the
-compilers (`T1k/Gen/`, and later `t1kc`) and the C runtime
-(`runtime/t1k.h`). The design is in [design.md](design.md), section 6.
+compilers (`comp0/T1k/Gen/`, and later `t1kc`) and the C runtime
+(`core/t1k.h`). The design is in [design.md](design.md), section 6.
 
 ## Encoding
 
@@ -127,11 +127,11 @@ again when the host resumes.
 
 ## The host interface
 
-`runtime/t1k.h` declares it, and every C file t1k writes holds that,
-`runtime/heap.c` and `runtime/vm.c`, all static; a compiled program with prefix `prog` adds
-the context type `prog_ctx`, `prog_start_NAME` for each entry point,
-`prog_run` and `prog_heap` (with `--header`, in a standalone header for a
-host in another C file).
+`core/t1k.h` declares it, and every C file t1k writes holds that,
+`core/heap.c` and `core/vm.c`, all static; a compiled program with prefix
+`prog` adds the context type `prog_ctx`, `prog_start_NAME` for each entry
+point, `prog_run` and `prog_heap` (with `--header`, in a standalone header
+for a host in another C file).
 
 | Function | |
 | --- | --- |
@@ -141,9 +141,9 @@ host in another C file).
 | `t1k_input(&ctx->vm, buf, len)` | the bytes `read-byte` reads next; the buffer must stay until they are read |
 | `t1k_input_end(&ctx->vm)` | no more input: `eof?` becomes true once the input is read |
 | `t1k_output(&ctx->vm, buf, cap)` | where output goes next; `t1k_output_len` says how much was written |
-| `t1k_error(&ctx->vm)` | the message of a failure |
+| `t1k_error(&ctx->vm)` | the message of a failure, the interpreter's for the same error (the C file's `t1k_notes` say, by offset, what each instruction that may read a missing reference reads) |
 | `ctx->vm.user` | a pointer for the host, passed to every `extern` function |
-| `prog_heap(ctx, buf, size)` | the heap of a program that allocates, after starting it (`runtime/heap.c`) |
+| `prog_heap(ctx, buf, size)` | the heap of a program that allocates, after starting it (`core/heap.c`) |
 | `t1k_heap_used`, `t1k_heap_collections` | what the heap holds, and how often it was collected |
 
 A failed program stays failed until it is started again. Nothing in the
@@ -192,5 +192,5 @@ it is done, so that a collection in the middle sees them.
 Since nothing moves, free space can end up in pieces too small for a large
 request (a table or list doubling) while their total would do: give the
 heap room, some three times the most the program keeps alive. The
-examples run with small heaps (their `.args` files) so that the tests
-collect.
+examples run with small heaps (`--heap` in their `RUN:` lines) so that
+the tests collect.

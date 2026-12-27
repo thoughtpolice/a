@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: forbidden merge of types std::i8 and std::u8
+
+# Booleans and modular integers only merge with themselves.
+: main () true if 1u8 else 2i8 then drop ;

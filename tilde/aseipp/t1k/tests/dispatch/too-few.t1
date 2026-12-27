@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: no matching function for call def::foo on: def::A
+
+# A registration matches only if the stack holds a value for each of its
+# types.
+struct A end
+struct B <sub> A end
+: foo (A A) drop drop ;
+: foo (A B) drop drop ;
+: foo (B A) drop drop ;
+: foo (B B) drop drop ;
+A new foo

@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %s
+# RUN: FileCheck %s --input-file %t.c --match-full-lines
+# RUN: FileCheck %s --input-file %t.c --check-prefix=TIDY
+# RUN: %t1k %s | FileCheck %s --match-full-lines --strict-whitespace --check-prefix=OUT
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines --strict-whitespace --check-prefix=OUT
+
+# The objects a program was given when it was compiled become read-only C
+# data: strings as C string literals, which escape quotes and backslashes,
+# write other unprintable bytes in octal, break trigraphs, and come in
+# pieces of 64 bytes; arrays of numbers as initializers, on one line when
+# they fit and packed in rows when not.
+
+# 40 ints, 0 to 39000, made while the script is interpreted.
+: table <immediate> ()
+    40 (int array) new make ->{ t }
+    40 0 do i  i 1000 * i t ->@  loop
+    t literal ;
+
+: main ()
+    "a\"b\\c ??( x\n" print
+    "0123456789012345678901234567890123456789012345678901234567890123456789" println
+    table length println  table 39 swap @ println ;
+start main
+
+# OUT:a"b\c ??( x
+# OUT-NEXT:0123456789012345678901234567890123456789012345678901234567890123456789
+# OUT-NEXT:40
+# OUT-NEXT:39000
+
+# The instructions name the constants they push.
+# CHECK: [[#]], [[#]], /* [[#]] CONST "a\"b\\c ?\?( x\012" */
+# CHECK: [[#]], [[#]], /* [[#]] CONST "01234567890123456789012345678901..." */
+
+# CHECK-LABEL: /* The objects the program was given when it was compiled, read-only. */
+# CHECK-NEXT: static const uint8_t t1k_data_[[#]][13] = "a\"b\\c ?\?( x\012";
+# CHECK-NEXT: static const t1k_array t1k_obj_[[#]] = { .hdr = &t1k_types[{{[0-9]+}}], .data = (void *)t1k_data_[[#]], .len = 12 };
+# CHECK-NEXT: static const uint8_t t1k_data_[[#]][71] = "0123456789012345678901234567890123456789012345678901234567890123"
+# CHECK-NEXT: "456789";
+# CHECK:      static const int32_t t1k_data_[[#]][40] = {
+# CHECK-NEXT: 0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 13000, 14000,
+# CHECK-NEXT: 15000, 16000, 17000, 18000, 19000, 20000, 21000, 22000, 23000, 24000, 25000, 26000, 27000,
+# CHECK-NEXT: 28000, 29000, 30000, 31000, 32000, 33000, 34000, 35000, 36000, 37000, 38000, 39000,
+# CHECK-NEXT: };
+
+# The file has no trailing spaces, and no runs of blank lines.
+# TIDY-NOT: {{[ 	]$}}
+# TIDY-NOT: {{\n\n\n}}

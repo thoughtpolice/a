@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# An error found while reading a token is reported at that token, not at
+# the one before it.
+1 drop
+  1U8 println   # CHECK: :[[#@LINE]]:3: invalid number constant: 1U8

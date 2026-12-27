@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: type def::E does not extend type def::A
+
+# Sub-typing alone embeds nothing: an E dispatches to A's accessors, but
+# has no A part for them to use.
+struct A x int end
+A close
+struct E <sub> A end
+E new x

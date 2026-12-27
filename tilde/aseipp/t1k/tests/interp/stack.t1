@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines --check-prefixes=CHECK,INTERP
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# The stack words, each shown with the whole stack it leaves, bottom first.
+: show2 (object object) ->{ a b } a print " " print b println ;
+: show3 (object object object) ->{ a b c } a print " " print b c show2 ;
+: show4 (object object object object) ->{ a b c d } a print " " print b c d show3 ;
+
+: main ()
+    1 dup show2                     # CHECK: 1 1
+    1 2 swap show2                  # CHECK-NEXT: 2 1
+    1 2 over show3                  # CHECK-NEXT: 1 2 1
+    1 2 3 rot show3                 # CHECK-NEXT: 2 3 1
+    1 2 3 -rot show3                # CHECK-NEXT: 3 1 2
+    1 2 3 2 pick show4              # CHECK-NEXT: 1 2 3 1
+    1 2 3 2 roll show3 ;            # CHECK-NEXT: 2 3 1
+main
+
+# Nothing is left over: the analysis checks it for compiled code, depth
+# (which only the interpreter has) for interpreted code.
+depth println                       # INTERP-NEXT: 0

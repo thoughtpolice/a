@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# A call runs the most precise of the registrations that match the values
+# on top of the stack. A registration of n types looks at the top n values
+# only, and is at least as precise as one of at most n types if each of
+# its types is a sub-type of the other's, paired from the top of the
+# stack. If no match is more precise than all the others the call fails
+# (incomparable.t1, incomparable-longer.t1, too-few.t1).
+struct A end
+struct B <sub> A end
+struct C <sub> A end
+struct D <sub> B <sub> C end        # two super-types
+
+# The NorthSec example (dispatch.t1 has the other calls).
+: foo (A A) drop drop "foo A A" println ;
+: foo (A B) drop drop "foo A B" println ;
+: foo (B A) drop drop "foo B A" println ;
+: foo (B B) drop drop "foo B B" println ;
+
+: f (A) drop "f A" println ;
+: f (B) drop "f B" println ;
+
+# B and C are incomparable; D is more precise than both.
+: g (B) drop "g B" println ;
+: g (C) drop "g C" println ;
+: g (D) drop "g D" println ;
+
+: h (object B) drop drop "h object B" println ;
+: h (B) drop "h B" println ;
+
+: k () "k" println ;
+: k (A) drop "k A" println ;
+
+: m (object) drop "m object" println ;
+: m (object object) drop drop "m object object" println ;
+
+: main ()
+    D new D new foo                 # CHECK: foo B B
+    0 A new A new foo drop          # CHECK-NEXT: foo A A
+    A new f                         # CHECK-NEXT: f A
+    B new f                         # CHECK-NEXT: f B
+    D new f                         # CHECK-NEXT: f B
+    D new g                         # CHECK-NEXT: g D
+    B new g                         # CHECK-NEXT: g B
+    C new g                         # CHECK-NEXT: g C
+    A new B new h                   # CHECK-NEXT: h object B
+    B new h                         # CHECK-NEXT: h B
+    k                               # CHECK-NEXT: k
+    A new k                         # CHECK-NEXT: k A
+    A new A new m                   # CHECK-NEXT: m object object
+    A new m                         # CHECK-NEXT: m object
+    ;
+main

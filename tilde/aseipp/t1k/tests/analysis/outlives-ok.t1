@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --analyze main %s | FileCheck %s --match-full-lines --check-prefixes=CHECK,ANALYZE
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# A reference may be stored in an object that dies no later than what it
+# refers to.
+struct box v int end
+struct cell v object end
+
+# Heap and static objects outlive every frame: a local instance may hold
+# references to them.
+: keep-heap () local c && cell end "he" "ap" + c& ->v c& v println ;
+: keep-static () local c && cell end "static" c& ->v c& v println ;
+
+# A frame outlives the frames of the calls it makes: a callee may store a
+# reference to its caller's local instance in its own, and pass that on.
+: show-cell (cell) v v println ;
+: keep-callers (box) local c && cell end c& ->v c& show-cell ;
+
+: main ()
+    local b && box end
+    keep-heap                       # CHECK: heap
+    keep-static                     # CHECK-NEXT: static
+    7 b& ->v b& keep-callers ;      # CHECK-NEXT: 7
+main
+# ANALYZE-NEXT: def::main: accepted ({{.*}})

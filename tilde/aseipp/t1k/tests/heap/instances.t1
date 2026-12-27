@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+
+# A new instance has its integer fields at zero, which counts as
+# initialized, and an instance of its own for each embedded element: B
+# holds two A instances, the one its extension embeds and inner.
+struct A x int end
+struct B && A  n u8  inner && A end
+
+: main ()
+    B new ->{ b }
+    b x println                     # CHECK: 0
+    b n println                     # CHECK-NEXT: 0
+    b x? println                    # CHECK-NEXT: true
+    b n? println                    # CHECK-NEXT: true
+    b inner& x println              # CHECK-NEXT: 0
+    b A& type-of name println       # CHECK-NEXT: def::A
+    b inner& type-of name println   # CHECK-NEXT: def::A
+    b A& b = println                # CHECK-NEXT: false
+    b A& b inner& = println         # CHECK-NEXT: false
+    5 b ->x
+    b A& x println                  # CHECK-NEXT: 5
+    b inner& x println              # CHECK-NEXT: 0
+    ;
+main

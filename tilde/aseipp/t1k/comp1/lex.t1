@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Names, tokens and literals: byte processing, the most direct port of
+# comp0's T1k.Name, T1k.Lexer and T1k.Literal. Not written yet.

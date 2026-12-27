@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: cannot add element def::w to type def::foo: type is closed
+
+# A structure closed while it is being defined (here by the expression in
+# w's type reference) takes no more elements.
+struct foo
+    x int
+    w ( foo close int )
+end

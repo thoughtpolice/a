@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: type def::D extends type def::A ambiguously
+
+# A diamond: D extends A twice, through B and through C, so an accessor of
+# A does not know which of D's two A parts to use.
+struct A x int end
+struct B bx int && A end
+struct C && A end
+struct D && B && C end
+D new x

@@ -6,7 +6,7 @@
 `kern.t1` is written in T1K on top of the natives listed here. Every
 implementation of T1K provides exactly these, with these names, parameter
 types and stack effects; everything else is the kernel's. The Lean
-implementation registers them in `T1k/Kernel.lean`.
+implementation registers them in `comp0/T1k/Kernel.lean`.
 
 Stack effects read `( before -- after )`, top of the stack last. *Exported*
 natives are in the export list of `std`, so every namespace sees them
@@ -127,6 +127,11 @@ These are what the kernel builds the syntax with. Tokens are strings: a
 word or punctuation is itself, a literal string is `"` followed by its
 contents, a character constant is `` ` `` followed by the character.
 
+The implementation exports `:` and `;`. The kernel exports, so that
+programs may build syntax of their own, those from `next-token` to
+`do-local` in the table, `depth`, and `compiling?`; the others are reached
+as `std::name`.
+
 | Name | Params | Effect |
 | --- | --- | --- |
 | `:` | (immediate) | reads `name <qualifiers> ( params )` and starts building a function |
@@ -134,7 +139,7 @@ contents, a character constant is `` ` `` followed by the character.
 | `next-token` | | `( -- tok )`; aborts at the end of the source |
 | `pushback-token` | string | `( tok -- )` |
 | `complete-name` | string | `( tok -- name )` qualifies a name token (aliases, then the current namespace); a literal string token gives its contents |
-| `parse-constant` | string | `( tok -- v true \| tok false )` |
+| `parse-constant` | string | `( tok -- v true \| false )` |
 | `literal` | object | `( v -- )` compiles `const v` |
 | `compile-call` | string | `( name -- )` compiles a call |
 | `interpret-name` | string | `( name -- )` runs the immediate function `name`, or compiles a call to it |
@@ -168,6 +173,6 @@ contents, a character constant is `` ` `` followed by the character.
 | `check-type-elements` | (object array) | `( elements -- bool )` true when a type reference is complete |
 | `to-type-element` | string | `( tok -- int-or-type )` |
 | `add-extern` | string (object array) (object array) string | `( name params results c-name -- )` registers `name` as the C function `c-name` (the kernel's `extern`) |
-| `compiling?` | | `( -- bool )` whether the script is interpreted to be compiled (exported) |
+| `compiling?` | | `( -- bool )` whether the script is interpreted to be compiled |
 | `add-entry` | string | `( name -- )` makes the function `name` an entry point of the compiled program (the kernel's `start`) |
 | `depth` | | `( -- n )` |

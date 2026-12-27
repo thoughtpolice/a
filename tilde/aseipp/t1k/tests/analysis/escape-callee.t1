@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: a reference to a local instance {{.*}} may escape into field
+
+# A frame dies before its caller's: a function may not store a reference
+# to its local instance in an instance of its caller.
+struct box v int end
+struct cell v object end
+: g (cell) local b && box end b& swap ->v ;
+: main () local c && cell end c& g ;
