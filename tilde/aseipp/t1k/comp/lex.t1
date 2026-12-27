@@ -1,5 +1,311 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# Names, tokens and literals: byte processing, the most direct port of
-# spec's T1k.Name, T1k.Lexer and T1k.Literal. Not written yet.
+# The lexer: the tokens of a source and where they start, the port of
+# spec's T1k.Lexer, rule for rule (docs/design.md, section 3):
+#
+# - whitespace is any byte from 0 to 32; # starts a comment to the end of
+#   the line;
+# - ( ) [ ] { } ' are tokens of their own;
+# - a word is a run of bytes from 33 to 126 but those, " ` and #;
+# - `c is a character constant: a printable byte but backslash, or one of
+#   the escapes \s \t \r \n \' \` \" \\;
+# - "..." is a literal string: any bytes but an unescaped newline, with the
+#   character escapes, \xHH (a byte), \uHHHH and \UHHHHHH (a code point, in
+#   UTF-8), and a backslash ending a line, the next line's indentation then
+#   skipped up to a ".
+#
+# A token knows its kind, its text and its position. Words are views into
+# the source, not copies. An error is a token too, of kind tok-error, with
+# the message as its text and the position spec reports.
+
+# Token kinds, compiled as literals.
+: tok-word <immediate> () 0 literal ;
+: tok-string <immediate> () 1 literal ;
+: tok-char <immediate> () 2 literal ;
+: tok-punct <immediate> () 3 literal ;
+: tok-end <immediate> () 4 literal ;
+: tok-error <immediate> () 5 literal ;
+
+struct token
+    kind int
+    # A word's bytes; a string's, after its escapes; the byte of a
+    # character constant or of a punctuation; an error's message.
+    text string
+    line int
+    col int
+end
+
+struct lexer
+    file string
+    src string
+    # The next byte, and its position: lines and columns from 1, columns
+    # in bytes.
+    pos int
+    line int
+    col int
+end
+
+# ( src file -- lx )
+: lexer-new (string string)
+    ->{ s f }
+    lexer new ->{ lx }  f lx ->file  s lx ->src  1 lx ->line  1 lx ->col
+    lx ;
+
+: token-of (int string int int)
+    ->{ k s l c }
+    token new ->{ t }  k t ->kind  s t ->text  l t ->line  c t ->col
+    t ;
+
+# ( msg lx -- tok ) An error at the lexer's position.
+: lex-error (string lexer) ->{ msg lx } tok-error msg lx line lx col token-of ;
+
+# ( off len s -- view ) Part of s, without copying.
+: slice (int int string) ->{ off n s } string new ->{ v }  off n s v sub  v ;
+
+# ( b -- s ) A string of one byte.
+: byte-string (u8) ->{ b } buffer new ->{ out }  b out push  out to-string ;
+
+: at-end? (lexer) ->{ lx } lx pos lx src length >= ;
+# ( lx -- n ) The bytes left, the next one included.
+: left (lexer) ->{ lx } lx src length lx pos - ;
+# ( k lx -- b ) The byte k bytes past the next one.
+: peek (int lexer) ->{ k lx } lx pos k + lx src @ ;
+
+# ( lx -- ) Moves past the next byte; after a newline, a line starts.
+: adv (lexer)
+    ->{ lx }
+    0 lx peek 10u8 = if  lx line 1 + lx ->line  1 lx ->col
+    else  lx col 1 + lx ->col  then
+    lx pos 1 + lx ->pos ;
+
+# ( n lx -- ) Moves past n bytes.
+: adv-n (int lexer) ->{ n lx } n 0 do i  lx adv  loop ;
+
+: punct? (u8)
+    ->{ b }
+    b 40u8 = b 41u8 = or b 91u8 = or b 93u8 = or b 123u8 = or b 125u8 = or b 39u8 = or ;
+
+: word-byte? (u8)
+    ->{ b }
+    b 33u8 >= b 126u8 <= and  b punct? not and
+    b 34u8 <> and  b 96u8 <> and  b 35u8 <> and ;
+
+# ( lx -- ) Moves past whitespace and comments.
+: skip-blank (lexer)
+    ->{ lx }
+    false ->{ comment }
+    begin lx at-end? not while
+        0 lx peek ->{ b }
+        comment if
+            b 10u8 = if false ->comment then
+            lx adv
+        else
+            b 35u8 = if true ->comment lx adv
+            else b 32u8 <= if lx adv else ret then then
+        then
+    repeat ;
+
+# ( b -- v ) A hexadecimal digit's value, or -1.
+: hex-digit (u8)
+    ->{ b }
+    b `0 >= b `9 <= and if b `0 - ^int ret then
+    b `A >= b `F <= and if b `A - ^int 10 + ret then
+    b `a >= b `f <= and if b `a - ^int 10 + ret then
+    -1 ;
+
+# ( off n lx -- v ) The value of the n hexadecimal digits from off bytes past
+# the next one, or -1.
+: hex-value (int int lexer)
+    ->{ off n lx }
+    0 ->{ v }
+    n 0 do i
+        off i + lx peek hex-digit ->{ d }
+        d 0 < if -1 ret then
+        v 16 * d + ->v
+    loop
+    v ;
+
+# ( e -- v ) The byte a character escape stands for, or -1.
+: simple-escape (u8)
+    ->{ e }
+    e `s = if 32 ret then  e `t = if 9 ret then
+    e `r = if 13 ret then  e `n = if 10 ret then
+    e 39u8 = if 39 ret then  e 96u8 = if 96 ret then
+    e 34u8 = if 34 ret then  e 92u8 = if 92 ret then
+    -1 ;
+
+# ( cp out -- ok ) Appends the UTF-8 encoding of a code point; false for a
+# surrogate or a value past U+10FFFF.
+: utf8 (int buffer)
+    ->{ cp out }
+    cp 128 < if  cp ^u8 out push  true ret then
+    cp 2048 < if
+        cp 64 / 192 + ^u8 out push  cp 64 % 128 + ^u8 out push
+        true ret
+    then
+    cp 55296 >= cp 57343 <= and if false ret then
+    cp 65536 < if
+        cp 4096 / 224 + ^u8 out push  cp 64 / 64 % 128 + ^u8 out push
+        cp 64 % 128 + ^u8 out push
+        true ret
+    then
+    cp 1114111 <= if
+        cp 262144 / 240 + ^u8 out push  cp 4096 / 64 % 128 + ^u8 out push
+        cp 64 / 64 % 128 + ^u8 out push  cp 64 % 128 + ^u8 out push
+        true ret
+    then
+    false ;
+
+# ( what e -- msg ) The message of an escape that does not exist.
+: bad-escape (string u8)
+    ->{ what e }
+    "invalid escape in " what + " (byte " + e ^int to-string + ")" + ;
+
+# ( l c lx -- tok ) The rest of a literal string, after its opening "; it
+# starts at line l, column c.
+: take-string (int int lexer)
+    ->{ l c lx }
+    buffer new ->{ acc }
+    false ->{ cont }
+    begin
+        lx at-end? if "unfinished literal string" lx lex-error ret then
+        0 lx peek ->{ b }
+        cont if
+            # After a backslash and a newline: indentation up to a ".
+            b 34u8 = if
+                lx adv  false ->cont
+            else
+                b 10u8 = b 32u8 > or if
+                    "invalid line continuation in literal string" lx lex-error ret
+                then
+                lx adv
+            then
+        else
+            b 34u8 = if  lx adv  tok-string acc to-string l c token-of ret  then
+            b 10u8 = if "newline in literal string" lx lex-error ret then
+            b 13u8 = lx left 2 >= and if
+                1 lx peek 10u8 = if "newline in literal string" lx lex-error ret then
+            then
+            b 92u8 = if
+                lx left 1 = if "unfinished literal string" lx lex-error ret then
+                1 lx peek ->{ e }
+                e 10u8 = if  2 lx adv-n  true ->cont
+                else e 13u8 = lx left 3 >= and if 2 lx peek 10u8 = else false then if
+                    3 lx adv-n  true ->cont
+                else e `x = lx left 4 >= and if
+                    2 2 lx hex-value ->{ v }
+                    v 0 < if "invalid \\x escape" lx lex-error ret then
+                    v ^u8 acc push  4 lx adv-n
+                else e `u = lx left 6 >= and if
+                    2 4 lx hex-value ->v
+                    v 0 < if false else v acc utf8 then
+                    not if "invalid \\u escape" lx lex-error ret then
+                    6 lx adv-n
+                else e `U = lx left 8 >= and if
+                    2 6 lx hex-value ->v
+                    v 0 < if false else v acc utf8 then
+                    not if "invalid \\U escape" lx lex-error ret then
+                    8 lx adv-n
+                else
+                    e simple-escape ->v
+                    v 0 < if "literal string" e bad-escape lx lex-error ret then
+                    v ^u8 acc push  2 lx adv-n
+                then then then then then
+            else
+                b acc push  lx adv
+            then
+        then
+    again ;
+
+# ( l c lx -- tok ) A character constant, after its backquote.
+: take-char (int int lexer)
+    ->{ l c lx }
+    lx at-end? if "invalid character constant" lx lex-error ret then
+    0 lx peek ->{ b }
+    b 92u8 = lx left 2 >= and if
+        1 lx peek ->{ e }
+        e simple-escape ->{ v }
+        v 0 < if "character constant" e bad-escape lx lex-error ret then
+        2 lx adv-n
+        tok-char v ^u8 byte-string l c token-of ret
+    then
+    b 33u8 >= b 126u8 <= and b 92u8 <> and if
+        lx adv  tok-char b byte-string l c token-of ret
+    then
+    "invalid character constant" lx lex-error ;
+
+# ( l c lx -- tok ) A word, from its first byte.
+: take-word (int int lexer)
+    ->{ l c lx }
+    lx pos ->{ start }
+    begin lx at-end? if false else 0 lx peek word-byte? then while lx adv repeat
+    tok-word  start lx pos start - lx src slice  l c token-of ;
+
+# ( d -- c ) A hexadecimal digit, lower case.
+: hex-char (int) ->{ d } d 10 < if d 48 + else d 87 + then ^u8 ;
+
+# ( b -- s ) A byte in hexadecimal, lower case, without leading zeros.
+: hex-lower (u8)
+    ->{ b }
+    buffer new ->{ out }
+    b ^int ->{ n }
+    n 16 >= if n 16 / hex-char out push then
+    n 16 % hex-char out push
+    out to-string ;
+
+# ( lx -- tok ) The next token: tok-end at the end of the source.
+: lex-next (lexer)
+    ->{ lx }
+    lx skip-blank
+    lx line ->{ l }  lx col ->{ c }
+    lx at-end? if tok-end "" l c token-of ret then
+    0 lx peek ->{ b }
+    b punct? if  lx adv  tok-punct b byte-string l c token-of ret  then
+    b 96u8 = if  lx adv  l c lx take-char ret  then
+    b 34u8 = if  lx adv  l c lx take-string ret  then
+    b word-byte? if  l c lx take-word ret  then
+    "forbidden source byte 0x" b hex-lower + lx lex-error ;
+
+# ----------------------------------------------------------------------------
+# The dump (docs/dumps.md)
+
+# ( s out -- ) Bytes as a quoted string.
+: quote-bytes (string buffer)
+    ->{ s out }
+    34u8 out push
+    s length 0 do i
+        i s @ ->{ b }
+        b 34u8 = if  92u8 out push  34u8 out push
+        else b 92u8 = if  92u8 out push  92u8 out push
+        else b 32u8 >= b 126u8 <= and if  b out push
+        else  "\\x" out append  b hex out append
+        then then then
+    loop
+    34u8 out push ;
+
+# ( t out -- ) A token's line: LINE:COL KIND TEXT.
+: dump-token (token buffer)
+    ->{ t out }
+    t line out append  ":" out append  t col out append  " " out append
+    t kind tok-word = if  "word " out append  t text out append  then
+    t kind tok-string = if  "string " out append  t text out quote-bytes  then
+    t kind tok-char = if  "char " out append  0 t text @ ^int out append  then
+    t kind tok-punct = if  "punct " out append  t text out append  then
+    10u8 out push ;
+
+# ( src path -- text ok ) The dump of a source's tokens, or the message of
+# the error that stops it.
+: dump-tokens (string string)
+    ->{ s path }
+    s path lexer-new ->{ lx }
+    buffer new ->{ out }
+    begin
+        lx lex-next ->{ t }
+        t kind tok-end = if  out to-string true ret  then
+        t kind tok-error = if
+            path ":" + t line to-string + ":" + t col to-string + ": " + t text +
+            false ret
+        then
+        t out dump-token
+    again ;

@@ -1,5 +1,179 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# Registrations, precision order and resolution (spec's T1k.Dispatch).
-# Not written yet.
+# Registrations, the precision order and resolution: spec's T1k.Dispatch.
+#
+# A name's registrations are kept together, with what calls of the name
+# resolved to, in an fname: the call opcode refers to it directly, so that
+# a call looks nothing up by name.
+
+struct reg
+    # Parameter types in stack order: the last is the top of the stack.
+    params (int array)
+    fn int
+    immediate bool
+end
+
+struct fname
+    name string
+    regs (reg list)
+    # The longest parameter list, which bounds the stack types a call of
+    # the name looks at.
+    arity int
+    # What calls resolved to, by the types they looked at (machine.t1's
+    # key), while the world's stamp is this one.
+    stamp int
+    cache (int int map)
+end
+
+struct registry
+    names (string fname map)
+    # Registrations made: what the stamp counts.
+    count int
+end
+
+: registry-new () registry new ->{ r } (string fname map) new r ->names  r ;
+
+# ( n r -- f ) The registrations of a name, made empty if new.
+: fname-of (string registry)
+    ->{ n r }
+    n r names @? if n r names @ ret then
+    fname new ->{ f }
+    n f ->name  (reg list) new f ->regs  -1 f ->stamp  (int int map) new f ->cache
+    f n r names ->@
+    f ;
+
+# Precision, as two parameter lists compare.
+: p-same <immediate> () 0 literal ;
+: p-more <immediate> () 1 literal ;
+: p-less <immediate> () 2 literal ;
+: p-incomparable <immediate> () 3 literal ;
+
+# ( a b ts -- p ) The common top part pairwise by sub-typing, then the
+# longer list is the more precise, unless the common part disagrees.
+: precision ((int array) (int array) types)
+    ->{ a b ts }
+    a length b length min ->{ n }
+    p-same ->{ r }
+    n 0 do i
+        a length 1 - i - a @ ->{ x }
+        b length 1 - i - b @ ->{ y }
+        x y ts subtype? ->{ le }
+        y x ts subtype? ->{ ge }
+        le ge and ifnot
+            le if
+                r p-less = if p-incomparable ret then
+                p-more ->r
+            else
+                ge ifnot p-incomparable ret then
+                r p-more = if p-incomparable ret then
+                p-less ->r
+            then
+        then
+    loop
+    a length b length < if
+        r p-same = if p-less ret then
+        r p-more = if p-incomparable ret then
+    then
+    a length b length > if
+        r p-same = if p-more ret then
+        r p-less = if p-incomparable ret then
+    then
+    r ;
+
+# ( r tys ts -- bool ) Whether a registration matches the types of the top
+# of the stack (in stack order, top last).
+: applies? (reg (int array) types)
+    ->{ g tys ts }
+    g params ->{ ps }
+    ps length tys length > if false ret then
+    ps length 0 do i
+        tys length 1 - i - tys @  ps length 1 - i - ps @  ts subtype? ifnot false ret then
+    loop
+    true ;
+
+# ( regs tys ts -- survivors ) The registrations that match and that no
+# other match is more precise than, each function once.
+: maximal ((reg list) (int array) types)
+    ->{ rs tys ts }
+    (reg list) new ->{ acc }
+    rs length 0 do i
+        i rs @ ->{ g }
+        g tys ts applies? if
+            (reg list) new ->{ kept }
+            false ->{ beaten }
+            acc length 0 do j
+                j acc @ ->{ s }
+                s params g params ts precision ->{ p }
+                p p-less <> if s kept push then
+                p p-more = if true ->beaten then
+            loop
+            beaten ifnot g kept push then
+            kept ->acc
+        then
+    loop
+    (reg list) new ->{ out }
+    acc length 0 do i
+        i acc @ ->{ g }
+        false ->{ dup? }
+        out length 0 do j  j out @ fn g fn = if true ->dup? then  loop
+        dup? ifnot g out push then
+    loop
+    out ;
+
+# ( tys ts -- s ) Types for messages: their names, or <nothing>.
+: describe-types ((int array) types)
+    ->{ tys ts }
+    tys length 0 = if "<nothing>" ret then
+    buffer new ->{ out }
+    tys length 0 do i
+        i 0 > if 32u8 out push then
+        i tys @ ts tname out append
+    loop
+    out to-string ;
+
+# ( f tys ts -- fn msg ) Resolves a call of f on a stack whose top types are
+# tys.
+: resolve-call (fname (int array) types)
+    ->{ f tys ts }
+    f regs length 0 = if -1 "no such function: " f name + ret then
+    f regs tys ts maximal ->{ ms }
+    ms length 1 = if 0 ms @ fn "" ret then
+    ms length 0 = if
+        -1 "no matching function for call " f name + " on: " + tys ts describe-types + ret
+    then
+    "ambiguous call " f name + " on: " + tys ts describe-types + "; candidates:" + ->{ msg }
+    ms length 0 do i  msg "\n   " + i ms @ params ts describe-types + ->msg  loop
+    -1 msg ;
+
+# ( n g r ts -- msg ) Registers a function under a name. The same name with
+# the same types twice is an error.
+: register-reg (string reg registry types)
+    ->{ n g r ts }
+    n r fname-of ->{ f }
+    f regs length 0 do i
+        i f regs @ params g params ts precision p-same = if
+            "duplicate registration of " n + " with types: " + g params ts describe-types + ret
+        then
+    loop
+    g f regs push
+    f arity g params length max f ->arity
+    r count 1 + r ->count
+    "" ;
+
+# ( n r -- fn ) The immediate function of a name, or -1.
+: immediate-of (string registry)
+    ->{ n r }
+    n r names @? ifnot -1 ret then
+    n r names @ regs ->{ rs }
+    rs length 0 do i  i rs @ immediate if i rs @ fn ret then  loop
+    -1 ;
+
+# ( n r -- fn ) The function registered under a name with no parameter
+# types, or -1.
+: noargs-of (string registry)
+    ->{ n r }
+    n r names @? ifnot -1 ret then
+    n r names @ regs ->{ rs }
+    rs length 0 do i  i rs @ params length 0 = if i rs @ fn ret then  loop
+    -1 ;

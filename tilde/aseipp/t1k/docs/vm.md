@@ -168,8 +168,13 @@ several through pointers after the parameters.
 ## The heap
 
 A program that allocates (`NEW`, `AMAKE`, `SCAT`, `TOSTR`) needs
-a region from its host, `prog_heap`. Allocation that
-fails even after a collection aborts the program with "out of memory".
+a region from its host, `prog_heap`. The heap is collected once the
+program has allocated as much since the last collection as that one left
+live (1 MiB at least), so that collecting costs in proportion to
+allocating and the memory a program touches stays a few times what it
+keeps alive, whatever the size of its region; and again when an
+allocation finds no room. Allocation that fails even after a collection
+aborts the program with "out of memory".
 
 The collector is precise and does not move objects, since compiled code
 holds pointers into them (a view's data, an embedded instance):

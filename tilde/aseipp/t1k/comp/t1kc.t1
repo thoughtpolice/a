@@ -2,14 +2,203 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # t1kc, the self-hosted T1K compiler: its entry point, the port of spec's
-# Main.lean. The modules before this file in BUILD's list are interpreted
-# first.
-#
-# Not written yet: T1K has no natives yet for the command line and files
-# (docs/selfhost.md, "What the kernel needs first"), so for now main only
-# says so.
+# Main.lean. It reads a bundle (bundle.t1) and does what its options say,
+# as spec's t1k would with the same command line: so far, --dump tokens,
+# code or analysis, --check, --analyze NAME, and --run, which interprets
+# the program; t1kc's own --progress reports on standard error what it
+# does.
+
+# ( sources -- ) The tokens of each source (docs/dumps.md); stops at the
+# first error, as spec does.
+: dump-all-tokens ((source list))
+    ->{ sources }
+    sources length 0 do i
+        i sources @ ->{ s }
+        s bytes s path dump-tokens ->{ dump ok }
+        ok ifnot  "error: " dump + error-line  1 exit  then
+        "file " s path + println  dump print
+    loop ;
+
+struct options
+    # tokens, code or analysis, or empty.
+    odump string
+    orun bool
+    otarget target
+    # The kernel's sources are those in this directory, or this file.
+    okernel string
+    # --check, the --analyze NAME and --compile NAME, --analysis-limit N.
+    ocheck bool
+    oanalyze (string list)
+    ocompile (string list)
+    olimit int
+    # --stats: the analysis's cost on standard error; --progress: what the
+    # analysis has done, every so many visits, and each source read.
+    ostats bool
+    oprogress int
+end
+
+: bad-options (string) "t1kc: " swap + error-line  2 exit ;
+
+# ( s -- words ) The words of the options line.
+: words (string)
+    ->{ s }
+    (string list) new ->{ ws }
+    0 ->{ from }
+    s length 1 + 0 do i
+        i s length = if true else i s @ 32u8 = then if
+            i from > if  from i from - s string new ->{ v } v sub  v ws push  then
+            i 1 + ->from
+        then
+    loop
+    ws ;
+
+: parse-options (string)
+    ->{ optline }
+    options new ->{ o }
+    "" o ->odump  false o ->orun  "kernel" o ->okernel
+    (string list) new o ->oanalyze  (string list) new o ->ocompile  2000000 o ->olimit
+    # Spec's default target is this machine; t1kc's, a 64-bit one.
+    target-new ->{ tg }  8 tg ->ptr-bytes  8 tg ->ptr-align  tg o ->otarget
+    optline words ->{ ws }
+    0 ->{ i }
+    begin i ws length < while
+        i ws @ ->{ w }
+        i 1 + ws length < if i 1 + ws @ else "" then ->{ arg }
+        w "--dump" = if
+            arg "tokens" = arg "code" = or arg "analysis" = or ifnot
+                "--dump takes tokens, code or analysis, got " arg + bad-options
+            then
+            arg o ->odump  i 2 + ->i
+        else w "--run" = if
+            true o ->orun  i 1 + ->i
+        else w "--int-bits" = if
+            arg to-int ifnot "--int-bits needs a number, got " arg + bad-options then ->{ b }
+            b 2 >= b 64 <= and ifnot "--int-bits must be between 2 and 64, got " b to-string + bad-options then
+            b tg ->int-bits  i 2 + ->i
+        else w "--target" = if
+            arg "p32" = if 4 tg ->ptr-bytes  4 tg ->ptr-align  4 tg ->align32  8 tg ->align64 else
+            arg "p64" = arg "host" = or if 8 tg ->ptr-bytes  8 tg ->ptr-align  4 tg ->align32  8 tg ->align64 else
+            arg "i386" = if 4 tg ->ptr-bytes  4 tg ->ptr-align  4 tg ->align32  4 tg ->align64 else
+                "unknown target " arg + " (host, p32, p64 or i386)" + bad-options
+            then then then
+            i 2 + ->i
+        else w "--no-heap" = if
+            false tg ->heap?  i 1 + ->i
+        else w "--heap" = if
+            i 2 + ->i
+        else w "--kernel" = if
+            arg o ->okernel  i 2 + ->i
+        else w "--check" = if
+            true o ->ocheck  i 1 + ->i
+        else w "--analyze" = if
+            arg o oanalyze push  i 2 + ->i
+        else w "--compile" = if
+            arg o ocompile push  i 2 + ->i
+        else w "--stats" = if
+            true o ->ostats  i 1 + ->i
+        else w "--progress" = if
+            20000 o ->oprogress  i 1 + ->i
+        else w "--analysis-limit" = if
+            arg to-int ifnot "--analysis-limit needs a number of opcode visits, got " arg + bad-options then
+            o ->olimit  i 2 + ->i
+        else
+            "unknown option " w + bad-options
+        then then then then then then then then then then then then then
+    repeat
+    o ;
+
+# ( s -- n ok ) A decimal number of a few digits.
+: to-int (string)
+    ->{ s }
+    s length 0 = s length 9 > or if 0 false ret then
+    0 ->{ n }
+    s length 0 do i
+        i s @ dec-digit? ifnot 0 false ret then
+        n 10 * i s @ `0 - ^int + ->n
+    loop
+    n true ;
+
+# ( path kernel -- bool ) Whether a source is the kernel's: the kernel
+# itself, or a file in its directory.
+: kernel-source? (string string)
+    ->{ p k }
+    p k = if true ret then
+    p length k length 1 + < if false ret then
+    string new ->{ head }  0 k length p head sub
+    head k = k length p @ 47u8 = and ;
+
+: t1-source? (string) ".t1" ends-with? ;
+
+# ( n -- q ) A name qualified with def, unless it is.
+: qualify (string) ->{ n } n std::qualified? if n else "def::" n + then ;
+
+# ( w entry o -- ) Analyses from an entry point and says what the analysis
+# found, as --check does, or stops with its error; with --stats, what it
+# cost (spec's line, without the time: t1kc has no clock).
+: analyze-entry (world string options)
+    ->{ w entry o }
+    o oprogress 0 > if "t1kc: analysing " entry + error-line then
+    w entry o olimit o oprogress analyze ->{ res msg }
+    msg length 0 > if "error: analysis of " entry + ": " + msg + error-line  1 exit then
+    entry ": accepted (" + res afuncs to-string + " functions, " + res aorder length to-string +
+    " call nodes)" + println
+    o ostats if
+        res ana ->{ a }
+        "analysis of " entry + ": " + res aorder length to-string + " call nodes (" +
+        a nodes length to-string + " made), " + a steps to-string + " opcode visits, " +
+        a cell-order length to-string + " cells" + error-line
+    then ;
 
 : main ()
-    "t1kc: not written yet; spec's t1k is the T1K compiler" println ;
+    read-bundle ->{ optline sources }
+    optline parse-options ->{ o }
+    o odump "tokens" = if sources dump-all-tokens ret then
+    # Interpreting to compile: to analyse, to dump, or to compile.
+    o odump length 0 > o ocheck or o ocompile length 0 > or ->{ to-compile }
+    to-compile o orun or o oanalyze length 0 > or ifnot
+        "nothing to do: give --run, --check or --dump" bad-options
+    then
+    o otarget boot ->{ w }
+    # A script interpreted to be compiled reads no input.
+    to-compile if  true w ->in-ended  true w ->compiling  then
+    -1 ->{ kernel-fns }
+    sources length 0 do i
+        i sources @ ->{ s }
+        s path t1-source? if
+            s path o okernel kernel-source? not kernel-fns 0 < and if w wfns length ->kernel-fns then
+            o oprogress 0 > if "t1kc: interpreting " s path + error-line  yield then
+            s bytes s path w begin-source
+            w run
+        then
+    loop
+    kernel-fns 0 < if w wfns length ->kernel-fns then
+    o odump "code" = if
+        w close-all
+        kernel-fns w dump-code print
+        o ocheck o ocompile length 0 > or ifnot ret then
+    then
+    o oanalyze length 0 do i
+        i o oanalyze @ qualify ->{ entry }
+        w entry o analyze-entry
+    loop
+    to-compile ifnot ret then
+    o ocompile length 0 > if o ocompile else
+        w entry-points length 0 > if w entry-points else (string list) new ->{ m } "main" m push m then
+    then ->{ entries }
+    o ocompile length 0 = w entry-points length 0 = and "def::main" w wreg noargs-of 0 < and if
+        "error: nothing to compile: define main and end the script with start main, or name an entry point with --compile"
+        error-line  1 exit
+    then
+    entries length 0 do i
+        i entries @ qualify ->entry
+        o odump "analysis" = if
+            w entry o olimit o oprogress analyze ->{ res msg }
+            msg length 0 > if "error: analysis of " entry + ": " + msg + error-line  1 exit then
+            "entry " entry + println
+            res dump-analysis print
+        else
+            w entry o analyze-entry
+        then
+    loop ;
 
 start main

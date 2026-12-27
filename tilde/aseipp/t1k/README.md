@@ -49,6 +49,10 @@ input or output and resumes where it stopped.
 - [docs/bootstrap.md](docs/bootstrap.md): what stands between T1K and a
   compiler bootstrapped by interpretation alone, and the plans to remove
   it.
+- [docs/system.md](docs/system.md): where comp is going: a live,
+  image-based system on a compiled core, built by itself.
+- [docs/dumps.md](docs/dumps.md): the canonical forms of tokens, code and
+  the analysis that implementations are compared on.
 - [kernel/](kernel): the kernel, in T1K: every word a program
   sees, with its documentation.
 
@@ -141,7 +145,8 @@ what no program can observe, and comp's stage 0.
 | Threaded VM: C runtime, run-time dispatch, static data, ports, `extern`, the heap and a precise collector | done |
 | Direct C back end | next |
 | Formal semantics: first theorems (`spec/T1k/Semantics/`); denotation and adequacy | started |
-| Self-hosted compiler (`comp/`: the modules' files and stage 0's build, nothing in them yet) | planned |
+| Self-hosted compiler (`comp/`): the interpreter, which passes the suite and dumps the same tokens and code as spec | started |
+| Differential fuzzer (`fuzz/`) | started |
 
 ## Layout
 
@@ -152,7 +157,8 @@ compiler. Everything else here is shared by both.
 | Path | Contents |
 | --- | --- |
 | `spec/` | the Lean implementation: `T1k/`, one module per concern (see design.md, section 2.2); `Main.lean`, the `t1k` command; `Tests/`, its unit tests |
-| `comp/` | the self-hosted compiler, `t1kc`, compiled by spec (not written yet; see its README) |
+| `comp/` | the self-hosted compiler, `t1kc`, compiled by spec: it interprets so far, and passes the suite as an implementation that can run (see its README) |
+| `fuzz/` | the differential fuzzer: a generator of programs, in T1K, and a harness comparing the implementations on them (see its README) |
 | `kernel/` | the kernel, which both implementations run before every program, in T1K: its files are interpreted in the order of their names (see its README) |
 | `rt/` | the C runtime, which t1k makes part of every C file it writes: `t1k.h` (types and host interface), `heap.c` (the heap and its collector), `vm.c` (the VM loop); it moves under `comp/` once comp compiles itself |
 | `tests/` | the tests both implementations must pass, T1K programs with their expected output; among them `basics/`, the commented examples, and `bench/`, programs that measure the implementation |

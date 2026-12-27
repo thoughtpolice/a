@@ -142,6 +142,70 @@ Phase 3 is done (2026-10-30):
 
 Next is phase 4, the port, which no roadblock now stands in front of.
 
+## Phase 4: the port, and the fuzzer
+
+On the user's direction, comp is the start of a live, image-based system
+([system.md](system.md)): a small compiled core, the interpreter, with
+the compiler and tools interpreted on it and changeable. The port goes in
+this order, each step checked against spec before the next:
+
+1. **The core, as a library over worlds.** In comp/:
+   - lexer and literals, against `--dump tokens` on every test file;
+   - values, types, heap, dispatch, the builder and the machine, against
+     `--dump code`, and against the `run` suite once the core runs whole
+     programs.
+
+   Its host is `t1kc`, reading a bundle, compiled by spec's back end for
+   now. It joins BUILD's implementations as one that can run and dump.
+
+   Done on 2026-10-30 (comp's README has the modules):
+   - `comp:tokens` and `comp:code` compare t1kc's dumps with spec's on
+     every test (277): the same tokens, the same code and objects, the
+     same warnings and errors;
+   - t1kc is BUILD's implementation `comp`, with the feature `run`, and
+     passes the whole suite (`comp-tests`, 531 runs); what it skips needs
+     the analysis or the compiler;
+   - the analysis accepts it (377 functions, 1710 call nodes), and the
+     compiled t1kc runs the benchmarks about 7 times slower than spec, in
+     35 MB at most.
+2. **The fuzzer (plan F)**, alongside: a generator written in T1K, and a
+   harness comparing:
+   - spec interpreting;
+   - spec's compiled code;
+   - the core interpreting.
+
+   Started on 2026-10-30 ([fuzz/](../fuzz/README.md)): the generator,
+   compilable itself, covers points 1 and 5 of plan F but for embedding
+   without extension; `:fuzz` runs campaigns and `:fuzz-seeds` fixed
+   seeds, sanitized too. 1100 seeds found no disagreement. On the user's
+   direction, whatever it finds becomes a regression test in `tests/` at
+   once. Mutation (point 2) and the reducer (point 4) are to come.
+3. **The compiler, over worlds:** the analysis against `--dump analysis`,
+   then the code generator.
+
+   The analysis is done (2026-10-30): `comp:analysis` and `comp:check`
+   find spec's call graph and verdict on every test, `comp` can `analyze`
+   in the lit suite, and the fuzzer compares the analyses too (500 seeds,
+   no disagreement). For that, spec now writes analysis errors in terms
+   another implementation can repeat. t1kc also interprets itself: the
+   compiled t1kc interpreting t1kc running a program gives the program's
+   output (129 s for the kernel and a small program through both, 38 MB).
+   t1kc's analysis of t1kc finds spec's call graph, node for node (2736
+   call nodes, 10947 made, 878333 opcode visits), in 406 s and 347 MB,
+   where spec takes 13.5 s: 30 times slower, 15 on small programs, after
+   removing the two quadratic costs a profile of the compiled t1kc found
+   (scanning a cell's readers on every read, and joining sets one value at
+   a time).
+4. **Stage 0 and the fixed point.** An interpreter runs the compiler,
+   which compiles the core, and the result does the same: the minimum the
+   bootstrap needs. Then spec drops its compiler.
+5. **Toward the image** ([system.md](system.md), "Images, step by step"):
+   - the REPL and interactive worlds;
+   - exported natives and their glue;
+   - the compiler compiled in;
+   - the embedded image, then saved images;
+   - the host's externs, and the tools.
+
 ## Roadblocks
 
 1. **The interpreter is slow, and quadratic in the heap.** Its machine is

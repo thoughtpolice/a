@@ -1,6 +1,557 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# Values, as a structure with a kind tag and a payload, and the arithmetic
-# of every integer kind through the kernel's natives: spec's T1k.Value and
-# T1k.Arith. Not written yet.
+# Values, their arithmetic and literal constants: spec's T1k.Value,
+# T1k.Arith and T1k.Literal.
+#
+# A value is a kind (a u8, below) and a payload (an i64), and, for a
+# reference, a host object (heap.t1). The machine keeps the three in
+# parallel arrays (machine.t1), never boxed. The payload of
+#
+# - a boolean is 0 or 1;
+# - a std::int is its value: the target's std::int is 64 bits at most;
+# - a modular integer is its bits, normalized: sign-extended for a signed
+#   kind, zero-extended for an unsigned one (a u64 is its bit pattern);
+# - a std::type is the type's number (types.t1).
+#
+# Arithmetic is the kernel's on i64 and u64, so that it wraps rather than
+# aborting t1kc; std::int checks its range itself, and an error says what
+# went wrong with spec's message, the exact value of a std::int included,
+# which may need 128 bits. Each operation that can fail returns a message
+# too, empty when it did not.
+
+# ----------------------------------------------------------------------------
+# Kinds
+
+: k-bool <immediate> () 0u8 literal ;
+: k-int <immediate> () 1u8 literal ;
+: k-type <immediate> () 2u8 literal ;
+: k-ref <immediate> () 3u8 literal ;
+: k-ref-ro <immediate> () 4u8 literal ;
+# The modular kinds are 8 plus their integer kind (below): k-u8 to k-i64.
+: k-u8 <immediate> () 8u8 literal ;
+: k-u64 <immediate> () 11u8 literal ;
+# An uninitialized slot (a field, an element, a local); never on the stack.
+: k-none <immediate> () 255u8 literal ;
+
+: ref-kind? (u8) ->{ k } k k-ref = k k-ref-ro = or ;
+# ( k -- i ) The integer kind of a modular kind.
+: kind-ik (u8) ^int 8 - ;
+: ik-kind (int) 8 + ^u8 ;
+
+# Integer kinds, in the order of spec's IntKind.all: u8 u16 u32 u64, then
+# i8 i16 i32 i64.
+: ik-width (int) 3 and 8 swap << ;
+: ik-signed? (int) 4 >= ;
+# ( i -- i' ) The unsigned kind of the same width.
+: ik-unsigned (int) 3 and ;
+: ik-name (int)
+    ->{ i }
+    i 0 = if "u8" ret then  i 1 = if "u16" ret then
+    i 2 = if "u32" ret then  i 3 = if "u64" ret then
+    i 4 = if "i8" ret then  i 5 = if "i16" ret then
+    i 6 = if "i32" ret then
+    "i64" ;
+
+# Type numbers fixed for every registry (types.t1): std::object, std::bool,
+# std::int, std::type, then std::u8 to std::i64 by integer kind.
+: t-object <immediate> () 0 literal ;
+: t-bool <immediate> () 1 literal ;
+: t-int <immediate> () 2 literal ;
+: t-type <immediate> () 3 literal ;
+: t-u8 <immediate> () 4 literal ;
+
+# ( k -- t ) The type of a value of kind k, but a reference.
+: kind-type (u8)
+    ->{ k }
+    k k-bool = if t-bool ret then
+    k k-int = if t-int ret then
+    k k-type = if t-type ret then
+    k kind-ik 4 + ;
+
+# ( t -- i ) The integer kind of a modular type, or -1.
+: type-ik (int) ->{ t } t 4 >= t 11 <= and if t 4 - else -1 then ;
+
+# ( t -- k ) What a slot declared with type t starts as: false or zero for
+# the restricted types, uninitialized otherwise (spec's Slot.init).
+: init-kind (int)
+    ->{ t }
+    t t-bool = if k-bool ret then
+    t t-int = if k-int ret then
+    t type-ik ->{ i }
+    i 0 >= if i ik-kind ret then
+    k-none ;
+
+# ( x i -- y ) The low bits of x, extended as integer kind i extends them.
+: norm (i64 int)
+    ->{ x i }
+    i ik-width ->{ w }
+    w 64 = if x ret then
+    i ik-signed? if x 64 w - << 64 w - >> ret then
+    x 1i64 w << 1i64 - and ;
+
+# ( x i -- u ) The bits of x in integer kind i, zero-extended.
+: bits (i64 int)
+    ->{ x i }
+    i ik-width ->{ w }
+    w 64 = if x ^u64 ret then
+    x ^u64 1u64 w << 1u64 - and ;
+
+# ----------------------------------------------------------------------------
+# The target
+
+# What the semantics depends on about the machine compiled code runs on
+# (spec's Target): interpretation computes what the target would.
+struct target
+    int-bits int
+    ptr-bytes int
+    ptr-align int
+    align32 int
+    align64 int
+    heap? bool
+end
+
+# ( -- t ) spec's default: p32, a 32-bit std::int, with a heap.
+: target-new ()
+    target new ->{ t }
+    32 t ->int-bits  4 t ->ptr-bytes  4 t ->ptr-align  4 t ->align32
+    8 t ->align64  true t ->heap?
+    t ;
+
+# The range of std::int: -2^(B-1) to 2^(B-1) - 1, as i64.
+: int-min (target) int-bits 1 - 1i64 swap << neg ;
+: int-max (target) int-bits 1 - 1i64 swap << 1i64 - ;
+: int-fits? (i64 target) ->{ n tg } n tg int-min >= n tg int-max <= and ;
+
+# ----------------------------------------------------------------------------
+# Exact integers of 128 bits, for messages: hi * 2^64 + lo, hi signed
+
+: i128-of (i64) ->{ v } v 63 >> v ^u64 ;
+
+# ( hi lo -- s ) Decimal.
+: i128-string (i64 u64)
+    ->{ hi lo }
+    hi 0i64 < ->{ minus }
+    hi ^u64 ->{ h }
+    minus if
+        h not ->h  lo not 1u64 + ->lo
+        lo 0u64 = if h 1u64 + ->h then
+    then
+    40 string new make ->{ d }
+    40 ->{ at }
+    begin
+        # (h, lo) divided by 10, a 32-bit half of lo at a time.
+        h 10u64 /% ->{ qh r }
+        r 32 << lo 32 >> or 10u64 /% ->{ q1 r1 }
+        r1 32 << lo 4294967295u64 and or 10u64 /% ->{ q0 r0 }
+        qh ->h  q1 32 << q0 or ->lo
+        at 1 - ->at  r0 ^u8 48u8 + at d ->@
+        h 0u64 = lo 0u64 = and
+    until
+    minus if at 1 - ->at  45u8 at d ->@ then
+    string new ->{ s }  at 40 at - d s sub  s ;
+
+# ( v -- s ) A u64 in decimal.
+: u64-string (u64) to-string ;
+
+# ----------------------------------------------------------------------------
+# std::int
+#
+# Operations by number, in the order of spec's Arith: Bin add sub mul div
+# mod and or xor eqv min max; Un neg ++ -- not; Cmp < <= > >=; Shift << >>
+# rotl rotr; Count popcount clz ctz.
+
+: int-overflow (i64 u64) i128-string "std::int overflow (" swap + ")" + ;
+
+# ( hi lo tg -- n msg ) The exact result if it fits std::int.
+: int-checked (i64 u64 target)
+    ->{ hi lo tg }
+    lo ^i64 ->{ v }
+    hi v 63 >> = if v tg int-fits? if v "" ret then then
+    0i64 hi lo int-overflow ;
+
+: int-add (i64 i64 target)
+    ->{ a b tg }
+    a ^u64 b ^u64 + ->{ l }
+    a 63 >> b 63 >> +  l a ^u64 < if 1i64 + then
+    l tg int-checked ;
+
+: int-sub (i64 i64 target)
+    ->{ a b tg }
+    a ^u64 b ^u64 - ->{ l }
+    a 63 >> b 63 >> -  a ^u64 b ^u64 < if 1i64 - then
+    l tg int-checked ;
+
+# ( a b op tg -- n msg )
+: int-bin (i64 i64 int target)
+    ->{ a b op tg }
+    op 0 = if a b tg int-add ret then
+    op 1 = if a b tg int-sub ret then
+    op 2 = if a b *hl tg int-checked ret then
+    op 3 = if
+        b 0i64 = if 0i64 "division by zero" ret then
+        b -1i64 = if 0i64 a tg int-sub ret then
+        a b / "" ret
+    then
+    op 4 = if
+        b 0i64 = if 0i64 "division by zero" ret then
+        b -1i64 = if 0i64 "" ret then
+        a b % "" ret
+    then
+    op 5 = if a b and "" ret then
+    op 6 = if a b or "" ret then
+    op 7 = if a b xor "" ret then
+    op 8 = if a b eqv "" ret then
+    op 9 = if a b min "" ret then
+    a b max "" ;
+
+# ( a op tg -- n msg )
+: int-un (i64 int target)
+    ->{ a op tg }
+    op 0 = if 0i64 a tg int-sub ret then
+    op 1 = if a 1i64 tg int-add ret then
+    op 2 = if a 1i64 tg int-sub ret then
+    a not "" ;
+
+# ( a b op -- bool )
+: int-cmp (i64 i64 int)
+    ->{ a b op }
+    op 0 = if a b < ret then
+    op 1 = if a b <= ret then
+    op 2 = if a b > ret then
+    a b >= ;
+
+# ( a n op tg -- r msg ) << aborts on overflow, >> is arithmetic.
+: int-shift (i64 i64 int target)
+    ->{ a n op tg }
+    n 0i64 < if 0i64 "negative shift count" ret then
+    op 0 = if
+        a 0i64 = if 0i64 "" ret then
+        n tg int-bits ^i64 >= if 0i64 "std::int overflow (shift)" ret then
+        n ^int ->{ c }
+        a i128-of ->{ hi lo }
+        c 0 > if
+            hi c << ^u64 lo 64 c - >> or ^i64 ->hi
+            lo c << ->lo
+        then
+        hi lo tg int-checked ret
+    then
+    n tg int-bits ^i64 >= if a 0i64 < if -1i64 else 0i64 then "" ret then
+    a n ^int >> "" ;
+
+# ----------------------------------------------------------------------------
+# Modular integers, of integer kind i
+
+# ( a b op i -- r msg )
+: word-bin (i64 i64 int int)
+    ->{ a b op i }
+    op 0 = if a b + i norm "" ret then
+    op 1 = if a b - i norm "" ret then
+    op 2 = if a b * i norm "" ret then
+    op 3 = op 4 = or if
+        b 0i64 = if 0i64 "division by zero" ret then
+        i ik-signed? if
+            op 3 = if a b / else a b % then i norm "" ret
+        then
+        op 3 = if a ^u64 b ^u64 / else a ^u64 b ^u64 % then ^i64 i norm "" ret
+    then
+    op 5 = if a b and i norm "" ret then
+    op 6 = if a b or i norm "" ret then
+    op 7 = if a b xor i norm "" ret then
+    op 8 = if a b eqv i norm "" ret then
+    i ik-signed? if
+        op 9 = if a b min else a b max then "" ret
+    then
+    op 9 = if a ^u64 b ^u64 min else a ^u64 b ^u64 max then ^i64 "" ;
+
+# ( a op i -- r )
+: word-un (i64 int int)
+    ->{ a op i }
+    op 0 = if 0i64 a - i norm ret then
+    op 1 = if a 1i64 + i norm ret then
+    op 2 = if a 1i64 - i norm ret then
+    a not i norm ;
+
+# ( a b op i -- bool )
+: word-cmp (i64 i64 int int)
+    ->{ a b op i }
+    i ik-signed? if a b op int-cmp ret then
+    a ^u64 ->{ x }  b ^u64 ->{ y }
+    op 0 = if x y < ret then
+    op 1 = if x y <= ret then
+    op 2 = if x y > ret then
+    x y >= ;
+
+# ( a n op i -- r msg ) n is a std::int.
+: word-shift (i64 i64 int int)
+    ->{ a n op i }
+    i ik-width ->{ w }
+    op 2 >= if
+        # A rotation by n modulo the width, rotr as rotl by its opposite.
+        n w ^i64 % ^int ->{ r }
+        r 0 < if r w + ->r then
+        op 3 = if w r - w % ->r then
+        r 0 = if a "" ret then
+        a i bits ->{ x }
+        x r << x w r - >> or ^i64 i norm "" ret
+    then
+    n 0i64 < if 0i64 "negative shift count" ret then
+    op 0 = if
+        n w ^i64 >= if 0i64 "" ret then
+        a n ^int << i norm "" ret
+    then
+    i ik-signed? if
+        n 64i64 >= if a 0i64 < if -1i64 else 0i64 then "" ret then
+        a n ^int >> "" ret
+    then
+    n 64i64 >= if 0i64 "" ret then
+    a ^u64 n ^int >> ^i64 "" ;
+
+# ( a op i -- n ) A std::int.
+: word-count (i64 int int)
+    ->{ a op i }
+    a i bits ->{ x }
+    i ik-width ->{ w }
+    op 0 = if x popcount ret then
+    x 0u64 = if w ret then
+    op 1 = if x clz 64 w - - ret then
+    x ctz ;
+
+# ( a b i -- r ) *x: the product, in the kind of twice the width (i + 1),
+# for the kinds narrower than 64 bits.
+: word-mulx (i64 i64 int)
+    ->{ a b i }
+    i ik-signed? if a b * else a ^u64 b ^u64 * ^i64 then i 1 + norm ;
+
+# ( a b i -- hi lo ) *hl: the high half, then the low half, unsigned.
+: word-mulhl (i64 i64 int)
+    ->{ a b i }
+    i ik-width ->{ w }
+    w 64 = if
+        i ik-signed? if a b *hl ^i64 ret then
+        a ^u64 b ^u64 *hl ->{ h l }  h ^i64 l ^i64 ret
+    then
+    i ik-signed? if
+        a b * ->{ p }
+        p w >> i norm  p i ik-unsigned norm ret
+    then
+    a ^u64 b ^u64 * ->{ q }
+    q w >> ^i64  q ^i64 i ik-unsigned norm ;
+
+# ( x src dst tg -- r msg ) A conversion; src and dst are integer kinds, or
+# -1 for std::int.
+: convert (i64 int int target)
+    ->{ x si di tg }
+    di 0 < if
+        si 3 = x 0i64 < and if
+            0i64 "overflow in conversion of " x ^u64 u64-string + " to std::int" + ret
+        then
+        x tg int-fits? ifnot
+            0i64 "overflow in conversion of " x to-string + " to std::int" + ret
+        then
+        x "" ret
+    then
+    x di norm "" ;
+
+# ----------------------------------------------------------------------------
+# Rendering
+
+# ( k x -- s ) What print writes for a value that is not a reference, nor a
+# type (spec's Value.basicToString).
+: basic-string (u8 i64)
+    ->{ k x }
+    k k-bool = if x 0i64 <> if "true" else "false" then ret then
+    k k-u64 = if x ^u64 u64-string ret then
+    x to-string ;
+
+# ----------------------------------------------------------------------------
+# Literal constants
+
+: dec-digit? (u8) ->{ c } c `0 >= c `9 <= and ;
+
+# ( w -- bool ) Whether a word is a number constant, or a malformed one: a
+# digit first, or + or - and then a digit.
+: number? (string)
+    ->{ w }
+    w length 0 = if false ret then
+    0 w @ ->{ c }
+    c dec-digit? if true ret then
+    c `+ = c `- = or w length 2 >= and if 1 w @ dec-digit? ret then
+    false ;
+
+# ( w -- bool ) Whether a word is a constant of any kind.
+: constant? (string) ->{ w } w "true" = w "false" = or w number? or ;
+
+# ( c radix -- d ) The value of a digit in a radix, or -1.
+: digit-value (u8 int)
+    ->{ c radix }
+    -1 ->{ d }
+    c dec-digit? if c `0 - ^int ->d then
+    c `a >= c `f <= and if c `a - ^int 10 + ->d then
+    c `A >= c `F <= and if c `A - ^int 10 + ->d then
+    d radix < if d else -1 then ;
+
+# ( s w -- bool ) Whether string s ends with string w.
+: ends-with? (string string)
+    ->{ s w }
+    w length s length > if false ret then
+    s length w length - ->{ off }
+    w length 0 do i  i off + s @ i w @ <> if false ret then  loop
+    true ;
+
+# Digits too many for a u64, for the message of a constant out of range:
+# base 10^9 limbs, the least significant first.
+struct bignum
+    limbs (int list)
+end
+
+# ( m -- big ) A u64, as limbs.
+: bignum-of (u64)
+    ->{ m }
+    bignum new ->{ b }  (int list) new b ->limbs
+    begin
+        m 1000000000u64 /% ->{ q r }
+        r ^int b limbs push  q ->m
+        m 0u64 =
+    until
+    b ;
+
+# ( radix d big -- ) big * radix + d.
+: bignum-step (int int bignum)
+    ->{ radix d b }
+    b limbs ->{ l }
+    d ->{ carry }
+    l length 0 do i
+        i l @ radix * carry + ->{ x }
+        x 1000000000 % i l ->@  x 1000000000 / ->carry
+    loop
+    carry 0 > if carry l push then ;
+
+: bignum-string (bignum)
+    limbs ->{ l }
+    buffer new ->{ out }
+    l length 1 - ->{ i }
+    i l @ out append
+    begin i 0 > while
+        i 1 - ->i
+        i l @ to-string 9 pad-zero out append
+    repeat
+    out to-string ;
+
+# ( s w -- s' ) s with zeros before it, to make w bytes.
+: pad-zero (string int)
+    ->{ s w }
+    s length w >= if s ret then
+    buffer new ->{ out }
+    w s length - 0 do i  `0 out push  loop
+    s out append  out to-string ;
+
+# ( w tg -- k x msg ) A number constant: its kind and payload, or the
+# message that rejects it (spec's Literal.parseNumber).
+: parse-number (string target)
+    ->{ w tg }
+    0 ->{ at }  false ->{ minus }
+    0 w @ `- = if 1 ->at  true ->minus then
+    0 w @ `+ = if 1 ->at then
+    # The body, after the sign; a suffix names a modular kind.
+    at w length at - w string new ->{ body } body sub
+    -1 ->{ ik }
+    8 0 do i
+        ik 0 < if body i ik-name ends-with? if i ->ik then then
+    loop
+    body length ->{ stop }
+    ik 0 >= if stop ik ik-name length - ->stop then
+    10 ->{ radix }  0 ->{ from }
+    stop 2 >= if
+        0 body @ `0 = if
+            1 body @ ->{ c }
+            c `x = c `X = or if 16 ->radix  2 ->from then
+            c `b = c `B = or if 2 ->radix  2 ->from then
+        then
+    then
+    from stop >= if k-int 0i64 "invalid number constant: " w + ret then
+    # The magnitude, in a u64 while it fits, then in limbs.
+    0u64 ->{ m }
+    radix ^u64 ->{ r }
+    false ->{ big? }
+    bignum new ->{ b }
+    stop from do i
+        i body @ radix digit-value ->{ d }
+        d 0 < if k-int 0i64 "invalid number constant: " w + ret then
+        big? if
+            radix d b bignum-step
+        else
+            m 18446744073709551615u64 d ^u64 - r / > if
+                m bignum-of ->b  true ->big?  radix d b bignum-step
+            else
+                m r * d ^u64 + ->m
+            then
+        then
+    loop
+    # The value, as text, if it is out of range.
+    big? if b bignum-string else m u64-string then ->{ digits }
+    minus m 0u64 <> big? or and if "-" digits + ->digits then
+    ik 0 < if
+        tg int-bits 1 - 1u64 swap << ->{ lim }
+        big? if true else minus if m lim > else m lim >= then then if
+            k-int 0i64
+            "value " digits + " is out of range for std::int (" + tg int-bits to-string +
+            " bits)" + ret
+        then
+        k-int  minus if 0u64 m - else m then ^i64  "" ret
+    then
+    ik ik-width ->{ wd }
+    big? ->{ bad }
+    bad ifnot
+        ik ik-signed? if
+            wd 1 - 1u64 swap << ->{ half }
+            minus if m half > else m half >= then ->bad
+        else
+            minus if m 0u64 <> else wd 64 < if m 1u64 wd << >= else false then then ->bad
+        then
+    then
+    bad if
+        k-int 0i64 "value " digits + " is out of range for std::" + ik ik-name + ret
+    then
+    ik ik-kind  minus if 0u64 m - else m then ^i64 ik norm  "" ;
+
+# ( w tg -- k x msg found ) The constant a word stands for: found is false
+# for a name (spec's Literal.ofWord?).
+: word-constant (string target)
+    ->{ w tg }
+    w "true" = if k-bool 1i64 "" true ret then
+    w "false" = if k-bool 0i64 "" true ret then
+    w number? if w tg parse-number true ret then
+    k-int 0i64 "" false ;
+
+# ----------------------------------------------------------------------------
+# Strings
+
+# ( s -- bool ) Whether a string is valid UTF-8, as spec's String.fromUTF8?
+# decides: no overlong form, no surrogate, nothing past U+10FFFF.
+: utf8? (string)
+    ->{ s }
+    0 ->{ i }
+    begin i s length < while
+        i s @ ^int ->{ c }
+        c 128 < if
+            i 1 + ->i
+        else
+            0 ->{ n }  0 ->{ cp }  0 ->{ least }
+            c 224 and 192 = if 1 ->n  c 31 and ->cp  128 ->least then
+            c 240 and 224 = if 2 ->n  c 15 and ->cp  2048 ->least then
+            c 248 and 240 = if 3 ->n  c 7 and ->cp  65536 ->least then
+            n 0 = if false ret then
+            i n + s length >= if false ret then
+            n 0 do j
+                i j + 1 + s @ ^int ->{ cc }
+                cc 192 and 128 <> if false ret then
+                cp 64 * cc 63 and + ->cp
+            loop
+            cp least < if false ret then
+            cp 55296 >= cp 57343 <= and if false ret then
+            cp 1114111 > if false ret then
+            i n + 1 + ->i
+        then
+    repeat
+    true ;

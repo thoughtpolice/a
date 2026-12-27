@@ -1,5 +1,1431 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# The flow analysis, a worklist over the call tree (spec's
-# T1k.Analysis.*). Not written yet.
+# The flow analysis: spec's T1k.Analysis.Flow, over a world (machine.t1).
+#
+# It runs the functions an entry point reaches on abstract values
+# (domain.t1) and rejects the program unless no run can fail in the ways
+# compiled code rules out (spec's documentation says which). A node of
+# the call graph is a function in a context, the abstract values of the
+# slots it reaches at entry; the analysis is a worklist over (node,
+# opcode) pairs, taken last first, and it is spec's step for step: the
+# same nodes made in the same order, the same cells, the same first error,
+# so that what it reports is spec's.
+#
+# T1K has no exceptions, so an error, or the signal that a node reaches
+# below its key (underflow), is set on the analysis state: every operation
+# that can fail returns at once after one, and so does its caller, up to
+# the worklist, which deepens a key or stops with the message.
+
+# ----------------------------------------------------------------------------
+# Cells of the abstract heap: field i of the ty instances of a region, the
+# elements of the arrays of elem stored in a region, the views of type ty
+# in a region.
+
+: c-field <immediate> () 0 literal ;
+: c-elems <immediate> () 1 literal ;
+: c-view <immediate> () 2 literal ;
+
+struct ckey
+    ck int
+    cty int
+    crk int
+    cra int
+    crb int
+    ci int
+end
+
+: ckey-new (int int int int int int)
+    ->{ k t a b c i }
+    ckey new ->{ x }  k x ->ck  t x ->cty  a x ->crk  b x ->cra  c x ->crb  i x ->ci  x ;
+
+# Keys of maps: hash and = (the kernel's maps use them).
+: hash (ckey)
+    ->{ x }
+    x ck ^u64  31u64 * x cty ^u64 +  31u64 * x crk ^u64 +  31u64 * x cra ^u64 +
+    31u64 * x crb ^u64 +  31u64 * x ci ^u64 +  hash ;
+
+: = (ckey ckey)
+    ->{ x y }
+    x ck y ck = x cty y cty = and x crk y crk = and x cra y cra = and
+    x crb y crb = and x ci y ci = and ;
+
+# A cell: what it holds, and the opcodes that read it, which are visited
+# again when it grows.
+struct cell
+    cset (aval array)
+    # The readers in the order they first read, and as a set: a cell of a
+    # large program has thousands, which a list alone would scan on every
+    # read.
+    creaders (int list)
+    rset (int bool map)
+    # Whether it holds something: made by a read, it is in the cells only
+    # once written.
+    held bool
+end
+
+# ( x rk ra rb -- x' ) The same cell in another region.
+: ckey-at (ckey int int int) ->{ x k a b } x ck x cty k a b x ci ckey-new ;
+
+# ----------------------------------------------------------------------------
+# Nodes and the analysis state
+
+struct anode
+    afn int
+    acode body
+    akey ((aval array) array)
+    # The call that made the node, or -1, and every call that enters it.
+    site-n int
+    site-pc int
+    sites-n (int list)
+    sites-pc (int list)
+    states (fstate array)
+    ret? bool
+    aret ((aval array) array)
+    # The node each call enters, by call opcode and function.
+    ch-pc (int list)
+    ch-fn (int list)
+    ch-node (int list)
+    stale bool
+end
+
+# The name a node is found by: its function and key.
+struct nkey
+    nf int
+    nst ((aval array) array)
+end
+
+: hash (nkey)
+    ->{ x }
+    x nf ^u64 ->{ h }
+    x nst ->{ st }
+    st length 0 do i
+        h 1000003u64 * ->h
+        i st @ ->{ s }
+        s length 0 do j
+            j s @ ->{ v }
+            h 31u64 * v aty ^u64 + 31u64 * v rk ^u64 + 31u64 * v ra ^u64 + 31u64 * v rb ^u64 +
+            31u64 * v oft 1 + ^u64 + ->h
+            v aro if h 7u64 + ->h then
+            v haslit if h 31u64 * v lit ^u64 + 13u64 + ->h then
+        loop
+    loop
+    h hash ;
+
+: = (nkey nkey) ->{ x y } x nf y nf = if x nst y nst stk= else false then ;
+
+struct an
+    aw world
+    nodes (anode list)
+    by-key (nkey int map)
+    by-fn (int (int list) map)
+    depth (int int map)
+    cells (ckey cell map)
+    # The cells in the order they were written first.
+    cell-order (ckey list)
+    queue (int list)
+    queued (int bool map)
+    walked (int bool map)
+    # Whether each function's code uses pick or roll.
+    picks (int bool map)
+    steps int
+    limit int
+    # Nodes superseded so far; how many visits between reports of
+    # progress on standard error, 0 for none (--progress).
+    superseded int
+    progress int
+    # The error, empty while none; the slots a node lacks below its key.
+    err string
+    under int
+end
+
+: pack (int int) swap 1048576 * + ;
+: unpack-n (int) 1048576 / ;
+: unpack-pc (int) 1048576 % ;
+
+: an-new (world int)
+    ->{ w lim }
+    an new ->{ a }
+    w a ->aw  (anode list) new a ->nodes  (nkey int map) new a ->by-key
+    (int (int list) map) new a ->by-fn  (int int map) new a ->depth
+    (ckey cell map) new a ->cells  (ckey list) new a ->cell-order  (int bool map) new a ->picks
+    (int list) new a ->queue  (int bool map) new a ->queued  (int bool map) new a ->walked
+    lim a ->limit  "" a ->err
+    a ;
+
+: ats (an) aw wtypes ;
+: atn (int an) aw wtname ;
+: anode-of (int an) nodes @ ;
+
+: bad? (an) ->{ a } a err length 0 > a under 0 > or ;
+: afail (string an) ->{ msg a } a bad? ifnot msg a ->err then ;
+: underflow (int an) ->{ k a } a bad? ifnot k a ->under then ;
+
+# ( x y a -- s ) A join; an error fails the analysis.
+: ajoin ((aval array) (aval array) an)
+    ->{ x y a }
+    x y a ats as-join ->{ s msg }
+    msg length 0 > if msg a afail then
+    s ;
+
+: enqueue (int int an)
+    ->{ n pc a }
+    n pc pack ->{ k }
+    k a queued @? ifnot  k a queue push  true k a queued ->@  then ;
+
+# ( a n -- bool ) Whether node m is n or an ancestor of it, on the chain of
+# calls that made it.
+: ancestor? (int int an)
+    ->{ m n a }
+    n ->{ c }
+    a nodes length 1 + 0 do i
+        c 0 < if false ret then
+        c m = if true ret then
+        c a anode-of site-n ->c
+    loop
+    false ;
+
+: owner? (int) ->{ k } k r-frame = k r-arena = or ;
+
+# ( a b a' -- bool ) Whether objects of region a outlive those of b.
+: outlives? (int int int int int int an)
+    ->{ ak aa ab bk ba bb a }
+    ak owner? bk owner? and if aa ba a ancestor? ret then
+    ak owner? not ;
+
+# ----------------------------------------------------------------------------
+# The abstract heap
+
+# ( k m -- i ) The slot of a key in a map, or -1: one probe, where @? then
+# @ take two.
+: slot-of (object any-map)
+    ->{ k m }
+    m std::used& init? ifnot -1 ret then
+    k m std::map-slot ->{ i }
+    i m std::used& @ if i else -1 then ;
+
+# ( x a -- c ) The cell of a key, made empty if new.
+: cell-of (ckey an)
+    ->{ x a }
+    x a cells slot-of ->{ i }
+    i 0 >= if i a cells value-at ret then
+    cell new ->{ c }  as-empty c ->cset  (int list) new c ->creaders  (int bool map) new c ->rset
+    c x a cells ->@
+    c ;
+
+# ( x a -- s ) What a cell holds; empty if it is not one.
+: cell-set (ckey an)
+    ->{ x a }
+    x a cells slot-of ->{ i }
+    i 0 >= if i a cells value-at cset else as-empty then ;
+
+: read-cell (ckey int int an)
+    ->{ x n pc a }
+    x a cell-of ->{ c }
+    n pc pack ->{ me }
+    me c rset @? ifnot  me c creaders push  true me c rset ->@  then
+    c cset ;
+
+: join-cell (ckey (aval array) an)
+    ->{ x v a }
+    x a cell-of ->{ c }
+    c cset v a ats as-join-grew ->{ nv grew msg }
+    msg length 0 > if msg a afail ret then
+    grew ifnot ret then
+    c held ifnot  true c ->held  x a cell-order push  then
+    nv c ->cset
+    c creaders ->{ rs }
+    rs length 0 do i  i rs @ unpack-n i rs @ unpack-pc a enqueue  loop ;
+
+: elem-of (int an)
+    ->{ t a }
+    t a ats tget ->{ i }
+    i tkind tk-array <> if t a atn " is not an array type" + a afail 0 ret then
+    i elem ;
+
+# ( t rk ra rb a -- ) The initial contents of a new object of type t in a
+# region: fields of restricted types at zero or false, embedded instances
+# likewise, in spec's order (depth first).
+: init-object (int int int int an)
+    ->{ t k x y a }
+    (int list) new ->{ tys }  (int list) new ->{ idx }
+    t tys push  0 idx push
+    begin tys length 0 > while
+        tys length 1 - ->{ top }
+        top tys @ ->{ u }  top idx @ ->{ j }
+        u a ats tget elts ->{ es }
+        j es length >= if
+            tys pop drop  idx pop drop
+        else
+            j 1 + top idx ->@
+            j es @ ->{ e }
+            e ekind ek-field = if
+                e ty restricted? if c-field u k x y e off ckey-new e ty as-of a join-cell then
+            then
+            e ekind ek-fields = if
+                e ty restricted? if c-elems e ty k x y 0 ckey-new e ty as-of a join-cell then
+            then
+            e ekind ek-embed = e ekind ek-embeds = or if e ty tys push  0 idx push then
+            a bad? if ret then
+        then
+    repeat ;
+
+# ( t a -- keys ) The cells holding the elements of an instance of t, at
+# region value: fields, the elements of embedded arrays, those of embedded
+# instances, and an embedded array instance's view.
+: part-keys (int an)
+    ->{ t a }
+    (ckey list) new ->{ out }
+    t a ats array? if c-view t r-value 0 0 0 ckey-new out push  out ret then
+    (int list) new ->{ tys }  (int list) new ->{ idx }
+    t tys push  0 idx push
+    begin tys length 0 > while
+        tys length 1 - ->{ top }
+        top tys @ ->{ u }  top idx @ ->{ j }
+        u a ats tget elts ->{ es }
+        j es length >= if
+            tys pop drop  idx pop drop
+        else
+            j 1 + top idx ->@
+            j es @ ->{ e }
+            e ekind ek-field = if c-field u r-value 0 0 e off ckey-new out push then
+            e ekind ek-fields = if c-elems e ty r-value 0 0 0 ckey-new out push then
+            e ekind ek-embed = e ekind ek-embeds = or if
+                e ty a ats array? if
+                    c-view e ty r-value 0 0 0 ckey-new out push
+                else
+                    e ty tys push  0 idx push
+                then
+            then
+        then
+    repeat
+    out ;
+
+# ( k x r a -- v ) The abstract value of a concrete one, without looking
+# inside objects.
+: shallow (u8 i64 hobj an)
+    ->{ k x r a }
+    k ref-kind? if r ty r-static 0 0 k k-ref-ro = aval-new ret then
+    k k-type = if x ^int av-type ret then
+    k k-int = if x av-lit ret then
+    k kind-type av-of ;
+
+# ( k x r key a todo -- ) Records a value in a cell, and the object it
+# refers to on the walk's list, in front.
+: record (u8 i64 hobj ckey an (hobj list))
+    ->{ k x r key a todo }
+    key k x r a shallow as-single a join-cell
+    k ref-kind? if r todo push then ;
+
+# ( o a -- ) Records the contents of the static objects reachable from o,
+# each once, in spec's order: its list is a stack here, its head on top,
+# so that what spec puts in front is pushed.
+: walk (hobj an)
+    ->{ o a }
+    a aw wheap ->{ h }
+    (hobj list) new ->{ todo }
+    o todo push
+    begin todo length 0 > while
+        todo pop ->{ c }
+        c id a walked @? ifnot
+            true c id a walked ->@
+            c tag h-struct = if
+                c ty ->{ t }
+                c fk length 0 do i
+                    i c fk @ k-none <> if
+                        i c fk @ i c fw @ i c fr @ c-field t r-static 0 0 i ckey-new a todo record
+                        a bad? if ret then
+                    then
+                loop
+                # The embedded instances in front, the first on top.
+                c fe length ->{ q }
+                begin q 0 > while  q 1 - ->q  q c fe @ todo push  repeat
+                t a ats tget elts ->{ els }
+                els length 0 do j
+                    j els @ ->{ e }
+                    e ekind ek-fields = if
+                        e off c fa @ ->{ ch }
+                        ch chunk-size 0 do i
+                            i ch h slot-get ->{ vk vx vr }
+                            vk k-none <> if
+                                vk vx vr c-elems e ty r-static 0 0 0 ckey-new a todo record
+                                a bad? if ret then
+                            then
+                        loop
+                    then
+                    e ekind ek-embeds = if
+                        e off c fa @ ->ch
+                        ch chunk-size 0 do i
+                            i ch h slot-get ->[ vk vx vr ]
+                            vk ref-kind? if vr todo push then
+                        loop
+                    then
+                loop
+            then
+            c tag h-array = if c chunk? else false then if
+                c-view c ty r-static 0 0 0 ckey-new c ty r-static 0 0 false aval-new as-single a join-cell
+                a bad? if ret then
+                c ty a elem-of ->{ el }
+                a bad? if ret then
+                c chunk ->ch
+                ch chunk-size 0 do i
+                    i ch h slot-get ->[ vk vx vr ]
+                    vk k-none <> if
+                        vk vx vr c-elems el r-static 0 0 0 ckey-new a todo record
+                        a bad? if ret then
+                    then
+                loop
+            then
+        then
+    repeat ;
+
+: abs-value (u8 i64 hobj an)
+    ->{ k x r a }
+    k ref-kind? if r a walk  a bad? if k x r a shallow ret then then
+    k x r a shallow ;
+
+# ----------------------------------------------------------------------------
+# States and nodes
+
+# ( n pc st a -- ) Merges a state into an opcode's, queueing it if it grew.
+: propagate (int int fstate an)
+    ->{ n pc st a }
+    n a anode-of ->{ x }
+    pc x states @? ->{ had }
+    had if
+        pc x states @ ->{ old }
+        old st a ats fstate-join ->{ nv grew msg }
+        msg length 0 > if msg a afail ret then
+        grew ifnot ret then
+        nv pc x states ->@
+    else
+        st pc x states ->@
+    then
+    n pc a enqueue ;
+
+# ( c stack -- st ) The state on entry of a function with a stack.
+: entry-state (body ((aval array) array))
+    ->{ c stack }
+    c local-types ->{ lt }
+    lt length ((aval array) array) new make ->{ lo }
+    lt length (bool array) new make ->{ un }
+    lt length 0 do i
+        i lt @ ->{ t }
+        t restricted? if t as-of else as-empty then i lo ->@
+        t restricted? not i un ->@
+    loop
+    stack lo un fstate-new ;
+
+# ( k c a -- ) The initial contents of node k's frame objects.
+: init-frame (int body an)
+    ->{ k c a }
+    c embed-types length ->{ ne }
+    ne 0 do i
+        i c embed-types @ r-frame k i a init-object
+        a bad? if ret then
+    loop
+    c arrays length 0 do j
+        j c arrays @ ->{ la }
+        la la-embedded if
+            la la-elem r-frame k ne j + a init-object
+        else
+            la la-elem restricted? if
+                c-elems la la-elem r-frame k ne j + 0 ckey-new la la-elem as-of a join-cell
+            then
+        then
+        a bad? if ret then
+    loop ;
+
+# ( f a -- d ) How many slots of the stack a function's key takes: its
+# parameters at first.
+: key-depth (int an)
+    ->{ f a }
+    f a depth @? if f a depth @ ret then
+    f a aw wfns @ ->{ fc }
+    fc fparams? if fc fparams length else 0 then ->{ d }
+    d f a depth ->@
+    d ;
+
+# ( keep s -- s' ) A value in a key: integer constants left out, unless the
+# function uses pick or roll.
+: key-of (bool (aval array))
+    ->{ keep s }
+    keep if s ret then
+    as-empty ->{ out }
+    s length 0 do i
+        i s @ ->{ v }
+        v haslit if v av-copy ->v  false v ->haslit  0i64 v ->lit then
+        out v as-insert ->out
+    loop
+    out ;
+
+: uses-pick? (body)
+    ->{ c }
+    c ops length 0 do i
+        i c ops @ ->{ o }
+        o opc op-call = if
+            o ofn name ->{ nm }
+            nm "std::pick" = nm "std::roll" = or if true ret then
+        then
+        o opc p-pick = o opc p-roll = or if true ret then
+    loop
+    false ;
+
+: anode-new (int body ((aval array) array) int int)
+    ->{ f c key sn spc }
+    anode new ->{ x }
+    f x ->afn  c x ->acode  key x ->akey  sn x ->site-n  spc x ->site-pc
+    (int list) new x ->sites-n  (int list) new x ->sites-pc
+    c ops length (fstate array) new make x ->states
+    (int list) new x ->ch-pc  (int list) new x ->ch-fn  (int list) new x ->ch-node
+    x ;
+
+# ( n pc f c stack a -- k ) The node that analyses function f (code c) for
+# the call at opcode pc of node n, given the stack: its context's, made if
+# new.
+: enter (int int int body ((aval array) array) an)
+    ->{ n pc f c stack a }
+    f a picks @? ifnot c uses-pick? f a picks ->@ then
+    f a picks @ ->{ keep }
+    f a key-depth stack stk-take ->{ top }
+    top length ((aval array) array) new make ->{ key }
+    top length 0 do i  keep i top @ key-of i key ->@  loop
+    nkey new ->{ kn }  f kn ->nf  key kn ->nst
+    -1 ->{ k }
+    kn a by-key slot-of ->{ at }
+    at 0 >= if
+        at a by-key value-at ->{ old }
+        old a anode-of stale ifnot old ->k then
+    then
+    k 0 < if
+        # Recursion that makes new contexts at every level: count the
+        # ancestors running the same function.
+        0 ->{ cnt }  n ->{ cur }
+        a nodes length 1 + 0 do i
+            cur 0 >= if
+                cur a anode-of ->{ y }
+                y afn f = if cnt 1 + ->cnt then
+                y site-n ->cur
+            then
+        loop
+        cnt 5 >= if
+            "unbounded recursion through " c bname + " (the call graph must be finite)" + a afail -1 ret
+        then
+        a nodes length ->k
+        f c key n pc anode-new a nodes push
+        k kn a by-key ->@
+        f a by-fn @? ifnot (int list) new f a by-fn ->@ then
+        k f a by-fn @ push
+        k c a init-frame
+        a bad? if -1 ret then
+        k 0 c key entry-state a propagate
+        a bad? if -1 ret then
+    then
+    k a anode-of ->{ kx }
+    false ->{ known }
+    kx sites-n length 0 do i
+        i kx sites-n @ n = i kx sites-pc @ pc = and if true ->known then
+    loop
+    known ifnot  n kx sites-n push  pc kx sites-pc push  then
+    n a anode-of ->{ nx }
+    # This child last, after the others.
+    nx ch-pc length ->{ m }
+    m 0 do i
+        i nx ch-pc @ pc = i nx ch-fn @ f = and if
+            i nx ch-pc remove-at drop  i nx ch-fn remove-at drop  i nx ch-node remove-at drop
+            m ->i
+        then
+    loop
+    pc nx ch-pc push  f nx ch-fn push  k nx ch-node push
+    k ;
+
+: can-deepen? (int an)
+    ->{ n a }
+    n a anode-of ->{ x }
+    x sites-n length 0 > x akey length x afn a key-depth = and ;
+
+# ( n extra a -- ) Deepens the key of node n's function: its shallower nodes
+# are superseded, and the calls that entered them enter deeper ones.
+: deepen (int int an)
+    ->{ n extra a }
+    n a anode-of ->{ x }
+    x afn a key-depth ->{ d }
+    x sites-n length 0 = x akey length d < or if "stack underflow" a afail ret then
+    x akey length extra + ->d
+    d x afn a depth ->@
+    x afn a by-fn @ ->{ ks }
+    ks length 0 do i
+        i ks @ a anode-of ->{ y }
+        y stale not y akey length d < and if
+            true y ->stale
+            a superseded 1 + a ->superseded
+            # A superseded node is never visited again: its states go.
+            0 (fstate array) new make y ->states
+            y sites-n length 0 do j  j y sites-n @ j y sites-pc @ a enqueue  loop
+        then
+    loop ;
+
+# ----------------------------------------------------------------------------
+# Opcodes
+
+# ( st a -- x rest ) The top of an abstract stack; underflow if empty.
+: apop (((aval array) array) an)
+    ->{ st a }
+    st length 0 = if 1 a underflow  as-empty st ret then
+    0 st @  1 st stk-drop ;
+
+: pop-n (int ((aval array) array) an)
+    ->{ k st a }
+    st length k < if k st length - a underflow  st ret then
+    k st stk-drop ;
+
+: expect-only ((aval array) int an)
+    ->{ s t a }
+    s length 0 do i
+        i s @ aty t <> if
+            "expected a " t a atn + ", may get a " + i s @ aty a atn + a afail ret
+        then
+    loop ;
+
+: const-int ((aval array) an)
+    ->{ s a }
+    s length 1 = if 0 s @ haslit else false then if
+        0 s @ ->{ v }
+        v aty t-int = v lit 0i64 >= and if v lit ^int ret then
+        "pick and roll need a non-negative constant depth" a afail 0 ret
+    then
+    "pick and roll need a constant depth in compiled code" a afail 0 ;
+
+: needs-heap (string an)
+    ->{ what a }
+    a aw wtarget heap? ifnot what " allocates on the heap, and the target has none" + a afail then ;
+
+# ( n pc a -- s ) A string made by compiled code at an allocation site.
+: new-string (string int int an)
+    ->{ what n pc a }
+    what a needs-heap
+    a bad? if as-empty ret then
+    a aw str-type ->{ t }
+    n a anode-of afn ->{ f }
+    c-view t r-heap f pc 0 ckey-new  t r-heap f pc false aval-new as-single a join-cell
+    a bad? if as-empty ret then
+    c-elems t-u8 r-heap f pc 0 ckey-new t-u8 as-of a join-cell
+    t r-heap f pc false aval-new as-single ;
+
+# The parts an accessor of owner reaches from a set: each value must extend
+# owner; a part keeps the region and capability. ( s owner a -- ks as bs ros )
+struct parts
+    pn int
+    pk (int array)
+    pa (int array)
+    pb (int array)
+    pro (bool array)
+end
+
+# ( n -- p ) Room for n parts at first.
+: parts-new (int)
+    ->{ n }
+    parts new ->{ p }
+    n 1 max ->{ m }
+    m (int array) new make p ->pk  m (int array) new make p ->pa  m (int array) new make p ->pb
+    m (bool array) new make p ->pro
+    p ;
+
+: parts-push (int int int bool parts)
+    ->{ k x y r p }
+    p pn p pk length = if
+        p pk length 2 * ->{ m }
+        m (int array) new make ->{ nk }  p pk nk copy  nk p ->pk
+        m (int array) new make ->{ na }  p pa na copy  na p ->pa
+        m (int array) new make ->{ nb }  p pb nb copy  nb p ->pb
+        m (bool array) new make ->{ nr }  p pro nr copy  nr p ->pro
+    then
+    k p pn p pk ->@  x p pn p pa ->@  y p pn p pb ->@  r p pn p pro ->@
+    p pn 1 + p ->pn ;
+
+: parts-of ((aval array) int an)
+    ->{ s owner a }
+    s length parts-new ->{ p }
+    s length 0 do i
+        i s @ ->{ v }
+        v aty owner a ats ext-path-of ->{ pth msg }
+        msg length 0 > if msg a afail p ret then
+        v rk v ra v rb v aro p parts-push
+    loop
+    p ;
+
+# ( rk ra rb ro v what a -- ) Checks a write of the values v into an
+# object of a region, reached with a capability.
+: check-write (int int int bool (aval array) string an)
+    ->{ k x y rdo v what a }
+    k r-static = if "write to " what + " of a static object, which is read-only" + a afail ret then
+    rdo if "write to " what + " through a read-only reference" + a afail ret then
+    v length 0 do i
+        i v @ ->{ e }
+        e rk e ra e rb k x y a outlives? ifnot
+            "a reference to a local instance (" e av-region-text + ") may escape into " + what +
+            " (" + k x y region-text + ")" + a afail ret
+        then
+    loop ;
+
+# A view in one region may designate storage of another only if the
+# storage outlives it.
+: check-storage (int int int int int int an)
+    ->{ k x y dk dx dy a }
+    k x y dk dx dy a outlives? ifnot
+        "an array view (" dk dx dy region-text + ") may outlive the storage it views (" +
+        k x y region-text + ")" + a afail
+    then ;
+
+: embed-type (int int an)
+    ->{ owner o a }
+    owner a ats tget elts ->{ es }
+    es length 0 do i
+        i es @ ->{ e }
+        e ekind ek-embed = e off o = and if e ty ret then
+    loop
+    "invalid embedded element" a afail 0 ;
+
+: fields-type (int int an)
+    ->{ owner o a }
+    owner a ats tget elts ->{ es }
+    es length 0 do i
+        i es @ ->{ e }
+        e ekind ek-fields = e ekind ek-embeds = or e off o = and if e ty ret then
+    loop
+    "invalid array element" a afail 0 ;
+
+: instances (int parts)
+    ->{ et p }
+    as-empty ->{ out }
+    p pn 0 do i
+        out et i p pk @ i p pa @ i p pb @ i p pro @ aval-new as-insert ->out
+    loop
+    out ;
+
+# The regions of what is allocated in the arenas of a set: each a local
+# instance that may be written.
+: arenas-of ((aval array) an)
+    ->{ s a }
+    s length parts-new ->{ p }
+    s length 0 do i
+        i s @ ->{ v }
+        v rk v ra v rb v aro as-empty "an arena" a check-write
+        a bad? if p ret then
+        v rk r-frame = if
+            r-arena v ra v rb false p parts-push
+        else
+            "an arena (" v av-region-text + ") that is not a local instance" + a afail p ret
+        then
+    loop
+    p ;
+
+: stack1 ((aval array) ((aval array) array)) stk-cons ;
+: bool-on (((aval array) array)) t-bool as-of swap stk-cons ;
+: int-on (((aval array) array)) t-int as-of swap stk-cons ;
+: type-on (int ((aval array) array)) swap as-of swap stk-cons ;
+
+: embedded-array? (int an) ->{ t a } t a ats tget embedded ;
+
+# The abstract semantics of the primitives, by group: each gives the stack
+# after it, and false when it does not return.
+: aprim-stack (int int ((aval array) array) op an)
+    ->{ n pc st o a }
+    o opc ->{ c }
+    c p-dup = if st a apop ->{ x r }  a bad? if st false ret then  x x r stk-cons stk-cons true ret then
+    c p-drop = if st a apop nip true ret then
+    c p-swap = if
+        st a apop ->{ b r }  r a apop ->{ x r2 }  a bad? if st false ret then
+        x b r2 stk-cons stk-cons true ret
+    then
+    c p-over = if
+        st a apop ->[ b r ]  r a apop ->[ x r2 ]  a bad? if st false ret then
+        x b x r2 stk-cons stk-cons stk-cons true ret
+    then
+    c p-rot = c p-nrot = or if
+        st a apop ->{ z r }  r a apop ->[ b r2 ]  r2 a apop ->{ x r3 }  a bad? if st false ret then
+        c p-rot = if x z b r3 stk-cons stk-cons stk-cons else b x z r3 stk-cons stk-cons stk-cons then
+        true ret
+    then
+    c p-pick = c p-roll = or if
+        st a apop ->[ x r ]  a bad? if st false ret then
+        x a const-int ->{ k }  a bad? if st false ret then
+        k r length >= if k 1 + r length - a underflow  st false ret then
+        c p-pick = if k r @ r stk-cons else k r @ k r stk-erase stk-cons then true ret
+    then
+    c p-bnot = if 1 st a pop-n bool-on true ret then
+    # = <> and or xor eqv
+    2 st a pop-n bool-on true ;
+
+: aprim-arith (int int ((aval array) array) op an)
+    ->{ n pc st o a }
+    o opc ->{ c }
+    c p-int-bin = c p-int-shift = or if 2 st a pop-n int-on true ret then
+    c p-int-un = if 1 st a pop-n int-on true ret then
+    c p-int-cmp = if 2 st a pop-n bool-on true ret then
+    c p-int-divmod = if 2 st a pop-n int-on int-on true ret then
+    o oa 4 + ->{ wt }
+    c p-word-bin = c p-word-shift = or if wt 2 st a pop-n type-on true ret then
+    c p-word-un = if wt 1 st a pop-n type-on true ret then
+    c p-word-cmp = if 2 st a pop-n bool-on true ret then
+    c p-word-count = if 1 st a pop-n int-on true ret then
+    c p-word-divmod = if wt wt 2 st a pop-n type-on type-on true ret then
+    c p-mulx = if
+        o oa ik-width 64 = if "no widening multiplication for 64-bit types" a afail st false ret then
+        wt 1 + 2 st a pop-n type-on true ret
+    then
+    c p-mulhl = if o oa ik-unsigned 4 + wt 2 st a pop-n type-on type-on true ret then
+    # conv
+    o ob 0 < if t-int else o ob 4 + then 1 st a pop-n type-on true ;
+
+: aprim-type (int int ((aval array) array) op an)
+    ->{ n pc st o a }
+    o opc ->{ c }
+    c p-push-type = if o oa av-type as-single st stk-cons true ret then
+    c p-new = if
+        st a apop ->{ s r }  a bad? if st false ret then
+        as-empty ->{ out }
+        s length 0 do i
+            i s @ ->{ v }
+            v oft 0 < if "new on a type not known at compile time" a afail st false ret then
+            v oft ->{ t }
+            t a ats basic? if "cannot instantiate " t a atn + a afail st false ret then
+            t a ats tget state ts-closed <> if "type " t a atn + " is not defined" + a afail st false ret then
+            "new" a needs-heap  a bad? if st false ret then
+            n a anode-of afn ->{ f }
+            t r-heap f pc a init-object  a bad? if st false ret then
+            out t r-heap f pc false aval-new as-insert ->out
+        loop
+        out r stk-cons true ret
+    then
+    "types cannot be created or changed in compiled code" a afail st false ;
+
+: aprim-access (int int ((aval array) array) op an)
+    ->{ n pc st o a }
+    o opc ->{ c }
+    o oa ->{ owner }  o ob ->{ q }
+    c p-field-get = c p-fields-get = or if
+        st a apop ->{ obj r }
+        c p-fields-get = if r a apop nip ->r then
+        a bad? if st false ret then
+        c p-fields-get = if owner q a fields-type else 0 then ->{ ft }
+        a bad? if st false ret then
+        obj owner a parts-of ->{ p }  a bad? if st false ret then
+        as-empty ->{ out }
+        p pn 0 do i
+            c p-field-get = if c-field owner i p pk @ i p pa @ i p pb @ q ckey-new
+            else c-elems ft i p pk @ i p pa @ i p pb @ 0 ckey-new then
+            n pc a read-cell i p pro @ as-through ->{ got }
+            out got a ajoin ->out  a bad? if st false ret then
+        loop
+        out length 0 = if st false ret then
+        out r stk-cons true ret
+    then
+    c p-field-put = c p-fields-put = or if
+        st a apop ->[ obj r ]
+        c p-fields-put = if r a apop nip ->r then
+        r a apop ->{ v r2 }  a bad? if st false ret then
+        c p-fields-put = if owner q a fields-type else 0 then ->ft
+        a bad? if st false ret then
+        obj owner a parts-of ->p  a bad? if st false ret then
+        c p-field-put = if "field " owner q false a ats elt-name +
+        else "an element of field " owner q true a ats elt-name + then ->{ what }
+        p pn 0 do i
+            i p pk @ i p pa @ i p pb @ i p pro @ v what a check-write  a bad? if st false ret then
+            c p-field-put = if c-field owner i p pk @ i p pa @ i p pb @ q ckey-new
+            else c-elems ft i p pk @ i p pa @ i p pb @ 0 ckey-new then
+            v a join-cell  a bad? if st false ret then
+        loop
+        r2 true ret
+    then
+    c p-field-clear = c p-fields-clear = or if
+        st a apop ->[ obj r ]
+        c p-fields-clear = if r a apop nip ->r then
+        a bad? if st false ret then
+        obj owner a parts-of ->p  a bad? if st false ret then
+        c p-field-clear = if "field " owner q false a ats elt-name +
+        else "an element of field " owner q true a ats elt-name + then ->what
+        p pn 0 do i
+            i p pk @ i p pa @ i p pb @ i p pro @ as-empty what a check-write  a bad? if st false ret then
+        loop
+        r true ret
+    then
+    c p-field-test = c p-fields-test = or if
+        st a apop ->[ obj r ]
+        c p-fields-test = if r a apop nip ->r then
+        a bad? if st false ret then
+        obj owner a parts-of drop  a bad? if st false ret then
+        r bool-on true ret
+    then
+    c p-embed-ref = c p-embeds-ref = or if
+        st a apop ->[ obj r ]
+        c p-embeds-ref = if r a apop nip ->r then
+        a bad? if st false ret then
+        c p-embed-ref = if owner q a embed-type else owner q a fields-type then ->{ et }
+        a bad? if st false ret then
+        obj owner a parts-of ->p  a bad? if st false ret then
+        et p instances r stk-cons true ret
+    then
+    # arrayView
+    st a apop ->[ obj r ]  r a apop ->{ d r3 }  a bad? if st false ret then
+    o oc ->{ vty }
+    obj owner a parts-of ->p  a bad? if st false ret then
+    d vty a parts-of ->{ dp }  a bad? if st false ret then
+    "an array view of " vty a atn + ->what
+    dp pn 0 do j
+        j dp pk @ j dp pa @ j dp pb @ j dp pro @ as-empty what a check-write  a bad? if st false ret then
+        p pn 0 do i
+            i p pk @ i p pa @ i p pb @ j dp pk @ j dp pa @ j dp pb @ a check-storage
+            a bad? if st false ret then
+            c-view vty j dp pk @ j dp pa @ j dp pb @ 0 ckey-new
+            vty i p pk @ i p pa @ i p pb @ i p pro @ aval-new as-single a join-cell
+            a bad? if st false ret then
+        loop
+    loop
+    r3 true ;
+
+# ( e sto-k sto-a sto-b emb a -- ) The elements make puts in storage.
+: init-elements (int int int int bool an)
+    ->{ e k x y emb a }
+    emb if e k x y a init-object ret then
+    e restricted? if c-elems e k x y 0 ckey-new e as-of a join-cell then ;
+
+: aprim-array (int int ((aval array) array) op an)
+    ->{ n pc st o a }
+    o opc ->{ c }
+    o oa ->{ t }
+    "an array view of " t a atn + ->{ vwhat }
+    "an element of " t a atn + ->{ ewhat }
+    c p-arr-make = if
+        st a apop ->{ ar r }  r a apop nip ->r  a bad? if st false ret then
+        "make" a needs-heap  a bad? if st false ret then
+        t a elem-of ->{ e }  a bad? if st false ret then
+        t a embedded-array? ->{ emb }
+        ar t a parts-of ->{ p }  a bad? if st false ret then
+        n a anode-of afn ->{ f }
+        p pn 0 do i
+            i p pk @ i p pa @ i p pb @ i p pro @ as-empty vwhat a check-write  a bad? if st false ret then
+            # The elements go where the view is, if it is on the heap.
+            i p pk @ r-heap = if i p pk @ i p pa @ i p pb @ else r-heap f pc then ->{ k2 a2 b2 }
+            e k2 a2 b2 emb a init-elements  a bad? if st false ret then
+            c-view t i p pk @ i p pa @ i p pb @ 0 ckey-new t k2 a2 b2 false aval-new as-single a join-cell
+            a bad? if st false ret then
+        loop
+        ar r stk-cons true ret
+    then
+    c p-arr-make-in = if
+        st a apop ->{ arn r }  r a apop ->[ ar r ]  r a apop nip ->r  a bad? if st false ret then
+        t a elem-of ->e  a bad? if st false ret then
+        t a embedded-array? ->emb
+        arn a arenas-of ->{ ars }  a bad? if st false ret then
+        ar t a parts-of ->p  a bad? if st false ret then
+        p pn 0 do i
+            i p pk @ i p pa @ i p pb @ i p pro @ as-empty vwhat a check-write  a bad? if st false ret then
+            ars pn 0 do j
+                j ars pk @ j ars pa @ j ars pb @ i p pk @ i p pa @ i p pb @ a check-storage
+                a bad? if st false ret then
+                e j ars pk @ j ars pa @ j ars pb @ emb a init-elements  a bad? if st false ret then
+                c-view t i p pk @ i p pa @ i p pb @ 0 ckey-new
+                t j ars pk @ j ars pa @ j ars pb @ false aval-new as-single a join-cell
+                a bad? if st false ret then
+            loop
+        loop
+        ar r stk-cons true ret
+    then
+    c p-arr-sub = if
+        st a apop ->{ d r }  r a apop ->{ s r }  r a apop nip ->r  r a apop nip ->r
+        a bad? if st false ret then
+        s t a parts-of ->p  a bad? if st false ret then
+        as-empty ->{ stores }
+        p pn 0 do i
+            c-view t i p pk @ i p pa @ i p pb @ 0 ckey-new n pc a read-cell i p pro @ as-through
+            stores swap a ajoin ->stores  a bad? if st false ret then
+        loop
+        d t a parts-of ->{ dp }  a bad? if st false ret then
+        dp pn 0 do j
+            j dp pk @ j dp pa @ j dp pb @ j dp pro @ as-empty vwhat a check-write  a bad? if st false ret then
+            stores length 0 do i
+                i stores @ ->{ x }
+                x rk x ra x rb j dp pk @ j dp pa @ j dp pb @ a check-storage  a bad? if st false ret then
+            loop
+            c-view t j dp pk @ j dp pa @ j dp pb @ 0 ckey-new stores a join-cell  a bad? if st false ret then
+        loop
+        r true ret
+    then
+    c p-arr-copy = if
+        st a apop ->[ d r ]  r a apop ->[ s r ]  a bad? if st false ret then
+        t a elem-of ->e  a bad? if st false ret then
+        t a embedded-array? ->emb
+        # The storage the elements come from, with what it may be read as.
+        4 parts-new ->{ srcs }
+        s t a parts-of ->p  a bad? if st false ret then
+        p pn 0 do i
+            c-view t i p pk @ i p pa @ i p pb @ 0 ckey-new n pc a read-cell ->{ vs }
+            vs length 0 do j
+                j vs @ ->{ x }
+                x rk x ra x rb i p pro @ x aro or srcs parts-push
+            loop
+        loop
+        emb if e a part-keys else (ckey list) new ->{ one } c-elems e r-value 0 0 0 ckey-new one push one then ->{ keys }
+        d t a parts-of ->dp  a bad? if st false ret then
+        dp pn 0 do i
+            c-view t i dp pk @ i dp pa @ i dp pb @ 0 ckey-new n pc a read-cell ->vs
+            vs length 0 do j
+                j vs @ ->x
+                keys length 0 do kk
+                    kk keys @ ->{ key }
+                    as-empty ->{ v }
+                    srcs pn 0 do m
+                        key m srcs pk @ m srcs pa @ m srcs pb @ ckey-at n pc a read-cell m srcs pro @ as-through
+                        v swap a ajoin ->v  a bad? if st false ret then
+                    loop
+                    x rk x ra x rb i dp pro @ x aro or v ewhat a check-write  a bad? if st false ret then
+                    key x rk x ra x rb ckey-at v a join-cell  a bad? if st false ret then
+                loop
+            loop
+        loop
+        r true ret
+    then
+    c p-arr-is-init = c p-arr-length = or if
+        st a apop ->[ ar r ]  a bad? if st false ret then
+        ar t a parts-of drop  a bad? if st false ret then
+        c p-arr-is-init = if r bool-on else r int-on then true ret
+    then
+    c p-arr-is-elt-init = if
+        st a apop ->[ ar r ]  r a apop nip ->r  a bad? if st false ret then
+        ar t a parts-of drop  a bad? if st false ret then
+        r bool-on true ret
+    then
+    c p-arr-get = c p-arr-ref = or if
+        st a apop ->[ ar r ]  r a apop nip ->r  a bad? if st false ret then
+        t a elem-of ->e  a bad? if st false ret then
+        ar t a parts-of ->p  a bad? if st false ret then
+        as-empty ->{ out }
+        p pn 0 do i
+            c-view t i p pk @ i p pa @ i p pb @ 0 ckey-new n pc a read-cell ->vs
+            vs length 0 do j
+                j vs @ ->x
+                i p pro @ x aro or ->{ ro2 }
+                c p-arr-ref = if
+                    out e x rk x ra x rb ro2 aval-new as-insert ->out
+                else
+                    c-elems e x rk x ra x rb 0 ckey-new n pc a read-cell ro2 as-through
+                    out swap a ajoin ->out  a bad? if st false ret then
+                then
+            loop
+        loop
+        out length 0 = if st false ret then
+        out r stk-cons true ret
+    then
+    # arrPut and arrClear
+    st a apop ->[ ar r ]  r a apop nip ->r
+    c p-arr-put = if r a apop ->{ v r4 } else as-empty r ->[ v r4 ] then
+    a bad? if st false ret then
+    c p-arr-put = if t a elem-of else 0 then ->e  a bad? if st false ret then
+    ar t a parts-of ->p  a bad? if st false ret then
+    p pn 0 do i
+        c-view t i p pk @ i p pa @ i p pb @ 0 ckey-new n pc a read-cell ->vs
+        vs length 0 do j
+            j vs @ ->x
+            x rk x ra x rb i p pro @ x aro or v ewhat a check-write  a bad? if st false ret then
+            c p-arr-put = if
+                c-elems e x rk x ra x rb 0 ckey-new v a join-cell  a bad? if st false ret then
+            then
+        loop
+    loop
+    r4 true ;
+
+: aprim-misc (int int ((aval array) array) op an)
+    ->{ n pc st o a }
+    o opc ->{ c }
+    c p-to-string = c p-str-concat = or if
+        c p-to-string = if "building a string" else "string concatenation" then n pc a new-string ->{ s }
+        a bad? if st false ret then
+        c p-to-string = if 1 else 2 then st a pop-n ->{ r }  a bad? if st false ret then
+        s r stk-cons true ret
+    then
+    c p-type-of = if
+        st a apop ->{ s r }  a bad? if st false ret then
+        s as-types ->{ tl }
+        as-empty ->{ out }
+        tl length 0 do i  out i tl @ av-type as-insert ->out  loop
+        out r stk-cons true ret
+    then
+    c p-is-subtype = if 2 st a pop-n bool-on true ret then
+    c p-readonly = c p-freeze = or if
+        st a apop ->[ s r ]  a bad? if st false ret then
+        s as-readonly r stk-cons true ret
+    then
+    c p-new-in = if
+        st a apop ->{ ar r }  r a apop ->[ s r ]  a bad? if st false ret then
+        ar a arenas-of ->{ ars }  a bad? if st false ret then
+        as-empty ->{ out }
+        ars pn 0 do j
+            s length 0 do i
+                i s @ ->{ v }
+                v oft 0 < if "new-in on a type not known at compile time" a afail st false ret then
+                v oft ->{ t }
+                t a ats basic? t a ats arena? or if "cannot instantiate " t a atn + " in an arena" + a afail st false ret then
+                t a ats tget state ts-closed <> if "type " t a atn + " is not defined" + a afail st false ret then
+                t j ars pk @ j ars pa @ j ars pb @ a init-object  a bad? if st false ret then
+                out t j ars pk @ j ars pa @ j ars pb @ false aval-new as-insert ->out
+            loop
+        loop
+        out r stk-cons true ret
+    then
+    c p-arena-type = if "types cannot be created or changed in compiled code" a afail st false ret then
+    c p-copy = if
+        o oa ->{ t }
+        st a apop ->{ d r }  r a apop ->[ s r ]  a bad? if st false ret then
+        s t a parts-of ->{ srcs }  a bad? if st false ret then
+        t a part-keys ->{ keys }
+        d t a parts-of ->{ dp }  a bad? if st false ret then
+        "a copy of " t a atn + ->{ what }
+        dp pn 0 do i
+            keys length 0 do kk
+                kk keys @ ->{ key }
+                as-empty ->{ v }
+                srcs pn 0 do m
+                    key m srcs pk @ m srcs pa @ m srcs pb @ ckey-at n pc a read-cell m srcs pro @ as-through
+                    v swap a ajoin ->v  a bad? if st false ret then
+                loop
+                i dp pk @ i dp pa @ i dp pb @ i dp pro @ v what a check-write  a bad? if st false ret then
+                key i dp pk @ i dp pa @ i dp pb @ ckey-at v a join-cell  a bad? if st false ret then
+            loop
+        loop
+        r true ret
+    then
+    c p-fail = c p-exit = or if st false ret then
+    c p-print = c p-println = or c p-write-byte = or c p-write-error-byte = or if
+        1 st a pop-n true ret
+    then
+    c p-read-byte = if t-u8 st type-on true ret then
+    c p-at-eof = if st bool-on true ret then
+    c p-yield = if st true ret then
+    # callExtern
+    o oa a aw externs length >= if "invalid extern" a afail st false ret then
+    o oa a aw externs @ ->{ x }
+    o ob st a pop-n ->{ rest }  a bad? if st false ret then
+    x xresults ->{ res }
+    rest  res length 0 do i  i res @ swap type-on  loop
+    true ;
+
+# ( n pc st o a -- st' returns ) A primitive.
+: aprim (int int ((aval array) array) op an)
+    ->{ n pc st o a }
+    o opc ->{ c }
+    c p-arr-make-in = if n pc st o a aprim-array ret then
+    c 31 < if n pc st o a aprim-stack ret then
+    c 45 < if n pc st o a aprim-arith ret then
+    c 50 < if n pc st o a aprim-type ret then
+    c 61 < if n pc st o a aprim-access ret then
+    c 71 < if n pc st o a aprim-array ret then
+    c 91 < if n pc st o a aprim-misc ret then
+    c 96 < if "locals of an automatic context are not part of compiled code" a afail st false ret then
+    "interpreter primitives cannot be compiled" a afail st false ;
+
+# ----------------------------------------------------------------------------
+# Calls
+
+# The functions a call may resolve to, with the stack narrowed for each.
+struct targets
+    tfn (int list)
+    tstack (((aval array) array) list)
+end
+
+# ( f st w -- targets msg ) Resolves a call of f for every combination of
+# the types its arguments may have (spec's resolveCallIn).
+: resolve-targets (fname ((aval array) array) world)
+    ->{ fnr st w }
+    targets new ->{ out }  (int list) new out ->tfn  (((aval array) array) list) new out ->tstack
+    fnr regs length 0 = if out "no such function: " fnr name + ret then
+    fnr arity st length min ->{ k }
+    # The types of each of the top k slots, bottom first.
+    ((int list) list) new ->{ tys }
+    k 0 do i  k 1 - i - st @ as-types tys push  loop
+    # Every combination, the first slot varying slowest.
+    true ->{ any }
+    k 0 do i  i tys @ length 0 = if false ->any then  loop
+    ((int list) list) new ->{ sets }
+    (int list) new ->{ fns }
+    k (int array) new make ->{ digits }
+    any if
+        begin
+            k (int array) new make ->{ combo }
+            k 0 do i  i digits @ i tys @ @ i combo ->@  loop
+            # What the call resolves to, as the machine caches it (resolve).
+            k 4 <= w wtypes tcount 32767 < and ->{ cacheable }
+            0 ->{ key }
+            cacheable if
+                w stamp ->{ st0 }
+                fnr stamp st0 <> if  fnr cache clear  st0 fnr ->stamp  then
+                k 0 do i  key 32768 * i combo @ 1 + + ->key  loop
+            then
+            -1 ->{ f }  "" ->{ msg }
+            cacheable if -1 key fnr cache get-or ->f then
+            f 0 < if
+                fnr combo w wtypes resolve-call ->[ f msg ]
+                msg length 0 > if out msg ret then
+                cacheable if f key fnr cache ->@ then
+            then
+            -1 ->{ at }
+            fns length 0 do i  i fns @ f = if i ->at then  loop
+            at 0 < if
+                fns length ->at  f fns push
+                k 0 do i  (int list) new ->{ one } i combo @ one push  one sets push  loop
+            then
+            at 0 >= if
+                k 0 do i
+                    at k * i + sets @ ->{ ss }
+                    false ->{ has }
+                    ss length 0 do j  j ss @ i combo @ = if true ->has then  loop
+                    has ifnot i combo @ ss push then
+                loop
+            then
+            # The next combination: the last slot fastest.
+            k ->{ p }  false ->{ done }
+            begin p 0 > done not and while
+                p 1 - ->p
+                p digits @ 1 + ->{ dv }
+                dv p tys @ length < if dv p digits ->@  true ->done else 0 p digits ->@ then
+            repeat
+            done not
+        until
+    then
+    fns length 0 do q
+        q fns @ out tfn push
+        st length ((aval array) array) new make ->{ nar }
+        st length 0 do i
+            i st @ ->{ s }
+            i k < if
+                q k * k 1 - i - + sets @ ->{ allowed }
+                as-empty ->{ f2 }
+                s length 0 do j
+                    false ->{ ok }
+                    allowed length 0 do m  m allowed @ j s @ aty = if true ->ok then  loop
+                    ok if f2 j s @ as-insert ->f2 then
+                loop
+                f2 i nar ->@
+            else
+                s i nar ->@
+            then
+        loop
+        nar out tstack push
+    loop
+    out "" ;
+
+# ( n pc tg a -- ) Enters every target of a call, and takes back what each
+# returns.
+: call-targets (int int targets an)
+    ->{ n pc tg a }
+    pc n a anode-of states @ ->{ st }
+    tg tfn length 0 do i
+        i tg tfn @ ->{ f }
+        i tg tstack @ ->{ stack }
+        f a aw wfns @ ->{ fc }
+        fc fbody? if
+            n pc f fc fbody stack a enter ->{ k }  a bad? if ret then
+            k a anode-of ->{ y }
+            y ret? if
+                n pc 1 + st y aret y akey length stack stk-drop stk-append with-stack a propagate
+                a bad? if ret then
+            then
+        else
+            n pc stack fc fprim a aprim ->{ r more }  a bad? if ret then
+            more if n pc 1 + st r with-stack a propagate  a bad? if ret then then
+        then
+    loop ;
+
+# ----------------------------------------------------------------------------
+# Visiting an opcode
+
+: visit (int int an)
+    ->{ n pc a }
+    n a anode-of ->{ x }
+    x stale if ret then
+    pc x states @? ifnot ret then
+    pc x states @ ->{ st }
+    st fstack ->{ stack }
+    pc x acode ops length >= if "opcode index out of range" a afail ret then
+    pc x acode ops @ ->{ o }
+    o opc ->{ c }
+    x acode embed-types length ->{ ne }
+    c op-const = if
+        o ob ^u8 o oa ^i64 o oobj a abs-value ->{ v }  a bad? if ret then
+        o ob ^u8 ref-kind? if
+            # Literal byte strings are views of static storage.
+            o oobj tag h-array = if
+                c-view o oobj ty r-static 0 0 0 ckey-new o oobj ty r-static 0 0 false aval-new as-single
+                a join-cell  a bad? if ret then
+            then
+        then
+        n pc 1 + st v as-single stack stk-cons with-stack a propagate ret
+    then
+    c op-getlocal = if
+        o oa st funinit @ if "local variable " o oa to-string + " may be read before it is written" + a afail ret then
+        n pc 1 + st o oa st flocals @ stack stk-cons with-stack a propagate ret
+    then
+    c op-putlocal = if
+        stack a apop ->{ v r }  a bad? if ret then
+        o ob t-object <> if
+            v length 0 do i
+                i v @ aty o ob a ats subtype? ifnot
+                    "a " i v @ aty a atn + " may be written into a local of type " + o ob a atn + a afail ret
+                then
+            loop
+        then
+        st flocals length ((aval array) array) new make ->{ lo }  st flocals lo copy  v o oa lo ->@
+        st funinit length (bool array) new make ->{ un }  st funinit un copy  false o oa un ->@
+        n pc 1 + r lo un fstate-new a propagate ret
+    then
+    c op-getlocalidx = if
+        stack a apop nip ->{ r }  a bad? if ret then
+        o oa x acode arrays @ ->{ la }
+        c-elems la la-elem r-frame n ne o oa + 0 ckey-new n pc a read-cell ->{ got }
+        got length 0 > if n pc 1 + st got r stk-cons with-stack a propagate then
+        ret
+    then
+    c op-putlocalidx = if
+        stack a apop nip ->r  r a apop ->[ v r ]  a bad? if ret then
+        o ob t-object <> if
+            v length 0 do i
+                i v @ aty o ob a ats subtype? ifnot
+                    "a " i v @ aty a atn + " may be written into a local array of type " + o ob a atn + a afail ret
+                then
+            loop
+        then
+        r-frame n ne o oa + false v "a local array" a check-write  a bad? if ret then
+        c-elems o oa x acode arrays @ la-elem r-frame n ne o oa + 0 ckey-new v a join-cell  a bad? if ret then
+        n pc 1 + st r with-stack a propagate ret
+    then
+    c op-reflocal = if
+        o oa x acode embed-types @ r-frame n o oa false aval-new as-single ->{ sv }
+        n pc 1 + st sv stack stk-cons with-stack a propagate ret
+    then
+    c op-reflocalidx = if
+        stack a apop nip ->r  a bad? if ret then
+        o oa x acode arrays @ la-elem r-frame n ne o oa + false aval-new as-single ->sv
+        n pc 1 + st sv r stk-cons with-stack a propagate ret
+    then
+    c op-viewlocal = if
+        stack a apop ->{ d r2 }  a bad? if ret then
+        ne o oa + ->{ slot }
+        d o ob a parts-of ->{ dp }  a bad? if ret then
+        "an array view of " o ob a atn + ->{ what }
+        dp pn 0 do j
+            j dp pk @ j dp pa @ j dp pb @ j dp pro @ as-empty what a check-write  a bad? if ret then
+            r-frame n slot j dp pk @ j dp pa @ j dp pb @ a outlives? ifnot
+                "an array view (" j dp pk @ j dp pa @ j dp pb @ region-text + ") may outlive the local array it views" +
+                a afail ret
+            then
+            c-view o ob j dp pk @ j dp pa @ j dp pb @ 0 ckey-new o ob r-frame n slot false aval-new as-single
+            a join-cell  a bad? if ret then
+        loop
+        n pc 1 + st r2 with-stack a propagate ret
+    then
+    c op-jump = if n o oa st a propagate ret then
+    c op-jumpif = c op-jumpifnot = or if
+        stack a apop ->{ cnd r3 }  a bad? if ret then
+        cnd t-bool a expect-only  a bad? if ret then
+        n pc 1 + st r3 with-stack a propagate  a bad? if ret then
+        n o oa st r3 with-stack a propagate ret
+    then
+    c op-ret = if
+        stack length 0 do i
+            i stack @ ->{ s }
+            s length 0 do j
+                j s @ ->{ v }
+                v rk owner? if
+                    n v ra a ancestor? if
+                        "a reference to a local instance of " x acode bname + ", or to what its arenas hold, may be returned from it" +
+                        a afail ret
+                    then
+                then
+            loop
+        loop
+        x ret? if
+            x aret ->{ old }
+            old length stack length <> if x acode bname " returns stacks of different depths" + a afail ret then
+            stack length ((aval array) array) new make ->{ merged }
+            stack length 0 do i
+                i old @ i stack @ a ajoin i merged ->@  a bad? if ret then
+            loop
+        else
+            stack ->merged
+        then
+        x ret? if x aret merged stk= else false then ifnot
+            true x ->ret?  merged x ->aret
+            x sites-n length 0 do i  i x sites-n @ i x sites-pc @ a enqueue  loop
+        then
+        ret
+    then
+    c op-call = if
+        o ofn arity ->{ need }
+        stack length need < if n a can-deepen? if need stack length - a underflow ret then then
+        o ofn stack a aw resolve-targets ->{ tg msg }
+        msg length 0 > if msg a afail ret then
+        n pc tg a call-targets ret
+    then
+    c op-callfn = if
+        targets new ->{ one }  (int list) new one ->tfn  (((aval array) array) list) new one ->tstack
+        o oa one tfn push  stack one tstack push
+        n pc one a call-targets ret
+    then
+    n pc stack o a aprim ->{ r more }  a bad? if ret then
+    more if n pc 1 + st r with-stack a propagate then ;
+
+# ----------------------------------------------------------------------------
+# The worklist
+
+# ( o a -- s ) An opcode, for messages, as the code dump writes it.
+: op-text (op an)
+    ->{ o a }
+    a aw dumper-new ->{ d }  true d ->anon
+    o d dump-op ;
+
+# ( n a -- ) Reports progress on standard error: what the analysis has
+# done so far, and the function of node n, just visited.
+: report (int an)
+    ->{ n a }
+    buffer new ->{ out }
+    "t1kc: analysis: " out append  a steps out append  " visits, " out append
+    a nodes length out append  " nodes (" out append  a superseded out append
+    " superseded), " out append  a queue length out append  " queued, " out append
+    a cell-order length out append  " cells, at " out append  n a anode-of acode bname out append
+    # Compiled, the line reaches the error port when the program returns to
+    # its host: yield does.
+    out to-string error-line  yield ;
+
+# ( a -- ) Runs the worklist to its fixed point, or to an error.
+: run-analysis (an)
+    ->{ a }
+    a limit 0 do i
+        a queue length 0 = if ret then
+        a queue pop ->{ q }
+        q a queued Z->@
+        a steps 1 + a ->steps
+        q unpack-n ->{ n }  q unpack-pc ->{ pc }
+        n pc a visit
+        a under 0 > if
+            a under ->{ extra }
+            0 a ->under
+            n extra a deepen
+        then
+        a progress 0 > if a steps a progress % 0 = else false then if n a report then
+        a err length 0 > if
+            n a anode-of ->{ x }
+            pc x acode ops length < if pc x acode ops @ a op-text else "?" then ->{ otext }
+            "in " x acode bname + ", at opcode " + pc to-string + " (" + otext + "): " + a err + ->{ msg }
+            x site-n ->{ c }  x site-pc ->{ cpc }
+            a nodes length 0 do j
+                c 0 >= if
+                    c a anode-of ->{ y }
+                    msg "\n  called from " + y acode bname + ", at opcode " + cpc to-string + ->msg
+                    y site-pc ->cpc  y site-n ->c
+                then
+            loop
+            msg a ->err
+            ret
+        then
+    loop
+    "the analysis did not converge within " a limit to-string + " opcode visits" + a ->err ;

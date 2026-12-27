@@ -90,19 +90,6 @@ def slot (m : Machine) : Slot → DumpM String
   | some v => value m v
   | none => return "uninitialized"
 
-/-- Lean's rendering of a value, without the namespaces of its names. -/
-def bare {α : Type} [Repr α] (x : α) : String := Id.run do
-  let s := reprStr x
-  let mut out := ""
-  let mut word := ""
-  for c in s.toList do
-    if c.isAlphanum || c == '.' || c == '_' then word := word.push c
-    else
-      out := out ++ ((word.splitOn ".").getLast!)
-      word := ""
-      out := out.push c
-  return out ++ ((word.splitOn ".").getLast!)
-
 def prim (m : Machine) (p : Prim) : DumpM String := do
   let tn := m.types.name
   match p with
@@ -135,7 +122,7 @@ def prim (m : Machine) (p : Prim) : DumpM String := do
   | .chunkGet c n => return s!"chunkGet {← obj c} {n}"
   | .chunkPut c t => return s!"chunkPut {← obj c} {tn t}"
   | .chunkView c aty => return s!"chunkView {← obj c} {tn aty}"
-  | p => return bare p
+  | p => return Analysis.bare p
 
 /-- The name and parameters of every registered function. -/
 def registrations (m : Machine) : Std.HashMap FnId String := Id.run do

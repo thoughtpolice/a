@@ -133,6 +133,8 @@ typedef struct {
 	int overflow;
 	t1k_block *free;
 	size_t used;		/* bytes in blocks in use */
+	size_t since;		/* bytes allocated since the last collection */
+	size_t budget;		/* what since may reach before the next one */
 	size_t collections;
 	size_t rescans;		/* heap scans after the mark stack overflowed */
 } t1k_heap_state;

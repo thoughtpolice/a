@@ -1,0 +1,697 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# After the worklist (analysis.t1): the call graph's order, the law of
+# exclusivity and the check of freeze on the fixed point, the analysis of
+# an entry point, and the dump of what it found (spec's order,
+# checkExclusivity, checkFreeze and analyze in T1k.Analysis.Flow, and
+# Dump.analysis).
+#
+# Lists of regions hold them packed in an int (region-pack).
+
+: region-pack (int int int) ->{ k x y } k 44 << x 22 << or y or ;
+: rp-k (int) 44 >> ;
+: rp-a (int) 22 >> 4194303 and ;
+: rp-b (int) 4194303 and ;
+: rp-text (int) ->{ r } r rp-k r rp-a r rp-b region-text ;
+: rp-owner? (int) rp-k owner? ;
+
+: contains-int? ((int list) int)
+    ->{ l x }
+    l length 0 do i  i l @ x = if true ret then  loop
+    false ;
+
+# ( l -- l' ) The first occurrence of each, in order.
+: erase-dups ((int list))
+    ->{ l }
+    (int list) new ->{ out }
+    l length 0 do i  out i l @ contains-int? ifnot i l @ out push then  loop
+    out ;
+
+# ( a b -- ) Appends the elements of a list to another.
+: append-ints ((int list) (int list)) ->{ from into } from length 0 do i  i from @ into push  loop ;
+
+# ( x a -- ns ) The children of a node in the order of the code: by call
+# opcode, then function.
+: calls-sorted (anode)
+    ->{ x }
+    (int list) new ->{ idx }
+    x ch-pc length 0 do i  i idx push  loop
+    # Insertion sort: children are few.
+    idx length 1 max 1 do i
+        i idx @ ->{ v }
+        i ->{ j }
+        begin
+            j 0 > if
+                j 1 - idx @ ->{ u }
+                u x ch-pc @ v x ch-pc @ >  u x ch-pc @ v x ch-pc @ = u x ch-fn @ v x ch-fn @ > and  or
+            else false then
+        while
+            j 1 - idx @ j idx ->@  j 1 - ->j
+        repeat
+        v j idx ->@
+    loop
+    idx ;
+
+# ( a -- order msg ) The nodes the entry point reaches through the calls as
+# they stand, each before those it calls; a call back to a node that
+# entered it is recursion.
+: call-order (an)
+    ->{ a }
+    a nodes length ->{ n }
+    n (int array) new make ->{ mark }
+    1 0 mark ->@
+    (int list) new ->{ post }
+    (int list) new ->{ tn }  (int list) new ->{ tj }
+    0 tn push  0 tj push
+    begin tn length 0 > while
+        tn length 1 - ->{ top }
+        top tn @ ->{ i }  top tj @ ->{ j }
+        i a anode-of ->{ x }
+        x calls-sorted ->{ cs }
+        j cs length < if
+            j 1 + top tj ->@
+            j cs @ x ch-node @ ->{ k }
+            k a anode-of stale ifnot
+                k mark @ 0 = if
+                    1 k mark ->@  k tn push  0 tj push
+                else k mark @ 1 = if
+                    post "unbounded recursion through " k a anode-of acode bname + " (the call graph must be acyclic)" + ret
+                then then
+            then
+        else
+            2 i mark ->@  i post push  tn pop drop  tj pop drop
+        then
+    repeat
+    (int list) new ->{ out }
+    post length ->{ q }
+    begin q 0 > while  q 1 - ->q  q post @ out push  repeat
+    out "" ;
+
+# ----------------------------------------------------------------------------
+# The law of exclusivity (docs/design.md, section 4.4)
+
+# ( st o -- n ) How many stack slots a primitive takes or reads.
+: consumes (((aval array) array) op)
+    ->{ st o }
+    o opc ->{ c }
+    c p-pick = c p-roll = or if
+        st length 0 > if 0 st @ length 1 = else false then if
+            0 0 st @ @ ->{ v }
+            v haslit if v lit ^int 0 max 2 + ret then
+        then
+        st length ret
+    then
+    c p-call-extern = if o ob ret then
+    c p-arr-sub = if 4 ret then
+    c p-rot = c p-nrot = or c p-fields-put = or c p-arr-put = or c p-arr-make-in = or if 3 ret then
+    c p-swap = c p-over = or c p-eq = or c p-ne = or c p-band = or c p-bor = or c p-bxor = or
+    c p-beqv = or c p-int-bin = or c p-int-cmp = or c p-int-shift = or c p-int-divmod = or
+    c p-word-bin = or c p-word-cmp = or c p-word-shift = or c p-word-divmod = or c p-arr-copy = or
+    c p-mulx = or c p-mulhl = or c p-is-subtype = or c p-field-put = or c p-fields-get = or
+    c p-fields-clear = or c p-copy = or c p-fields-test = or c p-embeds-ref = or c p-array-view = or
+    c p-arr-make = or c p-arr-get = or c p-arr-ref = or c p-arr-clear = or c p-arr-is-elt-init = or
+    c p-str-concat = or c p-new-in = or if 2 ret then
+    c p-dup = c p-drop = or c p-bnot = or c p-int-un = or c p-word-un = or c p-word-count = or
+    c p-conv = or c p-new = or c p-to-string = or c p-type-of = or c p-field-get = or
+    c p-field-clear = or c p-field-test = or c p-embed-ref = or c p-arr-is-init = or
+    c p-arr-length = or c p-fail = or c p-print = or c p-println = or c p-write-byte = or
+    c p-write-error-byte = or c p-exit = or c p-readonly = or c p-freeze = or c p-arena-type = or
+    if 1 ret then
+    0 ;
+
+# ( s out -- ) The frame regions a set refers to, appended.
+: places-into ((aval array) (int list))
+    ->{ s out }
+    s length 0 do i
+        i s @ ->{ v }
+        v rk r-frame = if v rk v ra v rb region-pack out push then
+    loop ;
+
+# ( s out -- ) The regions of a set that die with a call, appended.
+: framed-into ((aval array) (int list))
+    ->{ s out }
+    s length 0 do i
+        i s @ ->{ v }
+        v rk owner? if v rk v ra v rb region-pack out push then
+    loop ;
+
+# ( a -- es ) Regions reached from others through the abstract heap.
+: region-edges (an)
+    ->{ a }
+    (int (int list) map) new ->{ es }
+    a cell-order length 0 do i
+        i a cell-order @ ->{ x }
+        x crk owner? if
+            x crk x cra x crb region-pack ->{ from }
+            from es @? ifnot (int list) new from es ->@ then
+            x a cell-set from es @ framed-into
+        then
+    loop
+    es ;
+
+# ( es s -- seen ) The places and arena regions reachable from a set.
+: reach ((int (int list) map) (aval array))
+    ->{ es s }
+    (int list) new ->{ seen }
+    (int list) new ->{ todo }
+    # todo as a stack, its head on top: framed in reverse.
+    (int list) new ->{ fr0 }  s fr0 framed-into
+    fr0 length ->{ q }  begin q 0 > while  q 1 - ->q  q fr0 @ todo push  repeat
+    begin todo length 0 > while
+        todo pop ->{ r }
+        seen r contains-int? ifnot
+            r seen push
+            r es @? if
+                r es @ ->{ more }
+                more length ->q
+                begin q 0 > while  q 1 - ->q  q more @ todo push  repeat
+            then
+        then
+    repeat
+    seen ;
+
+# ( o st a -- targets ) The primitives a call opcode may run, each with the
+# stack it gets: their ops, and the stacks.
+struct ptargets
+    pops (op list)
+    pstacks (((aval array) array) list)
+end
+
+: prim-targets (op ((aval array) array) an)
+    ->{ o st a }
+    ptargets new ->{ out }  (op list) new out ->pops  (((aval array) array) list) new out ->pstacks
+    o opc op-call = o opc op-callfn = or ifnot out ret then
+    targets new ->{ tg }  (int list) new tg ->tfn  (((aval array) array) list) new tg ->tstack
+    o opc op-call = if
+        o ofn st a aw resolve-targets ->{ found msg }
+        msg length 0 > if out ret then
+        found ->tg
+    else
+        o oa tg tfn push  st tg tstack push
+    then
+    tg tfn length 0 do i
+        i tg tfn @ a aw wfns @ ->{ fc }
+        fc fbody? ifnot  fc fprim out pops push  i tg tstack @ out pstacks push  then
+    loop
+    out ;
+
+# ( stack o a out -- ) The places a primitive writes, appended.
+: prim-writes (((aval array) array) op an (int list))
+    ->{ stack o a out }
+    o opc ->{ c }
+    c p-field-put = c p-field-clear = or c p-fields-put = or c p-fields-clear = or
+    c p-arr-make = or c p-arr-sub = or c p-copy = or if
+        stack length 0 > if 0 stack @ out places-into then ret
+    then
+    c p-array-view = c p-arr-make-in = or if
+        stack length 1 > if 1 stack @ out places-into then ret
+    then
+    c p-arr-put = c p-arr-clear = or c p-arr-copy = or if
+        stack length 0 > if
+            0 stack @ ->{ s }
+            s length 0 do i
+                i s @ ->{ v }
+                c-view o oa v rk v ra v rb 0 ckey-new a cell-set out places-into
+            loop
+        then
+        ret
+    then
+    c p-call-extern = if
+        o ob 0 do i  i stack length < if i stack @ out places-into then  loop
+    then ;
+
+# ( st n code o a out -- ) The places an opcode writes, appended.
+: op-writes (fstate int body op an (int list))
+    ->{ st n code o a out }
+    o opc ->{ c }
+    c 16 >= if st fstack o a out prim-writes ret then
+    c op-call = c op-callfn = or if
+        o st fstack a prim-targets ->{ pt }
+        pt pops length 0 do i  i pt pstacks @ i pt pops @ a out prim-writes  loop
+        ret
+    then
+    c op-viewlocal = if st fstack length 0 > if 0 st fstack @ out places-into then ret then
+    c op-putlocalidx = if r-frame n code embed-types length o oa + region-pack out push then ;
+
+: check-exclusivity ((int list) an)
+    ->{ order a }
+    a region-edges ->{ es }
+    a nodes length ->{ nn }
+    nn ((int list) array) new make ->{ wr }
+    nn (int array) new make ->{ cons }
+    nn 0 do i  (int list) new i wr ->@  loop
+    # Write sets and consumed depths, the nodes called first.
+    order length ->{ q }
+    begin q 0 > while
+        q 1 - ->q
+        q order @ ->{ ni }
+        ni a anode-of ->{ x }
+        0 x states @? if 0 x states @ fstack length else 0 then ->{ entry }
+        # The parts of the write set, the first made last.
+        ((int list) list) new ->{ segs }
+        entry ->{ low }
+        x acode ops length 0 do pc
+            pc x states @? if
+                pc x states @ ->{ st }
+                pc x acode ops @ ->{ o }
+                (int list) new ->{ seg }
+                st ni x acode o a seg op-writes  seg segs push
+                o opc ->{ c }
+                0 ->{ need }
+                c 16 >= if st fstack o consumes ->need then
+                c op-putlocal = c op-getlocalidx = or c op-reflocalidx = or c op-viewlocal = or
+                c op-jumpif = or c op-jumpifnot = or if 1 ->need then
+                c op-putlocalidx = if 2 ->need then
+                c op-call = c op-callfn = or if
+                    0 ->need
+                    x ch-pc length 0 do j
+                        j x ch-pc @ pc = if need j x ch-node @ cons @ max ->need then
+                    loop
+                    o st fstack a prim-targets ->{ pt }
+                    pt pops length 0 do j  need j pt pstacks @ j pt pops @ consumes max ->need  loop
+                then
+                st fstack length ->{ sl }
+                low  sl need sl min -  min ->low
+            then
+        loop
+        x ch-node length 0 do j  j x ch-node @ wr @ segs push  loop
+        (int list) new ->{ w }
+        segs length ->{ m }
+        begin m 0 > while  m 1 - ->m  m segs @ w append-ints  repeat
+        w erase-dups ni wr ->@
+        entry low - ni cons ->@
+    repeat
+    # At each call, each written place of a caller is reached from one slot.
+    order length 0 do oi
+        oi order @ ->ni
+        ni a anode-of ->x
+        x ch-node length 0 do j
+            j x ch-node @ ->{ k }
+            k a anode-of ->{ y }
+            0 y states @? if
+                0 y states @ fstack k cons @ swap stk-take ->{ slots }
+                ((int list) list) new ->{ reached }
+                slots length 0 do si  es si slots @ reach reached push  loop
+                k wr @ ->{ ws }
+                ws length 0 do pi
+                    pi ws @ ->{ p }
+                    0 ->{ hits }
+                    reached length 0 do ri  ri reached @ p contains-int? if hits 1 + ->hits then  loop
+                    hits 2 >= if
+                        j x ch-fn @ a aw wfns @ fnm ->{ fname }
+                        "exclusivity: " fname + ", called from " + x acode bname + ", writes the local instance " +
+                        p rp-text + ", which it may reach through two of its arguments" + ret
+                    then
+                loop
+            then
+        loop
+    loop
+    "" ;
+
+# ----------------------------------------------------------------------------
+# Freezing (docs/design.md, section 4.4)
+
+# The locals, and local instances and arrays, a function may use from each
+# opcode on (and one entry past the end, for nothing).
+struct live
+    lv-locals ((bool array) array)
+    lv-slots ((bool array) array)
+end
+
+: bools (int) (bool array) new make ;
+
+: live-of (((bool array) array) ((bool array) array))
+    ->{ lo sl } live new ->{ lv }  lo lv ->lv-locals  sl lv ->lv-slots  lv ;
+
+: bools= ((bool array) (bool array))
+    ->{ x y }
+    x length 0 do i  i x @ i y @ <> if false ret then  loop
+    true ;
+
+: liveness (body)
+    ->{ c }
+    c ops length ->{ n }
+    c local-types length ->{ nl }
+    c embed-types length ->{ ne }
+    ne c arrays length + ->{ nsl }
+    n 1 + ((bool array) array) new make ->{ lo }
+    n 1 + ((bool array) array) new make ->{ sl }
+    n 1 + 0 do i  nl bools i lo ->@  nsl bools i sl ->@  loop
+    nl nsl + n * 2 + 0 do round
+        false ->{ changed }
+        n 0 do k
+            n 1 - k - ->{ pc }
+            pc c ops @ ->{ o }
+            o opc ->{ op }
+            (int list) new ->{ succs }
+            op op-ret = ifnot
+                op op-jump = if o oa succs push else
+                    pc 1 + succs push
+                    op op-jumpif = op op-jumpifnot = or if o oa succs push then
+                then
+            then
+            nl bools ->{ l }  nsl bools ->{ sv }
+            succs length 0 do j
+                j succs @ ->{ s }
+                s n <= if
+                    nl 0 do b  b l @ b s lo @ @ or b l ->@  loop
+                    nsl 0 do b  b sv @ b s sl @ @ or b sv ->@  loop
+                then
+            loop
+            op op-getlocal = if true o oa l ->@ then
+            op op-putlocal = if false o oa l ->@ then
+            op op-reflocal = if true o oa sv ->@ then
+            op op-getlocalidx = op op-putlocalidx = or op op-reflocalidx = or op op-viewlocal = or if
+                true ne o oa + sv ->@
+            then
+            l pc lo @ bools= sv pc sl @ bools= and ifnot
+                l pc lo ->@  sv pc sl ->@  true ->changed
+            then
+        loop
+        changed ifnot lo sl live-of ret then
+    loop
+    lo sl live-of ;
+
+# ( a -- cs ) The values each region's cells may hold, the cells in the
+# order they were made.
+: region-contents (an)
+    ->{ a }
+    (int (aval list) map) new ->{ cs }
+    a cell-order length 0 do i
+        i a cell-order @ ->{ x }
+        x crk x cra x crb region-pack ->{ from }
+        from cs @? ifnot (aval list) new from cs ->@ then
+        from cs @ ->{ l }
+        x a cell-set ->{ v }
+        v length 0 do j  j v @ l push  loop
+    loop
+    cs ;
+
+# ( cs start rw -- seen ) The regions reachable from some values, static
+# data apart: through every reference, or through read-write ones only.
+# seen is spec's list: the last found first.
+: reachable ((int (aval list) map) (aval list) bool)
+    ->{ cs start rw }
+    (int list) new ->{ found }
+    (aval list) new ->{ todo }
+    start length ->{ q }  begin q 0 > while  q 1 - ->q  q start @ todo push  repeat
+    begin todo length 0 > while
+        todo pop ->{ v }
+        v rk r-value = v rk r-static = or rw v aro and or ifnot
+            v rk v ra v rb region-pack ->{ r }
+            found r contains-int? ifnot
+                r found push
+                r cs @? if
+                    r cs @ ->{ more }
+                    more length ->q
+                    begin q 0 > while  q 1 - ->q  q more @ todo push  repeat
+                then
+            then
+        then
+    repeat
+    (int list) new ->{ seen }
+    found length ->q  begin q 0 > while  q 1 - ->q  q found @ seen push  repeat
+    seen ;
+
+# Regions that stay writable, each with why.
+struct writable
+    wregs (int list)
+    whys (string list)
+end
+
+: writable-new () writable new ->{ x } (int list) new x ->wregs  (string list) new x ->whys  x ;
+
+# ( cs vs why out -- ) Appends what is reachable through read-write
+# references, with why.
+: rw-into ((int (aval list) map) (aval list) string writable)
+    ->{ cs vs why out }
+    cs vs true reachable ->{ rs }
+    rs length 0 do i  i rs @ out wregs push  why out whys push  loop ;
+
+: stack-values (((aval array) array) int)
+    ->{ st from }
+    (aval list) new ->{ out }
+    st length from max from do i  i st @ ->{ s }  s length 0 do j  j s @ out push  loop  loop
+    out ;
+
+# ( i pc st lv cs a out -- ) What node i may still write after opcode pc
+# through its locals and local instances, appended (spec's liveAfter,
+# whose list puts the last found first).
+: live-after (int int fstate live (int (aval list) map) an writable)
+    ->{ i pc st lv cs a out }
+    i a anode-of ->{ x }
+    (writable list) new ->{ segs2 }
+    pc 1 + lv lv-locals length < if pc 1 + lv lv-locals @ else 0 bools then ->{ lo }
+    st flocals length 0 do l
+        l lo length < if l lo @ else false then if
+            writable-new ->{ one }
+            (aval list) new ->{ vs }
+            l st flocals @ ->{ s }  s length 0 do j  j s @ vs push  loop
+            cs vs "a local variable of " x acode bname + one rw-into
+            one segs2 push
+        then
+    loop
+    pc 1 + lv lv-slots length < if pc 1 + lv lv-slots @ else 0 bools then ->{ sl }
+    sl length 0 do k
+        k sl @ if
+            writable-new ->one
+            (aval list) new ->vs
+            t-object r-frame i k false aval-new vs push
+            cs vs "a local instance of " x acode bname + one rw-into
+            one segs2 push
+        then
+    loop
+    # Each part was put in front of those before it.
+    segs2 length ->{ q }
+    begin q 0 > while
+        q 1 - ->q
+        q segs2 @ ->{ w }
+        w wregs length 0 do j  j w wregs @ out wregs push  j w whys @ out whys push  loop
+    repeat ;
+
+: freeze-op? (op fstate an)
+    ->{ o st a }
+    o opc p-freeze = if true ret then
+    o opc op-call = if o ofn name "std::freeze" = else o opc op-callfn = then ifnot false ret then
+    o st fstack a prim-targets ->{ pt }
+    pt pops length 0 do i  i pt pops @ opc p-freeze = if true ret then  loop
+    false ;
+
+: check-freeze ((int list) an)
+    ->{ order a }
+    a region-contents ->{ cs }
+    (int list) new ->{ fns2 }  (int list) new ->{ fpc }
+    order length 0 do oi
+        oi order @ ->{ n }
+        n a anode-of ->{ x }
+        x acode ops length 0 do pc
+            pc x states @? if
+                pc x states @ ->{ st }
+                st fstack length 0 > if
+                    pc x acode ops @ st a freeze-op? if n fns2 push  pc fpc push then
+                then
+            then
+        loop
+    loop
+    fns2 length 0 = if "" ret then
+    (int live map) new ->{ lives }
+    order length 0 do oi
+        oi order @ a anode-of ->x
+        x afn lives @? ifnot x acode liveness x afn lives ->@ then
+    loop
+    # The nodes on the way to a freeze, from the entry point.
+    (int bool map) new ->{ live? }
+    order length 0 do oi  true oi order @ live? ->@  loop
+    (int bool map) new ->{ wanted }
+    (int list) new ->{ todo }
+    fns2 length ->{ q }  begin q 0 > while  q 1 - ->q  q fns2 @ todo push  repeat
+    begin todo length 0 > while
+        todo pop ->{ k }
+        k wanted @? ifnot
+            true k wanted ->@
+            k a anode-of ->{ y }
+            y sites-n length ->q
+            begin q 0 > while
+                q 1 - ->q
+                q y sites-n @ live? @? if q y sites-n @ todo push then
+            repeat
+        then
+    repeat
+    # What stays writable outside each of them, the callers first.
+    a nodes length (writable array) new make ->{ outside }
+    a nodes length 0 do i  writable-new i outside ->@  loop
+    order length 0 do oi
+        oi order @ ->{ nci }
+        nci wanted @? if
+            nci a anode-of ->x
+            x ch-node length 0 do j
+                j x ch-node @ ->{ k }
+                j x ch-pc @ ->{ cpc }
+                k wanted @? if cpc x states @? else false then if
+                    cpc x states @ ->st
+                    writable-new ->{ add }
+                    cs  st fstack k a anode-of akey length stack-values  "another value on the stack" add rw-into
+                    nci cpc st x afn lives @ cs a add live-after
+                    nci outside @ ->{ wo }
+                    wo wregs length 0 do m  m wo wregs @ add wregs push  m wo whys @ add whys push  loop
+                    k outside @ ->{ ok }
+                    add wregs length 0 do m
+                        ok wregs m add wregs @ contains-int? ifnot
+                            m add wregs @ ok wregs push  m add whys @ ok whys push
+                        then
+                    loop
+                then
+            loop
+        then
+    loop
+    fns2 length 0 do fi
+        fi fns2 @ ->n  fi fpc @ ->{ fp }
+        n a anode-of ->x
+        fp x states @ ->st
+        (aval list) new ->{ sv }
+        0 st fstack @ ->{ s }  s length 0 do j  j s @ sv push  loop
+        cs sv false reachable ->{ frozen }
+        frozen length 0 > if
+            writable-new ->{ wr }
+            cs  st fstack 1 stack-values  "another value on the stack" wr rw-into
+            n fp st x afn lives @ cs a wr live-after
+            n outside @ ->{ on }
+            on wregs length 0 do m  m on wregs @ wr wregs push  m on whys @ wr whys push  loop
+            wr wregs length 0 do m
+                frozen m wr wregs @ contains-int? if
+                    "freeze in " x acode bname + ", at opcode " + fp to-string + ": what it freezes (" +
+                    m wr wregs @ rp-text + ") may still be written through " + m wr whys @ + ret
+                then
+            loop
+        then
+    loop
+    "" ;
+
+# ----------------------------------------------------------------------------
+# Analysing an entry point
+
+# What the analysis found: the state, the order, the functions.
+struct analysis
+    ana an
+    aorder (int list)
+    afuncs int
+end
+
+# ( w entry limit progress -- result msg ) Analyses the program from an
+# entry point, a function registered without parameters; progress is how
+# many visits between reports on standard error, 0 for none.
+: analyze (world string int int)
+    ->{ w entry lim prog }
+    w close-all
+    w lim an-new ->{ a }  prog a ->progress
+    analysis new ->{ res }  a res ->ana  (int list) new res ->aorder
+    entry w wreg noargs-of ->{ f }
+    f 0 < if res "no entry point " entry + ret then
+    f w wfns @ ->{ fc }
+    fc fbody? ifnot res "entry point " entry + " is not compiled code" + ret then
+    fc fbody ->{ c }
+    f c stk-empty -1 0 anode-new a nodes push
+    nkey new ->{ k0 }  f k0 ->nf  stk-empty k0 ->nst
+    0 k0 a by-key ->@
+    (int list) new ->{ l0 }  0 l0 push  l0 f a by-fn ->@
+    0 f a depth ->@
+    0 c a init-frame
+    a bad? ifnot 0 0 c stk-empty entry-state a propagate then
+    a bad? ifnot a run-analysis then
+    a err length 0 > if res a err ret then
+    0 a anode-of ->{ root }
+    root ret? if
+        root aret length 0 > if res entry " leaves " + root aret length to-string + " value(s) on the stack" + ret then
+    then
+    a call-order ->{ order msg }
+    msg length 0 > if res msg ret then
+    order res ->aorder
+    order a check-exclusivity ->msg  msg length 0 > if res msg ret then
+    order a check-freeze ->msg  msg length 0 > if res msg ret then
+    (string list) new ->{ nms }
+    order length 0 do i  nms i order @ a anode-of acode bname contains? ifnot i order @ a anode-of acode bname nms push then  loop
+    nms length res ->afuncs
+    res "" ;
+
+# ----------------------------------------------------------------------------
+# The dump of the analysis (docs/dumps.md, "Analysis")
+
+: aval-text (aval (int int map) an)
+    ->{ v index a }
+    v aty a atn ->{ out }
+    v oft 0 >= if out " of " + v oft a atn + ->out then
+    v haslit if out " = " + v lit to-string + ->out then
+    v rk r-static = if out " static" + ->out then
+    v rk r-heap = if out " heap " + v ra a aw wfns @ fnm + " " + v rb to-string + ->out then
+    v rk r-frame = v rk r-arena = or if
+        out v rk r-frame = if " frame @" else " arena @" then +
+        -1 v ra index get-or ->{ k }  k 0 < if "?" else k to-string then + " " + v rb to-string + ->out
+    then
+    v aro if out " readonly" + ->out then
+    out ;
+
+: aset-text ((aval array) (int int map) an)
+    ->{ s index a }
+    (string list) new ->{ ts }
+    s length 0 do i  i s @ index a aval-text ts push  loop
+    ts sort
+    buffer new ->{ out }
+    "{" out append
+    ts length 0 do i  i 0 > if ", " out append then  i ts @ out append  loop
+    "}" out append
+    out to-string ;
+
+: sets-text (((aval array) array) (int int map) an)
+    ->{ st index a }
+    buffer new ->{ out }
+    st length 0 do i  " " out append  i st @ index a aset-text out append  loop
+    out to-string ;
+
+: dump-analysis (analysis)
+    ->{ res }
+    res ana ->{ a }
+    res aorder ->{ order }
+    (int bool map) new ->{ live? }
+    order length 0 do i  true i order @ live? ->@  loop
+    (int bool map) new ->{ seen }
+    (int list) new ->{ order2 }
+    (int list) new ->{ todo }
+    order length 0 > if 0 order @ todo push then
+    begin todo length 0 > while
+        todo pop ->{ n }
+        n seen @? ifnot
+            true n seen ->@
+            n order2 push
+            n a anode-of ->{ x }
+            x calls-sorted ->{ cs }
+            cs length ->{ q }
+            begin q 0 > while
+                q 1 - ->q
+                q cs @ x ch-node @ ->{ k }
+                k live? @? if k todo push then
+            repeat
+        then
+    repeat
+    (int int map) new ->{ index }
+    order2 length 0 do i  i i order2 @ index ->@  loop
+    buffer new ->{ out }
+    order2 length 0 do i
+        i order2 @ a anode-of ->x
+        "node @" out append  i out append  " " out append  x acode bname out append
+        "\n  key" out append  x akey index a sets-text out append  "\n" out append
+        x calls-sorted ->cs
+        cs length 0 do j
+            j cs @ ->{ c }
+            "  call " out append  c x ch-pc @ out append  " " out append
+            c x ch-fn @ a aw wfns @ fnm out append  " @" out append
+            -1 c x ch-node @ index get-or ->{ k }  k 0 < if "?" else k to-string then out append
+            "\n" out append
+        loop
+        x ret? if
+            "  returns" out append  x aret index a sets-text out append  "\n" out append
+        else
+            "  returns nothing\n" out append
+        then
+    loop
+    out to-string ;

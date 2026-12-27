@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Bundles: what t1kc reads on its input (README.md, "Input and output"). A
+# line of options, then each source as a line "@ SIZE PATH" and exactly SIZE
+# bytes, then a line "@@".
+
+struct source
+    path string
+    bytes string
+end
+
+# ( s -- ) Writes a line on the error port.
+: error-line (string)
+    ->{ s }
+    s length 0 do i  i s @ write-error-byte  loop
+    10u8 write-error-byte ;
+
+# ( msg -- ) Reports a malformed bundle and stops.
+: bad-bundle (string) "t1kc: bad bundle: " swap + error-line  2 exit ;
+
+# ( -- line ) The input up to a newline, which is left out, or to its end.
+: read-line ()
+    buffer new ->{ out }
+    begin
+        eof? if out to-string ret then
+        read-byte ->{ b }
+        b 10u8 = if out to-string ret then
+        b out push
+    again ;
+
+# ( header -- size path ) The size and path of "@ SIZE PATH".
+: parse-header (string)
+    ->{ h }
+    h length 3 < if "short header" bad-bundle then
+    0 h @ `@ <> 1 h @ 32u8 <> or if "header without @" bad-bundle then
+    0 ->{ size }  2 ->{ i }
+    begin i h length < if i h @ `0 >= i h @ `9 <= and else false then while
+        size 10 * i h @ `0 - ^int + ->size
+        i 1 + ->i
+    repeat
+    i h length >= if "header without a path" bad-bundle then
+    i h @ 32u8 <> if "bad size" bad-bundle then
+    size  i 1 + h length i - 1 - h string new ->{ name } name sub  name ;
+
+# ( n -- bytes ) The next n bytes of the input.
+: read-bytes (int)
+    ->{ n }
+    buffer new ->{ out }
+    n 0 do i
+        eof? if "source shorter than its size" bad-bundle then
+        read-byte out push
+    loop
+    out to-string ;
+
+# ( -- options sources ) The bundle on the input.
+: read-bundle ()
+    read-line ->{ options }
+    (source list) new ->{ sources }
+    begin
+        read-line ->{ h }
+        h "@@" = if options sources ret then
+        h parse-header ->{ size name }
+        source new ->{ s }
+        name s ->path  size read-bytes s ->bytes
+        s sources push
+    again ;

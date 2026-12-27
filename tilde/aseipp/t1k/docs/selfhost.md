@@ -3,6 +3,10 @@
 
 # The self-hosted compiler
 
+comp has since grown a direction of its own, as the start of a live,
+image-based system built on a compiled core ([system.md](system.md)); the
+plan below stands for what the core and the compiler must do.
+
 T1 was meant to be compiled, in the end, by a compiler written in T1. This
 is the plan for T1K's. The Lean implementation is not replaced by it: both
 are maintained, run the same kernel, and must agree on every program
@@ -21,16 +25,17 @@ and only what programs observe must agree:
 
 | Lean module | T1K source | Notes |
 | --- | --- | --- |
-| `T1k.Name`, `T1k.Lexer`, `T1k.Literal` | `comp/lex.t1` | pure byte processing; the most direct port |
-| `T1k.Value`, `T1k.Arith` | `comp/value.t1` | values as a tagged structure; arithmetic through the kernel's natives |
-| `T1k.Types`, `T1k.Heap`, `T1k.Dispatch` | `comp/types.t1`, `comp/heap.t1`, `comp/dispatch.t1` | registries as growable lists and hash maps |
-| `T1k.Code`, `T1k.Machine`, `T1k.Kernel`, `T1k.Interp` | `comp/machine.t1` | the transition system: `step` as a `case` on opcodes and primitives |
-| `T1k.Analysis.*` | `comp/analysis.t1` | worklist over the call graph |
+| `T1k.Name`, `T1k.Lexer` | `comp/lex.t1` | pure byte processing; the most direct port |
+| `T1k.Value`, `T1k.Arith`, `T1k.Literal` | `comp/value.t1` | a value is a kind, a payload and a reference, never boxed; arithmetic through the kernel's natives on i64 and u64 |
+| `T1k.Types`, `T1k.Heap`, `T1k.Dispatch` | `comp/types.t1`, `comp/heap.t1`, `comp/dispatch.t1` | registries as growable lists and hash maps; objects as host objects |
+| `T1k.Code`, `T1k.Machine`, `T1k.Interp`, `T1k.Kernel` | `comp/code.t1`, `comp/machine.t1`, `comp/interp.t1`, `comp/boot.t1` | the transition system: `step` as a case on opcodes and primitives |
+| `T1k.Dump` | `comp/dump.t1` | the canonical dumps |
+| `T1k.Analysis.*` | `comp/domain.t1`, `comp/analysis.t1`, `comp/checks.t1` | worklist over the call graph, spec's step for step |
 | `T1k.Gen.*` | `comp/gen.t1` | layouts, static data, threaded code, C |
 | `Main` | `comp/t1kc.t1` | the entry point |
 
-Those files exist, each saying what it will hold, and `comp/BUILD`
-already builds stage 0 (below) from them.
+Those files exist, the generators still saying what they will hold, and `comp/BUILD` already builds stage 0 (below) from
+them.
 
 The Lean side was written with this port in mind, which is why it has no
 closures, no higher-order effects and no recursion that is not over a

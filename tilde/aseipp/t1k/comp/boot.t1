@@ -1,0 +1,170 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The native kernel: every native registered under its std:: name, in
+# spec's order (spec's T1k.Kernel), so that functions are numbered as
+# spec numbers them: the type functions of the basic types, the arrays of
+# the basic types, the run-time natives (exported), and the interpreter
+# natives the kernel builds the syntax with (not exported; the kernel
+# decides). docs/kernel-abi.md lists them.
+
+# ( n ps o w -- ) Registers and exports std::n.
+: exp-prim (string (int array) op world)
+    ->{ n ps o w }
+    "std::" n + ->{ q }
+    q ps o w reg-prim!  q w export-name! ;
+
+# ( n ps k w -- ) Registers native k as std::n, not exported.
+: nat-prim (string (int array) int world)
+    ->{ n ps k w }
+    "std::" n + ps p-native k + op0 w reg-prim! ;
+
+: boot-types (world)
+    ->{ w }
+    "object" ps0 p-push-type t-object op1 w exp-prim
+    "bool" ps0 p-push-type t-bool op1 w exp-prim
+    "int" ps0 p-push-type t-int op1 w exp-prim
+    "type" ps0 p-push-type t-type op1 w exp-prim
+    "any-array" ps0 p-push-type t-any-array op1 w exp-prim
+    "any-array&" ps0 p-push-type t-any-array& op1 w exp-prim
+    "any-arena" ps0 p-push-type t-any-arena op1 w exp-prim
+    8 0 do k  k ik-name ps0 p-push-type k 4 + op1 w exp-prim  loop
+    # The arrays of the basic types, as the bootstrap made them.
+    t-u8 false w array-type! ->{ str }
+    t-object false w array-type! ->{ objs }
+    t-bool false w array-type! drop
+    8 0 do k  k 4 + false w array-type! drop  loop
+    str w ->str-type  objs w ->obj-array-type
+    "std::string" str w wtypes talias
+    "string" ps0 p-push-type str op1 w exp-prim ;
+
+: boot-stack (world)
+    ->{ w }
+    t-object ->{ o }  t-int ->{ i }
+    "dup" o ps1 p-dup op0 w exp-prim
+    "drop" o ps1 p-drop op0 w exp-prim
+    "swap" o o ps2 p-swap op0 w exp-prim
+    "over" o o ps2 p-over op0 w exp-prim
+    "rot" o o o ps3 p-rot op0 w exp-prim
+    "-rot" o o o ps3 p-nrot op0 w exp-prim
+    "pick" i ps1 p-pick op0 w exp-prim
+    "roll" i ps1 p-roll op0 w exp-prim
+    "=" o o ps2 p-eq op0 w exp-prim
+    "<>" o o ps2 p-ne op0 w exp-prim
+    t-bool ->{ b }
+    "not" b ps1 p-bnot op0 w exp-prim
+    "and" b b ps2 p-band op0 w exp-prim
+    "or" b b ps2 p-bor op0 w exp-prim
+    "xor" b b ps2 p-bxor op0 w exp-prim
+    "eqv" b b ps2 p-beqv op0 w exp-prim ;
+
+# ( dst -- n ) The name of a conversion: ^int, ^u8, ...
+: conv-name (int) ->{ d } d 0 < if "^int" else "^" d ik-name + then ;
+
+: boot-int (world)
+    ->{ w }
+    t-int ->{ i }
+    11 0 do k  0 k arith-word i i ps2 p-int-bin k op1 w exp-prim  loop
+    4 0 do k  1 k arith-word i ps1 p-int-un k op1 w exp-prim  loop
+    4 0 do k  2 k arith-word i i ps2 p-int-cmp k op1 w exp-prim  loop
+    2 0 do k  3 k arith-word i i ps2 p-int-shift k op1 w exp-prim  loop
+    "/%" i i ps2 p-int-divmod op0 w exp-prim
+    9 0 do k  k 1 - conv-name i ps1 p-conv -1 k 1 - op-new w exp-prim  loop ;
+
+# ( ik w -- ) The words of a modular type.
+: boot-word (int world)
+    ->{ ik w }
+    ik 4 + ->{ t }  t-int ->{ i }
+    11 0 do k  0 k arith-word t t ps2 p-word-bin ik k op-new w exp-prim  loop
+    4 0 do k  1 k arith-word t ps1 p-word-un ik k op-new w exp-prim  loop
+    4 0 do k  2 k arith-word t t ps2 p-word-cmp ik k op-new w exp-prim  loop
+    4 0 do k  3 k arith-word t i ps2 p-word-shift ik k op-new w exp-prim  loop
+    3 0 do k  4 k arith-word t ps1 p-word-count ik k op-new w exp-prim  loop
+    "/%" t t ps2 p-word-divmod ik op1 w exp-prim
+    ik ik-width 64 < if "*x" t t ps2 p-mulx ik op1 w exp-prim then
+    "*hl" t t ps2 p-mulhl ik op1 w exp-prim
+    9 0 do k  k 1 - conv-name t ps1 p-conv ik k 1 - op-new w exp-prim  loop ;
+
+: boot-objects (world)
+    ->{ w }
+    t-type ->{ tt }  t-object ->{ o }  w str-type ->{ str }
+    "new" tt ps1 p-new op0 w exp-prim
+    "array" tt ps1 p-array-type 0 op1 w exp-prim
+    "array&" tt ps1 p-array-type 1 op1 w exp-prim
+    "subtype" tt tt ps2 p-subtype op0 w exp-prim
+    "close" tt ps1 p-close-type op0 w exp-prim
+    "+" str str ps2 p-str-concat op0 w exp-prim
+    "fail" str ps1 p-fail op0 w exp-prim
+    "to-string" o ps1 p-to-string op0 w exp-prim
+    "type-of" o ps1 p-type-of op0 w exp-prim
+    "subtype?" tt tt ps2 p-is-subtype op0 w exp-prim
+    "readonly" o ps1 p-readonly op0 w exp-prim
+    "freeze" o ps1 p-freeze op0 w exp-prim
+    "arena" t-int ps1 p-arena-type op0 w exp-prim
+    "new-in" tt t-any-arena ps2 p-new-in op0 w exp-prim
+    "print" o ps1 p-print op0 w exp-prim
+    "println" o ps1 p-println op0 w exp-prim
+    "read-byte" ps0 p-read-byte op0 w exp-prim
+    "eof?" ps0 p-at-eof op0 w exp-prim
+    "write-byte" t-u8 ps1 p-write-byte op0 w exp-prim
+    "write-error-byte" t-u8 ps1 p-write-error-byte op0 w exp-prim
+    "exit" t-int ps1 p-exit op0 w exp-prim
+    "yield" ps0 p-yield op0 w exp-prim ;
+
+# ( n k w -- ) An immediate native, exported.
+: imm-prim (string int world)
+    ->{ n k w }
+    "std::" n + ->{ q }
+    q ps0 q p-native k + op0 func-prim true w reg-fn nip w check
+    q w export-name! ;
+
+: boot-interpreter (world)
+    ->{ w }
+    w str-type ->{ str }  w obj-array-type ->{ objs }
+    t-object ->{ o }  t-int ->{ i }  t-bool ->{ b }
+    ":" 16 w imm-prim
+    ";" 17 w imm-prim
+    "next-token" ps0 0 w nat-prim
+    "pushback-token" str ps1 1 w nat-prim
+    "complete-name" str ps1 2 w nat-prim
+    "parse-constant" str ps1 3 w nat-prim
+    "literal" o ps1 4 w nat-prim
+    "compile-call" str ps1 5 w nat-prim
+    "interpret-name" str ps1 6 w nat-prim
+    "run-interpreter" str ps1 7 w nat-prim
+    "cs-forward" i ps1 8 w nat-prim
+    "cs-resolve" ps0 9 w nat-prim
+    "cs-mark" ps0 10 w nat-prim
+    "cs-backward" i ps1 11 w nat-prim
+    "cs-roll" i ps1 12 w nat-prim
+    "cs-pick" i ps1 13 w nat-prim
+    "cs-drop" ps0 14 w nat-prim
+    "compile-ret" ps0 15 w nat-prim
+    "declare-local" str b objs ps3 18 w nat-prim
+    "do-local" str ps1 19 w nat-prim
+    "start-struct" str ps1 20 w nat-prim
+    "end-struct" b ps1 21 w nat-prim
+    "add-struct-element" str b objs ps3 22 w nat-prim
+    "add-struct-extend" t-type ps1 23 w nat-prim
+    "set-namespace" str ps1 24 w nat-prim
+    "import-namespace" str ps1 25 w nat-prim
+    "add-alias" str str ps2 26 w nat-prim
+    "export-name" str ps1 27 w nat-prim
+    "find-type" str ps1 28 w nat-prim
+    "type-named" str ps1 29 w nat-prim
+    "add-extern" str objs objs str ps4 30 w nat-prim
+    "compiling?" ps0 31 w nat-prim
+    "add-entry" str ps1 32 w nat-prim
+    "depth" ps0 33 w nat-prim
+    "DEBUG" ps0 p-native 34 + op0 w exp-prim ;
+
+# ( tg -- w ) A world with every native registered, ready for the kernel.
+: boot (target)
+    world-new ->{ w }
+    w boot-types
+    w boot-stack
+    w boot-int
+    8 0 do k  k w boot-word  loop
+    w boot-objects
+    w boot-interpreter
+    w ;

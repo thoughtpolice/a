@@ -1,5 +1,516 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# The type registry: structures, closing, extension paths, sub-typing
-# (spec's T1k.Types), in growable lists and hash maps. Not written yet.
+# The type registry: spec's T1k.Types, and the sizes an arena charges by
+# (spec's T1k.Gen.Layout, as far as the interpreter needs it).
+#
+# A type is a number, its index in the registry, as in spec; the basic
+# types have the same fixed numbers (value.t1). Closing a structure and
+# sub-typing search the graph with work lists, not recursion, so that this
+# is compilable T1K. Errors are messages, empty for none.
+
+# Type kinds and states. spec's state closing does not occur: closing
+# here is a search, then the changes (tclose).
+: tk-basic <immediate> () 0 literal ;
+: tk-struct <immediate> () 1 literal ;
+: tk-array <immediate> () 2 literal ;
+: tk-arena <immediate> () 3 literal ;
+: ts-named <immediate> () 0 literal ;
+: ts-open <immediate> () 1 literal ;
+: ts-closed <immediate> () 3 literal ;
+
+# Element kinds: a field, an embedded instance (or an extension), an
+# embedded array of fields, an embedded array of instances.
+: ek-field <immediate> () 0 literal ;
+: ek-embed <immediate> () 1 literal ;
+: ek-fields <immediate> () 2 literal ;
+: ek-embeds <immediate> () 3 literal ;
+
+# The roots of the array and arena types, after the basic types.
+: t-any-array <immediate> () 12 literal ;
+: t-any-array& <immediate> () 13 literal ;
+: t-any-arena <immediate> () 14 literal ;
+
+struct elt
+    name string
+    ekind int
+    # The type of the field, of the instance, or of the array's elements.
+    ty int
+    ext bool
+    len int
+    # Set when closing: the index of a field among the fields, of an
+    # instance among the instances, of an array among the arrays.
+    off int
+    # The full name of each accessor, by prefix and suffix, as completed
+    # where the structure was defined; a missing one decorates the name.
+    acc-pre (string list)
+    acc-suf (string list)
+    acc-full (string list)
+end
+
+struct tinfo
+    name string
+    tkind int
+    # Arrays: the element type, and whether elements are instances.
+    elem int
+    embedded bool
+    # Arenas: the capacity in bytes.
+    cap int
+    state int
+    allows-sub bool
+    supers (int list)
+    elts (elt list)
+    nfields int
+    nembeds int
+    narrays int
+    # For each type this one extends, the path of instance indices to its
+    # instance, or ok false if it is extended more than once.
+    ext-to (int list)
+    ext-path ((int array) list)
+    ext-ok (bool list)
+end
+
+struct types
+    infos (tinfo list)
+    by-name (string int map)
+    # Sub-typing edges added: what dispatch caches depend on, with the
+    # number of types (dispatch.t1).
+    edges int
+    # What subtype? found, by pair, while the types and edges stand.
+    sub-cache (int bool map)
+    sub-stamp int
+end
+
+# ( n k st -- info )
+: tinfo-new (string int int)
+    ->{ n k st }
+    tinfo new ->{ i }
+    n i ->name  k i ->tkind  st i ->state  true i ->allows-sub
+    (int list) new i ->supers  (elt list) new i ->elts
+    (int list) new i ->ext-to  ((int array) list) new i ->ext-path
+    (bool list) new i ->ext-ok
+    i ;
+
+: tget (int types) infos @ ;
+: tname (int types) tget name ;
+: tcount (types) infos length ;
+
+# ( info ts -- t ) Adds a type; its name is free.
+: tadd (tinfo types)
+    ->{ i ts }
+    ts tcount ->{ t }
+    i ts infos push  t i name ts by-name ->@
+    t ;
+
+# ( n ts -- t ) The type of a name, or -1.
+: tlookup (string types) by-name -1 -rot get-or ;
+
+: types-new ()
+    types new ->{ ts }
+    (tinfo list) new ts ->infos  (string int map) new ts ->by-name
+    (int bool map) new ts ->sub-cache  -1 ts ->sub-stamp
+    "std::object" tk-basic ts-closed tinfo-new ts tadd drop
+    "std::bool" tk-basic ts-closed tinfo-new ->{ i }  false i ->allows-sub  i ts tadd drop
+    "std::int" tk-basic ts-closed tinfo-new ->i  false i ->allows-sub  i ts tadd drop
+    "std::type" tk-basic ts-closed tinfo-new ->i  false i ->allows-sub  i ts tadd drop
+    8 0 do k
+        "std::" k ik-name + tk-basic ts-closed tinfo-new ->i  false i ->allows-sub  i ts tadd drop
+    loop
+    "std::any-array" tk-basic ts-closed tinfo-new ts tadd drop
+    "std::any-array&" tk-basic ts-closed tinfo-new ts tadd drop
+    "std::any-arena" tk-basic ts-closed tinfo-new ts tadd drop
+    ts ;
+
+# ( n ts -- t fresh ) The type of a name, created in the named state if new.
+: tlookup-or-create (string types)
+    ->{ n ts }
+    n ts tlookup ->{ t }
+    t 0 >= if t false ret then
+    n tk-struct ts-named tinfo-new ts tadd true ;
+
+: basic? (int types) tget tkind tk-basic = ;
+: arena? (int types) tget tkind tk-arena = ;
+: array? (int types) tget tkind tk-array = ;
+# Whether instances of the type can be embedded and made by new.
+: embeddable? (int types) ->{ t ts } t ts basic? not t ts arena? not and ;
+
+# ( n ts -- ) Gives a type a second name.
+: talias (string int types) ->{ n t ts } t n ts by-name ->@ ;
+
+# ----------------------------------------------------------------------------
+# Sub-typing
+
+# ( a b ts -- bool ) Whether a is a sub-type of b: std::object on top, and
+# the transitive closure of the super-type edges, searched depth first
+# with a work list.
+: subtype? (int int types)
+    ->{ a b ts }
+    b t-object = a b = or if true ret then
+    a ts tget supers ->{ direct }
+    direct length 0 = if false ret then
+    direct length 0 do i  i direct @ b = if true ret then  loop
+    # The search, done once for a pair while nothing changes.
+    ts tcount ts edges + ->{ st }
+    st ts sub-stamp <> if  ts sub-cache clear  st ts ->sub-stamp  then
+    a 1048576 * b + ->{ key }
+    key ts sub-cache @? if key ts sub-cache @ ret then
+    a b ts subtype-search ->{ found }
+    found key ts sub-cache ->@
+    found ;
+
+# ( a b ts -- bool ) subtype?'s search, depth first with a work list.
+: subtype-search (int int types)
+    ->{ a b ts }
+    (int list) new ->{ todo }  (int list) new ->{ seen }
+    a todo push
+    begin todo length 0 > while
+        todo pop ->{ t }
+        t b = if true ret then
+        false ->{ met }
+        seen length 0 do i  i seen @ t = if true ->met then  loop
+        met ifnot
+            t seen push
+            t ts tget supers ->{ sup }
+            # The first super-type is searched first, as spec's list is.
+            sup length ->{ j }
+            begin j 0 > while  j 1 - ->j  j sup @ todo push  repeat
+        then
+    repeat
+    false ;
+
+# ( sub super ts -- msg ) Makes sub a sub-type of super.
+: add-super (int int types)
+    ->{ sub sup ts }
+    sub sup ts subtype? if "" ret then
+    sup ts tget allows-sub ifnot "type " sup ts tname + " cannot have sub-types" + ret then
+    sub ts basic? if
+        "basic type " sub ts tname + " cannot become a sub-type of " + sup ts tname + ret
+    then
+    sup sub ts subtype? if
+        "sub-typing cycle: " sup ts tname + " is already a sub-type of " + sub ts tname + ret
+    then
+    sup sub ts tget supers push
+    ts edges 1 + ts ->edges
+    "" ;
+
+# ----------------------------------------------------------------------------
+# Structures
+
+# ( t ts -- msg ) Opens a named type; reopening an open type is allowed.
+: topen (int types)
+    ->{ t ts }
+    t ts tget ->{ i }
+    i state ts-named = if ts-open i ->state "" ret then
+    i state ts-open = if "" ret then
+    "cannot reopen type " i name + ;
+
+: elt-new (string int int)
+    ->{ n k et }
+    elt new ->{ e }
+    n e ->name  k e ->ekind  et e ->ty
+    (string list) new e ->acc-pre  (string list) new e ->acc-suf  (string list) new e ->acc-full
+    e ;
+
+# ( e t ts -- msg )
+: add-elt (elt int types)
+    ->{ e t ts }
+    t ts tget ->{ i }
+    "cannot add element " e name + " to type " + i name + ": " + ->{ why }
+    i state ts-named = if why "type is not open" + ret then
+    i state ts-open <> if why "type is closed" + ret then
+    i elts length 0 do j
+        j i elts @ name e name = if why "duplicate element name" + ret then
+    loop
+    e ekind ek-embed = e ekind ek-embeds = or if
+        e ty ts embeddable? ifnot why "cannot embed type " + e ty ts tname + ret then
+    then
+    e i elts push
+    "" ;
+
+# ( t base ts -- msg ) && base: embeds base under its name, and makes t a
+# sub-type of it.
+: add-extension (int int types)
+    ->{ t base ts }
+    t ts tget state ts-open <> if "cannot extend type " t ts tname + ": it is not open" + ret then
+    t base ts add-super ->{ msg }
+    msg length 0 > if msg ret then
+    base ts tname ek-embed base elt-new ->{ e }
+    true e ->ext
+    e t ts add-elt ;
+
+# ( pre e -- names ) Accessor names, as recorded or decorated (spec's
+# Elt.accessor): ( pre suf e -- full ).
+: accessor (string string elt)
+    ->{ pre suf e }
+    e acc-pre length 0 do i
+        i e acc-pre @ pre = i e acc-suf @ suf = and if i e acc-full @ ret then
+    loop
+    pre e name suf decorate ;
+
+# ( pre n suf -- n' ) A prefix and a suffix around the raw part of a name,
+# keeping its namespace (spec's Name.decorate).
+: decorate (string string string)
+    ->{ pre n suf }
+    n std::name-sep ->{ i }
+    i 0 < if pre n + suf + ret then
+    string new ->{ ns }  0 i n ns sub
+    string new ->{ r }  i 2 +  n length i - 2 -  n r sub
+    ns "::" + pre + r + suf + ;
+
+# ( target p ok info -- ) Records an extension path (spec's extPathsOf's
+# set): a second path to a target makes it ambiguous.
+: set-ext (int (int array) bool tinfo)
+    ->{ target p ok i }
+    i ext-to length 0 do j
+        j i ext-to @ target = if false j i ext-ok ->@ ret then
+    loop
+    target i ext-to push  p i ext-path push  ok i ext-ok push ;
+
+# ( x p -- p' ) A path with an index in front.
+: path-cons (int (int array))
+    ->{ x p }
+    p length 1 + (int array) new make ->{ q }
+    x 0 q ->@
+    (int array) new ->{ rest }  1 p length q rest sub
+    p rest copy
+    q ;
+
+# ( t ts -- ) Assigns the offsets of a type whose embedded types are
+# closed, computes its extension paths, and closes it.
+: close-one (int types)
+    ->{ t ts }
+    t ts tget ->{ i }
+    0 0 0 ->{ nf ne na }
+    i elts length 0 do j
+        j i elts @ ->{ e }
+        e ekind ek-field = if nf e ->off  nf 1 + ->nf then
+        e ekind ek-embed = if ne e ->off  ne 1 + ->ne then
+        e ekind ek-fields = e ekind ek-embeds = or if na e ->off  na 1 + ->na then
+    loop
+    i elts length 0 do j
+        j i elts @ ->{ e }
+        e ekind ek-embed = e ext and if
+            e ty ->{ base }
+            1 (int array) new make ->{ p }  e off 0 p ->@
+            base p true i set-ext
+            base ts tget ->{ bi }
+            bi ext-to length 0 do k
+                k bi ext-to @  e off k bi ext-path @ path-cons  k bi ext-ok @  i set-ext
+            loop
+        then
+    loop
+    nf i ->nfields  ne i ->nembeds  na i ->narrays
+    ts-closed i ->state ;
+
+# ( t ts -- closed msg ) Closes a type and, first, every type it embeds;
+# closed holds the types that closed, in the order they did, so that the
+# caller registers their accessors. Nothing changes on an error: the
+# embedding is searched first, in the order spec's recursion visits it,
+# for the error spec would find first, and only then are types closed.
+: tclose (int types)
+    ->{ t ts }
+    (int list) new ->{ order }
+    t ts tget state ts-closed = if order "" ret then
+    # The search: each type on the stack with the next element to look at.
+    (int list) new ->{ stack }  (int list) new ->{ next }  (int list) new ->{ seen }
+    t ts tget state ts-named = if order "type " t ts tname + " was referenced but never defined" + ret then
+    t stack push  0 next push
+    begin stack length 0 > while
+        stack length 1 - ->{ top }
+        top stack @ ->{ u }  top next @ ->{ j }
+        u ts tget elts ->{ es }
+        j es length >= if
+            stack pop drop  next pop drop  u order push
+        else
+            j 1 + top next ->@
+            j es @ ->{ e }
+            e ekind ek-embed = e ekind ek-embeds = or if
+                e ty ->{ c }
+                c ts tget ->{ ci }
+                false ->{ done }
+                order length 0 do k  k order @ c = if true ->done then  loop
+                ci state ts-closed = done or ifnot
+                    false ->{ onpath }
+                    stack length 0 do k  k stack @ c = if true ->onpath then  loop
+                    onpath if order "embedding cycle through type " ci name + ret then
+                    ci state ts-named = if
+                        order "type " ci name + " was referenced but never defined" + ret
+                    then
+                    c stack push  0 next push
+                then
+            then
+        then
+    repeat
+    order length 0 do k  k order @ ts close-one  loop
+    order "" ;
+
+# ( t target ts -- path msg ) The instance indices from an instance of t to
+# its part of type target.
+: ext-path-of (int int types)
+    ->{ t target ts }
+    t target = if 0 (int array) new make "" ret then
+    t ts tget ->{ i }
+    i ext-to length 0 do j
+        j i ext-to @ target = if
+            j i ext-ok @ if j i ext-path @ "" ret then
+            0 (int array) new make
+            "type " t ts tname + " extends type " + target ts tname + " ambiguously" + ret
+        then
+    loop
+    0 (int array) new make
+    "type " t ts tname + " does not extend type " + target ts tname + ;
+
+# ( owner off array? ts -- n ) The name of an element, for messages.
+: elt-name (int int bool types)
+    ->{ owner o arr ts }
+    owner ts tget elts ->{ es }
+    es length 0 do j
+        j es @ ->{ e }
+        e off o = if
+            e ekind ek-field = e ekind ek-embed = or arr not = if e name ret then
+        then
+    loop
+    "#" o to-string + ;
+
+# ----------------------------------------------------------------------------
+# Arrays and arenas
+
+# ( elem embedded ts -- n ) (T std::array) or (T std::array&).
+: array-name (int bool types)
+    ->{ el emb ts }
+    "(" el ts tname + emb if " std::array&)" else " std::array)" then + ;
+
+# ( elem embedded ts -- t fresh msg ) The array type of an element type,
+# created if new.
+: tarray-of (int bool types)
+    ->{ el emb ts }
+    el emb ts array-name ->{ n }
+    n ts tlookup ->{ t }
+    t 0 >= if
+        t ts tget ->{ i }
+        i tkind tk-array <> if t false "type " n + " exists and is not an array type" + ret then
+        i elem el = i embedded emb = and if t false "" ret then
+        t false "type " n + " exists and is not that array type" + ret
+    then
+    emb el ts embeddable? not and if 0 false "type " el ts tname + " cannot be embedded" + ret then
+    n tk-array ts-closed tinfo-new ->{ i }
+    el i ->elem  emb i ->embedded
+    emb if t-any-array& else t-any-array then i supers push
+    i ts tadd true "" ;
+
+# ( cap ts -- t fresh msg ) The arena type of cap bytes, a positive multiple
+# of 8, created if new.
+: tarena-of (int types)
+    ->{ c ts }
+    c 0 > c 8 % 0 = and ifnot
+        0 false "arena capacity " c to-string + " is not a positive multiple of 8" + ret
+    then
+    "(" c to-string + " std::arena)" + ->{ n }
+    n ts tlookup ->{ t }
+    t 0 >= if t false "" ret then
+    n tk-arena ts-closed tinfo-new ->{ i }
+    c i ->cap  false i ->allows-sub  t-any-arena i supers push
+    i ts tadd true "" ;
+
+# ----------------------------------------------------------------------------
+# Sizes, as compiled code lays objects out (docs/design.md, section 6.1)
+
+: round-up (int int) ->{ n a } a 1 <= if n else n a + 1 - a / a * then ;
+
+# ( t tg -- size align ) Of a slot of type t: a restricted type's machine
+# integer (std::int the narrowest that holds it), else a pointer.
+: slot-size (int target)
+    ->{ t tg }
+    -1 ->{ w }
+    t t-bool = if 8 ->w then
+    t t-int = if
+        tg int-bits ->{ b }
+        b 8 <= if 8 else b 16 <= if 16 else b 32 <= if 32 else 64 then then then ->w
+    then
+    t type-ik ->{ k }
+    k 0 >= if k ik-width ->w then
+    w 0 < if tg ptr-bytes tg ptr-align ret then
+    w 8 / ->{ size }
+    size  w 8 = if 1 else w 16 = if 2 else w 32 = if tg align32 else tg align64 then then then ;
+
+# ( start align0 sizes aligns -- size align ) Places items in order with the
+# C rules (spec's place), and gives the padded size and the alignment.
+: place-items (int int (int list) (int list))
+    ->{ at al sizes aligns }
+    sizes length 0 do j
+        at j aligns @ round-up j sizes @ + ->at
+        al j aligns @ max ->al
+    loop
+    at al round-up al ;
+
+# ( tg -- size align ) An array instance: header, data pointer, length.
+: array-bytes (target)
+    ->{ tg }
+    (int list) new ->{ ss }  (int list) new ->{ as }
+    3 0 do j  tg ptr-bytes ss push  tg ptr-align as push  loop
+    0 1 ss as place-items ;
+
+# ( tg -- n ) Where an arena's bytes start.
+: arena-data (target) ptr-bytes 4 + 8 round-up ;
+
+# ( bytes -- n ) The block an arena hands out for contents of that size:
+# the heap's 16-byte header, then the contents rounded up to 8.
+: arena-block (int) 8 round-up 16 + ;
+
+# ( t tg ts -- size align msg ) The size of an instance of t (spec's
+# instanceBytes), computed after the types it embeds, with a work list.
+: instance-bytes (int target types)
+    ->{ t tg ts }
+    t ts tget ->{ i }
+    i tkind tk-array = if tg array-bytes "" ret then
+    i tkind tk-arena = if tg arena-data i cap + 8 "" ret then
+    i tkind tk-basic = if 0 0 "type " i name + " has no instances" + ret then
+    # Structures: the sizes of the embedded types first, each once.
+    (int int map) new ->{ sizes }  (int int map) new ->{ aligns }
+    (int list) new ->{ todo }  t todo push
+    begin todo length 0 > while
+        todo length 1 - todo @ ->{ u }
+        u sizes @? if
+            todo pop drop
+        else
+            u ts tget ->{ ui }
+            ui tkind tk-struct = ifnot
+                ui tkind tk-basic = if 0 0 "type " ui name + " has no instances" + ret then
+                ui tkind tk-array = if
+                    tg array-bytes u aligns ->@ u sizes ->@
+                else
+                    tg arena-data ui cap + u sizes ->@  8 u aligns ->@
+                then
+                todo pop drop
+            else
+                false ->{ wait }
+                ui elts length 0 do j
+                    j ui elts @ ->{ e }
+                    e ekind ek-embed = e ekind ek-embeds = or if
+                        e ty sizes @? ifnot  e ty todo push  true ->wait  then
+                    then
+                loop
+                wait ifnot
+                    (int list) new ->{ ss }  (int list) new ->{ as }
+                    ui elts length 0 do j
+                        j ui elts @ ->{ e }
+                        e ekind ek-field = if e ty tg slot-size as push ss push then
+                        e ekind ek-fields = if e ty tg slot-size as push e len * ss push then
+                        e ekind ek-embed = if e ty aligns @ as push  e ty sizes @ ss push then
+                        e ekind ek-embeds = if e ty aligns @ as push  e ty sizes @ e len * ss push then
+                    loop
+                    tg ptr-bytes tg ptr-align ss as place-items ->{ sz al }
+                    sz u sizes ->@  al u aligns ->@
+                    todo pop drop
+                then
+            then
+        then
+    repeat
+    t sizes @  t aligns @  "" ;
+
+# ( t tg ts -- n msg ) The size of one element of array type t.
+: element-bytes (int target types)
+    ->{ t tg ts }
+    t ts tget ->{ i }
+    i embedded if i elem tg ts instance-bytes ->{ sz al msg }  sz msg ret then
+    i elem tg slot-size drop "" ;

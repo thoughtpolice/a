@@ -1,0 +1,327 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The abstract domain of the flow analysis: spec's T1k.Analysis.Domain, and
+# the stacks and states of T1k.Analysis.Flow.
+#
+# An abstract value is a type, a region (value, static, heap fn pc, frame
+# node slot, arena node slot), a capability, for a std::type the type it
+# denotes, and for a std::int its value when constant. A set is a sorted
+# array of them without duplicates, in the order of spec's derived Ord (the
+# fields in turn; regions by constructor, then arguments; none before
+# some), since the analysis visits what a set holds in that order. Values,
+# sets, stacks and states are never changed once made: every operation
+# makes a new one, as spec's are values.
+
+# Region kinds.
+: r-value <immediate> () 0 literal ;
+: r-static <immediate> () 1 literal ;
+: r-heap <immediate> () 2 literal ;
+: r-frame <immediate> () 3 literal ;
+: r-arena <immediate> () 4 literal ;
+
+struct aval
+    aty int
+    rk int
+    ra int
+    rb int
+    aro bool
+    # The type a std::type denotes, or -1.
+    oft int
+    haslit bool
+    lit i64
+end
+
+: aval-new (int int int int bool)
+    ->{ t k a b rdo }
+    aval new ->{ v }  t v ->aty  k v ->rk  a v ->ra  b v ->rb  rdo v ->aro  -1 v ->oft
+    v ;
+
+# A value of a type, with no region.
+: av-of (int) r-value 0 0 false aval-new ;
+# A std::type that denotes t.
+: av-type (int) ->{ t } t-type av-of ->{ v }  t v ->oft  v ;
+# A std::int constant.
+: av-lit (i64) ->{ n } t-int av-of ->{ v }  true v ->haslit  n v ->lit  v ;
+
+: av-copy (aval)
+    ->{ v }
+    v aty v rk v ra v rb v aro aval-new ->{ c }
+    v oft c ->oft  v haslit c ->haslit  v lit c ->lit
+    c ;
+
+# ( a b -- n ) Negative, zero or positive as a sorts before, with or after b.
+: av-cmp (aval aval)
+    ->{ a b }
+    a aty b aty <> if a aty b aty < if -1 else 1 then ret then
+    a rk b rk <> if a rk b rk < if -1 else 1 then ret then
+    a rk r-heap >= if
+        a ra b ra <> if a ra b ra < if -1 else 1 then ret then
+        a rb b rb <> if a rb b rb < if -1 else 1 then ret then
+    then
+    a aro b aro <> if a aro if 1 else -1 then ret then
+    a oft b oft <> if a oft b oft < if -1 else 1 then ret then
+    a haslit b haslit <> if a haslit if 1 else -1 then ret then
+    a haslit if
+        a lit b lit < if -1 ret then
+        a lit b lit > if 1 ret then
+    then
+    0 ;
+
+: av= (aval aval) av-cmp 0 = ;
+
+# ( rk ra rb -- s ) A region, as spec's ToString writes it.
+: region-text (int int int)
+    ->{ k a b }
+    k r-value = if "value" ret then
+    k r-static = if "static" ret then
+    k r-heap = if "heap(" else k r-frame = if "frame(" else "arena(" then then
+    a to-string + "," + b to-string + ")" + ;
+
+: av-region-text (aval) ->{ v } v rk v ra v rb region-text ;
+
+# Whether values of a type need storage of their own: booleans, integers.
+: restricted? (int) ->{ t } t t-bool = t t-int = or t type-ik 0 >= or ;
+
+# ----------------------------------------------------------------------------
+# Sets
+
+: as-empty () 0 (aval array) new make ;
+: as-single (aval) ->{ v } 1 (aval array) new make ->{ s }  v 0 s ->@  s ;
+: as-of (int) av-of as-single ;
+
+: as-contains? ((aval array) aval)
+    ->{ s v }
+    s length 0 do i  i s @ v av= if true ret then  loop
+    false ;
+
+# ( s v -- s' ) v inserted before the first greater value, if absent.
+: as-insert ((aval array) aval)
+    ->{ s v }
+    s length ->{ at }
+    s length 0 do i
+        i s @ v av-cmp ->{ c }
+        c 0 = if s ret then
+        c 0 > if i ->at  s length ->i then
+    loop
+    s length 1 + (aval array) new make ->{ out }
+    at 0 do i  i s @ i out ->@  loop
+    v at out ->@
+    s length at do i  i s @ i 1 + out ->@  loop
+    out ;
+
+: as= ((aval array) (aval array))
+    ->{ a b }
+    a length b length <> if false ret then
+    a length 0 do i  i a @ i b @ av= ifnot false ret then  loop
+    true ;
+
+: as-subset? ((aval array) (aval array))
+    ->{ a b }
+    a length 0 do i  b i a @ as-contains? ifnot false ret then  loop
+    true ;
+
+# ( s -- s' ) Every object read-only, as seen through a read-only reference.
+: as-readonly ((aval array))
+    ->{ s }
+    as-empty ->{ out }
+    s length 0 do i
+        i s @ ->{ v }
+        v rk r-value <> v aro not and if v av-copy ->v  true v ->aro then
+        out v as-insert ->out
+    loop
+    out ;
+
+: as-through ((aval array) bool) ->{ s rdo } rdo if s as-readonly else s then ;
+
+# ( s -- t ) The restricted type of a set, or -1.
+: as-restricted ((aval array))
+    ->{ s }
+    s length 0 do i  i s @ aty restricted? if i s @ aty ret then  loop
+    -1 ;
+
+# ( s -- types ) The types of a set, each once, in order.
+: as-types ((aval array))
+    ->{ s }
+    (int list) new ->{ out }
+    s length 0 do i
+        i s @ aty ->{ t }
+        false ->{ seen }
+        out length 0 do j  j out @ t = if true ->seen then  loop
+        seen ifnot t out push then
+    loop
+    out ;
+
+: as-names ((aval array) types)
+    ->{ s ts }
+    s as-types ->{ tl }
+    buffer new ->{ out }
+    tl length 0 do i
+        i 0 > if ", " out append then
+        i tl @ ts tname out append
+    loop
+    out to-string ;
+
+# ( a b ts -- s grew msg ) The union, whether it holds more than a, or the
+# forbidden-merge error. Not grown, it is a itself.
+: as-join-grew ((aval array) (aval array) types)
+    ->{ a b ts }
+    b length 0 = if a false "" ret then
+    a length 0 = if b true "" ret then
+    a as-restricted ->{ x }  b as-restricted ->{ y }
+    x 0 >= y 0 >= and if
+        x y <> if a false "forbidden merge of types " x ts tname + " and " + y ts tname + ret then
+    then
+    x 0 >= y 0 < and if a false "forbidden merge of restricted type " x ts tname + " with " + b ts as-names + ret then
+    x 0 < y 0 >= and if a false "forbidden merge of restricted type " y ts tname + " with " + a ts as-names + ret then
+    a b as-merge "" ;
+
+# ( a b -- s grew ) The union of two sorted sets, merged; a itself if b
+# holds nothing more. A first pass counts what b adds, the second fills.
+: as-merge ((aval array) (aval array))
+    ->{ a b }
+    0 ->{ i }  0 ->{ j }  0 ->{ extra }
+    begin j b length < while
+        i a length >= if  extra 1 + ->extra  j 1 + ->j  else
+            i a @ j b @ av-cmp ->{ c }
+            c 0 < if i 1 + ->i else
+                c 0 = if  i 1 + ->i  j 1 + ->j  else  extra 1 + ->extra  j 1 + ->j  then
+            then
+        then
+    repeat
+    extra 0 = if a false ret then
+    a length extra + (aval array) new make ->{ out }
+    0 ->i  0 ->j  0 ->{ k }
+    begin k out length < while
+        i a length >= if  j b @ k out ->@  j 1 + ->j  else
+        j b length >= if  i a @ k out ->@  i 1 + ->i  else
+            i a @ j b @ av-cmp ->c
+            c 0 < if  i a @ k out ->@  i 1 + ->i  else
+            c 0 > if  j b @ k out ->@  j 1 + ->j  else
+                i a @ k out ->@  i 1 + ->i  j 1 + ->j
+            then then
+        then then
+        k 1 + ->k
+    repeat
+    out true ;
+
+# ( a b ts -- s msg ) The union, or the forbidden-merge error.
+: as-join ((aval array) (aval array) types)
+    ->{ a b ts }
+    a length 0 = if b "" ret then
+    b length 0 = if a "" ret then
+    a as-restricted ->{ x }  b as-restricted ->{ y }
+    x 0 >= y 0 >= and if
+        x y <> if a "forbidden merge of types " x ts tname + " and " + y ts tname + ret then
+    then
+    x 0 >= y 0 < and if a "forbidden merge of restricted type " x ts tname + " with " + b ts as-names + ret then
+    x 0 < y 0 >= and if a "forbidden merge of restricted type " y ts tname + " with " + a ts as-names + ret then
+    a b as-merge drop "" ;
+
+# ( s t ts -- s' ) The values whose type is t or a sub-type.
+: as-filter-sub ((aval array) int types)
+    ->{ s t ts }
+    as-empty ->{ out }
+    s length 0 do i  i s @ aty t ts subtype? if out i s @ as-insert ->out then  loop
+    out ;
+
+# ----------------------------------------------------------------------------
+# Stacks, the top first
+
+: stk-empty () 0 ((aval array) array) new make ;
+
+: stk-cons ((aval array) ((aval array) array))
+    ->{ v st }
+    st length 1 + ((aval array) array) new make ->{ out }
+    v 0 out ->@
+    st length 0 do i  i st @ i 1 + out ->@  loop
+    out ;
+
+: stk-drop (int ((aval array) array))
+    ->{ k st }
+    k st length >= if stk-empty ret then
+    st length k - ((aval array) array) new make ->{ out }
+    out length 0 do i  i k + st @ i out ->@  loop
+    out ;
+
+: stk-take (int ((aval array) array))
+    ->{ k st }
+    k st length >= if st ret then
+    k ((aval array) array) new make ->{ out }
+    k 0 do i  i st @ i out ->@  loop
+    out ;
+
+# ( a b -- a++b )
+: stk-append (((aval array) array) ((aval array) array))
+    ->{ a b }
+    a length b length + ((aval array) array) new make ->{ out }
+    a length 0 do i  i a @ i out ->@  loop
+    b length 0 do i  i b @ i a length + out ->@  loop
+    out ;
+
+# ( k st -- st' ) Without the slot at depth k.
+: stk-erase (int ((aval array) array))
+    ->{ k st }
+    st length 1 - ((aval array) array) new make ->{ out }
+    0 ->{ j }
+    st length 0 do i  i k <> if i st @ j out ->@  j 1 + ->j then  loop
+    out ;
+
+: stk= (((aval array) array) ((aval array) array))
+    ->{ a b }
+    a length b length <> if false ret then
+    a length 0 do i  i a @ i b @ as= ifnot false ret then  loop
+    true ;
+
+# ----------------------------------------------------------------------------
+# States: an opcode's stack and locals, and which locals may be unset
+
+struct fstate
+    fstack ((aval array) array)
+    flocals ((aval array) array)
+    funinit (bool array)
+end
+
+: fstate-new (((aval array) array) ((aval array) array) (bool array))
+    ->{ st lo un }
+    fstate new ->{ s }  st s ->fstack  lo s ->flocals  un s ->funinit  s ;
+
+# ( s st -- s' ) A state with another stack.
+: with-stack (fstate ((aval array) array)) ->{ s st } st s flocals s funinit fstate-new ;
+
+# ( a b ts -- s grew msg ) Paths meeting: the stacks must have one depth.
+# Not grown, the state is a itself, so that nothing is copied to be
+# compared.
+: fstate-join (fstate fstate types)
+    ->{ a b ts }
+    a fstack length b fstack length <> if
+        a false "stack depths differ where paths meet (" a fstack length to-string + " and " +
+        b fstack length to-string + ")" + ret
+    then
+    false ->{ any }
+    a fstack length ((aval array) array) new make ->{ st }
+    a fstack length 0 do i
+        i a fstack @ i b fstack @ ts as-join-grew ->{ v g msg }
+        msg length 0 > if a false msg ret then
+        g if true ->any then
+        v i st ->@
+    loop
+    false ->{ lgrew }
+    a flocals length ((aval array) array) new make ->{ lo }
+    a flocals length 0 do i
+        i a flocals @ i b flocals @ ts as-join-grew ->[ v g msg ]
+        msg length 0 > if a false msg ret then
+        g if true ->lgrew then
+        v i lo ->@
+    loop
+    false ->{ ugrew }
+    a funinit length 0 do i  i b funinit @ i a funinit @ not and if true ->ugrew then  loop
+    any lgrew or ugrew or ifnot a false "" ret then
+    any ifnot a fstack ->st then
+    lgrew ifnot a flocals ->lo then
+    a funinit ->{ un }
+    ugrew if
+        a funinit length (bool array) new make ->un
+        un length 0 do i  i a funinit @ i b funinit @ or i un ->@  loop
+    then
+    st lo un fstate-new true "" ;

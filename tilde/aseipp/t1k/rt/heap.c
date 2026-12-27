@@ -58,6 +58,8 @@ void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
 
 #define T1K_GRANULE 8
 #define T1K_HDR 16
+/* The least a program allocates between two collections. */
+#define T1K_MIN_BUDGET ((size_t)1 << 20)
 
 enum {
 	T1K_USED = 1,
@@ -129,6 +131,7 @@ t1k_heap(t1k_vm *vm, void *buf, size_t size)
 	b->info = 0;
 	b->u.next = 0;
 	h->free = b;
+	h->budget = T1K_MIN_BUDGET;
 	set_start(h, h->lo, 1);
 	poison((unsigned char *)b + T1K_HDR, n * T1K_GRANULE - T1K_HDR);
 }
@@ -334,6 +337,12 @@ t1k_collect(t1k_vm *vm)
 			prev = b;
 		}
 	}
+	/* The next collection once as much is allocated as is now live, so
+	 * that collecting costs in proportion to allocating, and the heap a
+	 * program touches stays a few times what it keeps alive, however
+	 * large the region its host gave. */
+	h->since = 0;
+	h->budget = h->used > T1K_MIN_BUDGET ? h->used : T1K_MIN_BUDGET;
 }
 
 /*
@@ -415,10 +424,16 @@ t1k_alloc(t1k_vm *vm, const t1k_type *type, uint32_t count, size_t bytes, int st
 	if (!h->lo || count >= (1u << 29) || need >= ((size_t)1 << 32)) {
 		return 0;
 	}
+	if (h->since >= h->budget) {
+		t1k_collect(vm);
+	}
 	p = take(h, need, type, count, storage);
 	if (!p) {
 		t1k_collect(vm);
 		p = take(h, need, type, count, storage);
+	}
+	if (p) {
+		h->since += need * T1K_GRANULE;
 	}
 	return p;
 }

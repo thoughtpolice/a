@@ -1,0 +1,753 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The interpreter: its loop, the natives the kernel builds the syntax with,
+# and the step, spec's T1k.Interp.
+#
+# The loop is a primitive, p-interp-step, run by a frame whose code is that
+# primitive and a jump back to it. Each step runs the code an automatic
+# builder has completed, or reads a token and acts on it: a constant
+# compiles to a const, a local to its accessor, an immediate function runs,
+# any other name compiles to a call. Nested loops, with stacks of their
+# own, run for ( ... ) and for the parameters of :, and a continuation
+# frame takes what they leave.
+
+# ----------------------------------------------------------------------------
+# Builders
+
+: cur (world)
+    ->{ w }
+    w builders length 0 = if "no function is being built" w die then
+    w builders length 1 - w builders @ ;
+
+: push-builder (builder world) builders push ;
+: pop-builder (world) ->{ w } w cur drop  w builders pop ;
+: append (op world) cur append-op ;
+
+# ( w -- i ) The innermost automatic builder, or -1.
+: innermost-auto (world)
+    ->{ w }
+    w builders length ->{ i }
+    begin i 0 > while
+        i 1 - ->i
+        i w builders @ auto if i ret then
+    repeat
+    -1 ;
+
+# ----------------------------------------------------------------------------
+# Tokens and names
+
+# ( w -- tok found ) The next token: one pushed back, or the source's; found
+# is false at the end of the source.
+: next-token? (world)
+    ->{ w }
+    w pushback length 0 > if w pushback pop true ret then
+    w lx lex-next ->{ t }
+    t kind tok-error = if
+        t line w ->pos-line  t col w ->pos-col
+        t text w die
+    then
+    t kind tok-end = if t false ret then
+    t line w ->pos-line  t col w ->pos-col
+    t true ;
+
+: next-tok (world)
+    ->{ w }
+    w next-token? ifnot "unexpected end of source" w die then ;
+
+# ( t -- s ) A token as T1K code sees it: a word or punctuation as itself, a
+# literal string as " and its bytes, a character constant as ` and it.
+: token-bytes (token)
+    ->{ t }
+    t kind tok-string = if "\"" t text + ret then
+    t kind tok-char = if "`" t text + ret then
+    t text ;
+
+# ( s -- t ) The inverse, for tokens pushed back.
+: bytes-token (string)
+    ->{ s }
+    s length 0 > if 0 s @ 34u8 = else false then if
+        tok-string  1 s length 1 - s string new ->{ v } v sub  v  0 0 token-of ret
+    then
+    s length 2 = if 0 s @ 96u8 = else false then if
+        tok-char  1 s @ byte-string  0 0 token-of ret
+    then
+    s length 1 = if 0 s @ punct? else false then if tok-punct s 0 0 token-of ret then
+    tok-word s 0 0 token-of ;
+
+# ( t -- s ) A token, for messages.
+: describe-token (token)
+    ->{ t }
+    t kind tok-string = if
+        "\"" t text utf8? if t text else "<bytes>" then + "\"" + ret
+    then
+    t kind tok-char = if "`" t text + ret then
+    t text ;
+
+# ( t w -- n literal ) The name a token stands for: a word or punctuation as
+# itself, a literal string's contents.
+: token-name (token world)
+    ->{ t w }
+    t kind tok-string = if
+        t text utf8? ifnot "name is not valid UTF-8" w die then
+        t text true ret
+    then
+    t kind tok-char = if "expected a name, got a character constant" w die then
+    t kind tok-word = if
+        t text constant? if "expected a name, got the constant " t text + w die then
+    then
+    t text false ;
+
+# ( n w -- q ok ) Qualifies a raw name: its alias if it has one, else the
+# current namespace; ok is false for an ambiguous name.
+: complete-name? (string world)
+    ->{ n w }
+    n std::qualified? if n true ret then
+    n w aliases @? if
+        n w aliases @ ->{ a }
+        a has-dest if a adest true ret then
+        n false ret
+    then
+    w ns "::" + n + true ;
+
+: complete-name (string world)
+    ->{ n w }
+    n w complete-name? ifnot
+        "name " n + " is ambiguous: it is imported from several namespaces" + w die
+    then ;
+
+# ( w -- q ) A name: a literal string's contents as they are, a word
+# qualified.
+: parse-name (world)
+    ->{ w }
+    w next-tok w token-name if ret then
+    w complete-name ;
+
+# ( raw dest w -- ) alias.
+: add-alias (string string world)
+    ->{ raw dest w }
+    raw w aliases @? if
+        raw w aliases @ ->{ a }
+        a explicit if
+            a has-dest if a adest dest = else false then ifnot
+                "alias conflict for " raw + ": " + a has-dest if a adest else "?" then +
+                " and " + dest + w die
+            then
+            ret
+        then
+    then
+    nalias new ->{ b }  dest b ->adest  true b ->has-dest  true b ->explicit
+    b raw w aliases ->@ ;
+
+# ( ns w -- ) Adds a namespace's export list to the aliases.
+: import-namespace (string world)
+    ->{ nsp w }
+    nsp w exports @? ifnot "no export list for namespace " nsp + w die then
+    w imports nsp contains? ifnot nsp w imports push then
+    nsp w exports @ ->{ el }
+    el length 0 do i  i el @ w import-alias  loop ;
+
+: set-namespace (string world)
+    ->{ nsp w }
+    nsp std::qualified? if "not a namespace: " nsp + w die then
+    nsp w ->ns  (string nalias map) new w ->aliases  (string list) new w ->imports
+    "std" w exports @? if "std" w import-namespace then ;
+
+# ----------------------------------------------------------------------------
+# Locals
+
+# ( n w -- op found ) The accessor of a local name in the current builder or
+# the automatic builders it inherits locals from.
+: lookup-local (string world)
+    ->{ n w }
+    w builders length ->{ fuel }
+    w builders length 1 - ->{ i }
+    begin fuel 0 > i 0 >= and while
+        i w builders @ ->{ b }
+        n b builder-local ->{ o found }
+        found if o true ret then
+        b parent ->i
+        fuel 1 - ->fuel
+    repeat
+    op-ret op0 false ;
+
+# ( e t w -- ) Records the accessors of an element just added to structure
+# t, for warn-hidden: each name keeps the first structure that has it.
+: note-accessors (elt int world)
+    ->{ e t w }
+    (string list) new ->{ pres }  (string list) new ->{ sufs }
+    e ekind ->{ k }
+    k ek-field = if
+        "" pres push "" sufs push  "->" pres push "" sufs push
+        "Z->" pres push "" sufs push  "" pres push "?" sufs push
+    then
+    k ek-embed = if "" pres push "&" sufs push then
+    k ek-fields = if
+        "" pres push "@" sufs push  "->" pres push "@" sufs push
+        "Z->" pres push "@" sufs push  "" pres push "@?" sufs push
+        "" pres push "*" sufs push
+    then
+    k ek-embeds = if "" pres push "@&" sufs push  "" pres push "*" sufs push then
+    pres length 0 do i
+        i pres @ i sufs @ e accessor ->{ full }
+        -1 full w acc-owners get-or ->{ old }
+        old 0 < old t > or if t full w acc-owners ->@ then
+    loop ;
+
+# ( loc names w -- ) Warns when the accessors of a local hide those of a
+# structure: with a local km, ->km sets the local, not the field, which is
+# T1's rule and an easy mistake.
+: warn-hidden (string (string list) world)
+    ->{ loc nms w }
+    (string list) new ->{ hidden }
+    -1 ->{ owner }
+    nms length 0 do i
+        i nms @ w complete-name? ->{ full ok }
+        ok if
+            -1 full w acc-owners get-or ->{ t }
+            t 0 >= if
+                full hidden push
+                owner 0 < if t ->owner then
+            then
+        then
+    loop
+    owner 0 < if ret then
+    buffer new ->{ out }
+    "the local " out append  loc out append  " hides " out append
+    hidden length 1 = if "the accessor " else "the accessors " then out append
+    hidden length 0 do i
+        i 0 > if " and " out append then
+        i hidden @ out append
+    loop
+    " of " out append  owner w wtname out append
+    out to-string w warn ;
+
+: names1 (string) (string list) new ->{ l } l push l ;
+: names2 (string string) (string list) new ->{ l } swap l push l push l ;
+: names3 (string string string) (string list) new ->{ l } rot l push swap l push l push l ;
+
+# ( n o w -- ) Adds a local accessor to the current builder.
+: add-local (string op world)
+    ->{ n o w }
+    n w lookup-local nip if "local name collision on " n + w die then
+    n w cur loc-names push  o w cur loc-ops push ;
+
+# ( k x r -- o ) A const opcode.
+: const-op (u8 i64 hobj) ->{ k x r } op-const x ^int k ^int op-new ->{ o }  r o ->oobj  o ;
+
+# ( t -- o ) An opcode taking a chunk of an automatic builder.
+: chunk-op (int hobj string) ->{ c ch n } c op0 ->{ o }  ch o ->oobj  n o ->ostr  o ;
+: chunk-op-t (int hobj int) ->{ c ch t } c t op1 ->{ o }  ch o ->oobj  o ;
+
+: define-local (string int world)
+    ->{ n t w }
+    w cur ->{ b }
+    n b builder-local ->{ o1 f1 }
+    "->" n + b builder-local ->{ o2 f2 }
+    f1 f2 and if
+        o2 opc op-putlocal = if o2 ob t = if ret then then
+        o2 opc p-slot-put = if o2 oa t = if ret then then
+    then
+    n n "->" n + names2 w warn-hidden
+    b auto if
+        h-chunk w wheap hobj-new ->{ c }
+        t init-kind 0i64 w nil-of 1 value-arrays c ->fr c ->fw c ->fk
+        n p-slot-get c n chunk-op w add-local
+        "->" n + p-slot-put c t chunk-op-t w add-local
+        ret
+    then
+    b local-types length ->{ i }
+    t b local-types push
+    n op-getlocal i op1 w add-local
+    "->" n + op-putlocal i t op-new w add-local ;
+
+: define-local-array (string int int world)
+    ->{ n k t w }
+    k 0 <= if "invalid local array length " k to-string + w die then
+    w cur ->{ b }
+    n "@" + b builder-local ->{ o1 f1 }
+    f1 if
+        o1 opc op-getlocalidx = if
+            o1 oa b arrays @ n k t false local-array-new same-local-array? if ret then
+        then
+    then
+    n n "@" + "->" n + "@" + n "*" + names3 w warn-hidden
+    t false w array-type! ->{ aty }
+    b auto if
+        t k w wheap new-chunk ->{ c }
+        n "@" + p-chunk-get c n chunk-op w add-local
+        "->" n + "@" + p-chunk-put c t chunk-op-t w add-local
+        n "*" + p-chunk-view c aty chunk-op-t w add-local
+        ret
+    then
+    b arrays length ->{ a }
+    n k t false local-array-new b arrays push
+    n "@" + op-getlocalidx a op1 w add-local
+    "->" n + "@" + op-putlocalidx a t op-new w add-local
+    n "*" + op-viewlocal a aty op-new w add-local ;
+
+: define-local-embed (string int world)
+    ->{ n t w }
+    w cur ->{ b }
+    n "&" + b builder-local ->{ o1 f1 }
+    f1 if
+        o1 opc op-reflocal = if
+            o1 oa b embed-types length < if o1 oa b embed-types @ t = if ret then then
+        then
+    then
+    t w wtypes embeddable? t w wtypes arena? or ifnot "cannot embed type " t w wtname + w die then
+    n n "&" + names1 w warn-hidden
+    b auto if
+        n "&" +  k-ref 0i64 t w instantiate const-op  w add-local ret
+    then
+    b embed-types length ->{ i }
+    t b embed-types push
+    n "&" + op-reflocal i op1 w add-local ;
+
+: define-local-embed-array (string int int world)
+    ->{ n k t w }
+    k 0 <= if "invalid local array length " k to-string + w die then
+    w cur ->{ b }
+    n "@&" + b builder-local ->{ o1 f1 }
+    f1 if
+        o1 opc op-reflocalidx = if
+            o1 oa b arrays @ n k t true local-array-new same-local-array? if ret then
+        then
+    then
+    t w wtypes embeddable? ifnot "cannot embed type " t w wtname + w die then
+    n n "@&" + n "*" + names2 w warn-hidden
+    t true w array-type! ->{ aty }
+    b auto if
+        h-chunk w wheap hobj-new ->{ c }
+        k-ref 0i64 w nil-of k value-arrays c ->fr c ->fw c ->fk
+        k 0 do j  t w instantiate j c fr ->@  loop
+        n "@&" + p-chunk-get c n chunk-op w add-local
+        n "*" + p-chunk-view c aty chunk-op-t w add-local
+        ret
+    then
+    b arrays length ->{ a }
+    n k t true local-array-new b arrays push
+    n "@&" + op-reflocalidx a op1 w add-local
+    n "*" + op-viewlocal a aty op-new w add-local ;
+
+# ----------------------------------------------------------------------------
+# Nested interpreters and function definitions
+
+# ( level has-stop stop -- b ) The code of an interpreter loop's frame.
+: loop-body (int bool string)
+    ->{ level has-stop stop }
+    p-interp-step level has-stop if 1 else 0 then op-new ->{ o }
+    has-stop if stop o ->ostr then
+    2 (op array) new make ->{ os }
+    o 0 os ->@  op-jump 0 op1 1 os ->@
+    "<interpreter>" os body-new ;
+
+# ( stop after w -- ) Starts a nested interpreter that stops at stop, with a
+# stack of its own; after runs once it has.
+: start-nested (string op world)
+    ->{ stop after w }
+    w push-mark
+    w innermost-auto ->{ par }
+    true "<automatic>" builder-new ->{ b }  par b ->parent  b w push-builder
+    w builders length 1 - ->{ level }
+    2 (op array) new make ->{ os }  after 0 os ->@  op-ret op0 1 os ->@
+    "<continuation>" os body-new w push-frame drop
+    level true stop loop-body w push-frame drop ;
+
+# : reads the name, the qualifiers, then the parameters.
+: colon (world)
+    ->{ w }
+    w parse-name ->{ n }
+    false ->{ imm }  false ->{ exp }
+    16 ->{ fuel }
+    begin
+        fuel 0 = if "too many qualifiers in function header" w die then
+        fuel 1 - ->fuel
+        w next-tok ->{ t }
+        t kind tok-word = t text "<immediate>" = and if true ->imm else
+            t kind tok-word = t text "<export>" = and if true ->exp else
+                t kind tok-punct = t text "(" = and if
+                    p-start-function imm if 1 else 0 then exp if 1 else 0 then op-new ->{ o }
+                    n o ->ostr
+                    ")" o w start-nested ret
+                then
+                "unexpected token in function header: " t describe-token + w die
+            then
+        then
+    again ;
+
+# After the parameters of :, starts the body's builder.
+: start-function (string bool bool world)
+    ->{ n imm exp w }
+    w pop-mark drop ->{ ks ws }
+    ks length (int array) new make ->{ ps }
+    ks length 0 do i
+        i ks @ k-type <> if "parameter list of " n + " holds a value that is not a type" + w die then
+        i ws @ ^int i ps ->@
+    loop
+    imm ps length 0 > and if "immediate function " n + " cannot have parameters" + w die then
+    false n builder-new ->{ b }
+    true b ->header?  n b ->h-name  ps b ->h-params  imm b ->h-immediate  exp b ->h-exported
+    b w push-builder ;
+
+# ; finishes the function and registers it.
+: semicolon (world)
+    ->{ w }
+    w cur ->{ b }
+    b header? ifnot "; outside a function definition" w die then
+    b finish ->{ code msg }  msg w check
+    w pop-builder drop
+    b h-name  b h-immediate if ps0 else b h-params then  b h-name code func-code  b h-immediate
+    w reg-fn ->{ fid m }  m w check
+    b h-exported if b h-name w export-name! then ;
+
+# ( what level w -- ) Refuses to stop with a definition or a control
+# structure open.
+: check-done (string int world)
+    ->{ what level w }
+    w builders length level 1 + = if w cur auto w cur builder-empty? and else false then ifnot
+        "unfinished definition or control structure at " what + w die
+    then ;
+
+# ( n w -- ) A name read: a local's accessor, an immediate function run, or
+# a call.
+: interpret-word (string world)
+    ->{ n w }
+    n w lookup-local if w append ret then drop
+    n w complete-name ->{ q }
+    q w wreg immediate-of ->{ f }
+    f 0 >= if f w invoke ret then
+    op-call op0 ->{ o }  q w wreg fname-of o ->ofn
+    o w append ;
+
+# ( level has-stop stop w -- ) One step of the loop of builder level.
+: interp-step (int bool string world)
+    ->{ level has-stop stop w }
+    w cur ->{ b }
+    b auto if
+        b take-auto if w enter-body ret then drop
+    then
+    w next-token? ->{ t found }
+    found ifnot
+        has-stop if "unexpected end of source, expected " stop + w die then
+        "end of source" level w check-done
+        w pop-frame ret
+    then
+    has-stop if
+        t kind tok-word = t kind tok-punct = or if t text stop = else false then if
+            stop level w check-done
+            w pop-builder drop  w pop-frame ret
+        then
+    then
+    t kind tok-string = if
+        k-ref 0i64 t text w str-type w wheap new-bytes const-op w append ret
+    then
+    t kind tok-char = if k-u8 0 t text @ ^i64 w nil-of const-op w append ret then
+    t kind tok-word = if
+        t text w wtarget word-constant ->{ k x msg ok }
+        ok if  msg w check  k x w nil-of const-op w append ret  then
+    then
+    t text w interpret-word ;
+
+# ----------------------------------------------------------------------------
+# The kernel natives
+
+: pop-token (world) pop-bytes bytes-token ;
+
+: cur-struct (world)
+    ->{ w }
+    w structs length 0 = if "no structure is being defined" w die then
+    w structs length 1 - w structs @ ;
+
+# ( k t -- o ) The jump of a control-flow native's kind: 0 always, 1 if
+# true, 2 if false.
+: jump-kind (int int world)
+    ->{ k t w }
+    k 0 = if op-jump t op1 ret then
+    k 1 = if op-jumpif t op1 ret then
+    k 2 = if op-jumpifnot t op1 ret then
+    "invalid jump kind " k to-string + w die ;
+
+# ( ks ws w -- t embedded? n kind ) A type reference: a type, or a count
+# and a type; kind 0 for a single type, 1 for an array.
+: type-ref ((u8 array) (i64 array) world)
+    ->{ ks ws w }
+    ks length 1 = if 0 ks @ k-type = else false then if 0 ws @ ^int 0 0 ret then
+    ks length 2 = if 0 ks @ k-int = 1 ks @ k-type = and else false then if
+        1 ws @ ^int  0 ws @ ^int  1 ret
+    then
+    "invalid type reference" w die ;
+
+# ( ks ws w -- types ) Types, for extern.
+: extern-types ((u8 array) (i64 array) world)
+    ->{ ks ws w }
+    ks length (int array) new make ->{ tt }
+    ks length 0 do i
+        i ks @ k-type <> if "extern: expected types" w die then
+        i ws @ ^int i tt ->@
+    loop
+    tt ;
+
+: c-ident? (string)
+    ->{ s }
+    s length 0 = if false ret then
+    0 s @ dec-digit? if false ret then
+    s length 0 do i
+        i s @ ->{ c }
+        c dec-digit? c `a >= c `z <= and or c `A >= c `Z <= and or c `_ = or ifnot false ret then
+    loop
+    true ;
+
+: native (op world)
+    ->{ o w }
+    o opc p-native - ->{ n }
+    n 0 = if w next-tok token-bytes w push-string ret then
+    n 1 = if w pop-token w pushback push ret then
+    n 2 = if
+        w pop-token w token-name if else w complete-name then w push-string ret
+    then
+    n 3 = if
+        w pop-token ->{ tk }
+        tk kind tok-string = if tk text w push-string  true w push-bool ret then
+        tk kind tok-char = if 0 tk text @ ^i64 0 w push-word  true w push-bool ret then
+        tk kind tok-word = if
+            tk text w wtarget word-constant ->{ k x msg ok }
+            ok if  msg w check  k x w nil-of w vpush  true w push-bool ret  then
+        then
+        false w push-bool ret
+    then
+    n 4 = if w vpop const-op w append ret then
+    n 5 = if op-call op0 ->{ c }  w pop-string w wreg fname-of c ->ofn  c w append ret then
+    n 6 = if
+        w pop-string ->{ q }
+        q w wreg immediate-of ->{ f }
+        f 0 >= if f w invoke ret then
+        op-call op0 ->c  q w wreg fname-of c ->ofn  c w append ret
+    then
+    n 7 = if w pop-string p-nested-done op0 w start-nested ret then
+    n 8 = if w pop-int 0 w jump-kind w cur ahead ret then
+    n 9 = if w cur resolve-origin w check ret then
+    n 10 = if w cur mark-dest ret then
+    n 11 = if
+        w pop-int ->{ jk }
+        jk 0 w jump-kind opc w cur again-dest w check ret
+    then
+    n 12 = if w pop-int 0 max w cur cs-roll-n w check ret then
+    n 13 = if w pop-int 0 max w cur cs-pick-n w check ret then
+    n 14 = if w cur cs-drop-top w check ret then
+    n 15 = if op-ret op0 w append ret then
+    n 16 = if w colon ret then
+    n 17 = if w semicolon ret then
+    n 18 = if
+        w pop-ref drop w array-values ->{ ks ws }
+        w pop-bool ->{ emb }
+        w pop-string ->{ nm }
+        ks ws w type-ref ->{ t cnt arr }
+        arr 0 = if
+            emb if nm t w define-local-embed else nm t w define-local then ret
+        then
+        emb if nm cnt t w define-local-embed-array else nm cnt t w define-local-array then ret
+    then
+    n 19 = if
+        w pop-string w lookup-local ->{ lo found }
+        found if lo w append then
+        found w push-bool ret
+    then
+    n 20 = if
+        w pop-string w type-named ->{ t }
+        t w wtypes topen w check
+        t w structs push
+        t w push-type ret
+    then
+    n 21 = if
+        w pop-bool ->{ exported }
+        w cur-struct ->t
+        exported if t w wtname w export-name! then
+        w structs pop drop ret
+    then
+    n 22 = if
+        w pop-ref drop w array-values ->[ ks ws ]
+        w pop-bool ->emb
+        w pop-string ->{ raw }
+        w cur-struct ->{ owner }
+        ks ws w type-ref ->[ t cnt arr ]
+        arr 0 = if
+            emb if ek-embed else ek-field then
+        else
+            cnt 0 <= if "array size must be positive" w die then
+            emb if ek-embeds else ek-fields then
+        then ->{ ek }
+        # Each accessor's name is completed here, as written: a field name
+        # adds a getter to the imported std::name and defines ->name in
+        # the current namespace. A qualified name, or a literal string,
+        # decorates its own namespace.
+        raw length 0 > if 0 raw @ 34u8 = else false then ->{ literal }
+        literal if 1 raw length 1 - raw string new ->{ rv } rv sub  rv ->raw then
+        literal if raw else raw w complete-name then ->{ full }
+        full ek t elt-new ->{ e }
+        cnt e ->len
+        literal raw std::qualified? or ifnot
+            (string list) new ->{ pres }  (string list) new ->{ sufs }
+            ek ek-field = if
+                "" pres push "" sufs push  "->" pres push "" sufs push
+                "Z->" pres push "" sufs push  "" pres push "?" sufs push
+            then
+            ek ek-embed = if "" pres push "&" sufs push then
+            ek ek-fields = if
+                "" pres push "@" sufs push  "->" pres push "@" sufs push
+                "Z->" pres push "@" sufs push  "" pres push "@?" sufs push
+                "" pres push "*" sufs push
+            then
+            ek ek-embeds = if "" pres push "@&" sufs push  "" pres push "*" sufs push then
+            pres length 0 do i
+                i pres @ e acc-pre push  i sufs @ e acc-suf push
+                i pres @ raw + i sufs @ + w complete-name e acc-full push
+            loop
+        then
+        e owner w wtypes add-elt w check
+        e owner w note-accessors ret
+    then
+    n 23 = if
+        w pop-type ->{ base }
+        w cur-struct ->{ st }
+        st base w wtypes add-extension w check
+        st w wtypes tget elts ->{ es }
+        es length 1 - es @ st w note-accessors ret
+    then
+    n 24 = if w pop-string w set-namespace ret then
+    n 25 = if w pop-string w import-namespace ret then
+    n 26 = if w pop-string ->{ dest }  w pop-string dest w add-alias ret then
+    n 27 = if w pop-string w complete-name w export-name! ret then
+    n 28 = if
+        w pop-string w wtypes tlookup ->t
+        t 0 >= if t w push-type  true w push-bool else false w push-bool then ret
+    then
+    n 29 = if w pop-string w type-named w push-type ret then
+    n 30 = if
+        w pop-string ->{ cname }
+        w pop-ref drop w array-values w extern-types ->{ results }
+        w pop-ref drop w array-values w extern-types ->{ xps }
+        w pop-string ->{ xn }
+        cname c-ident? ifnot "extern " xn + ": " + cname + " is not a C identifier" + w die then
+        results length 0 do i
+            i results @ ->{ rt }
+            rt t-bool = rt t-int = or rt type-ik 0 >= or ifnot
+                "extern " xn + ": results must be booleans or integers" + w die
+            then
+        loop
+        w externs length ->{ xi }
+        extern-fn new ->{ xf }
+        xn xf ->xname  xps xf ->xparams  results xf ->xresults  cname xf ->xcname
+        xf w externs push
+        xn xps xn p-call-extern xi xps length op-new func-prim false w reg-fn
+        ->{ fid m }  m w check ret
+    then
+    n 31 = if w compiling w push-bool ret then
+    n 32 = if
+        w pop-string ->{ en }
+        w entry-points en contains? ifnot en w entry-points push then ret
+    then
+    n 33 = if w sdepth ^i64 w push-int ret then
+    # debugStack
+    w sdepth ->{ d }
+    "STACK:" print
+    d 0 do i
+        " " print
+        d 1 - i - w vpeek w render print
+    loop
+    "" println ;
+
+# ----------------------------------------------------------------------------
+# The step
+
+: exec-prim (op world)
+    ->{ o w }
+    o opc ->{ c }
+    c p-interp-step < if o w run-prim ret then
+    c p-interp-step = if
+        o oa  o ob 1 =  o ob 1 = if o ostr else "" then  w interp-step ret
+    then
+    c p-nested-done = if w pop-mark w new-object-array false w push-ref ret then
+    c p-start-function = if o ostr o oa 1 = o ob 1 = w start-function ret then
+    o w native ;
+
+# ( f w -- ) Runs a function: a frame for code, at once for a primitive.
+: call-fn (int world)
+    ->{ f w }
+    f w wfns @ ->{ fc }
+    fc fbody? if fc fbody w enter-body ret then
+    fc fprim w exec-prim ;
+
+: frame-chunk (int world) ->{ a w } a w top-frame farrays @ ;
+
+# ( o w -- ) Executes an opcode.
+: exec (op world)
+    ->{ o w }
+    o opc ->{ c }
+    c 16 >= if o w exec-prim ret then
+    c op-call = if o ofn w resolve w call-fn ret then
+    c op-const = if o ob ^u8 o oa ^i64 o oobj w vpush ret then
+    c op-getlocal = if
+        w top-frame ->{ frm }  o oa ->{ i }
+        i frm lk @ ->{ k }
+        k k-none = if "reading uninitialized local variable " i to-string + w die then
+        k i frm lw @ k ref-kind? if i frm lr @ else w nil-of then w vpush ret
+    then
+    c op-putlocal = if
+        w vpop ->{ k x r }
+        k x r o ob "a local variable" w needs-write
+        w top-frame ->frm  o oa ->i
+        k i frm lk ->@  x i frm lw ->@  r i frm lr ->@ ret
+    then
+    c op-jumpifnot = if w pop-bool ifnot o oa w top-frame ->ip then ret then
+    c op-jump = if o oa w top-frame ->ip ret then
+    c op-jumpif = if w pop-bool if o oa w top-frame ->ip then ret then
+    c op-ret = if w pop-frame ret then
+    c op-callfn = if o oa w call-fn ret then
+    c op-reflocal = if o oa w top-frame fembeds @ false w push-ref ret then
+    c op-viewlocal = if
+        o oa w frame-chunk ->{ ch }
+        o ob w pop-array ->{ dst dro }
+        dro w need-rw
+        ch false dst view-chunk ret
+    then
+    o oa w frame-chunk ->ch
+    ch w pop-int w chunk-index ->{ j }
+    c op-getlocalidx = if
+        j ch w wheap slot-get
+        "element " j to-string + " of local array " + o oa w top-frame fbody arrays @ la-name +
+        w read-slot w vpush ret
+    then
+    c op-putlocalidx = if
+        w vpop ->[ k x r ]
+        k x r o ob "a local array" w needs-write
+        k x r j ch slot-set w check ret
+    then
+    # op-reflocalidx
+    j ch w wheap slot-get "local instance" w read-slot w vpush ;
+
+# ( w -- ) Executes the next opcode of the top frame.
+: step (world)
+    ->{ w }
+    w top-frame ->{ frm }
+    frm ip ->{ i }
+    frm fbody ops ->{ os }
+    i os length >= if "execution fell off the end of a function" w die then
+    i 1 + frm ->ip
+    i os @ w exec ;
+
+# ( w -- ) Runs until no frame is left.
+: run (world) ->{ w } begin w fdepth 0 > while w step repeat ;
+
+# ( src path w -- ) Prepares to interpret a source: a fresh interpreter (the
+# namespace def, the aliases of std, a top-level builder) and the loop's
+# frame. Functions, types and export lists carry over between sources.
+: begin-source (string string world)
+    ->{ sb spath w }
+    sb spath lexer-new w ->lx
+    (token list) new w ->pushback  1 w ->pos-line  1 w ->pos-col  spath w ->file
+    (builder list) new w ->builders  true "<top level>" builder-new w push-builder
+    (int list) new w ->structs
+    0 w ->fdepth
+    "def" w set-namespace
+    0 false "" loop-body w push-frame drop ;

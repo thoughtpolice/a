@@ -1,0 +1,782 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The fuzzer's generator (docs/bootstrap.md, plan F): reads a seed, a
+# decimal number, and writes a T1K program that terminates and that the
+# analysis accepts by construction, so that every implementation must give
+# it the same output, status and message (fuzz.sh compares them).
+#
+# The program has structures (some extending others, with field names
+# shared between them, so that accessors dispatch), functions over typed
+# parameters (some overloaded on the types), each calling only those
+# before it, and main. Function bodies declare their locals first, then
+# run statements that print what they compute: integers of every kind
+# near their limits, comparisons, fields, array elements, strings,
+# constants computed while the program is read. Loops are counted and
+# short. Errors (overflow, division by zero, a shift by a negative count)
+# may end a program early; implementations must agree on those too.
+#
+# Expressions and statements are generated from a work stack, not by
+# recursion, so that the generator itself compiles.
+
+# ----------------------------------------------------------------------------
+# Randomness: splitmix64
+
+struct rng
+    state u64
+end
+
+: next64 (rng)
+    ->{ r }
+    r state 11400714819323198485u64 + ->{ z }
+    z r ->state
+    z z 30 >> xor 13787848793156543929u64 * ->z
+    z z 27 >> xor 10723151780598845931u64 * ->z
+    z z 31 >> xor ;
+
+# ( n r -- k ) A number from 0 to n - 1.
+: below (int rng) ->{ n r } r next64 n ^u64 % ^int ;
+
+# ( n r -- bool ) True once in n.
+: one-in (int rng) below 0 = ;
+
+# ----------------------------------------------------------------------------
+# Types, as the generator knows them: 0 int, 1 bool, 2 to 9 the modular
+# kinds u8 u16 u32 u64 i8 i16 i32 i64, 20 + n structure n, 40 an array of
+# int, 41 a list of int, 42 a map from int to int.
+
+: g-int <immediate> () 0 literal ;
+: g-bool <immediate> () 1 literal ;
+: g-word <immediate> () 2 literal ;
+: g-struct <immediate> () 20 literal ;
+: g-array <immediate> () 40 literal ;
+: g-list <immediate> () 41 literal ;
+: g-map <immediate> () 42 literal ;
+
+: word? (int) ->{ t } t 2 >= t 9 <= and ;
+: struct? (int) ->{ t } t 20 >= t 40 < and ;
+: basic-type? (int) 10 < ;
+
+: kind-name (int)
+    ->{ k }
+    k 0 = if "u8" ret then  k 1 = if "u16" ret then
+    k 2 = if "u32" ret then  k 3 = if "u64" ret then
+    k 4 = if "i8" ret then  k 5 = if "i16" ret then
+    k 6 = if "i32" ret then
+    "i64" ;
+
+: type-name (int)
+    ->{ t }
+    t g-int = if "int" ret then
+    t g-bool = if "bool" ret then
+    t word? if t 2 - kind-name ret then
+    t struct? if "s" t 20 - to-string + ret then
+    "(int array)" ;
+
+# ----------------------------------------------------------------------------
+# What is generated so far
+
+struct gen
+    r rng
+    out buffer
+    # Structures: each its parent (-1 for none), and its fields as
+    # names and types (in a list per structure).
+    s-parent (int list)
+    s-fnames ((string list) list)
+    s-ftypes ((int list) list)
+    # Functions: name, parameter types, result type.
+    f-names (string list)
+    f-params ((int array) list)
+    f-result (int list)
+    # Immediate constants: names.
+    consts (string list)
+    # The locals of the function being written, and the array lengths.
+    l-names (string list)
+    l-types (int list)
+    l-lens (int list)
+    # The function's arena, if it has one: its accessor, or empty.
+    arena string
+    # Whether the script has a top-level local, which functions read
+    # while they are built.
+    top? bool
+    # The open counted loops.
+    loops int
+    indent int
+    # Whether nothing is written on the line yet.
+    at-start bool
+    # The work stack: kind, type, depth, text.
+    wk (int list)
+    wt (int list)
+    wd (int list)
+    ws (string list)
+end
+
+# ( s g -- ) Text, after the line's indentation, which is written with
+# the first text of a line, so that no line ends with spaces.
+: emit (string gen)
+    ->{ s g }
+    g at-start if
+        g indent 0 do i  "    " g out append  loop
+        false g ->at-start
+    then
+    s g out append ;
+
+# ( s g -- ) A token: after a space, unless it starts its line.
+: tok (string gen) ->{ s g } g at-start ifnot " " g out append then  s g emit ;
+
+: line (gen) ->{ g } 10u8 g out push  true g ->at-start ;
+
+# Work: 0 an expression of a type, 1 text, 2 a statement, 3 a block of
+# statements (its type is the count), 4 a loop opened (its depth), 5 a loop
+# closed, 6 indentation in, 7 indentation out, 8 a new line.
+: w-expr <immediate> () 0 literal ;
+: w-text <immediate> () 1 literal ;
+: w-stmt <immediate> () 2 literal ;
+: w-block <immediate> () 3 literal ;
+: w-open <immediate> () 4 literal ;
+: w-close <immediate> () 5 literal ;
+: w-in <immediate> () 6 literal ;
+: w-out <immediate> () 7 literal ;
+: w-line <immediate> () 8 literal ;
+
+: work (int int int string gen)
+    ->{ k t d s g }
+    k g wk push  t g wt push  d g wd push  s g ws push ;
+
+: text (string gen) ->{ s g } w-text 0 0 s g work ;
+: expr (int int gen) ->{ t d g } w-expr t d "" g work ;
+: stmt (int gen) ->{ d g } w-stmt 0 d "" g work ;
+: mark (int gen) ->{ k g } k 0 0 "" g work ;
+
+# ----------------------------------------------------------------------------
+# Literals
+
+# ( k g -- s ) A literal of modular kind k: an edge, or anything.
+: word-lit (int gen)
+    ->{ k g }
+    k 3 and ->{ wi }  8 wi << ->{ bits }
+    k 4 >= ->{ signed }
+    g r next64 ->{ x }
+    6 g r below ->{ c }
+    c 0 = if 0u64 ->x then
+    c 1 = if 1u64 ->x then
+    c 2 = if
+        # The largest value.
+        signed if 1u64 bits 1 - << 1u64 - else bits 64 = if 0u64 not else 1u64 bits << 1u64 - then then ->x
+    then
+    c 3 = signed and if 1u64 bits 1 - << ->x then
+    bits 64 < if x 1u64 bits << 1u64 - and ->x then
+    # Signed: the bits read as a signed number.
+    signed if
+        x ^i64 ->{ v }
+        bits 64 < if v 64 bits - << 64 bits - >> ->v then
+        v to-string
+    else
+        x to-string
+    then
+    k kind-name + ;
+
+# ( g -- s ) A std::int literal: small mostly, sometimes at an edge.
+: int-lit (gen)
+    ->{ g }
+    8 g r below ->{ c }
+    c 0 = if "2147483647" ret then
+    c 1 = if "-2147483648" ret then
+    c 2 = if g r next64 ^i64 ^i32 to-string ret then
+    c 3 = if "0" ret then
+    40 g r below 10 - to-string ;
+
+# ----------------------------------------------------------------------------
+# Expressions
+
+# ( t g -- i ) A random local of type t, or -1.
+: pick-local (int gen)
+    ->{ t g }
+    0 ->{ n }
+    g l-types length 0 do i  i g l-types @ t = if n 1 + ->n then  loop
+    n 0 = if -1 ret then
+    n g r below ->{ k }
+    g l-types length 0 do i
+        i g l-types @ t = if
+            k 0 = if i ret then
+            k 1 - ->k
+        then
+    loop
+    -1 ;
+
+# ( t g -- f ) A function returning t, or -1.
+: pick-function (int gen)
+    ->{ t g }
+    0 ->{ n }
+    g f-result length 0 do i  i g f-result @ t = if n 1 + ->n then  loop
+    n 0 = if -1 ret then
+    n g r below ->{ k }
+    g f-result length 0 do i
+        i g f-result @ t = if
+            k 0 = if i ret then
+            k 1 - ->k
+        then
+    loop
+    -1 ;
+
+# ( s name g -- t ) The type of a field of structure s, by name, the
+# structure's own first, then its parent's; -1 if it has none.
+: field-type (int string gen)
+    ->{ s n g }
+    s ->{ c }
+    begin c 0 >= while
+        c g s-fnames @ ->{ ns }
+        ns length 0 do i  i ns @ n = if i c g s-ftypes @ @ ret then  loop
+        c g s-parent @ ->c
+    repeat
+    -1 ;
+
+# ( t g -- local field found ) A local structure with a field of type t
+# (by name, through the parents), found false if none.
+: pick-field (int gen)
+    ->{ t g }
+    g l-types length ->{ n }
+    n 0 = if 0 "" false ret then
+    n g r below ->{ start }
+    n 0 do j
+        start j + n % ->{ i }
+        i g l-types @ ->{ lt }
+        lt struct? if
+            lt 20 - ->{ s }
+            s ->{ c }
+            begin c 0 >= while
+                c g s-fnames @ ->{ ns }
+                ns length 0 do k
+                    k ns @ ->{ fname }
+                    s fname g field-type t = if i fname true ret then
+                loop
+                c g s-parent @ ->c
+            repeat
+        then
+    loop
+    0 "" false ;
+
+# ( t d g -- ) Expands an expression of type t at depth d onto the work
+# stack, last part first.
+: expand-int (int gen)
+    ->{ d g }
+    d 4 >= if 0 else 12 g r below then ->{ c }
+    c 0 = c 1 = or if
+        g-int g pick-local ->{ i }
+        i 0 >= if i g l-names @ g text ret then
+        g loops 0 > if "i" g loops g r below to-string + g text ret then
+        g int-lit g text ret
+    then
+    c 2 = if
+        # A list's length or last element, a map's length or a value.
+        4 g r below ->{ how }
+        how 0 = how 1 = or if
+            g-list g pick-local ->i
+            i 0 >= if
+                i g l-names @ ->{ ln }
+                how 0 = if ln " length" + else
+                    ln " length 0 > if " + ln + " length 1 - " + ln + " @ else 0 then" +
+                then g text ret
+            then
+        then
+        how 2 = if
+            g-map g pick-local ->i
+            i 0 >= if
+                "get-or" g text  i g l-names @ g text  g-int d 1 + g expr  g-int d 1 + g expr ret
+            then
+        then
+        g-array g pick-local ->i
+        i 0 >= if
+            # An element, in bounds.
+            "@" g text  i g l-names @ g text
+            g loops 0 > if
+                "%" g text  i g l-lens @ to-string g text  "i" g loops 1 - to-string + g text
+            else
+                i g l-lens @ g r below to-string g text
+            then
+            ret
+        then
+        g int-lit g text ret
+    then
+    c 3 = if
+        g-int g pick-field ->{ li fname found }
+        found if
+            fname g text
+            3 g r below 0 = if "readonly" g text then
+            li g l-names @ g text ret
+        then
+        g int-lit g text ret
+    then
+    c 4 = if
+        g-int g pick-function ->{ f }
+        f 0 >= if
+            f g f-names @ g text
+            f g f-params @ ->{ ps }
+            ps length 0 do k  ps length 1 - k - ps @ d 1 + g expr  loop
+            ret
+        then
+        g int-lit g text ret
+    then
+    c 5 = if
+        g top? if 2 g r below 0 = else false then if "( t0 )" g text ret then
+        g consts length 0 > if g consts length g r below g consts @ g text ret then
+        # A constant computed while the function is read.
+        ")" g text  "+" g text  20 g r below to-string g text  20 g r below to-string g text
+        "(" g text ret
+    then
+    c 6 = if
+        # A conversion, or a bit count.
+        8 g r below ->{ kk }
+        5 g r below ->{ how }
+        how 0 = if "popcount" else how 1 = if "clz" else how 2 = if "ctz" else "^int" then then then g text
+        kk 2 + d 1 + g expr ret
+    then
+    c 7 = if
+        # A conditional.
+        "then" g text  g-int d 1 + g expr  "else" g text  g-int d 1 + g expr
+        "if" g text  g-bool d 1 + g expr ret
+    then
+    c 8 = if
+        4 g r below ->{ u }
+        u 0 = if "neg" else u 1 = if "++" else u 2 = if "--" else "not" then then then g text
+        g-int d 1 + g expr ret
+    then
+    # A binary operation; products of small factors, divisions by an odd
+    # number, mostly, so that fewer programs end early.
+    12 g r below ->{ op }
+    op 0 = if "+" g text then
+    op 1 = if "-" g text then
+    op 2 = if "*" g text "and" g text "255" g text g-int d 1 + g expr "and" g text "255" g text then
+    op 3 = if "*" g text then
+    op 4 = if "/" g text "or" g text "1" g text g-int d 1 + g expr then
+    op 5 = if "%" g text "or" g text "1" g text g-int d 1 + g expr then
+    op 6 = if "and" g text then
+    op 7 = if "or" g text then
+    op 8 = if "xor" g text then
+    op 9 = if "min" g text then
+    op 10 = if "max" g text then
+    op 11 = if "+" g text "/%" g text then
+    op 2 = op 4 = or op 5 = or ifnot g-int d 1 + g expr then
+    g-int d 1 + g expr ;
+
+: expand-word (int int gen)
+    ->{ t d g }
+    t 2 - ->{ k }
+    d 4 >= if 0 else 11 g r below then ->{ c }
+    c 0 = c 1 = or if
+        t g pick-local ->{ i }
+        i 0 >= if i g l-names @ g text ret then
+        k g word-lit g text ret
+    then
+    c 2 = if
+        t g pick-field ->{ li fname found }
+        found if
+            fname g text
+            3 g r below 0 = if "readonly" g text then
+            li g l-names @ g text ret
+        then
+        k g word-lit g text ret
+    then
+    c 3 = if
+        t g pick-function ->{ f }
+        f 0 >= if
+            f g f-names @ g text
+            f g f-params @ ->{ ps }
+            ps length 0 do j  ps length 1 - j - ps @ d 1 + g expr  loop
+            ret
+        then
+        k g word-lit g text ret
+    then
+    c 4 = if
+        # A conversion from another kind, or from int.
+        "^" k kind-name + g text
+        9 g r below ->{ src }
+        src 8 = if g-int else src 2 + then d 1 + g expr ret
+    then
+    c 5 = if
+        # A shift by a constant, at most 70 (past the width), or a rotation.
+        4 g r below ->{ s }
+        s 0 = if "<<" else s 1 = if ">>" else s 2 = if "rotl" else "rotr" then then then g text
+        71 g r below to-string g text
+        t d 1 + g expr ret
+    then
+    c 6 = if
+        4 g r below ->{ u }
+        u 0 = if "neg" else u 1 = if "++" else u 2 = if "--" else "not" then then then g text
+        t d 1 + g expr ret
+    then
+    c 7 = k 3 and 0 > and if
+        # *x: from the kind of half the width.
+        "*x" g text  t 1 - d 1 + g expr  t 1 - d 1 + g expr ret
+    then
+    c 8 = if
+        # A half of *hl: the high one, or the low one, which is unsigned,
+        # of operands of the kind or of its signed twin.
+        k 4 < 2 g r below 0 = and if
+            k 2 g r below 4 * + 2 + ->{ src }
+            "nip" g text "*hl" g text  src d 1 + g expr  src d 1 + g expr ret
+        then
+        "drop" g text "*hl" g text  t d 1 + g expr  t d 1 + g expr ret
+    then
+    c 9 = if
+        "then" g text  t d 1 + g expr  "else" g text  t d 1 + g expr
+        "if" g text  g-bool d 1 + g expr ret
+    then
+    11 g r below ->{ op }
+    op 0 = if "+" g text then
+    op 1 = if "-" g text then
+    op 2 = if "*" g text then
+    op 3 = if "/" g text "or" g text "1" k kind-name + g text t d 1 + g expr then
+    op 4 = if "%" g text "or" g text "1" k kind-name + g text t d 1 + g expr then
+    op 5 = if "and" g text then
+    op 6 = if "or" g text then
+    op 7 = if "xor" g text then
+    op 8 = if "eqv" g text then
+    op 9 = if "min" g text then
+    op 10 = if "max" g text then
+    op 3 = op 4 = or ifnot t d 1 + g expr then
+    t d 1 + g expr ;
+
+: expand-bool (int gen)
+    ->{ d g }
+    d 4 >= if 0 else 6 g r below then ->{ c }
+    c 0 = if
+        g-bool g pick-local ->{ i }
+        i 0 >= if i g l-names @ g text ret then
+        2 g r below 0 = if "true" else "false" then g text ret
+    then
+    c 1 = if
+        g-bool g pick-field ->{ li fname found }
+        found if fname g text  li g l-names @ g text ret then
+        "true" g text ret
+    then
+    c 2 = if "not" g text  g-bool d 1 + g expr ret then
+    c 3 = if
+        4 g r below ->{ op }
+        op 0 = if "and" else op 1 = if "or" else op 2 = if "xor" else "eqv" then then then g text
+        g-bool d 1 + g expr  g-bool d 1 + g expr ret
+    then
+    # A comparison of two values of one type.
+    6 g r below ->{ cmp }
+    cmp 0 = if "<" else cmp 1 = if "<=" else cmp 2 = if ">" else cmp 3 = if ">=" else
+        cmp 4 = if "=" else "<>" then then then then then g text
+    9 g r below ->{ ty }
+    ty 8 = if g-int else ty 2 + then ->ty
+    ty d 1 + g expr  ty d 1 + g expr ;
+
+# ( t g -- ) A structure of type t, exactly: a local, or a new one, so
+# that dispatch on overloaded functions picks the one meant.
+: expand-struct (int gen)
+    ->{ t g }
+    t g pick-local ->{ i }
+    i 0 >= if i g l-names @ g text ret then
+    "new" g text  "s" t 20 - to-string + g text ;
+
+# ----------------------------------------------------------------------------
+# Statements
+
+# ( d g -- ) Expands a statement at nesting depth d.
+: expand-stmt (int gen)
+    ->{ d g }
+    d 2 >= if 5 else 9 then g r below ->{ c }
+    c 0 = c 1 = or if
+        # Print a value.
+        w-line g mark  "println" g text
+        10 g r below ->{ ty }  ty 9 = if g-int else ty then ->ty
+        ty 0 g expr ret
+    then
+    c 2 = if
+        # Assign a local, or a field.
+        g l-names length 0 = if w-line g mark "\"-\" println" g text ret then
+        g l-names length g r below ->{ i }
+        i g l-types @ ->{ lt }
+        lt basic-type? if
+            w-line g mark  "->" i g l-names @ + g text  lt 0 g expr ret
+        then
+        lt struct? if
+            lt 20 - ->{ s }
+            s g s-fnames @ ->{ ns }
+            ns length g r below ns @ ->{ fname }
+            w-line g mark  "->" fname + g text  i g l-names @ g text
+            s fname g field-type 0 g expr ret
+        then
+        lt g-array <> if w-line g mark  "println" g text  g-int 0 g expr ret then
+        # An array element.
+        w-line g mark  "->@" g text  i g l-names @ g text  i g l-lens @ g r below to-string g text
+        g-int 0 g expr ret
+    then
+    c 3 = if
+        # A string.
+        w-line g mark  "println" g text  "+" g text  "to-string" g text
+        10 g r below ->{ ty }  ty 9 = if g-int else ty then 0 g expr
+        "\"v" 100 g r below to-string + " = \"" + g text ret
+    then
+    c 4 = if
+        # Containers and copies: what applies, else a print.
+        5 g r below ->{ how }
+        how 0 = if
+            g-list g pick-local ->{ li }
+            li 0 >= if w-line g mark  "push" g text  li g l-names @ g text  g-int 0 g expr ret then
+        then
+        how 1 = how 2 = or if
+            g-map g pick-local ->li
+            li 0 >= if
+                w-line g mark
+                how 1 = if
+                    "->@" g text  li g l-names @ g text  g-int 0 g expr  g-int 0 g expr
+                else
+                    "Z->@" g text  li g l-names @ g text  g-int 0 g expr
+                then
+                ret
+            then
+        then
+        # A copy, between two locals of one type: arrays (views of one
+        # array may overlap), or structures.
+        g l-types length ->{ n }
+        n 0 > if
+            n g r below ->{ a }
+            a g l-types @ ->{ at }
+            at g-array = at struct? or if
+                n 0 do j
+                    j a <> if j g l-types @ at = else false then if
+                        w-line g mark  "copy" g text  j g l-names @ g text  a g l-names @ g text ret
+                    then
+                loop
+            then
+        then
+        w-line g mark  "println" g text  g-bool 0 g expr ret
+    then
+    c 5 = c 6 = or if
+        # A conditional.
+        w-line g mark "then" g text  w-out g mark
+        3 g r below ->{ n }
+        n 0 > if
+            w-block n d 1 + "" g work
+            w-line g mark "else" g text
+        then
+        w-block 1 3 g r below + d 1 + "" g work  w-in g mark
+        w-line g mark  "if" g text  g-bool 0 g expr
+        ret
+    then
+    # A counted loop.
+    w-line g mark "loop" g text  w-close g mark  w-out g mark
+    w-block 1 3 g r below + d 1 + "" g work
+    w-in g mark  w-open g mark
+    w-line g mark  "do i" g loops to-string + g text  "0" g text  5 g r below to-string g text ;
+
+# ( g -- ) Runs the work stack until it is empty.
+: run-work (gen)
+    ->{ g }
+    begin g wk length 0 > while
+        g wk pop ->{ k }  g wt pop ->{ t }  g wd pop ->{ d }  g ws pop ->{ s }
+        k w-text = if s g tok then
+        k w-expr = if
+            t g-int = if d g expand-int then
+            t g-bool = if d g expand-bool then
+            t word? if t d g expand-word then
+            t struct? if t g expand-struct then
+        then
+        k w-stmt = if d g expand-stmt then
+        k w-block = if t 0 do i  d g stmt  loop then
+        k w-open = if g loops 1 + g ->loops then
+        k w-close = if g loops 1 - g ->loops then
+        k w-in = if g indent 1 + g ->indent then
+        k w-out = if g indent 1 - g ->indent then
+        k w-line = if g line then
+    repeat ;
+
+# ----------------------------------------------------------------------------
+# Programs
+
+: struct-def (gen)
+    ->{ g }
+    g s-parent length ->{ s }
+    s 0 > if 3 g r below 0 = else false then if s g r below else -1 then ->{ parent }
+    parent g s-parent push
+    (string list) new ->{ ns }  (int list) new ->{ ts }
+    ns g s-fnames push  ts g s-ftypes push
+    "struct s" s to-string + g emit
+    parent 0 >= if " && s" parent to-string + g emit then
+    1 4 g r below + 0 do i
+        # Field names are shared between structures, so that accessors
+        # dispatch on the structure.
+        "f" 6 g r below to-string + ->{ fname }
+        false ->{ dup? }
+        ns length 0 do j  j ns @ fname = if true ->dup? then  loop
+        dup? ifnot
+            10 g r below ->{ ty }  ty 9 = if g-int else ty then ->ty
+            fname ns push  ty ts push
+            " " fname + " " + ty type-name + g emit
+        then
+    loop
+    " end" g emit  g line ;
+
+# ( name t len g -- ) Records a local.
+: add-local (string int int gen)
+    ->{ name t len g }
+    name g l-names push  t g l-types push  len g l-lens push ;
+
+# ( g -- ) The locals of a function, each initialized as it is declared:
+# structures (on the heap, or in the function's arena), arrays and views
+# of them, lists, maps, typed locals, values.
+: locals (gen)
+    ->{ g }
+    5 g r below 0 = if
+        "a0&" g ->arena
+        g line  "local a0 && (" 64 3 g r below << to-string + " arena) end" + g emit
+    then
+    5 g r below 2 + 0 do i
+        g l-names length ->{ n }
+        "v" n to-string + ->{ name }
+        12 g r below ->{ c }
+        c 2 < g s-parent length 0 > and if
+            g s-parent length g r below ->{ s }
+            g line  "s" s to-string + g emit
+            g arena length 0 > if 2 g r below 0 = else false then if
+                " " g arena + " new-in" + g emit
+            else
+                " new" g emit
+            then
+            " ->{ " name + " }" + g emit
+            name s 20 + 0 g add-local
+        else c 2 = c 3 = or if
+            1 8 g r below + ->{ len }
+            g line  len to-string " (int array) new make ->{ " + name + " }" + g emit
+            name g-array len g add-local
+        else c 4 = if
+            g-array g pick-local ->{ a }
+            a 0 >= if
+                # A view of part of an array, which writes through it alias.
+                a g l-lens @ ->{ alen }
+                alen g r below ->{ from }
+                alen from - g r below 1 + ->{ cnt }
+                g line  "(int array) new ->{ " name + " }  " + from to-string + " " + cnt to-string +
+                " " + a g l-names @ + " " + name + " sub" + g emit
+                name g-array cnt g add-local
+            then
+        else c 5 = if
+            g line  "(int list) new ->{ " name + " }" + g emit
+            name g-list 0 g add-local
+        else c 6 = if
+            g line  "(int int map) new ->{ " name + " }" + g emit
+            name g-map 0 g add-local
+        else c 7 = if
+            # A typed local, which starts at zero or false.
+            10 g r below ->{ ty }  ty 9 = if g-int else ty then ->ty
+            g line  "local " name + " " + ty type-name + " end" + g emit
+            name ty 0 g add-local
+        else
+            10 g r below ->ty  ty 9 = if g-int else ty then ->ty
+            g line
+            ty 0 g expr  g run-work
+            "->{ " name + " }" + g tok
+            name ty 0 g add-local
+        then then then then then then
+    loop ;
+
+: reset-locals (gen)
+    ->{ g }
+    (string list) new g ->l-names  (int list) new g ->l-types  (int list) new g ->l-lens
+    "" g ->arena  0 g ->loops  0 g ->indent ;
+
+# ( g -- ) A function of typed parameters returning a basic value; some
+# share a name with another of different parameters, which dispatch tells
+# apart.
+: function-def (gen)
+    ->{ g }
+    g reset-locals
+    g f-names length ->{ f }
+    "fn" f to-string + ->{ name }
+    3 g r below ->{ np }
+    3 g r below 0 = f 0 > and if
+        # An overload: the name and number of parameters of another.
+        f g r below ->{ other }
+        other g f-names @ ->name
+        other g f-params @ length ->np
+    then
+    np (int array) new make ->{ ps }
+    np 0 do i
+        g s-parent length 0 > if 5 g r below 0 = else false then if
+            g s-parent length g r below 20 +
+        else
+            10 g r below ->{ ty }  ty 9 = if g-int else ty then
+        then i ps ->@
+    loop
+    # Not twice the same name and parameters.
+    g f-names length 0 do j
+        j g f-names @ name = if
+            j g f-params @ ->{ qs }
+            qs ps = if "fn" f to-string + ->name then
+        then
+    loop
+    10 g r below ->{ res }  res 9 = if g-int else res then ->res
+    ": " name + " (" + g emit
+    np 0 do i  i 0 > if " " g emit then  i ps @ type-name g emit  loop
+    ")" g emit
+    1 g ->indent
+    np 0 > if
+        g line "->{" g emit
+        np 0 do i  " p" i to-string + g emit  loop
+        " }" g emit
+        np 0 do i
+            "p" i to-string + g l-names push  i ps @ g l-types push  0 g l-lens push
+        loop
+    then
+    g locals  g line
+    w-block 1 4 g r below + 0 "" g work  g run-work
+    g line  res 0 g expr  g run-work
+    ";" g tok  0 g ->indent  g line
+    name g f-names push  ps g f-params push  res g f-result push ;
+
+# ( g -- ) An immediate word that compiles a constant it computes.
+: const-def (gen)
+    ->{ g }
+    "k" g consts length to-string + ->{ name }
+    ": " name + " <immediate> () " + 100 g r below to-string + " " + 100 g r below to-string +
+    " * literal ;" + g emit  g line
+    name g consts push ;
+
+: main-def (gen)
+    ->{ g }
+    g reset-locals
+    ": main ()" g emit
+    1 g ->indent
+    g locals  g line
+    w-block 4 6 g r below + 0 "" g work  g run-work
+    0 g ->indent  g line  ";" g emit  g line
+    "start main" g emit  g line ;
+
+# ( -- n ) The seed: the decimal number on the input.
+: read-seed ()
+    0u64 ->{ n }
+    begin eof? not while
+        read-byte ->{ b }
+        b `0 >= b `9 <= and if n 10u64 * b `0 - ^u64 + ->n then
+    repeat
+    n ;
+
+: main ()
+    gen new ->{ g }
+    rng new ->{ rg }  read-seed ->{ seed }  seed rg ->state  rg g ->r
+    buffer new g ->out
+    (int list) new g ->s-parent  ((string list) list) new g ->s-fnames
+    ((int list) list) new g ->s-ftypes
+    (string list) new g ->f-names  ((int array) list) new g ->f-params  (int list) new g ->f-result
+    (string list) new g ->consts
+    (int list) new g ->wk  (int list) new g ->wt  (int list) new g ->wd
+    (string list) new g ->ws
+    true g ->at-start
+    "# A program of the fuzzer (fuzz/gen.t1), seed " seed to-string + "." + g emit
+    g line  g line
+    4 g r below 0 do i  g struct-def  loop
+    3 g r below 0 do i  g const-def  loop
+    # A top-level local, which functions read while they are built.
+    2 g r below 0 = if
+        true g ->top?
+        "local t0 int end  " 50 g r below to-string + " ->t0" + g emit  g line
+    then
+    2 6 g r below + 0 do i  g function-def  loop
+    g main-def
+    g out print ;
+
+start main

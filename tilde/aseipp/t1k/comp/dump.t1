@@ -1,0 +1,247 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The code dump (docs/dumps.md, "Code"): the functions a program
+# registered, with their code, then the objects that code refers to, as
+# spec's T1k.Dump prints them, so that the two can be compared on every
+# test. Objects are numbered in the order the dump first mentions them.
+
+struct dumper
+    dw world
+    dout buffer
+    # Dump numbers, by object number; the objects yet to print, in order.
+    nums (int int map)
+    pending (hobj list)
+    # Objects as object, unnumbered: for messages (spec's opText).
+    anon bool
+end
+
+: dumper-new (world)
+    ->{ w }
+    dumper new ->{ d }
+    w d ->dw  buffer new d ->dout  (int int map) new d ->nums  (hobj list) new d ->pending
+    d ;
+
+: emit (string dumper) dout append ;
+
+# ( o d -- s ) An object's number, @N, given if new.
+: obj-name (hobj dumper)
+    ->{ o d }
+    d anon if "object" ret then
+    -1 o id d nums get-or ->{ n }
+    n 0 < if
+        d nums length ->n
+        n o id d nums ->@
+        o d pending push
+    then
+    "@" n to-string + ;
+
+: dump-tname (int dumper) dw wtname ;
+
+# ( k x r d -- s )
+: dump-value (u8 i64 hobj dumper)
+    ->{ k x r d }
+    k ref-kind? if r d obj-name k k-ref-ro = if " readonly" + then ret then
+    k k-type = if "type " x ^int d dump-tname + ret then
+    k k-bool = if "bool " k x basic-string + ret then
+    k k-int = if "int " x to-string + ret then
+    k kind-ik ik-name " " + k x basic-string + ;
+
+: dump-slot (u8 i64 hobj dumper)
+    ->{ k x r d }
+    k k-none = if "uninitialized" ret then
+    k x r d dump-value ;
+
+# ( i -- s ) An optional integer kind, as Lean writes it.
+: some-kind (int) ->{ i } i 0 < if "none" else "(some " i ik-name + ")" + then ;
+
+# The names of the accessor primitives, in spec's Prim.
+: access-name (int)
+    ->{ c }
+    c p-field-get = if "fieldGet" ret then  c p-field-put = if "fieldPut" ret then
+    c p-field-clear = if "fieldClear" ret then  c p-field-test = if "fieldTest" ret then
+    c p-embed-ref = if "embedRef" ret then  c p-fields-get = if "fieldsGet" ret then
+    c p-fields-put = if "fieldsPut" ret then  c p-fields-clear = if "fieldsClear" ret then
+    c p-fields-test = if "fieldsTest" ret then  c p-embeds-ref = if "embedsRef" ret then
+    "arrayView" ;
+
+: array-prim-name (int)
+    ->{ c }
+    c p-arr-make = if "arrMake" ret then  c p-arr-sub = if "arrSub" ret then
+    c p-arr-copy = if "arrCopy" ret then  c p-arr-is-init = if "arrIsInit" ret then
+    c p-arr-length = if "arrLength" ret then  c p-arr-get = if "arrGet" ret then
+    c p-arr-put = if "arrPut" ret then  c p-arr-clear = if "arrClear" ret then
+    c p-arr-is-elt-init = if "arrIsEltInit" ret then  c p-arr-ref = if "arrRef" ret then
+    c p-copy = if "copy" ret then
+    "arrMakeIn" ;
+
+# ( o d -- s ) A primitive, as spec's Dump.prim writes it.
+: dump-prim (op dumper)
+    ->{ o d }
+    o opc ->{ c }
+    o oa ->{ a }  o ob ->{ b }
+    c p-push-type = if "pushType " a d dump-tname + ret then
+    c p-field-get >= c p-array-view <= and if
+        c access-name
+        " " + a d dump-tname + " " + b to-string +
+        c p-field-clear = c p-fields-clear = or if
+            " " + o oc ^u8 0i64 d dw nil-of d dump-slot +
+        then
+        c p-array-view = if " " + o oc d dump-tname + then
+        ret
+    then
+    c p-arr-make >= c p-arr-ref <= and c p-copy = or c p-arr-make-in = or if
+        c array-prim-name
+        " " + a d dump-tname + ret
+    then
+    c p-slot-get = if "slotGet " o oobj d obj-name + " " + o ostr + ret then
+    c p-slot-put = if "slotPut " o oobj d obj-name + " " + a d dump-tname + ret then
+    c p-chunk-get = if "chunkGet " o oobj d obj-name + " " + o ostr + ret then
+    c p-chunk-put = if "chunkPut " o oobj d obj-name + " " + a d dump-tname + ret then
+    c p-chunk-view = if "chunkView " o oobj d obj-name + " " + a d dump-tname + ret then
+    c p-int-bin = if "intBin " 0 a arith-name + ret then
+    c p-int-un = if "intUn " 1 a arith-name + ret then
+    c p-int-cmp = if "intCmp " 2 a arith-name + ret then
+    c p-int-shift = if "intShift " 3 a arith-name + ret then
+    c p-word-bin = if "wordBin " a ik-name + " " + 0 b arith-name + ret then
+    c p-word-un = if "wordUn " a ik-name + " " + 1 b arith-name + ret then
+    c p-word-cmp = if "wordCmp " a ik-name + " " + 2 b arith-name + ret then
+    c p-word-shift = if "wordShift " a ik-name + " " + 3 b arith-name + ret then
+    c p-word-count = if "wordCount " a ik-name + " " + 4 b arith-name + ret then
+    c p-word-divmod = if "wordDivMod " a ik-name + ret then
+    c p-mulx = if "mulX " a ik-name + ret then
+    c p-mulhl = if "mulHL " a ik-name + ret then
+    c p-conv = if "conv " a some-kind + " " + b some-kind + ret then
+    c p-array-type = if "arrayType " a 1 = if "true" else "false" then + ret then
+    c p-call-extern = if "callExtern " a to-string + " " + b to-string + ret then
+    c p-interp-step = if
+        "interpStep " a to-string + " " +
+        b 1 = if "(some \"" o ostr + "\")" + else "none" then + ret
+    then
+    c p-start-function = if
+        "startFunction \"" o ostr + "\" " + a 1 = if "true" else "false" then + " " +
+        b 1 = if "true" else "false" then + ret
+    then
+    c p-native >= if "native " c p-native - native-name + ret then
+    c p-dup = if "dup" ret then  c p-drop = if "drop" ret then
+    c p-swap = if "swap" ret then  c p-over = if "over" ret then
+    c p-rot = if "rot" ret then  c p-nrot = if "nrot" ret then
+    c p-pick = if "pick" ret then  c p-roll = if "roll" ret then
+    c p-eq = if "eq" ret then  c p-ne = if "ne" ret then
+    c p-bnot = if "bnot" ret then  c p-band = if "band" ret then
+    c p-bor = if "bor" ret then  c p-bxor = if "bxor" ret then
+    c p-beqv = if "beqv" ret then  c p-int-divmod = if "intDivMod" ret then
+    c p-new = if "new" ret then  c p-subtype = if "subtype" ret then
+    c p-close-type = if "closeType" ret then  c p-str-concat = if "strConcat" ret then
+    c p-fail = if "fail" ret then  c p-print = if "print" ret then
+    c p-println = if "println" ret then  c p-to-string = if "toString" ret then
+    c p-type-of = if "typeOf" ret then  c p-is-subtype = if "isSubtype" ret then
+    c p-readonly = if "readonly" ret then  c p-freeze = if "freeze" ret then
+    c p-arena-type = if "arenaType" ret then  c p-new-in = if "newIn" ret then
+    c p-read-byte = if "readByte" ret then  c p-at-eof = if "atEof" ret then
+    c p-write-byte = if "writeByte" ret then  c p-yield = if "yield" ret then
+    c p-write-error-byte = if "writeErrorByte" ret then  c p-exit = if "exit" ret then
+    "nestedDone" ;
+
+# ( f d -- s ) A function's head: NAME (PARAMS), and immediate.
+: fn-head (int dumper)
+    ->{ f d }
+    f d dw wfns @ ->{ fc }
+    fc fnm " (" + fc fparams d dw wtypes describe-types + ")" +
+    fc fimm if " immediate" + then ;
+
+: dump-op (op dumper)
+    ->{ o d }
+    o opc ->{ c }
+    c 16 >= if "prim " o d dump-prim + ret then
+    c op-call = if "call " o ofn name + ret then
+    c op-callfn = if
+        d anon if "callfn " o oa d dw wfns @ fnm + ret then
+        "callfn " o oa d fn-head + ret
+    then
+    c op-const = if "const " o ob ^u8 o oa ^i64 o oobj d dump-value + ret then
+    c op-getlocal = if "getlocal " o oa to-string + ret then
+    c op-putlocal = if "putlocal " o oa to-string + " " + o ob d dump-tname + ret then
+    c op-getlocalidx = if "getlocalidx " o oa to-string + ret then
+    c op-putlocalidx = if "putlocalidx " o oa to-string + " " + o ob d dump-tname + ret then
+    c op-reflocal = if "reflocal " o oa to-string + ret then
+    c op-reflocalidx = if "reflocalidx " o oa to-string + ret then
+    c op-viewlocal = if "viewlocal " o oa to-string + " " + o ob d dump-tname + ret then
+    c op-jump = if "jump " o oa to-string + ret then
+    c op-jumpif = if "jumpif " o oa to-string + ret then
+    c op-jumpifnot = if "jumpifnot " o oa to-string + ret then
+    "ret" ;
+
+: dump-fn (int dumper)
+    ->{ f d }
+    f d dw wfns @ ->{ fc }
+    fc fbody? ifnot "fn " f d fn-head + " = " + fc fprim d dump-prim + "\n" + d emit ret then
+    "fn " f d fn-head + "\n" + d emit
+    fc fbody ->{ b }
+    b local-types length 0 > if
+        "  locals" d emit
+        b local-types length 0 do i  " " i b local-types @ d dump-tname + d emit  loop
+        "\n" d emit
+    then
+    b arrays length 0 do i
+        i b arrays @ ->{ la }
+        "  array " la la-name + " " + la la-len to-string + " " + la la-elem d dump-tname +
+        la la-embedded if " embedded" + then "\n" + d emit
+    loop
+    b embed-types length 0 do i  "  instance " i b embed-types @ d dump-tname + "\n" + d emit  loop
+    b ops length 0 do i
+        "  " i to-string + " " + i b ops @ d dump-op + "\n" + d emit
+    loop ;
+
+# ( b -- s ) Bytes, quoted as docs/dumps.md says.
+: dump-quote (string) buffer new ->{ bf }  bf quote-bytes  bf to-string ;
+
+# ( o d -- ) An object's contents, on the lines after its number.
+: dump-contents (hobj dumper)
+    ->{ o d }
+    o tag ->{ g }
+    g h-bytes = if "bytes " o fk dump-quote + "\n" + d emit ret then
+    g h-chunk = if
+        "chunk " o fk length to-string + "\n" + d emit
+        o fk length 0 do i
+            "  " i o fk @ i o fw @ i o fr @ d dump-slot + "\n" + d emit
+        loop
+        ret
+    then
+    g h-struct = if
+        "struct " o ty d dump-tname + "\n" + d emit
+        o fk length 0 do i
+            "  field " i o fk @ i o fw @ i o fr @ d dump-slot + "\n" + d emit
+        loop
+        o fe length 0 do i  "  instance " i o fe @ d obj-name + "\n" + d emit  loop
+        o fa length 0 do i  "  array " i o fa @ d obj-name + "\n" + d emit  loop
+        ret
+    then
+    g h-array = if
+        o chunk? ifnot "array " o ty d dump-tname + " uninitialized\n" + d emit ret then
+        "array " o ty d dump-tname + " " + o chunk d obj-name + " " + o off to-string + " " +
+        o len to-string + o ro if " readonly" + then "\n" + d emit ret
+    then
+    "arena " o ty d dump-tname + " " + o used to-string + "\n" + d emit ;
+
+# ( first w -- s ) The functions registered from first on, then every
+# object they refer to, directly or not, in the order first mentioned.
+: dump-code (int world)
+    ->{ first w }
+    w dumper-new ->{ d }
+    w wfns length first do f  f d dump-fn  loop
+    0 ->{ done }
+    begin done d pending length < while
+        "object @" done to-string + " " + d emit
+        done d pending @ d dump-contents
+        done 1 + ->done
+    repeat
+    d dout to-string ;
+
+# ( w -- ) Closes every type still open, as compiling sees them; an error
+# leaves what it leaves, and the next type is tried.
+: close-all (world)
+    ->{ w }
+    w wtypes tcount 0 do t
+        t w wtypes tget state ts-open = if t w close-type drop then
+    loop ;

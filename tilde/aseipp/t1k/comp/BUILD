@@ -4,30 +4,38 @@
 load("@root//buck/shims:shims.bzl", depot = "shims")
 
 # comp, the self-hosted T1K compiler: t1kc, a T1K program that spec
-# compiles to C. Not written yet; see README.md.
+# compiles to C. See README.md.
 
 # t1kc's sources, interpreted in this order after the kernel: the modules,
 # in the order of docs/selfhost.md, then the entry point.
 SRCS = [
     "lex.t1",
+    "bundle.t1",
     "value.t1",
     "types.t1",
     "heap.t1",
     "dispatch.t1",
+    "code.t1",
     "machine.t1",
+    "interp.t1",
+    "boot.t1",
+    "dump.t1",
+    "domain.t1",
     "analysis.t1",
+    "checks.t1",
     "gen.t1",
     "t1kc.t1",
 ]
 
 # Stage 0: spec's t1k compiles t1kc to one C file. Stage 1, t1kc compiling
 # the same sources, must write the same file (docs/selfhost.md,
-# "Bootstrapping").
+# "Bootstrapping"). t1kc's std::int is 64 bits; its heap holds the world
+# it interprets, which the kernel alone makes 8 MB.
 depot.genrule(
     name = "stage0-c",
     srcs = SRCS,
     out = "t1kc.c",
-    cmd = "$(exe //aseipp/t1k:t1k) --target p64 -o $OUT " +
+    cmd = "$(exe //aseipp/t1k:t1k) --target p64 --int-bits 64 --heap 67108864 -o $OUT " +
           " ".join(["$SRCDIR/" + s for s in SRCS]) + " >/dev/null",
 )
 
@@ -38,11 +46,57 @@ depot.cxx_binary(
     visibility = ["PUBLIC"],
 )
 
-# Until t1kc is written: stage 0 builds, and its result runs.
+# t1k, t1kc with spec's command line, as the tests run implementations
+# (t1k.sh): it interprets the files after the kernel.
+depot.genrule(
+    name = "t1k-sh",
+    srcs = ["t1k.sh"],
+    out = "t1k.sh",
+    cmd = "cp $SRCS $OUT && chmod +x $OUT",
+    executable = True,
+)
+
+depot.command_alias(
+    name = "t1k",
+    exe = ":t1k-sh",
+    args = ["$(exe :t1kc)", "$(location //aseipp/t1k:kernel)/kernel"],
+    visibility = ["PUBLIC"],
+)
+
+# tokens: t1kc's lexer against spec's, on every source of the tests and
+# the kernel (compare-tokens.sh).
+depot.export_file(
+    name = "compare-tokens",
+    src = "compare-tokens.sh",
+)
+
 depot.command_test(
-    name = "stage0",
+    name = "tokens",
     script = """
-        diff -u <(echo "t1kc: not written yet; spec's t1k is the T1K compiler") \\
-            <("$(exe :t1kc)" </dev/null)
+        sh "$(location :compare-tokens)" "$(exe //aseipp/t1k:t1k)" "$(exe :t1kc)" \
+            "$(location //aseipp/t1k:sources)"
     """,
 )
+
+# code, analysis and check: t1kc against spec on every test (compare.sh):
+# the code each builds, the call graph the analysis finds, what --check
+# says, with the warnings and errors.
+depot.export_file(
+    name = "compare",
+    src = "compare.sh",
+)
+
+[
+    depot.command_test(
+        name = name,
+        script = """
+            sh "$(location :compare)" "$(exe //aseipp/t1k:t1k)" "$(exe :t1kc)" \\
+                "$(location //aseipp/t1k:sources)" {opts}
+        """.format(opts = opts),
+    )
+    for name, opts in [
+        ("code", "--dump code"),
+        ("analysis", "--dump analysis"),
+        ("check", "--check"),
+    ]
+]

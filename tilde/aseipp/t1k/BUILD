@@ -4,8 +4,8 @@
 load("@root//buck/shims:shims.bzl", depot = "shims")
 
 # What is shared by T1K's implementations: the kernel, the C runtime, and
-# the tests. spec/ is the Lean implementation, which the tests below run;
-# comp/ is the self-hosted compiler, to come. See README.md.
+# the tests. spec/ is the Lean implementation and comp/ the self-hosted
+# compiler, and the tests below run on both. See README.md.
 
 # What both implementations share: the kernel, whose files they interpret
 # in the order of their names before every program, and the VM's runtime,
@@ -13,6 +13,16 @@ load("@root//buck/shims:shims.bzl", depot = "shims")
 depot.filegroup(
     name = "kernel",
     srcs = glob(["kernel/*.t1"]),
+    visibility = ["PUBLIC"],
+)
+
+# Every T1K source here, for comparing implementations on them
+# (comp:tokens).
+depot.filegroup(
+    name = "sources",
+    srcs = glob(["kernel/*.t1", "tests/**/*.t1"]),
+    # A source that ends inside a string, without a final newline.
+    srclint = {"whitespace_exclude": ["tests/lex/string-unfinished.t1"]},
     visibility = ["PUBLIC"],
 )
 
@@ -39,9 +49,6 @@ depot.cxx_genrule(
 
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 
-# The implementations the shared tests run with, by name: each name is a
-# feature for REQUIRES: and UNSUPPORTED:, and its t1k takes spec's
-# arguments. comp joins when t1kc can run them.
 # The implementations the tests run on, with what each can do, as lit
 # features: run (interpret a script), analyze (--analyze, --check), compile
 # (-o and the rest), dump (--dump, docs/dumps.md). A test that needs more
@@ -49,10 +56,11 @@ SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-o
 # (%{exe}) runs everywhere, the program interpreted where it cannot be
 # compiled (tests/interp-exe.sh).
 # spec-run is spec as an interpreter alone would be tested, which keeps the
-# suite usable by one.
+# suite usable by one; comp is t1kc, which interprets and analyses so far.
 IMPLEMENTATIONS = {
     "spec": (":t1k", ["run", "analyze", "compile", "dump"]),
     "spec-run": (":t1k", ["run"]),
+    "comp": ("//aseipp/t1k/comp:t1k", ["run", "analyze"]),
 }
 
 depot.export_file(
@@ -103,6 +111,39 @@ depot.command_alias(
     name = "bench",
     exe = ":bench-sh",
     args = ["$(exe :t1k)", "$(location :bench-files)/tests/bench"],
+)
+
+# fuzz, for `buck2 run :fuzz -- FIRST COUNT`: differential fuzzing of
+# spec interpreting, spec's compiled code and t1kc, on the programs of
+# fuzz/gen.t1 for COUNT seeds from FIRST (fuzz/fuzz.sh); the test
+# fuzz-seeds runs a few fixed seeds, the compiled code sanitized too.
+depot.genrule(
+    name = "fuzz-sh",
+    srcs = ["fuzz/fuzz.sh"],
+    out = "fuzz.sh",
+    cmd = "cp $SRCS $OUT && chmod +x $OUT",
+    executable = True,
+)
+
+depot.export_file(
+    name = "fuzz-gen",
+    src = "fuzz/gen.t1",
+)
+
+FUZZ_CC = "$(location :cc) -Wall -Wextra -Werror"
+
+depot.command_alias(
+    name = "fuzz",
+    exe = ":fuzz-sh",
+    args = ["$(exe :t1k)", "$(exe //aseipp/t1k/comp:t1k)", FUZZ_CC, "$(location :fuzz-gen)"],
+)
+
+depot.command_test(
+    name = "fuzz-seeds",
+    script = """
+        $(exe :fuzz-sh) "$(exe :t1k)" "$(exe //aseipp/t1k/comp:t1k)" "{cc}" \
+            "$(location :fuzz-gen)" 1 16 "{cc} -g {san}"
+    """.format(cc = FUZZ_CC, san = " ".join(SANITIZE)),
 )
 
 INTERP_EXE = "sh $(location :interp-exe) %t1k -o %t"

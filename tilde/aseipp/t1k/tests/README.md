@@ -41,6 +41,11 @@ in `analysis/` with the analysis's message (`%t1k --check
 twice. `spec-run` is spec tested as such an interpreter would be, which
 keeps the suite usable by one.
 
+## The fuzzer's findings
+
+Whatever the fuzzer ([../fuzz](../fuzz/README.md)) finds becomes a test
+here at once, in `fuzz/`, reduced, in the commit that fixes it.
+
 ## Coverage
 
 `buck2 test depot-tilde//aseipp/t1k:coverage` runs every test with spec
@@ -62,8 +67,9 @@ gap removes its line.
 | `%{cc}` | that C compiler, with the same warnings, for a C host |
 | `%s` `%S` `%t` `%T` | lit's: the test, its directory, a temporary file, a temporary directory |
 
-Each implementation is also a feature (`spec`, `spec-run`), as is each
-of its capabilities, for `REQUIRES:`, `UNSUPPORTED:` and `XFAIL:`.
+Each implementation is also a feature (`spec`, `spec-run`, `comp`), as
+is each of its capabilities, for `REQUIRES:`, `UNSUPPORTED:` and
+`XFAIL:`.
 
 ## Writing a test
 

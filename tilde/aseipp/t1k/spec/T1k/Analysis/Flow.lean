@@ -137,6 +137,10 @@ structure AState where
   at first, more once it is found to reach deeper. -/
   depth : Std.HashMap FnId Nat := {}
   cells : Std.HashMap Key ASet := {}
+  /-- The cells in the order they were made, which the checks on the fixed
+  point go through, so that what they report depends on the program only,
+  not on how a hash map orders its keys. -/
+  cellOrder : Array Key := #[]
   readers : Std.HashMap Key (Array (NodeId × Nat)) := {}
   queue : Array (NodeId × Nat) := #[]
   queued : Std.HashSet (NodeId × Nat) := {}
@@ -195,6 +199,85 @@ def resolveCallIn (m : Machine) (name : String) (st : AStack) :
       else s
     (f, narrowed)
 
+
+/-- A value, written as in the code dump (`T1k.Dump`), objects as `object`
+since nothing numbers them here. -/
+def valueText (m : Machine) : Value → String
+  | .bool b => s!"bool {b}"
+  | .int n => s!"int {n}"
+  | .word k x => s!"{k.name} {Arith.toInt k x}"
+  | .type t => s!"type {m.types.name t}"
+  | .ref _ ro => if ro then "object readonly" else "object"
+
+/-- Lean's rendering of a value, without the namespaces of its names. -/
+def bare {α : Type} [Repr α] (x : α) : String := Id.run do
+  let s := reprStr x
+  let mut out := ""
+  let mut word := ""
+  for c in s.toList do
+    if c.isAlphanum || c == '.' || c == '_' then word := word.push c
+    else
+      out := out ++ ((word.splitOn ".").getLast!)
+      word := ""
+      out := out.push c
+  return out ++ ((word.splitOn ".").getLast!)
+
+/-- A primitive, written as in the code dump. -/
+def primText (m : Machine) (p : Prim) : String :=
+  let tn := m.types.name
+  let slot : Slot → String
+    | some v => valueText m v
+    | none => "uninitialized"
+  match p with
+  | .pushType t => s!"pushType {tn t}"
+  | .fieldGet o i => s!"fieldGet {tn o} {i}"
+  | .fieldPut o i => s!"fieldPut {tn o} {i}"
+  | .fieldClear o i init => s!"fieldClear {tn o} {i} {slot init}"
+  | .fieldTest o i => s!"fieldTest {tn o} {i}"
+  | .embedRef o i => s!"embedRef {tn o} {i}"
+  | .fieldsGet o i => s!"fieldsGet {tn o} {i}"
+  | .fieldsPut o i => s!"fieldsPut {tn o} {i}"
+  | .fieldsClear o i init => s!"fieldsClear {tn o} {i} {slot init}"
+  | .fieldsTest o i => s!"fieldsTest {tn o} {i}"
+  | .embedsRef o i => s!"embedsRef {tn o} {i}"
+  | .arrayView o i aty => s!"arrayView {tn o} {i} {tn aty}"
+  | .arrMake t => s!"arrMake {tn t}"
+  | .arrSub t => s!"arrSub {tn t}"
+  | .arrCopy t => s!"arrCopy {tn t}"
+  | .arrIsInit t => s!"arrIsInit {tn t}"
+  | .arrLength t => s!"arrLength {tn t}"
+  | .arrGet t => s!"arrGet {tn t}"
+  | .arrPut t => s!"arrPut {tn t}"
+  | .arrClear t => s!"arrClear {tn t}"
+  | .arrIsEltInit t => s!"arrIsEltInit {tn t}"
+  | .arrRef t => s!"arrRef {tn t}"
+  | .copy t => s!"copy {tn t}"
+  | .arrMakeIn t => s!"arrMakeIn {tn t}"
+  | .slotGet _ n => s!"slotGet object {n}"
+  | .slotPut _ t => s!"slotPut object {tn t}"
+  | .chunkGet _ n => s!"chunkGet object {n}"
+  | .chunkPut _ t => s!"chunkPut object {tn t}"
+  | .chunkView _ aty => s!"chunkView object {tn aty}"
+  | p => bare p
+
+/-- An opcode, for messages: as the code dump writes it, which another
+implementation can write too. -/
+def opText (m : Machine) : Op → String
+  | .call n => s!"call {n}"
+  | .callFn f => s!"callfn {(m.fns[f]?.map Fn.name).getD "?"}"
+  | .const v => s!"const {valueText m v}"
+  | .getLocal i => s!"getlocal {i}"
+  | .putLocal i t => s!"putlocal {i} {m.types.name t}"
+  | .getLocalIdx a => s!"getlocalidx {a}"
+  | .putLocalIdx a t => s!"putlocalidx {a} {m.types.name t}"
+  | .refLocal i => s!"reflocal {i}"
+  | .refLocalIdx a => s!"reflocalidx {a}"
+  | .viewLocal a t => s!"viewlocal {a} {m.types.name t}"
+  | .jump t => s!"jump {t}"
+  | .jumpIf t => s!"jumpif {t}"
+  | .jumpIfNot t => s!"jumpifnot {t}"
+  | .ret => "ret"
+  | .prim p => s!"prim {primText m p}"
 
 namespace AM
 
@@ -265,7 +348,8 @@ def joinCell (k : Key) (v : ASet) : AM Unit := do
   let old := s.cells.getD k {}
   let new ← join old v
   if new != old then
-    set { s with cells := s.cells.insert k new }
+    let order := if s.cells.contains k then s.cellOrder else s.cellOrder.push k
+    set { s with cells := s.cells.insert k new, cellOrder := order }
     for (n, pc) in s.readers.getD k #[] do enqueue n pc
 
 /-- The element type of an array type. -/
@@ -964,8 +1048,9 @@ def run : AM Unit := do
         else pure e
       unless e.isEmpty do
         let x ← node n
-        let opText := match x.code.ops[pc]? with
-          | some op => (repr op).pretty 60
+        let m := (← get).m
+        let opStr := match x.code.ops[pc]? with
+          | some op => opText m op
           | none => "?"
         -- The calls that led there first, up to the entry point.
         let mut trail := ""
@@ -975,7 +1060,7 @@ def run : AM Unit := do
           let y ← node c
           trail := trail ++ s!"\n  called from {y.code.name}, at opcode {callPc}"
           site := y.site
-        throw s!"in {x.code.name}, at opcode {pc} ({opText}): {e}{trail}"
+        throw s!"in {x.code.name}, at opcode {pc} ({opStr}): {e}{trail}"
   fail s!"the analysis did not converge within {(← get).limit} opcode visits"
 
 end AM
@@ -1072,8 +1157,9 @@ def framed (s : ASet) : List Region :=
   s.vals.toList.filterMap fun v => if v.region.owner?.isSome then some v.region else none
 
 /-- Regions reached from others through the abstract heap. -/
-def edges (cells : Std.HashMap Key ASet) : Std.HashMap Region (List Region) :=
-  cells.fold (init := {}) fun acc k v =>
+def edges (s : AState) : Std.HashMap Region (List Region) :=
+  s.cellOrder.foldl (init := {}) fun acc k =>
+    let v := s.cells.getD k {}
     let src := match k with
       | .field _ r _ | .elems _ r | .view _ r => r
     if src.owner?.isSome then acc.insert src (acc.getD src [] ++ framed v) else acc
@@ -1130,7 +1216,7 @@ def writes (s : AState) (st : State) (n : NodeId) (code : Code) (op : Op) : List
   | _ => []
 
 def checkExclusivity (s : AState) (order : Array NodeId) : Except String Unit := do
-  let es := edges s.cells
+  let es := edges s
   let ns := s.nodes
   -- Write sets and consumed depths, the nodes called first.
   let mut wr : Array (List Region) := Array.replicate ns.size []
@@ -1246,9 +1332,11 @@ def liveness (c : Code) : Liveness := Id.run do
     if !changed then break
   return { locals := lo, slots := sl }
 
-/-- The values each region's cells may hold. -/
-def contents (cells : Std.HashMap Key ASet) : Std.HashMap Region (List AVal) :=
-  cells.fold (init := {}) fun acc k v =>
+/-- The values each region's cells may hold, the cells in the order they
+were made. -/
+def contents (s : AState) : Std.HashMap Region (List AVal) :=
+  s.cellOrder.foldl (init := {}) fun acc k =>
+    let v := s.cells.getD k {}
     let src := match k with
       | .field _ r _ | .elems _ r | .view _ r => r
     acc.insert src (acc.getD src [] ++ v.vals.toList)
@@ -1272,7 +1360,7 @@ def reachable (cs : Std.HashMap Region (List AVal)) (start : List AVal) (rwOnly 
   return seen
 
 def checkFreeze (s : AState) (order : Array NodeId) : Except String Unit := do
-  let cs := contents s.cells
+  let cs := contents s
   let ns := s.nodes
   let isFreeze (op : Op) (st : State) : Bool := match op with
     | .prim .freeze => true

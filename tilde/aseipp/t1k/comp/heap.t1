@@ -1,5 +1,357 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# The interpreter's heap: instances, array views, chunks (spec's
-# T1k.Heap). Not written yet.
+# The interpreter's heap: spec's T1k.Heap, over host objects. A world's
+# objects are objects of the program running it (docs/system.md, "One
+# heap"), so whatever collects that program's garbage collects them.
+#
+# Every object is an hobj, tagged with what it is, so that a reference
+# has one static type and the flow analysis never meets a mix of host
+# types:
+#
+# - a structure instance: its fields as values (fk, fw, fr: kinds,
+#   payloads, references), its embedded instances (fe), and the chunks of
+#   its embedded arrays (fa);
+# - an array instance: a view of a chunk (chunk, off, len, ro), or nothing
+#   (chunk uninitialized);
+# - a chunk, the hidden storage of arrays: values, as a structure's fields;
+# - a chunk of bytes, the storage of an array of std::u8: its bytes in fk;
+# - an arena: how many bytes it has handed out (used);
+# - nil, the reference part of every value that is not a reference.
+#
+# Each has a number, in the order objects are made, which dumps name
+# objects by. A value is three things: a kind, a payload and an hobj
+# (value.t1). Errors are messages, empty for none.
+
+: h-struct <immediate> () 0 literal ;
+: h-array <immediate> () 1 literal ;
+: h-chunk <immediate> () 2 literal ;
+: h-bytes <immediate> () 3 literal ;
+: h-arena <immediate> () 4 literal ;
+: h-nil <immediate> () 5 literal ;
+
+struct hobj
+    tag int
+    id int
+    # A structure's, array's or arena's type.
+    ty int
+    # Values: of a structure's fields, or of a chunk's elements; a chunk of
+    # bytes keeps its bytes in fk.
+    fk (u8 array)
+    fw (i64 array)
+    fr (hobj array)
+    # A structure's embedded instances, and the chunks of its arrays.
+    fe (hobj array)
+    fa (hobj array)
+    # An array's view.
+    chunk hobj
+    off int
+    len int
+    ro bool
+    # An arena's bytes handed out.
+    used int
+end
+
+struct heap
+    next-id int
+    nil hobj
+end
+
+: hobj-new (int heap)
+    ->{ tg h }
+    hobj new ->{ o }
+    tg o ->tag  h next-id o ->id  h next-id 1 + h ->next-id
+    o ;
+
+: heap-new ()
+    heap new ->{ h }
+    h-nil h hobj-new h ->nil
+    h ;
+
+# ( k x r -- k x r' ) A value as read through a reference whose capability
+# is ro: a reference becomes read-only.
+: through (u8 i64 hobj bool)
+    ->{ k x r rdo }
+    rdo k k-ref = and if k-ref-ro else k then x r ;
+
+# ----------------------------------------------------------------------------
+# Chunks
+
+# ( k x r n -- fk fw fr ) Arrays of n values, each k x r.
+: value-arrays (u8 i64 hobj int)
+    ->{ k x r n }
+    n (u8 array) new make ->{ ks }
+    n (i64 array) new make ->{ ws }
+    n (hobj array) new make ->{ rs }
+    n 0 do i  k i ks ->@  x i ws ->@  r i rs ->@  loop
+    ks ws rs ;
+
+# ( elem n h -- c ) A new chunk of n elements of type elem, at their initial
+# values: bytes for std::u8.
+: new-chunk (int int heap)
+    ->{ el n h }
+    el t-u8 = if
+        h-bytes h hobj-new ->{ c }  n (u8 array) new make c ->fk  c ret
+    then
+    h-chunk h hobj-new ->{ c }
+    el init-kind 0i64 h nil n value-arrays c ->fr c ->fw c ->fk
+    c ;
+
+# ( c -- n )
+: chunk-size (hobj) fk length ;
+
+# ( j c h -- k x r ) Element j of a chunk, which exists.
+: slot-get (int hobj heap)
+    ->{ j c h }
+    c tag h-bytes = if k-u8 j c fk @ ^i64 h nil ret then
+    j c fk @ ->{ k }
+    k j c fw @  k ref-kind? if j c fr @ else h nil then ;
+
+# ( k x r j c -- msg ) Sets element j of a chunk, which exists.
+: slot-set (u8 i64 hobj int hobj)
+    ->{ k x r j c }
+    c tag h-bytes = if
+        k k-u8 <> if "a chunk of bytes holds only std::u8" ret then
+        x ^u8 j c fk ->@ "" ret
+    then
+    k j c fk ->@  x j c fw ->@  r j c fr ->@
+    "" ;
+
+# ----------------------------------------------------------------------------
+# Instances
+
+# ( t ts h -- o ) An instance of a closed type whose embedded instances are
+# yet to be made: fields at their initial values, embedded arrays of
+# fields made.
+: shallow-instance (int types heap)
+    ->{ t ts h }
+    t ts tget ->{ i }
+    i tkind tk-array = if h-array h hobj-new ->{ o }  t o ->ty  o ret then
+    i tkind tk-arena = if h-arena h hobj-new ->{ o }  t o ->ty  o ret then
+    h-struct h hobj-new ->{ o }
+    t o ->ty
+    0u8 0i64 h nil i nfields value-arrays o ->fr o ->fw o ->fk
+    i nembeds (hobj array) new make o ->fe
+    i narrays (hobj array) new make o ->fa
+    i elts length 0 do j
+        j i elts @ ->{ e }
+        e ekind ek-field = if e ty init-kind e off o fk ->@ then
+        e ekind ek-fields = if e ty e len h new-chunk e off o fa ->@ then
+    loop
+    o ;
+
+# ( t ts h -- o msg ) A new instance of a closed type: a structure with its
+# embedded instances made, an uninitialized array view, an empty arena
+# (spec's newInstance, with a work list for the embedding).
+: new-instance (int types heap)
+    ->{ t ts h }
+    t ts tget ->{ i }
+    i tkind tk-basic = if h nil "cannot create instances of type " i name + ret then
+    i tkind tk-struct = i state ts-closed <> and if h nil "type " i name + " is not closed" + ret then
+    t ts h shallow-instance ->{ top }
+    (hobj list) new ->{ todo }
+    top tag h-struct = if top todo push then
+    begin todo length 0 > while
+        todo pop ->{ o }
+        o ty ts tget ->{ oi }
+        oi elts length 0 do j
+            j oi elts @ ->{ e }
+            e ekind ek-embed = if
+                e ty ts h shallow-instance ->{ c }
+                c e off o fe ->@
+                c tag h-struct = if c todo push then
+            then
+            e ekind ek-embeds = if
+                h-chunk h hobj-new ->{ ch }
+                k-ref 0i64 h nil e len value-arrays ch ->fr ch ->fw ch ->fk
+                e len 0 do k
+                    e ty ts h shallow-instance ->{ c }
+                    c k ch fr ->@
+                    c tag h-struct = if c todo push then
+                loop
+                ch e off o fa ->@
+            then
+        loop
+    repeat
+    top "" ;
+
+# ( o target ts -- o' msg ) The instance holding the elements of type
+# target in o: o, or the instance its extension path leads to, so that
+# accessors of a type work on every type extending it.
+: find-extended (hobj int types)
+    ->{ o target ts }
+    o ty target = if o "" ret then
+    o ty target ts ext-path-of ->{ p msg }
+    msg length 0 > if o msg ret then
+    o ->{ cur }
+    p length 0 do j
+        cur tag h-struct <> if o "invalid extension path" ret then
+        j p @ cur fe @ ->cur
+    loop
+    cur "" ;
+
+# ----------------------------------------------------------------------------
+# Arrays
+
+# ( o len ts h -- msg ) make: points an array instance to a new chunk of len
+# elements, at their initial values, or new instances.
+: make-array (hobj int types heap)
+    ->{ o n ts h }
+    n 0 < if "cannot make an array of negative length " n to-string + ret then
+    o ty ts tget ->{ i }
+    i tkind tk-array <> if "make on a non-array type" ret then
+    i embedded if
+        h-chunk h hobj-new ->{ c }
+        k-ref 0i64 h nil n value-arrays c ->fr c ->fw c ->fk
+        n 0 do j
+            i elem ts h new-instance ->{ e msg }
+            msg length 0 > if msg ret then
+            e j c fr ->@
+        loop
+        c o ->chunk
+    else
+        i elem n h new-chunk o ->chunk
+    then
+    0 o ->off  n o ->len  false o ->ro
+    "" ;
+
+# ( off n src ro dst -- msg ) sub: points dst to n elements of the view src
+# from off, read-only if src's view is, or if ro.
+: sub-array (int int hobj bool hobj)
+    ->{ o n from rdo dst }
+    o 0 < n 0 < or o from len > or n from len o - > or if
+        "sub-array (" o to-string + ", " + n to-string + ") does not fit in length " +
+        from len to-string + ret
+    then
+    from chunk dst ->chunk  from off o + dst ->off  n dst ->len  from ro rdo or dst ->ro
+    "" ;
+
+# ( c ro dst -- ) Makes dst a view of a whole chunk, as x* does.
+: view-chunk (hobj bool hobj)
+    ->{ c rdo dst }
+    c dst ->chunk  0 dst ->off  c chunk-size dst ->len  rdo dst ->ro ;
+
+# ( b ty h -- o ) A new array of type ty (a string) holding a copy of the
+# bytes b.
+: new-bytes (string int heap)
+    ->{ b t h }
+    h-bytes h hobj-new ->{ c }
+    b length (u8 array) new make ->{ data }
+    b data copy  data c ->fk
+    h-array h hobj-new ->{ o }
+    t o ->ty  c o ->chunk  0 o ->off  b length o ->len  false o ->ro
+    o ;
+
+# ( o h -- b msg ) The bytes of an array of std::u8, copied.
+: read-bytes (hobj heap)
+    ->{ o h }
+    o tag h-array <> if "" "not an array" ret then
+    o chunk? ifnot "" "uninitialized array" ret then
+    o chunk ->{ c }
+    o len string new make ->{ b }
+    c tag h-bytes = if
+        string new ->{ v }  o off o len c fk v sub
+        v b copy  b "" ret
+    then
+    o len 0 do j
+        j o off + c h slot-get ->{ k x r }
+        k k-u8 <> if "" "not a byte array" ret then
+        x ^u8 j b ->@
+    loop
+    b "" ;
+
+# ( t src dst ro ts h -- msg ) copy: the elements of structure t from the
+# instance src over those of dst, both of type t, embedded instances
+# included, with a work list; references are copied, read-only if ro.
+: copy-instance (int hobj hobj bool types heap)
+    ->{ t from into rdo ts h }
+    (int list) new ->{ tys }  (hobj list) new ->{ ss }  (hobj list) new ->{ ds }
+    t tys push  from ss push  into ds push
+    begin tys length 0 > while
+        tys pop ->{ u }  ss pop ->{ s }  ds pop ->{ d }
+        s tag h-array = d tag h-array = and if
+            s chunk? if
+                s chunk d ->chunk  s off d ->off  s len d ->len  s ro rdo or d ->ro
+            else
+                d Z->chunk
+            then
+        else
+            s tag h-struct = d tag h-struct = and ifnot
+                "copy of " u ts tname + " between objects of different shapes" + ret
+            then
+            s fk length 0 do j
+                j s fk @ j s fw @ j s fr @ rdo through ->{ k x r }
+                k j d fk ->@  x j d fw ->@  r j d fr ->@
+            loop
+            u ts tget elts ->{ es }
+            # The instances are pushed last first, to be copied in order.
+            es length ->{ m }
+            begin m 0 > while
+                m 1 - ->m
+                m es @ ->{ e }
+                e ekind ek-embed = if
+                    e ty tys push  e off s fe @ ss push  e off d fe @ ds push
+                then
+                e ekind ek-fields = if
+                    e off s fa @ ->{ sc }  e off d fa @ ->{ dc }
+                    sc tag h-bytes = if
+                        sc fk length (u8 array) new make ->{ data }
+                        sc fk data copy  data dc ->fk
+                    else
+                        sc fk length 0 do j
+                            j sc fk @ j sc fw @ j sc fr @ rdo through ->{ k x r }
+                            k j dc fk ->@  x j dc fw ->@  r j dc fr ->@
+                        loop
+                    then
+                then
+                e ekind ek-embeds = if
+                    e off s fa @ ->{ sc }  e off d fa @ ->{ dc }
+                    sc fk length ->{ q }
+                    begin q 0 > while
+                        q 1 - ->q
+                        e ty tys push  q sc fr @ ss push  q dc fr @ ds push
+                    repeat
+                then
+            repeat
+        then
+    repeat
+    "" ;
+
+# ( t src dst ro ts h -- msg ) copy on arrays of type t: the first elements
+# of the view src over those of dst, as many as the shorter has; for
+# instances, their contents. Views of one chunk may overlap: values are
+# read before any is written, and instances copied from the far end when
+# the destination comes after the source, as memmove does.
+: copy-elements (int hobj hobj bool types heap)
+    ->{ t from into rdo ts h }
+    from len into len min ->{ n }
+    from chunk ->{ sc }  into chunk ->{ dc }
+    sc tag h-bytes = dc tag h-bytes = and if
+        string new ->{ a }  from off n sc fk a sub
+        string new ->{ b }  into off n dc fk b sub
+        a b copy  "" ret
+    then
+    t ts tget ->{ i }
+    i embedded if
+        dc sc = into off from off > and ->{ back }
+        n 0 do j
+            back if n j - 1 - else j then ->{ q }
+            q from off + sc fr @ ->{ a }
+            q into off + dc fr @ ->{ b }
+            i elem a b rdo ts h copy-instance ->{ msg }
+            msg length 0 > if msg ret then
+        loop
+        "" ret
+    then
+    # Values: read first, then written.
+    n (u8 array) new make ->{ ks }  n (i64 array) new make ->{ ws }
+    n (hobj array) new make ->{ rs }
+    n 0 do j
+        j from off + sc h slot-get rdo through ->{ k x r }
+        k j ks ->@  x j ws ->@  r j rs ->@
+    loop
+    n 0 do j
+        j ks @ j ws @ j rs @ j into off + dc slot-set ->{ msg }
+        msg length 0 > if msg ret then
+    loop
+    "" ;

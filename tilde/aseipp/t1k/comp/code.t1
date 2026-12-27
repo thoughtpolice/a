@@ -1,0 +1,409 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Code: opcodes, primitives, function bodies and the builder that makes
+# them, spec's T1k.Code.
+#
+# An opcode is an op: a number and its operands, three integers (oa, ob,
+# oc) and three typed references (ofn, a call's registrations; oobj, a
+# heap object; ostr, a string), which are left uninitialized when unused.
+# A primitive is an opcode too, numbered from 16, so that spec's .prim p
+# opcode and the primitive p of a function are both an op: a primitive's
+# function holds the op its calls run.
+
+# The opcodes of the specification.
+: op-call <immediate> () 0 literal ;          # ofn
+: op-const <immediate> () 1 literal ;         # oa payload, ob kind, oobj reference
+: op-getlocal <immediate> () 2 literal ;      # oa
+: op-putlocal <immediate> () 3 literal ;      # oa, ob declared type
+: op-getlocalidx <immediate> () 4 literal ;   # oa array
+: op-putlocalidx <immediate> () 5 literal ;   # oa array, ob type
+: op-reflocal <immediate> () 6 literal ;      # oa
+: op-reflocalidx <immediate> () 7 literal ;   # oa array
+: op-viewlocal <immediate> () 8 literal ;     # oa array, ob array type
+: op-jump <immediate> () 9 literal ;          # oa target
+: op-jumpif <immediate> () 10 literal ;
+: op-jumpifnot <immediate> () 11 literal ;
+: op-ret <immediate> () 12 literal ;
+: op-callfn <immediate> () 13 literal ;       # oa function
+
+# Primitives, in the order of spec's Prim; their operands follow them.
+: p-dup <immediate> () 16 literal ;
+: p-drop <immediate> () 17 literal ;
+: p-swap <immediate> () 18 literal ;
+: p-over <immediate> () 19 literal ;
+: p-rot <immediate> () 20 literal ;
+: p-nrot <immediate> () 21 literal ;
+: p-pick <immediate> () 22 literal ;
+: p-roll <immediate> () 23 literal ;
+: p-eq <immediate> () 24 literal ;
+: p-ne <immediate> () 25 literal ;
+: p-bnot <immediate> () 26 literal ;
+: p-band <immediate> () 27 literal ;
+: p-bor <immediate> () 28 literal ;
+: p-bxor <immediate> () 29 literal ;
+: p-beqv <immediate> () 30 literal ;
+: p-int-bin <immediate> () 31 literal ;       # oa operation
+: p-int-un <immediate> () 32 literal ;
+: p-int-cmp <immediate> () 33 literal ;
+: p-int-shift <immediate> () 34 literal ;
+: p-int-divmod <immediate> () 35 literal ;
+: p-word-bin <immediate> () 36 literal ;      # oa integer kind, ob operation
+: p-word-un <immediate> () 37 literal ;
+: p-word-cmp <immediate> () 38 literal ;
+: p-word-shift <immediate> () 39 literal ;
+: p-word-count <immediate> () 40 literal ;
+: p-word-divmod <immediate> () 41 literal ;   # oa kind
+: p-mulx <immediate> () 42 literal ;
+: p-mulhl <immediate> () 43 literal ;
+: p-conv <immediate> () 44 literal ;          # oa source, ob destination: a kind or -1, std::int
+: p-push-type <immediate> () 45 literal ;     # oa type
+: p-new <immediate> () 46 literal ;
+: p-array-type <immediate> () 47 literal ;    # oa embedded: 0 or 1
+: p-subtype <immediate> () 48 literal ;
+: p-close-type <immediate> () 49 literal ;
+: p-field-get <immediate> () 50 literal ;     # oa owner, ob offset
+: p-field-put <immediate> () 51 literal ;
+: p-field-clear <immediate> () 52 literal ;   # and oc the initial kind
+: p-field-test <immediate> () 53 literal ;
+: p-embed-ref <immediate> () 54 literal ;
+: p-fields-get <immediate> () 55 literal ;    # oa owner, ob array
+: p-fields-put <immediate> () 56 literal ;
+: p-fields-clear <immediate> () 57 literal ;  # and oc the initial kind
+: p-fields-test <immediate> () 58 literal ;
+: p-embeds-ref <immediate> () 59 literal ;
+: p-array-view <immediate> () 60 literal ;    # and oc the array type
+: p-arr-make <immediate> () 61 literal ;      # oa array type
+: p-arr-sub <immediate> () 62 literal ;
+: p-arr-copy <immediate> () 63 literal ;
+: p-arr-is-init <immediate> () 64 literal ;
+: p-arr-length <immediate> () 65 literal ;
+: p-arr-get <immediate> () 66 literal ;
+: p-arr-put <immediate> () 67 literal ;
+: p-arr-clear <immediate> () 68 literal ;
+: p-arr-is-elt-init <immediate> () 69 literal ;
+: p-arr-ref <immediate> () 70 literal ;
+: p-str-concat <immediate> () 71 literal ;
+: p-fail <immediate> () 72 literal ;
+: p-print <immediate> () 73 literal ;
+: p-println <immediate> () 74 literal ;
+: p-to-string <immediate> () 75 literal ;
+: p-type-of <immediate> () 76 literal ;
+: p-is-subtype <immediate> () 77 literal ;
+: p-readonly <immediate> () 78 literal ;
+: p-freeze <immediate> () 79 literal ;
+: p-copy <immediate> () 80 literal ;          # oa type
+: p-arena-type <immediate> () 81 literal ;
+: p-new-in <immediate> () 82 literal ;
+: p-arr-make-in <immediate> () 83 literal ;   # oa array type
+: p-read-byte <immediate> () 84 literal ;
+: p-at-eof <immediate> () 85 literal ;
+: p-write-byte <immediate> () 86 literal ;
+: p-yield <immediate> () 87 literal ;
+: p-write-error-byte <immediate> () 88 literal ;
+: p-exit <immediate> () 89 literal ;
+: p-call-extern <immediate> () 90 literal ;   # oa extern, ob arity
+: p-slot-get <immediate> () 91 literal ;      # oobj chunk, ostr name
+: p-slot-put <immediate> () 92 literal ;      # oobj chunk, oa type
+: p-chunk-get <immediate> () 93 literal ;     # oobj chunk, ostr name
+: p-chunk-put <immediate> () 94 literal ;     # oobj chunk, oa type
+: p-chunk-view <immediate> () 95 literal ;    # oobj chunk, oa array type
+: p-interp-step <immediate> () 96 literal ;   # oa level, ob 1 if ostr is the stop token
+: p-nested-done <immediate> () 97 literal ;
+: p-start-function <immediate> () 98 literal ;   # ostr name, oa immediate, ob exported
+# The natives (spec's Native), from 100.
+: p-native <immediate> () 100 literal ;
+
+struct op
+    opc int
+    oa int
+    ob int
+    oc int
+    ofn fname
+    oobj hobj
+    ostr string
+end
+
+: op-new (int int int) ->{ c a b } op new ->{ o }  c o ->opc  a o ->oa  b o ->ob  o ;
+: op0 (int) 0 0 op-new ;
+: op1 (int int) 0 op-new ;
+
+# ( c -- bool ) Whether an opcode is a jump.
+: jump-op? (int) ->{ c } c op-jump >= c op-jumpifnot <= and ;
+
+# ( i o -- bool ) Whether execution may go on with the next opcode after o,
+# at index i.
+: falls-through? (int op)
+    ->{ i o }
+    o opc op-ret = if false ret then
+    o opc op-jump = if o oa i 1 + = ret then
+    true ;
+
+# The names of spec's natives, in their order.
+: native-name (int)
+    ->{ n }
+    n 0 = if "nextToken" ret then  n 1 = if "pushbackToken" ret then
+    n 2 = if "completeName" ret then  n 3 = if "parseConstant" ret then
+    n 4 = if "literal" ret then  n 5 = if "compileCall" ret then
+    n 6 = if "interpretName" ret then  n 7 = if "runInterpreter" ret then
+    n 8 = if "forward" ret then  n 9 = if "resolve" ret then
+    n 10 = if "mark" ret then  n 11 = if "backward" ret then
+    n 12 = if "csRoll" ret then  n 13 = if "csPick" ret then
+    n 14 = if "csDrop" ret then  n 15 = if "compileRet" ret then
+    n 16 = if "colon" ret then  n 17 = if "semicolon" ret then
+    n 18 = if "declareLocal" ret then  n 19 = if "doLocal" ret then
+    n 20 = if "startStruct" ret then  n 21 = if "endStruct" ret then
+    n 22 = if "addStructElement" ret then  n 23 = if "addStructExtend" ret then
+    n 24 = if "setNamespace" ret then  n 25 = if "importNamespace" ret then
+    n 26 = if "addAlias" ret then  n 27 = if "exportName" ret then
+    n 28 = if "findType" ret then  n 29 = if "typeNamed" ret then
+    n 30 = if "addExtern" ret then  n 31 = if "isCompiling" ret then
+    n 32 = if "addEntry" ret then  n 33 = if "depth" ret then
+    "debugStack" ;
+
+# The names of the operations of spec's Arith, by kind of operation: 0 Bin,
+# 1 Un, 2 Cmp, 3 Shift, 4 Count.
+: arith-name (int int)
+    ->{ g n }
+    g 0 = if
+        n 0 = if "add" ret then  n 1 = if "sub" ret then  n 2 = if "mul" ret then
+        n 3 = if "div" ret then  n 4 = if "mod" ret then  n 5 = if "band" ret then
+        n 6 = if "bor" ret then  n 7 = if "bxor" ret then  n 8 = if "eqv" ret then
+        n 9 = if "min" ret then  "max" ret
+    then
+    g 1 = if
+        n 0 = if "neg" ret then  n 1 = if "inc" ret then  n 2 = if "dec" ret then
+        "bnot" ret
+    then
+    g 2 = if
+        n 0 = if "lt" ret then  n 1 = if "le" ret then  n 2 = if "gt" ret then
+        "ge" ret
+    then
+    g 3 = if
+        n 0 = if "shl" ret then  n 1 = if "shr" ret then  n 2 = if "rotl" ret then
+        "rotr" ret
+    then
+    n 0 = if "popcount" ret then  n 1 = if "clz" ret then
+    "ctz" ;
+
+# The kernel's name of each operation (spec's Bin.name and so on).
+: arith-word (int int)
+    ->{ g n }
+    g 0 = if
+        n 0 = if "+" ret then  n 1 = if "-" ret then  n 2 = if "*" ret then
+        n 3 = if "/" ret then  n 4 = if "%" ret then  n 5 = if "and" ret then
+        n 6 = if "or" ret then  n 7 = if "xor" ret then  n 8 = if "eqv" ret then
+        n 9 = if "min" ret then  "max" ret
+    then
+    g 1 = if
+        n 0 = if "neg" ret then  n 1 = if "++" ret then  n 2 = if "--" ret then
+        "not" ret
+    then
+    g 2 = if
+        n 0 = if "<" ret then  n 1 = if "<=" ret then  n 2 = if ">" ret then
+        ">=" ret
+    then
+    g 3 = if
+        n 0 = if "<<" ret then  n 1 = if ">>" ret then  n 2 = if "rotl" ret then
+        "rotr" ret
+    then
+    n 0 = if "popcount" ret then  n 1 = if "clz" ret then
+    "ctz" ;
+
+# A local array: len elements of type elem, values or instances.
+struct local-array
+    la-name string
+    la-len int
+    la-elem int
+    la-embedded bool
+end
+
+: local-array-new (string int int bool)
+    ->{ n k t emb }
+    local-array new ->{ a }  n a ->la-name  k a ->la-len  t a ->la-elem  emb a ->la-embedded
+    a ;
+
+: same-local-array? (local-array local-array)
+    ->{ a b }
+    a la-name b la-name = a la-len b la-len = and
+    a la-elem b la-elem = and a la-embedded b la-embedded = and ;
+
+# A function's code.
+struct body
+    bname string
+    ops (op array)
+    # The declared type of each local variable, which gives its initial
+    # value; the local arrays and instances, made when the function is
+    # entered.
+    local-types (int array)
+    arrays (local-array array)
+    embed-types (int array)
+end
+
+: body-new (string (op array))
+    ->{ n os }
+    body new ->{ b }  n b ->bname  os b ->ops
+    0 (int array) new make b ->local-types
+    0 (local-array array) new make b ->arrays
+    0 (int array) new make b ->embed-types
+    b ;
+
+# A function: code, or a primitive (the op its calls run).
+struct func
+    # How it was registered: its name, parameter types, and whether it is
+    # immediate.
+    fnm string
+    fparams (int array)
+    fimm bool
+    fbody body
+    fprim op
+    # For a primitive, the code of the frame that runs it (spec's invoke).
+    fframe body
+end
+
+# ----------------------------------------------------------------------------
+# Builders
+
+# The code of one function as it is built, with the control-flow stack of
+# the specification: an origin, a forward jump waiting for its target (its
+# index), or a destination, a target waiting for a backward jump (-1 less
+# its index).
+struct builder
+    auto bool
+    bname string
+    bops (op list)
+    cf (int list)
+    # Jumps pushed as origins and not resolved yet.
+    unresolved (int list)
+    # The accessors of the locals, and the opcode each compiles to.
+    loc-names (string list)
+    loc-ops (op list)
+    local-types (int list)
+    arrays (local-array list)
+    embed-types (int list)
+    # Whether a jump targets the end of the code, which then needs a ret.
+    jump-to-end bool
+    # A nested automatic builder's parent, whose locals it can use, by its
+    # index on the builder stack, or -1.
+    parent int
+    # What ; registers.
+    header? bool
+    h-name string
+    h-params (int array)
+    h-immediate bool
+    h-exported bool
+end
+
+: builder-new (bool string)
+    ->{ a n }
+    builder new ->{ b }
+    a b ->auto  n b ->bname  (op list) new b ->bops  (int list) new b ->cf
+    (int list) new b ->unresolved  (string list) new b ->loc-names  (op list) new b ->loc-ops
+    (int list) new b ->local-types  (local-array list) new b ->arrays
+    (int list) new b ->embed-types  -1 b ->parent
+    b ;
+
+: builder-empty? (builder) ->{ b } b bops length 0 = b cf length 0 = and ;
+
+: append-op (op builder) ->{ o b } o b bops push  false b ->jump-to-end ;
+
+# ( o b -- ) Adds a forward jump and pushes it as an origin.
+: ahead (op builder)
+    ->{ o b }
+    b bops length ->{ i }
+    o b append-op  i b cf push  i b unresolved push ;
+
+# ( b -- ) Pushes the next opcode's index as a destination.
+: mark-dest (builder) ->{ b } -1 b bops length - b cf push ;
+
+# ( b -- msg ) Pops an origin and resolves its jump to the next opcode.
+: resolve-origin (builder)
+    ->{ b }
+    b cf length 0 = if "control-flow stack underflow" ret then
+    b cf pop ->{ i }
+    i 0 < if "control-flow stack: expected an origin, found a destination" ret then
+    -1 ->{ at }
+    b unresolved length 0 do j  j b unresolved @ i = if j ->at then  loop
+    at 0 < if "jump resolved twice" ret then
+    i b bops @ ->{ o }
+    o opc jump-op? ifnot "origin is not a jump" ret then
+    o opc b bops length op1 i b bops ->@
+    at b unresolved remove-at drop
+    true b ->jump-to-end
+    "" ;
+
+# ( c b -- msg ) Pops a destination and adds a backward jump of opcode c
+# to it.
+: again-dest (int builder)
+    ->{ c b }
+    b cf length 0 = if "control-flow stack underflow" ret then
+    b cf pop ->{ d }
+    d 0 >= if "control-flow stack: expected a destination, found an origin" ret then
+    c -1 d - op1 b append-op
+    "" ;
+
+# ( n b -- msg ) Moves the entry at depth n to the top.
+: cs-roll-n (int builder)
+    ->{ n b }
+    n 0 < n b cf length >= or if "control-flow stack underflow" ret then
+    b cf length 1 - n - ->{ j }
+    j b cf remove-at b cf push
+    "" ;
+
+# ( n b -- msg ) Pushes a copy of the entry at depth n.
+: cs-pick-n (int builder)
+    ->{ n b }
+    n 0 < n b cf length >= or if "control-flow stack underflow" ret then
+    b cf length 1 - n - b cf @ b cf push
+    "" ;
+
+: cs-drop-top (builder)
+    ->{ b }
+    b cf length 0 = if "control-flow stack underflow" ret then
+    b cf pop drop "" ;
+
+# ( n b -- op found ) The accessor of a local name in this builder.
+: builder-local (string builder)
+    ->{ n b }
+    b loc-names length 0 do i
+        i b loc-names @ n = if i b loc-ops @ true ret then
+    loop
+    op-ret op0 false ;
+
+# ( b -- ops msg ) The code with its final ret, checking that every control
+# structure is closed.
+: final-code (builder)
+    ->{ b }
+    b bops ->{ os }
+    b cf length 0 > if 0 (op array) new make "cannot finish " b bname + ": unclosed control structure" + ret then
+    b unresolved length 0 > if 0 (op array) new make "cannot finish " b bname + ": unresolved jump" + ret then
+    b jump-to-end ->{ needs }
+    os length 0 = if true ->needs then
+    os length 0 > if os length 1 - dup os @ falls-through? if true ->needs then then
+    os length needs if 1 + then (op array) new make ->{ out }
+    os items out copy
+    needs if op-ret op0 os length out ->@ then
+    out "" ;
+
+# ( b -- body msg ) Finishes a function builder.
+: finish (builder)
+    ->{ b }
+    b final-code ->{ os msg }
+    b bname os body-new ->{ c }
+    b local-types items c ->local-types
+    b arrays items c ->arrays
+    b embed-types items c ->embed-types
+    c msg ;
+
+# ( b -- body found ) Takes the complete code out of an automatic builder,
+# which keeps its locals and starts over empty; found is false while the
+# code is empty or a control structure is open.
+: take-auto (builder)
+    ->{ b }
+    b bops length 0 = b cf length 0 > or b unresolved length 0 > or if
+        "" 0 (op array) new make body-new false ret
+    then
+    b final-code drop ->{ os }
+    b bname os body-new
+    (op list) new b ->bops  false b ->jump-to-end
+    true ;
