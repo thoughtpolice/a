@@ -39,7 +39,8 @@ def basicTypes : M Unit := do
   let o := TypeId.object
   let names : List (String × TypeId) :=
     [("object", o), ("bool", TypeId.bool), ("int", TypeId.int), ("type", TypeId.type),
-     ("any-array", TypeId.anyArray), ("any-array&", TypeId.anyArrayEmbed)] ++
+     ("any-array", TypeId.anyArray), ("any-array&", TypeId.anyArrayEmbed),
+     ("any-arena", TypeId.anyArena)] ++
     IntKind.all.map fun k => (k.name, TypeId.ofKind k)
   for (n, t) in names do exp n #[] (.pushType t)
   -- Arrays of the basic types, as the bootstrap creates them at start-up.
@@ -97,7 +98,6 @@ def wordWords (k : IntKind) : M Unit := do
   for op in Arith.Count.all do exp op.name #[t] (.wordCount k op)
   exp "/%" #[t, t] (.wordDivMod k)
   if k.wide?.isSome then exp "*x" #[t, t] (.mulX k)
-  exp "*h" #[t, t] (.mulH k)
   exp "*hl" #[t, t] (.mulHL k)
   for dst in none :: IntKind.all.map some do exp (convName dst) #[t] (.conv (some k) dst)
 
@@ -107,7 +107,6 @@ def objectWords : M Unit := do
   let m ← get
   let str := m.strType
   exp "new" #[ty] .new
-  exp "name" #[ty] .typeName
   exp "array" #[ty] (.arrayType false)
   exp "array&" #[ty] (.arrayType true)
   exp "subtype" #[ty, ty] .subtype
@@ -117,6 +116,10 @@ def objectWords : M Unit := do
   exp "to-string" #[o] .toString
   exp "type-of" #[o] .typeOf
   exp "subtype?" #[ty, ty] .isSubtype
+  exp "readonly" #[o] .readonly
+  exp "freeze" #[o] .freeze
+  exp "arena" #[TypeId.int] .arenaType
+  exp "new-in" #[ty, TypeId.anyArena] .newIn
   exp "print" #[o] .print
   exp "println" #[o] .println
   exp "read-byte" #[] .readByte
@@ -130,7 +133,6 @@ def interpreterWords : M Unit := do
   let o := TypeId.object
   let i := TypeId.int
   let b := TypeId.bool
-  let ty := TypeId.type
   let imm (n : String) (x : Native) : M Unit := do
     discard <| register (std n) #[] (.prim (std n) (.native x)) (immediate := true)
     exportName (std n)
@@ -144,39 +146,26 @@ def interpreterWords : M Unit := do
   nat "compile-call" #[str] .compileCall
   nat "interpret-name" #[str] .interpretName
   nat "run-interpreter" #[str] .runInterpreter
-  nat "cs-ahead" #[] .ahead
-  nat "cs-ahead-if" #[] .aheadIf
-  nat "cs-ahead-ifnot" #[] .aheadIfNot
+  nat "cs-forward" #[i] .forward
   nat "cs-resolve" #[] .resolve
   nat "cs-mark" #[] .mark
-  nat "cs-again" #[] .again
-  nat "cs-again-if" #[] .againIf
-  nat "cs-again-ifnot" #[] .againIfNot
+  nat "cs-backward" #[i] .backward
   nat "cs-roll" #[i] .csRoll
   nat "cs-pick" #[i] .csPick
   nat "cs-drop" #[] .csDrop
   nat "compile-ret" #[] .compileRet
-  nat "define-local" #[str, ty] .defineLocal
-  nat "define-local-array" #[str, i, ty] .defineLocalArray
-  nat "define-local-embed" #[str, ty] .defineLocalEmbed
-  nat "define-local-embed-array" #[str, i, ty] .defineLocalEmbedArray
+  nat "declare-local" #[str, b, objs] .declareLocal
   nat "do-local" #[str] .doLocal
   nat "start-struct" #[str] .startStruct
   nat "end-struct" #[b] .endStruct
   nat "add-struct-element" #[str, b, objs] .addStructElement
-  nat "add-struct-extend" #[ty] .addStructExtend
-  nat "add-struct-super" #[ty] .addStructSuper
+  nat "add-struct-extend" #[TypeId.type] .addStructExtend
   nat "set-namespace" #[str] .setNamespace
   nat "import-namespace" #[str] .importNamespace
   nat "add-alias" #[str, str] .addAlias
   nat "export-name" #[str] .exportName
-  nat "qualified?" #[str] .isQualified
-  nat "raw-name" #[str] .rawName
-  nat "namespace-of" #[str] .namespaceOf
   nat "find-type" #[str] .findType
-  nat "concat" #[objs, objs] .concatObjects
-  nat "check-type-elements" #[objs] .checkTypeElements
-  nat "to-type-element" #[str] .toTypeElement
+  nat "type-named" #[str] .typeNamed
   nat "add-extern" #[str, objs, objs, str] .addExtern
   nat "compiling?" #[] .isCompiling
   nat "add-entry" #[str] .addEntry

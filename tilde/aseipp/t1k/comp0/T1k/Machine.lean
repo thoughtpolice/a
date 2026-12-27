@@ -3,6 +3,7 @@
 
 import Std.Data.HashMap
 import T1k.Code
+import T1k.Gen.Layout
 import T1k.Heap
 import T1k.Lexer
 import T1k.Name
@@ -203,10 +204,18 @@ def popWord (k : IntKind) : M (BitVec k.width) := do
     else fail s!"expected a std::{k.name}, got a std::{k'.name}"
   | v => fail s!"expected a std::{k.name}, got a {← typeName (← typeOf v)}"
 
-def popRef : M Addr := do
+/-- A reference and whether it is read-only. -/
+def popRefCap : M (Addr × Bool) := do
   match ← pop with
-  | .ref a => return a
+  | .ref a ro => return (a, ro)
   | v => fail s!"expected an object, got a {← typeName (← typeOf v)}"
+
+def popRef : M Addr := do return (← popRefCap).1
+
+/-- Refuses a write through a read-only reference (`docs/design.md`, section
+4.2), which the analysis rules out in compiled code. -/
+def needRw (ro : Bool) : M Unit := do
+  if ro then fail "write through a read-only reference"
 
 def popType : M TypeId := do
   match ← pop with
@@ -235,7 +244,7 @@ def newString (b : ByteArray) : M Value := do
   let m ← get
   let (h, a) := m.heap.allocBytes m.strType b
   set { m with heap := h }
-  return .ref a
+  return .ref a false
 
 def popBytes : M ByteArray := do
   let a ← popRef
@@ -252,7 +261,7 @@ def newObjectArray (vs : Array Value) : M Value := do
   let c ← alloc (.chunk (vs.map some))
   let m ← get
   let a ← alloc (.array m.objArrayType (some { chunk := c, off := 0, len := vs.size }))
-  return .ref a
+  return .ref a false
 
 /-- The elements of an initialized array, all initialized. -/
 def arrayValues (a : Addr) : M (Array Value) := do
@@ -268,7 +277,7 @@ def arrayValues (a : Addr) : M (Array Value) := do
 /-- How `print` shows a value. -/
 def render (v : Value) : M ByteArray := do
   match v with
-  | .ref a =>
+  | .ref a _ =>
     let m ← get
     match ← liftE (m.heap.get a) with
     | .array t view =>
@@ -276,7 +285,7 @@ def render (v : Value) : M ByteArray := do
       else
         let len := view.map (·.len) |>.getD 0
         return s!"<{m.types.name t} {if view.isSome then s!"length {len}" else "uninitialized"}>".toUTF8
-    | .struct t .. => return s!"<{m.types.name t}>".toUTF8
+    | .struct t .. | .arena t _ => return s!"<{m.types.name t}>".toUTF8
     | .chunk _ => return "<chunk>".toUTF8
   | .type t => return (← typeName t).toUTF8
   | v => return v.basicToString.toUTF8
@@ -342,8 +351,9 @@ def registerArrayAccessors (t elem : TypeId) (embedded : Bool) : M Unit := do
     registerPrim ("std::" ++ n) params p
     exportName ("std::" ++ n)
   acc "make" #[int, t] (.arrMake t)
+  acc "make-in" #[int, t, TypeId.anyArena] (.arrMakeIn t)
   acc "sub" #[int, int, t, t] (.arrSub t)
-  acc "subself" #[int, int, t] (.arrSubSelf t)
+  acc "copy" #[t, t] (.arrCopy t)
   acc "init?" #[t] (.arrIsInit t)
   acc "length" #[t] (.arrLength t)
   if embedded then
@@ -365,10 +375,21 @@ def arrayType (elem : TypeId) (embedded : Bool) : M TypeId := do
     registerArrayAccessors t elem embedded
   return t
 
-/-- Registers the accessors of a structure that just closed. -/
+/-- The arena type of a capacity, created (with its type function) if new. -/
+def arenaType (cap : Int) : M TypeId := do
+  let m ← get
+  let (ts, t, fresh) ← liftE (m.types.arenaOf cap)
+  set { m with types := ts }
+  if fresh then registerPrim (ts.name t) #[] (.pushType t)
+  return t
+
+/-- Registers the accessors of a structure that just closed, and `copy` on
+it (exported from `std`, like the accessors of arrays). -/
 def registerStructAccessors (t : TypeId) : M Unit := do
   let info := (← get).types.get t
   let int := TypeId.int
+  registerPrim "std::copy" #[t, t] (.copy t)
+  exportName "std::copy"
   for e in info.elts do
     let deco (pre suf : String) := e.accessor pre suf
     match e.kind with
@@ -420,7 +441,7 @@ def enterCode (c : Code) : M Unit := do
   let mut arrays : Array Addr := #[]
   for la in c.arrays do
     let slots ← if la.embedded then
-        (List.range la.len).toArray.mapM fun _ => do return some (.ref (← instantiate la.elem))
+        (List.range la.len).toArray.mapM fun _ => do return some (.ref (← instantiate la.elem) false)
       else pure (Array.replicate la.len (Slot.init la.elem))
     arrays := arrays.push (← alloc (.chunk slots))
   let embeds ← c.embedTypes.mapM instantiate
@@ -461,9 +482,9 @@ def eltName (owner : TypeId) (off : Nat) (array : Bool) : M String := do
   return (← get).types.eltName owner off array
 
 def parts (owner : TypeId) : M Heap.Parts := do
-  let a ← popRef
+  let (a, ro) ← popRefCap
   let m ← get
-  liftE (m.heap.structOf m.types a owner)
+  return { ← liftE (m.heap.structOf m.types a owner) with ro }
 
 def setFields (p : Heap.Parts) (fields : Array Slot) : M Unit := do
   let h ← getHeap
@@ -482,12 +503,24 @@ def chunkSet (c : Addr) (j : Nat) (x : Slot) : M Unit := do
   let s ← chunkAt c
   setHeap ((← getHeap).set c (.chunk (s.set! j x)))
 
-/-- The array instance (and its view) holding the elements of array type
-`t` in the object on top of the stack. -/
-def popArray (t : TypeId) : M (Addr × Option View) := do
-  let a ← popRef
+/-- An array instance as an accessor sees it: its address, its view, and
+whether it was reached through a read-only reference. -/
+structure ArrRef where
+  addr : Addr
+  view : Option View
+  ro : Bool
+
+/-- Whether the elements may be written: through a read-write reference, and
+a view that is not read-only. -/
+def ArrRef.eltRo (a : ArrRef) : Bool := a.ro || (a.view.map (·.ro)).getD false
+
+/-- The array instance holding the elements of array type `t` in the object
+on top of the stack. -/
+def popArray (t : TypeId) : M ArrRef := do
+  let (a, ro) ← popRefCap
   let m ← get
-  liftE (m.heap.arrayOf m.types a t)
+  let (addr, view) ← liftE (m.heap.arrayOf m.types a t)
+  return { addr, view, ro }
 
 def elemType (t : TypeId) : M TypeId := do
   match ((← get).types.get t).kind with
@@ -498,6 +531,21 @@ def readSlot (s : Slot) (what : String) : M Value :=
   match s with
   | some v => pure v
   | none => fail s!"reading uninitialized {what}"
+
+def arenaLocal : String :=
+  "an arena is only a local instance (local NAME && (N arena) end)"
+
+/-- Takes the block for `bytes` of contents from the arena at `a`, as
+compiled code would (`Gen.arenaBlock`), or aborts if it has no room. -/
+def charge (a : Addr) (bytes : Nat) : M Unit := do
+  let h ← getHeap
+  match ← liftE (h.get a) with
+  | .arena t used =>
+    let cap := match ((← get).types.get t).kind with | .arena c => c | _ => 0
+    let need := Gen.arenaBlock bytes
+    if need > cap - used then fail s!"arena of {cap} bytes exhausted"
+    setHeap (h.set a (.arena t (used + need)))
+  | _ => fail "new-in and make-in need an arena"
 
 /-- Runs a run-time primitive; the interpreter primitives are `T1k.Interp`'s. -/
 def runtime (p : Prim) : M Unit := do
@@ -517,8 +565,8 @@ def runtime (p : Prim) : M Unit := do
     let n ← popInt
     if n < 0 then fail "negative roll depth"
     roll n.toNat
-  | .eq => do let b ← pop; let a ← pop; push (.bool (a == b))
-  | .ne => do let b ← pop; let a ← pop; push (.bool (a != b))
+  | .eq => do let b ← pop; let a ← pop; push (.bool (a.same b))
+  | .ne => do let b ← pop; let a ← pop; push (.bool !(a.same b))
   | .bnot => do push (.bool !(← popBool))
   | .band => do let b ← popBool; let a ← popBool; push (.bool (a && b))
   | .bor => do let b ← popBool; let a ← popBool; push (.bool (a || b))
@@ -554,7 +602,6 @@ def runtime (p : Prim) : M Unit := do
     match Arith.mulX k a b with
     | some v => push v
     | none => fail s!"no widening multiplication for std::{k.name}"
-  | .mulH k => do let b ← popWord k; let a ← popWord k; push (.word k (Arith.mulH k a b))
   | .mulHL k => do
     let b ← popWord k; let a ← popWord k
     let (hi, lo) := Arith.mulHL k a b
@@ -569,8 +616,20 @@ def runtime (p : Prim) : M Unit := do
       push (.int n)
     | some k => push (Value.ofInt k n)
   | .pushType ty => push (.type ty)
-  | .new => do push (.ref (← instantiate (← popType)))
-  | .typeName => do push (← newString (← typeName (← popType)).toUTF8)
+  | .new => do
+    let ty ← popType
+    if (← get).types.isArena ty then fail arenaLocal
+    push (.ref (← instantiate ty) false)
+  | .arenaType => do push (.type (← arenaType (← popInt)))
+  | .newIn => do
+    let (a, aro) ← popRefCap
+    let ty ← popType
+    needRw aro
+    if (← get).types.isArena ty then fail arenaLocal
+    closeType ty
+    let m ← get
+    charge a (← liftE (Gen.instanceBytes m.target m.types ty)).1
+    push (.ref (← instantiate ty) false)
   | .arrayType emb => do push (.type (← arrayType (← popType) emb))
   | .subtype => do
     let sup ← popType; let sub ← popType
@@ -579,32 +638,36 @@ def runtime (p : Prim) : M Unit := do
   | .closeType => do closeType (← popType)
   | .fieldGet owner off => do
     let p ← parts owner
-    push (← readSlot (p.fields[off]?.getD none) s!"field {← eltName owner off false}")
+    push ((← readSlot (p.fields[off]?.getD none) s!"field {← eltName owner off false}").through p.ro)
   | .fieldPut owner off => do
     let p ← parts owner
+    needRw p.ro
     let v ← pop
     setFields p (p.fields.set! off (some v))
   | .fieldClear owner off init => do
     let p ← parts owner
+    needRw p.ro
     setFields p (p.fields.set! off init)
   | .fieldTest owner off => do
     let p ← parts owner
     push (.bool (p.fields[off]?.getD none).isSome)
   | .embedRef owner off => do
     let p ← parts owner
-    push (.ref p.embeds[off]!)
+    push (.ref p.embeds[off]! p.ro)
   | .fieldsGet owner arr => do
     let p ← parts owner
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
-    push (← readSlot (← chunkAt c)[j]! s!"element {j} of field {← eltName owner arr true}")
+    push ((← readSlot (← chunkAt c)[j]! s!"element {j} of field {← eltName owner arr true}").through p.ro)
   | .fieldsPut owner arr => do
     let p ← parts owner
+    needRw p.ro
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
     chunkSet c j (some (← pop))
   | .fieldsClear owner arr init => do
     let p ← parts owner
+    needRw p.ro
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
     chunkSet c j init
@@ -617,56 +680,81 @@ def runtime (p : Prim) : M Unit := do
     let p ← parts owner
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
-    push (← readSlot (← chunkAt c)[j]! "embedded instance")
+    push ((← readSlot (← chunkAt c)[j]! "embedded instance").through p.ro)
   | .arrayView owner arr aty => do
     let p ← parts owner
-    let (dst, _) ← popArray aty
-    heapU fun h => h.viewChunk dst p.arrays[arr]!
+    let dst ← popArray aty
+    needRw dst.ro
+    heapU fun h => h.viewChunk dst.addr p.arrays[arr]! p.ro
   | .arrMake ty => do
-    let (a, _) ← popArray ty
+    let a ← popArray ty
+    needRw a.ro
     let len ← popInt
     -- Making instances closes their type, as new does.
     if let .array e true := ((← get).types.get ty).kind then closeType e
     let ts := (← get).types
-    heapU fun h => h.make ts a len
-    push (.ref a)
+    heapU fun h => h.make ts a.addr len
+    push (.ref a.addr false)
+  | .arrMakeIn ty => do
+    let (ar, aro) ← popRefCap
+    let a ← popArray ty
+    needRw a.ro
+    needRw aro
+    let len ← popInt
+    if len < 0 then fail s!"cannot make an array of negative length {len}"
+    if let .array e true := ((← get).types.get ty).kind then closeType e
+    let m ← get
+    charge ar (len.toNat * (← liftE (Gen.elementBytes m.target m.types ty)))
+    let ts := (← get).types
+    heapU fun h => h.make ts a.addr len
+    push (.ref a.addr false)
   | .arrSub ty => do
-    let (dst, _) ← popArray ty
-    let (_, src) ← popArray ty
+    let dst ← popArray ty
+    needRw dst.ro
+    let src ← popArray ty
     let len ← popInt; let off ← popInt
-    let src ← liftE (Heap.view src)
-    heapU fun h => h.sub dst src off len
-  | .arrSubSelf ty => do
-    let (a, v) ← popArray ty
-    let len ← popInt; let off ← popInt
-    let v ← liftE (Heap.view v)
-    heapU fun h => h.sub a v off len
-  | .arrIsInit ty => do push (.bool (← popArray ty).2.isSome)
+    let v ← liftE (Heap.view src.view)
+    heapU fun h => h.sub dst.addr v off len src.ro
+  | .arrCopy ty => do
+    let d ← popArray ty
+    let s ← popArray ty
+    let sv ← liftE (Heap.view s.view)
+    let dv ← liftE (Heap.view d.view)
+    needRw d.eltRo
+    let ts := (← get).types
+    heapU fun h => h.copyElems ts ty sv dv s.eltRo
+  | .arrIsInit ty => do push (.bool (← popArray ty).view.isSome)
   | .arrLength ty => do
-    let v ← liftE (Heap.view (← popArray ty).2)
+    let v ← liftE (Heap.view (← popArray ty).view)
     push (.int v.len)
   | .arrGet ty => do
-    let v ← liftE (Heap.view (← popArray ty).2)
+    let a ← popArray ty
+    let v ← liftE (Heap.view a.view)
     let i ← popInt
-    push (← readSlot (← liftE ((← getHeap).getElem v i)) "array element")
+    push ((← readSlot (← liftE ((← getHeap).getElem v i)) "array element").through a.eltRo)
   | .arrPut ty => do
-    let v ← liftE (Heap.view (← popArray ty).2)
+    let a ← popArray ty
+    let v ← liftE (Heap.view a.view)
     let i ← popInt
     let x ← pop
+    needRw a.eltRo
     heapU fun h => h.setElem v i (some x)
   | .arrClear ty => do
-    let v ← liftE (Heap.view (← popArray ty).2)
+    let a ← popArray ty
+    let v ← liftE (Heap.view a.view)
     let i ← popInt
+    needRw a.eltRo
     let init := Slot.init (← elemType ty)
     heapU fun h => h.setElem v i init
   | .arrIsEltInit ty => do
-    let v ← liftE (Heap.view (← popArray ty).2)
+    let v ← liftE (Heap.view (← popArray ty).view)
     let i ← popInt
     push (.bool (← liftE ((← getHeap).getElem v i)).isSome)
   | .arrRef ty => do
-    let v ← liftE (Heap.view (← popArray ty).2)
+    let a ← popArray ty
+    let v ← liftE (Heap.view a.view)
     let i ← popInt
-    push (← readSlot (← liftE ((← getHeap).getElem v i)) "array element")
+    push ((← readSlot (← liftE ((← getHeap).getElem v i)) "array element").through a.eltRo)
   | .strConcat => do
     let b ← popBytes; let a ← popBytes
     push (← newString (a ++ b))
@@ -712,8 +800,21 @@ def runtime (p : Prim) : M Unit := do
     needsWrite v ty "a local array"
     chunkSet c j (some v)
   | .chunkView c aty => do
-    let (dst, _) ← popArray aty
-    heapU fun h => h.viewChunk dst c
+    let dst ← popArray aty
+    needRw dst.ro
+    heapU fun h => h.viewChunk dst.addr c
+  -- The analysis proves that freeze leaves no read-write reference; the
+  -- interpreter, which does not enforce region rules, makes the same
+  -- read-only reference as readonly.
+  | .readonly | .freeze => do push (← pop).readonly
+  | .copy ty => do
+    let (d, dro) ← popRefCap
+    let (s, sro) ← popRefCap
+    needRw dro
+    let m ← get
+    let d ← liftE (m.heap.findExtended m.types d ty)
+    let s ← liftE (m.heap.findExtended m.types s ty)
+    heapU fun h => h.copy m.types ty s d sro
   | _ => fail "interpreter primitive outside the interpreter"
 
 end M

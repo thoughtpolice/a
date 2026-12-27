@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
+
+# Loops one after another may count with the same name: a local declared
+# again, identically, is the same local.
+: main ()
+    3 0 do i  i print  loop nl          # CHECK: 012
+    2 0 do i  i print  loop nl          # CHECK-NEXT: 01
+    5 ->{ x }  x 1 + ->{ x }  x println # CHECK-NEXT: 6
+    ;
+start main

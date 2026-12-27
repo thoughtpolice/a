@@ -20,7 +20,11 @@ alignment, and padded to a multiple of its alignment: the C rules, so that
 the generated C structures have exactly these offsets, which the C
 compiler checks with static assertions. An embedded instance is inline,
 with its header; an embedded array is its elements, inline. An **array
-instance** is a view: header, pointer to the first element, length.
+instance** is a view: header, pointer to the first element, length. An
+**arena** is a header, the number of bytes it has handed out (32 bits),
+then its bytes from the next multiple of 8: blocks laid out as the heap's,
+a 16-byte header then the contents, rounded up to 8 bytes
+(`docs/vm.md`, "Arenas").
 
 All sizes come from the `Target`, which the analysis and the interpreter
 share.
@@ -135,6 +139,13 @@ def pack (items : Array (Nat × Nat)) : Layout :=
     | none => 0
   { l with offsets }
 
+/-- Where an arena's bytes start. -/
+def arenaData (tg : Target) : Nat := roundUp (tg.ptrBytes + 4) 8
+
+/-- The bytes an arena block of `bytes` of contents takes: the heap's
+16-byte block header, and the contents rounded up to 8. -/
+def arenaBlock (bytes : Nat) : Nat := 16 + roundUp bytes 8
+
 /-- The layouts of a program's types on a target. -/
 structure Layouts where
   target : Target
@@ -188,10 +199,13 @@ def struct (L : Layouts) (t : TypeId) : Except String Layout :=
 
 def array (L : Layouts) : Layout := arrayLayout L.target
 
-/-- The size and alignment of an instance of a structure or array type. -/
+/-- The size and alignment of an instance of a structure, array or arena
+type. -/
 def instanceSize (L : Layouts) (t : TypeId) : Except String (Nat × Nat) :=
-  if L.types.isArray t then .ok (L.array.size, L.array.align)
-  else do let l ← L.struct t; return (l.size, l.align)
+  match (L.types.get t).kind with
+  | .array .. => .ok (L.array.size, L.array.align)
+  | .arena cap => .ok (arenaData L.target + cap, 8)
+  | _ => do let l ← L.struct t; return (l.size, l.align)
 
 /-- The size and alignment of one element of an array type. -/
 def elementSize (L : Layouts) (t : TypeId) : Except String (Nat × Nat) :=
@@ -247,5 +261,36 @@ def embedded (L : Layouts) (t : TypeId) : Except String (Array (Nat × TypeId ×
   return out
 
 end Layouts
+
+/-- The size of an instance of a closed type, computed for that type alone
+(what an arena charges for it, in the interpreter); `Layouts.make` does
+all types at once, for the code generator. `fuel` bounds the embedding
+depth. -/
+def instanceBytes (tg : Target) (ts : Types) (t : TypeId) : Except String (Nat × Nat) :=
+  go (ts.infos.size + 1) t
+where
+  go : Nat → TypeId → Except String (Nat × Nat)
+    | 0, t => .error s!"embedding too deep at type {ts.name t}"
+    | fuel + 1, t => do
+      match (ts.get t).kind with
+      | .array .. => let l := Layouts.arrayLayout tg; return (l.size, l.align)
+      | .arena cap => return (arenaData tg + cap, 8)
+      | .basic => throw s!"type {ts.name t} has no instances"
+      | .struct =>
+        let items ← (ts.get t).elts.mapM fun e => do
+          match e.kind with
+          | .field ft => let s := Sto.ofType ft; pure (s.size tg, s.align tg)
+          | .fields n ft => let s := Sto.ofType ft; pure (n * s.size tg, s.align tg)
+          | .embed et _ => go fuel et
+          | .embeds n et => do let (sz, al) ← go fuel et; pure (n * sz, al)
+        let l := place tg.ptrBytes tg.ptrAlign items
+        return (l.size, l.align)
+
+/-- The size of one element of an array type. -/
+def elementBytes (tg : Target) (ts : Types) (t : TypeId) : Except String Nat :=
+  match (ts.get t).kind with
+  | .array e true => return (← instanceBytes tg ts e).1
+  | .array e false => return (Sto.ofType e).size tg
+  | _ => .error s!"{ts.name t} is not an array type"
 
 end T1k.Gen

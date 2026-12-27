@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s --check-prefix=ANALYZE
+# CHECK: write through a read-only reference
+# ANALYZE: write to field def::v through a read-only reference
+
+struct cell v int end
+: main () cell new readonly ->{ r }  1 r ->v ;
+start main

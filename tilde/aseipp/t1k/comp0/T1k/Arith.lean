@@ -148,10 +148,6 @@ def count (op : Count) (a : BitVec k.width) : Int :=
 def mulX (a b : BitVec k.width) : Option Value :=
   k.wide?.map fun k' => Value.ofInt k' (toInt k a * toInt k b)
 
-/-- `*h`: the high half of the exact product. -/
-def mulH (a b : BitVec k.width) : BitVec k.width :=
-  BitVec.ofInt k.width ((toInt k a * toInt k b).fdiv (2 ^ k.width))
-
 /-- `*hl`: the high half, then the low half as an unsigned value. -/
 def mulHL (a b : BitVec k.width) : Value × Value :=
   let p := toInt k a * toInt k b

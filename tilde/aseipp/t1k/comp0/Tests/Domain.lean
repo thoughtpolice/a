@@ -11,7 +11,7 @@ open T1k Analysis
 def ref (t : TypeId) (r : Region) : AVal := { ty := t, region := r }
 
 -- Sets are sorted without duplicates, so equal sets are equal.
-#guard (ASet.empty.insert (ref 20 .heap)).insert (ref 15 .static) ==
-  (ASet.empty.insert (ref 15 .static)).insert (ref 20 .heap)
+#guard (ASet.empty.insert (ref 20 (.heap 0 0))).insert (ref 15 .static) ==
+  (ASet.empty.insert (ref 15 .static)).insert (ref 20 (.heap 0 0))
 #guard ((ASet.ofType TypeId.int).insert { ty := TypeId.int }).vals.size == 1
-#guard (ASet.ofType (TypeId.ofKind .u8)).subset ((ASet.ofType (TypeId.ofKind .u8)).insert (ref 3 .heap))
+#guard (ASet.ofType (TypeId.ofKind .u8)).subset ((ASet.ofType (TypeId.ofKind .u8)).insert (ref 3 (.heap 0 0)))

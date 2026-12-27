@@ -8,7 +8,7 @@
 : const <immediate> ()
     next-token ->{ tok }
     tok parse-constant if
-        dup type-of name print " " print println
+        dup type-of print " " print println
     else
         "name " tok + println
     then ;

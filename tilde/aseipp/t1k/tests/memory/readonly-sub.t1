@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s --check-prefix=ANALYZE
+# CHECK: write through a read-only reference
+# ANALYZE: write to an element of (std::int std::array) through a read-only reference
+
+# A view made of a read-only one is read-only: its storage is, whatever
+# reference reaches the view.
+: main ()
+    3 (int array) new make readonly ->{ a }
+    (int array) new ->{ s }
+    0 2 a s sub
+    1 0 s ->@ ;
+start main

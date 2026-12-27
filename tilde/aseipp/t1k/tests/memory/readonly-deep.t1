@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s --check-prefix=ANALYZE
+# CHECK: write through a read-only reference
+# ANALYZE: write to field def::v through a read-only reference
+
+# A reference read through a read-only one is read-only, though the object
+# it designates was never given to readonly.
+struct cell v int next cell end
+: main ()
+    cell new ->{ c }  cell new c ->next
+    c readonly ->{ r }
+    1 r next ->v ;
+start main

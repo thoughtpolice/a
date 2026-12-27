@@ -34,6 +34,6 @@ struct S buf 3 u8 end
     0 t @ println                   # CHECK-NEXT: 104
     1 t @ println                   # CHECK-NEXT: 195
     2 t @ println                   # CHECK-NEXT: 169
-    t type-of name println          # CHECK-NEXT: (std::u8 std::array)
+    t type-of println          # CHECK-NEXT: (std::u8 std::array)
     ;
 main

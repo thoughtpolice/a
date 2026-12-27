@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: not %t1k %s 2>/dev/null | FileCheck %s --check-prefix=OUT --match-full-lines
+# RUN: %{exe} --no-heap %s && not %t 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} --no-heap %s && not %t 2>/dev/null | FileCheck %s --check-prefix=OUT --match-full-lines
+# CHECK: arena of 64 bytes exhausted
+
+# An arena counts its bytes as compiled code lays them out, a 16-byte
+# block header then the contents rounded up to 8, so that it runs out at
+# the same point interpreted and compiled: twice 24 bytes fit in 64, a
+# third time does not.
+: main ()
+    local a && (64 arena)  v && (u8 array) end
+    8 v& a& make-in drop  "one" println       # OUT: one
+    1 v& a& make-in drop  "two" println       # OUT-NEXT: two
+    8 v& a& make-in drop  "three" println ;
+start main

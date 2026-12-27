@@ -9,4 +9,4 @@ open T1k Gen
 -- jumps is tested through the C that t1k writes (tests/c/).
 
 -- Opcode ranks, which number a program's opcodes in this order.
-#guard Opc.all.length == 67 && (Opc.all.map Opc.rank) == List.range 67
+#guard Opc.all.length == 68 && (Opc.all.map Opc.rank) == List.range 68

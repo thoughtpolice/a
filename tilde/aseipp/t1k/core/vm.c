@@ -904,6 +904,16 @@ t1k_run(t1k_vm *vm)
 			break;
 #endif
 
+#ifdef T1K_OP_COPY
+		case T1K_OP_COPY:
+			/* ( dst src -- ): the instance's elements, after the header. */
+			a = t1k_var(&p);
+			memmove((unsigned char *)os[vm->osp - 2] + sizeof(void *),
+			    (unsigned char *)os[vm->osp - 1] + sizeof(void *), (size_t)a - sizeof(void *));
+			vm->osp -= 2;
+			break;
+#endif
+
 #if defined T1K_OP_XGET || defined T1K_OP_XPUT || defined T1K_OP_XCLR \
     || defined T1K_OP_XTEST || defined T1K_OP_XREF || defined T1K_OP_XVIEW
 		/*
@@ -1059,22 +1069,9 @@ t1k_run(t1k_vm *vm)
 
 #ifdef T1K_OP_ASUB
 		case T1K_OP_ASUB:
-#endif
-#ifdef T1K_OP_ASUBS
-		case T1K_OP_ASUBS:
-#endif
-#if defined T1K_OP_ASUB || defined T1K_OP_ASUBS
-		{
-			unsigned op = p[-1];
-
 			a = t1k_var(&p);
 			arr = (t1k_array *)os[--vm->osp];
-			src = arr;
-#ifdef T1K_OP_ASUB
-			if (op == T1K_OP_ASUB) {
-				src = (t1k_array *)os[--vm->osp];
-			}
-#endif
+			src = (t1k_array *)os[--vm->osp];
 			y = t1k_popv(vm, T1K_INT);
 			x = t1k_popv(vm, T1K_INT);
 			if (!src->data) {
@@ -1095,7 +1092,19 @@ t1k_run(t1k_vm *vm)
 			arr->data = (unsigned char *)src->data + (size_t)x * a;
 			arr->len = (uintptr_t)y;
 			break;
-		}
+#endif
+
+#ifdef T1K_OP_ACOPY
+		case T1K_OP_ACOPY:
+			/* ( a b -- ): the first elements of a over those of b. */
+			a = t1k_var(&p);
+			arr = (t1k_array *)os[--vm->osp];
+			src = (t1k_array *)os[--vm->osp];
+			if (!src->data || !arr->data) {
+				return t1k_abort(vm, "access to an uninitialized array");
+			}
+			memmove(arr->data, src->data, (size_t)(src->len < arr->len ? src->len : arr->len) * a);
+			break;
 #endif
 
 #ifdef T1K_OP_NEW
@@ -1130,6 +1139,61 @@ t1k_run(t1k_vm *vm)
 			q = (unsigned char *)t1k_alloc(vm, d, (uint32_t)x, (size_t)x * d->esize, 1);
 			if (!q) {
 				return t1k_abort(vm, "out of memory");
+			}
+			if (d->eflags & T1K_ELEM_INSTANCES) {
+				for (i = 0; i < (uint32_t)x; i++) {
+					t1k_init_obj(q + (size_t)i * d->esize, d->elem);
+				}
+			}
+			arr->data = q;
+			arr->len = (uintptr_t)x;
+			break;
+		}
+#endif
+
+#if defined T1K_OP_NEWIN || defined T1K_OP_MAKEIN
+#define T1K_ARENA_FULL(ar) \
+	t1k_abort_num(vm, "arena of ", T1K_I64, \
+	    (int64_t)((*(const t1k_type *const *)(const void *)(ar))->size - T1K_ARENA_DATA), \
+	    " bytes exhausted")
+#endif
+
+#ifdef T1K_OP_NEWIN
+		case T1K_OP_NEWIN: {
+			/* ( t a -- o ) */
+			const t1k_type *d = (const t1k_type *)os[vm->osp - 2];
+			unsigned char *ar = (unsigned char *)os[vm->osp - 1];
+
+			q = (unsigned char *)t1k_arena_alloc(ar, d, 1, d->size, 0);
+			if (!q) {
+				return T1K_ARENA_FULL(ar);
+			}
+			t1k_init_obj(q, d);
+			os[vm->osp - 2] = q;
+			vm->osp--;
+			break;
+		}
+#endif
+
+#ifdef T1K_OP_MAKEIN
+		case T1K_OP_MAKEIN: {
+			/* ( n a ar -- a ) */
+			const t1k_type *d;
+			unsigned char *ar = (unsigned char *)os[--vm->osp];
+			uint32_t i;
+
+			arr = (t1k_array *)os[vm->osp - 1];
+			d = arr->hdr;
+			x = t1k_popv(vm, T1K_INT);
+			if (x < 0) {
+				return t1k_abort_num(vm, "cannot make an array of negative length ", T1K_I64, x, "");
+			}
+			if ((uint64_t)x > (uint64_t)UINT32_MAX / (d->esize ? d->esize : 1)) {
+				return T1K_ARENA_FULL(ar);
+			}
+			q = (unsigned char *)t1k_arena_alloc(ar, d, (uint32_t)x, (uint64_t)x * d->esize, 1);
+			if (!q) {
+				return T1K_ARENA_FULL(ar);
 			}
 			if (d->eflags & T1K_ELEM_INSTANCES) {
 				for (i = 0; i < (uint32_t)x; i++) {
@@ -1178,19 +1242,6 @@ t1k_run(t1k_vm *vm)
 				vm->osp--;
 			}
 			break;
-#endif
-
-#ifdef T1K_OP_TNAME
-		case T1K_OP_TNAME: {
-			const t1k_type *d = (const t1k_type *)os[vm->osp - 1];
-
-			if (!t1k_new_string(vm, d->name, strlen(d->name), "", 0)) {
-				return t1k_abort(vm, "out of memory");
-			}
-			os[vm->osp - 2] = os[vm->osp - 1];
-			vm->osp--;
-			break;
-		}
 #endif
 
 #ifdef T1K_OP_TRAP
@@ -1522,15 +1573,6 @@ t1k_run(t1k_vm *vm)
 			/* The class of twice the width is the next one. */
 			c = t1k_signed(s) ? (uint64_t)(x * y) : (uint64_t)x * (uint64_t)y;
 			t1k_pushv(vm, s + 1, t1k_norm(s + 1, c));
-			break;
-#endif
-
-#ifdef T1K_OP_MULH
-		case T1K_OP_MULH:
-			s = (unsigned)t1k_var(&p);
-			y = t1k_popv(vm, s);
-			x = t1k_popv(vm, s);
-			t1k_pushv(vm, s, t1k_norm(s, t1k_mulh(s, x, y)));
 			break;
 #endif
 

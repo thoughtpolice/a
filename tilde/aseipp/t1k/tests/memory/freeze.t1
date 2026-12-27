@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe-san} %s && %t | FileCheck %s --match-full-lines
+
+# freeze ( v -- v' ) gives a read-only reference that the analysis proves
+# to be the only way left to write what it reaches: built in a buffer then
+# frozen, a string is immutable from then on, at no cost at run time.
+
+: build (string)
+    ->{ who }
+    buffer new ->{ b }  "hello, " b append  who b append
+    b freeze ;
+
+struct cell v int end
+
+: main ()
+    "world" build ->{ s }
+    s println                       # CHECK: hello, world
+    # Another buffer, alive across the freeze, is not what it freezes; nor
+    # is the string frozen before, whose reference is read-only.
+    buffer new ->{ out }  "x" out append
+    "there" build ->{ t }
+    t println                       # CHECK-NEXT: hello, there
+    out println                     # CHECK-NEXT: x
+    s length println                # CHECK-NEXT: 12
+    # A local instance, not named again after the freeze.
+    local c && cell end
+    7 c& ->v
+    c& freeze ->{ f }
+    f v println                     # CHECK-NEXT: 7
+    ;
+start main

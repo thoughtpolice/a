@@ -43,7 +43,7 @@ struct named label string at point end
     "world" greet println
     42 to-string "/" + -7i8 to-string + "/" + true to-string + println
     p to-string println
-    q type-of name println
+    q type-of println
 
     (int array) new ->{ v }  v init? println
     5 v make drop  v length println  0 v @ println

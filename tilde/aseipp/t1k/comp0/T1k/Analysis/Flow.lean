@@ -20,7 +20,7 @@ of the errors the compiler promises to rule out:
 * a local read before it is written;
 * stacks of different depths, or a restricted type with anything else,
   meeting at a jump target;
-* a write to a static object;
+* a write to a static object, or through a read-only reference;
 * a reference to a frame object stored where it would outlive the frame,
   or returned from it;
 * recursion beyond a bounded depth (the call tree must be finite);
@@ -39,9 +39,10 @@ A node's return stack flows back to the opcode after its call site, with
 the caller's locals of that moment.
 
 **The abstract heap.** Objects are summarised by type and region: the
-fields of every heap-allocated `foo` share one abstract slot each, and so
-do the elements of every array of `T` stored in one region. An array view
-records which storage regions it may designate. Reading an abstract cell
+fields of every `foo` allocated at one site share one abstract slot each,
+and so do the elements of every array of `T` stored in one region. An array
+view records which storage regions it may designate, and whether it may
+only read them. Reading an abstract cell
 registers the reader, which is processed again when the cell grows. Static
 objects (created while interpreting) are summarised from their actual
 contents the first time a constant refers to them.
@@ -77,6 +78,12 @@ inductive Key
   is the array type and whose region is where the elements are. -/
   | view (ty : TypeId) (r : Region)
   deriving DecidableEq, Hashable, Repr
+
+/-- The same cell in another region. -/
+def Key.at : Key → Region → Key
+  | .field t _ i, r => .field t r i
+  | .elems e _, r => .elems e r
+  | .view t _, r => .view t r
 
 structure Node where
   fn : FnId
@@ -189,8 +196,8 @@ def isAncestor (a n : NodeId) : AM Bool := do
   return false
 
 def outlivesM (a b : Region) : AM Bool := do
-  match a, b with
-  | .frame n _, .frame m _ => isAncestor n m
+  match a.owner?, b.owner? with
+  | some n, some m => isAncestor n m
   | _, _ => return outlives (fun _ _ => true) a b
 
 /-! ## The abstract heap -/
@@ -231,10 +238,29 @@ where
         | .fields _ ft => if restricted ft then joinCell (.elems ft r) (.ofType ft)
         | .embed et _ | .embeds _ et => go fuel et
 
+/-- The cells that hold the elements of an instance of `t`, at region
+`value` (`Key.at` moves them): its fields, the elements of its embedded
+arrays, those of the instances it embeds, and for an embedded array
+instance, its view. -/
+def partKeys (t : TypeId) : AM (Array Key) := do go ((← types).infos.size + 1) t
+where
+  go : Nat → TypeId → AM (Array Key)
+    | 0, _ => pure #[]
+    | fuel + 1, t => do
+      let ts ← types
+      if ts.isArray t then return #[.view t .value]
+      let mut out := #[]
+      for e in (ts.get t).elts do
+        match e.kind with
+        | .field _ => out := out.push (.field t .value e.off)
+        | .fields _ ft => out := out.push (.elems ft .value)
+        | .embed et _ | .embeds _ et => out := out ++ (← go fuel et)
+      return out
+
 /-- The abstract value of a concrete value, without looking inside objects. -/
 def shallow (v : Value) : AM AVal := do
   match v with
-  | .ref a => return { ty := ← liftE ((← get).m.heap.typeOf a), region := .static }
+  | .ref a ro => return { ty := ← liftE ((← get).m.heap.typeOf a), region := .static, ro }
   | .type t => return { ty := TypeId.type, ofType := some t }
   | .int n => return { ty := TypeId.int, lit := some n }
   | v => return { ty := v.basicType?.getD TypeId.object }
@@ -256,7 +282,7 @@ def walk (a : Addr) : AM Unit := do
       modify fun s => { s with walked := s.walked.insert a }
       let record (k : Key) (x : Value) : AM (List Addr) := do
         joinCell k (.single (← shallow x))
-        return match x with | .ref r => [r] | _ => []
+        return match x with | .ref r _ => [r] | _ => []
       match ← liftE (m.heap.get a) with
       | .struct t fields embeds arrays =>
         for i in [0:fields.size] do
@@ -269,7 +295,7 @@ def walk (a : Addr) : AM Unit := do
               if let some x := x then todo := (← record (.elems ft .static) x) ++ todo
           | .embeds _ _ =>
             for x in ← liftE (m.heap.chunkSlots arrays[e.off]!) do
-              if let some (.ref i) := x then todo := i :: todo
+              if let some (.ref i _) := x then todo := i :: todo
           | _ => pure ()
       | .array t view =>
         if let some v := view then
@@ -279,13 +305,13 @@ def walk (a : Addr) : AM Unit := do
             | _ => fail "array without element type"
           for x in ← liftE (m.heap.chunkSlots v.chunk) do
             if let some x := x then todo := (← record (.elems e .static) x) ++ todo
-      | .chunk _ => pure ()
+      | .chunk _ | .arena .. => pure ()
   fail "static data walk did not finish"
 
 /-- The abstract value of a concrete one; objects are summarised as static,
 with their contents recorded the first time. -/
 def absValue (v : Value) : AM AVal := do
-  if let .ref a := v then walk a
+  if let .ref a _ := v then walk a
   shallow v
 
 /-! ## States and nodes -/
@@ -361,27 +387,36 @@ def needsHeap (what : String) : AM Unit := do
   unless (← get).m.target.heap do
     fail s!"{what} allocates on the heap, and the target has none"
 
-/-- A string made by compiled code: a heap array of bytes, whose view and
-elements are recorded like those of any array `make` fills. -/
-def newString (what : String) : AM ASet := do
+/-- The heap region of what opcode `pc` of node `n` allocates. -/
+def site (n pc : Nat) : AM Region := do return .heap (← node n).fn pc
+
+/-- A string made by compiled code at an allocation site: a heap array of
+bytes, whose view and elements are recorded like those of any array `make`
+fills. -/
+def newString (what : String) (n pc : Nat) : AM ASet := do
   needsHeap what
   let t := (← get).m.strType
   let u8 := TypeId.ofKind .u8
-  joinCell (.view t .heap) (.single { ty := t, region := .heap })
-  joinCell (.elems u8 .heap) (.ofType u8)
-  return .single { ty := t, region := .heap }
+  let r ← site n pc
+  joinCell (.view t r) (.single { ty := t, region := r })
+  joinCell (.elems u8 r) (.ofType u8)
+  return .single { ty := t, region := r }
 
 /-- The instances an accessor of `owner` reaches from the values of `s`:
-each must extend `owner` unambiguously; the part keeps the region. -/
-def parts (s : ASet) (owner : TypeId) : AM (Array Region) := do
+each must extend `owner` unambiguously; the part keeps the region and the
+capability. -/
+def parts (s : ASet) (owner : TypeId) : AM (Array (Region × Bool)) := do
   let ts ← types
   s.vals.mapM fun v => do
     match ts.extPath v.ty owner with
-    | .ok _ => pure v.region
+    | .ok _ => pure (v.region, v.ro)
     | .error e => fail e
 
-def checkWrite (r : Region) (v : ASet) (what : String) : AM Unit := do
+/-- Checks a write of the values `v` into an object of region `r`, reached
+with capability `ro`. -/
+def checkWrite (r : Region) (ro : Bool) (v : ASet) (what : String) : AM Unit := do
   if r == .static then fail s!"write to {what} of a static object, which is read-only"
+  if ro then fail s!"write to {what} through a read-only reference"
   for x in v.vals do
     unless ← outlivesM x.region r do
       fail s!"a reference to a local instance ({x.region}) may escape into {what} ({r})"
@@ -424,7 +459,7 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
   | .intUn _ => return some (ty TypeId.int :: (← popN 1 st))
   | .intCmp _ => return some (ty TypeId.bool :: (← popN 2 st))
   | .intDivMod => return some (ty TypeId.int :: ty TypeId.int :: (← popN 2 st))
-  | .wordBin k _ | .wordShift k _ | .mulH k => return some (ty (TypeId.ofKind k) :: (← popN 2 st))
+  | .wordBin k _ | .wordShift k _ => return some (ty (TypeId.ofKind k) :: (← popN 2 st))
   | .wordUn k _ => return some (ty (TypeId.ofKind k) :: (← popN 1 st))
   | .wordCmp _ _ => return some (ty TypeId.bool :: (← popN 2 st))
   | .wordCount _ _ => return some (ty TypeId.int :: (← popN 1 st))
@@ -448,10 +483,11 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
       if ts.isBasic t then fail s!"cannot instantiate {ts.name t}"
       if (ts.get t).state != .closed then fail s!"type {ts.name t} is not defined"
       needsHeap "new"
-      initObject t .heap
-      out := out.insert { ty := t, region := .heap }
+      let r ← site n pc
+      initObject t r
+      out := out.insert { ty := t, region := r }
     return some (out :: r)
-  | .typeName | .toString => return some ((← newString "building a string") :: (← popN 1 st))
+  | .toString => return some ((← newString "building a string" n pc) :: (← popN 1 st))
   | .typeOf => do
     let (s, r) ← pop st
     return some ({ vals := (s.types.map fun t => ({ ty := TypeId.type, ofType := some t } : AVal)).qsort (· < ·) } :: r)
@@ -460,18 +496,19 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
   | .fieldGet owner off => do
     let (o, r) ← pop st
     let mut out : ASet := {}
-    for reg in ← parts o owner do
-      out ← join out (← readCell (.field owner reg off) me)
+    for (reg, ro) in ← parts o owner do
+      out ← join out ((← readCell (.field owner reg off) me).through ro)
     return if out.isEmpty then none else some (out :: r)
   | .fieldPut owner off => do
     let (o, r) ← pop st; let (v, r) ← pop r
-    for reg in ← parts o owner do
-      checkWrite reg v s!"field {off} of {← tname owner}"
+    for (reg, ro) in ← parts o owner do
+      checkWrite reg ro v s!"field {(← types).eltName owner off false}"
       joinCell (.field owner reg off) v
     return some r
-  | .fieldClear owner _ _ => do
+  | .fieldClear owner off _ => do
     let (o, r) ← pop st
-    for reg in ← parts o owner do checkWrite reg {} s!"a field of {← tname owner}"
+    for (reg, ro) in ← parts o owner do
+      checkWrite reg ro {} s!"field {(← types).eltName owner off false}"
     return some r
   | .fieldTest owner _ => do
     let (o, r) ← pop st
@@ -481,24 +518,25 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
     let (o, r) ← pop st
     let et ← embedType owner off
     let regs ← parts o owner
-    return some ({ vals := (regs.map fun reg => ({ ty := et, region := reg } : AVal)).toList.eraseDups.toArray.qsort (· < ·) } :: r)
+    return some (instances et regs :: r)
   | .fieldsGet owner arr => do
     let (o, r) ← pop st; let (_, r) ← pop r
     let ft ← fieldsType owner arr
     let mut out : ASet := {}
-    for reg in ← parts o owner do
-      out ← join out (← readCell (.elems ft reg) me)
+    for (reg, ro) in ← parts o owner do
+      out ← join out ((← readCell (.elems ft reg) me).through ro)
     return if out.isEmpty then none else some (out :: r)
   | .fieldsPut owner arr => do
     let (o, r) ← pop st; let (_, r) ← pop r; let (v, r) ← pop r
     let ft ← fieldsType owner arr
-    for reg in ← parts o owner do
-      checkWrite reg v s!"an array element of {← tname owner}"
+    for (reg, ro) in ← parts o owner do
+      checkWrite reg ro v s!"an element of field {(← types).eltName owner arr true}"
       joinCell (.elems ft reg) v
     return some r
-  | .fieldsClear owner _ _ => do
+  | .fieldsClear owner arr _ => do
     let (o, r) ← pop st; let (_, r) ← pop r
-    for reg in ← parts o owner do checkWrite reg {} s!"an array element of {← tname owner}"
+    for (reg, ro) in ← parts o owner do
+      checkWrite reg ro {} s!"an element of field {(← types).eltName owner arr true}"
     return some r
   | .fieldsTest owner _ => do
     let (o, r) ← pop st; let (_, r) ← pop r
@@ -508,35 +546,57 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
     let (o, r) ← pop st; let (_, r) ← pop r
     let et ← fieldsType owner arr
     let regs ← parts o owner
-    return some ({ vals := (regs.map fun reg => ({ ty := et, region := reg } : AVal)).toList.eraseDups.toArray.qsort (· < ·) } :: r)
+    return some (instances et regs :: r)
   | .arrayView owner _ aty => do
     let (o, r) ← pop st; let (d, r) ← pop r
     let regs ← parts o owner
-    for dreg in ← parts d aty do
-      for reg in regs do
+    for (dreg, dro) in ← parts d aty do
+      checkWrite dreg dro {} s!"an array view of {← tname aty}"
+      for (reg, ro) in regs do
         checkStorage reg dreg
-        joinCell (.view aty dreg) (.single { ty := aty, region := reg })
+        joinCell (.view aty dreg) (.single { ty := aty, region := reg, ro })
     return some r
   | .arrMake t => do
     let (a, r) ← pop st; let (_, r) ← pop r
     needsHeap "make"
     let e ← elemOf t
     let embedded := match ((← types).get t).kind with | .array _ emb => emb | _ => false
-    if embedded then initObject e .heap
-    else if restricted e then joinCell (.elems e .heap) (.ofType e)
-    for reg in ← parts a t do joinCell (.view t reg) (.single { ty := t, region := .heap })
+    for (reg, ro) in ← parts a t do
+      checkWrite reg ro {} s!"an array view of {← tname t}"
+      -- The elements go where the view is, if it is on the heap.
+      let sto ← match reg with
+        | .heap .. => pure reg
+        | _ => site n pc
+      if embedded then initObject e sto
+      else if restricted e then joinCell (.elems e sto) (.ofType e)
+      joinCell (.view t reg) (.single { ty := t, region := sto })
     return some (a :: r)
   | .arrSub t => do
     let (d, r) ← pop st; let (s, r) ← pop r; let (_, r) ← pop r; let (_, r) ← pop r
     let mut stores : ASet := {}
-    for sreg in ← parts s t do stores ← join stores (← readCell (.view t sreg) me)
-    for dreg in ← parts d t do
+    for (sreg, sro) in ← parts s t do
+      stores ← join stores ((← readCell (.view t sreg) me).through sro)
+    for (dreg, dro) in ← parts d t do
+      checkWrite dreg dro {} s!"an array view of {← tname t}"
       for x in stores.vals do checkStorage x.region dreg
       joinCell (.view t dreg) stores
     return some r
-  | .arrSubSelf t => do
-    let (a, r) ← pop st; let (_, r) ← pop r; let (_, r) ← pop r
-    discard <| parts a t
+  | .arrCopy t => do
+    let (d, r) ← pop st; let (s, r) ← pop r
+    let e ← elemOf t
+    let embedded := match ((← types).get t).kind with | .array _ emb => emb | _ => false
+    -- The storage the elements come from, with what it may be read as.
+    let mut srcs : Array (Region × Bool) := #[]
+    for (reg, ro) in ← parts s t do
+      for x in (← readCell (.view t reg) me).vals do srcs := srcs.push (x.region, ro || x.ro)
+    let keys ← if embedded then partKeys e else pure #[Key.elems e .value]
+    for (reg, ro) in ← parts d t do
+      for x in (← readCell (.view t reg) me).vals do
+        for k in keys do
+          let mut v : ASet := {}
+          for (sreg, sro) in srcs do v ← join v ((← readCell (k.at sreg) me).through sro)
+          checkWrite x.region (ro || x.ro) v s!"an element of {← tname t}"
+          joinCell (k.at x.region) v
     return some r
   | .arrIsInit t => do let (a, r) ← pop st; discard <| parts a t; return some (ty TypeId.bool :: r)
   | .arrLength t => do let (a, r) ← pop st; discard <| parts a t; return some (ty TypeId.int :: r)
@@ -545,29 +605,68 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
     let e ← elemOf t
     let embedded := match p with | .arrRef _ => true | _ => false
     let mut out : ASet := {}
-    for reg in ← parts a t do
+    for (reg, ro) in ← parts a t do
       for x in (← readCell (.view t reg) me).vals do
-        if embedded then out := out.insert { ty := e, region := x.region }
-        else out ← join out (← readCell (.elems e x.region) me)
+        if embedded then out := out.insert { ty := e, region := x.region, ro := ro || x.ro }
+        else out ← join out ((← readCell (.elems e x.region) me).through (ro || x.ro))
     return if out.isEmpty then none else some (out :: r)
   | .arrPut t => do
     let (a, r) ← pop st; let (_, r) ← pop r; let (v, r) ← pop r
     let e ← elemOf t
-    for reg in ← parts a t do
+    for (reg, ro) in ← parts a t do
       for x in (← readCell (.view t reg) me).vals do
-        checkWrite x.region v s!"an element of {← tname t}"
+        checkWrite x.region (ro || x.ro) v s!"an element of {← tname t}"
         joinCell (.elems e x.region) v
     return some r
   | .arrClear t => do
     let (a, r) ← pop st; let (_, r) ← pop r
-    for reg in ← parts a t do
-      for x in (← readCell (.view t reg) me).vals do checkWrite x.region {} s!"an element of {← tname t}"
+    for (reg, ro) in ← parts a t do
+      for x in (← readCell (.view t reg) me).vals do
+        checkWrite x.region (ro || x.ro) {} s!"an element of {← tname t}"
     return some r
   | .arrIsEltInit t => do
     let (a, r) ← pop st; let (_, r) ← pop r
     discard <| parts a t
     return some (ty TypeId.bool :: r)
-  | .strConcat => return some ((← newString "string concatenation") :: (← popN 2 st))
+  | .strConcat => return some ((← newString "string concatenation" n pc) :: (← popN 2 st))
+  | .readonly | .freeze => let (s, r) ← pop st; return some (s.readonly :: r)
+  | .newIn => do
+    let (a, r) ← pop st; let (s, r) ← pop r
+    let mut out : ASet := {}
+    for reg in ← arenas a do
+      for v in s.vals do
+        let some t := v.ofType | fail "new-in on a type not known at compile time"
+        let ts ← types
+        if ts.isBasic t || ts.isArena t then fail s!"cannot instantiate {ts.name t} in an arena"
+        if (ts.get t).state != .closed then fail s!"type {ts.name t} is not defined"
+        initObject t reg
+        out := out.insert { ty := t, region := reg }
+    return some (out :: r)
+  | .arrMakeIn t => do
+    let (ar, r) ← pop st; let (a, r) ← pop r; let (_, r) ← pop r
+    let e ← elemOf t
+    let embedded := match ((← types).get t).kind with | .array _ emb => emb | _ => false
+    let regs ← arenas ar
+    for (reg, ro) in ← parts a t do
+      checkWrite reg ro {} s!"an array view of {← tname t}"
+      for sto in regs do
+        checkStorage sto reg
+        if embedded then initObject e sto
+        else if restricted e then joinCell (.elems e sto) (.ofType e)
+        joinCell (.view t reg) (.single { ty := t, region := sto })
+    return some (a :: r)
+  | .arenaType => fail "types cannot be created or changed in compiled code"
+  | .copy t => do
+    let (d, r) ← pop st; let (s, r) ← pop r
+    let srcs ← parts s t
+    let keys ← partKeys t
+    for (dreg, dro) in ← parts d t do
+      for k in keys do
+        let mut v : ASet := {}
+        for (sreg, sro) in srcs do v ← join v ((← readCell (k.at sreg) me).through sro)
+        checkWrite dreg dro v s!"a copy of {← tname t}"
+        joinCell (k.at dreg) v
+    return some r
   | .fail => return none
   | .print | .println | .writeByte => return some (← popN 1 st)
   | .readByte => return some (ty (TypeId.ofKind .u8) :: st)
@@ -582,6 +681,20 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
   | .interpStep .. | .nestedDone | .startFunction .. | .native _ =>
     fail "interpreter primitives cannot be compiled"
 where
+  /-- The regions of what is allocated in the arenas of a set: each must be
+  a local instance (a frame object) that may be written. -/
+  arenas (s : ASet) : AM (Array Region) := do
+    let mut out := #[]
+    for v in s.vals do
+      checkWrite v.region v.ro {} "an arena"
+      match v.region with
+      | .frame n k => out := out.push (.arena n k)
+      | r => fail s!"an arena ({r}) that is not a local instance"
+    return out
+  /-- The embedded instances of type `et` in parts of these regions, with
+  their capabilities. -/
+  instances (et : TypeId) (regs : Array (Region × Bool)) : ASet :=
+    regs.foldl (fun acc (reg, ro) => acc.insert { ty := et, region := reg, ro }) {}
   embedType (owner : TypeId) (off : Nat) : AM TypeId := do
     for e in ((← types).get owner).elts do
       if let .embed t _ := e.kind then
@@ -614,8 +727,8 @@ def visit (n pc : Nat) : AM Unit := do
   match op with
   | .const v =>
     let av ← match v with
-      | .ref a => do
-        let av ← absValue (.ref a)
+      | .ref a ro => do
+        let av ← absValue (.ref a ro)
         let m := (← get).m
         -- Literal byte strings are views of static storage.
         if let .array t _ := ← liftE (m.heap.get a) then
@@ -646,7 +759,7 @@ def visit (n pc : Nat) : AM Unit := do
         unless (← types).isSubtype av.ty t do
           fail s!"a {← tname av.ty} may be written into a local array of type {← tname t}"
     let reg := Region.frame n (ne + a)
-    checkWrite reg v "a local array"
+    checkWrite reg false v "a local array"
     joinCell (.elems x.code.arrays[a]!.elem reg) v
     next r
   | .refLocal i => next (.single { ty := x.code.embedTypes[i]!, region := .frame n i } :: st.stack)
@@ -656,7 +769,8 @@ def visit (n pc : Nat) : AM Unit := do
   | .viewLocal a aty => do
     let (d, r) ← pop st.stack
     let reg := Region.frame n (ne + a)
-    for dreg in ← parts d aty do
+    for (dreg, dro) in ← parts d aty do
+      checkWrite dreg dro {} s!"an array view of {← tname aty}"
       unless ← outlivesM reg dreg do
         fail s!"an array view ({dreg}) may outlive the local array it views"
       joinCell (.view aty dreg) (.single { ty := aty, region := reg })
@@ -670,9 +784,10 @@ def visit (n pc : Nat) : AM Unit := do
   | .ret => do
     for s in st.stack do
       for v in s.vals do
-        if let .frame m _ := v.region then
+        if let some m := v.region.owner? then
           if ← isAncestor n m then
-            fail s!"a reference to a local instance of {x.code.name} may be returned from it"
+            fail s!"a reference to a local instance of {x.code.name}, or to what its arenas \
+              hold, may be returned from it"
     let ret ← match x.ret with
       | none => pure st.stack
       | some old => do
@@ -746,21 +861,24 @@ through another. The check runs on the analysis's fixed point:
 
 Primitive accessors are single, atomic accesses and are not checked (storing
 a reference to an object into one of its own fields is fine): exclusivity is
-about accesses that last as long as a call. Heap and static objects are not
-places.
+about accesses that last as long as a call. Heap, static and arena objects
+are not places, though places may be reached through arena objects;
+allocating in an arena is not a write of it.
 -/
 
 /-- How many stack slots a primitive takes or reads. -/
 def Prim.consumes (st : AStack) : Prim → Nat
-  | .dup | .drop | .bnot | .intUn _ | .wordUn .. | .wordCount .. | .conv .. | .new | .typeName
+  | .dup | .drop | .bnot | .intUn _ | .wordUn .. | .wordCount .. | .conv .. | .new
   | .toString | .typeOf | .fieldGet .. | .fieldClear .. | .fieldTest .. | .embedRef ..
-  | .arrIsInit _ | .arrLength _ | .fail | .print | .println | .writeByte => 1
+  | .arrIsInit _ | .arrLength _ | .fail | .print | .println | .writeByte | .readonly
+  | .freeze | .arenaType => 1
   | .swap | .over | .eq | .ne | .band | .bor | .bxor | .beqv | .intBin _ | .intCmp _
   | .intShift _ | .intDivMod | .wordBin .. | .wordCmp .. | .wordShift .. | .wordDivMod _
-  | .mulX _ | .mulH _ | .mulHL _ | .isSubtype | .fieldPut .. | .fieldsGet .. | .fieldsClear ..
+  | .arrCopy _ | .mulX _ | .mulHL _ | .isSubtype | .fieldPut .. | .fieldsGet .. | .fieldsClear .. | .copy _
   | .fieldsTest .. | .embedsRef .. | .arrayView .. | .arrMake _ | .arrGet _ | .arrRef _
   | .arrClear _ | .arrIsEltInit _ | .strConcat => 2
-  | .rot | .nrot | .fieldsPut .. | .arrSubSelf _ | .arrPut _ => 3
+  | .newIn => 2
+  | .rot | .nrot | .fieldsPut .. | .arrPut _ | .arrMakeIn _ => 3
   | .arrSub _ => 4
   | .callExtern _ arity => arity
   | .pick | .roll =>
@@ -777,19 +895,24 @@ def places (s : ASet) : List Region :=
     | .frame .. => some v.region
     | _ => none
 
-/-- Places reached from others through the abstract heap. -/
+/-- The regions of a set that die with a call: places, and what arenas
+hold. The law does not protect arena objects, which share one abstract
+region per arena (and an arena never frees, so a stale view of its storage
+is still memory), but places may be reached through them. -/
+def framed (s : ASet) : List Region :=
+  s.vals.toList.filterMap fun v => if v.region.owner?.isSome then some v.region else none
+
+/-- Regions reached from others through the abstract heap. -/
 def edges (cells : Std.HashMap Key ASet) : Std.HashMap Region (List Region) :=
   cells.fold (init := {}) fun acc k v =>
     let src := match k with
       | .field _ r _ | .elems _ r | .view _ r => r
-    match src with
-    | .frame .. => acc.insert src (acc.getD src [] ++ places v)
-    | _ => acc
+    if src.owner?.isSome then acc.insert src (acc.getD src [] ++ framed v) else acc
 
-/-- The places reachable from a set of values. -/
+/-- The places (and arena regions) reachable from a set of values. -/
 def reach (es : Std.HashMap Region (List Region)) (s : ASet) : List Region := Id.run do
   let mut seen : List Region := []
-  let mut todo := places s
+  let mut todo := framed s
   for _ in [0:es.size + todo.length + 1] do
     match todo with
     | [] => break
@@ -809,9 +932,9 @@ def primWrites (s : AState) (stack : AStack) : Prim → List Region
         places (s.cells.getD (.view t v.region) ASet.empty)
     match p with
     | .fieldPut .. | .fieldClear .. | .fieldsPut .. | .fieldsClear .. | .arrMake _ | .arrSub _
-    | .arrSubSelf _ => slotAt 0
-    | .arrayView .. => slotAt 1
-    | .arrPut t | .arrClear t => through t
+    | .copy _ => slotAt 0
+    | .arrayView .. | .arrMakeIn _ => slotAt 1
+    | .arrPut t | .arrClear t | .arrCopy t => through t
     -- A C function may write whatever it is given.
     | .callExtern _ arity => (List.range arity).flatMap slotAt
     | _ => []
@@ -883,6 +1006,156 @@ def checkExclusivity (s : AState) : Except String Unit := do
           throw s!"exclusivity: {fname}, called from {x.code.name}, writes the local instance {p}, \
             which it may reach through two of its arguments"
 
+/-! ## Freezing
+
+`docs/design.md`, section 4.4: `freeze` makes a read-only reference, and
+the analysis proves that it is the only way left to write what it reaches,
+so that the object is immutable from then on, at no cost at run time. At
+each `freeze`, on the analysis's fixed point:
+
+* what it **freezes** is every region reachable from the slot it takes,
+  through references of any capability (an object that a frozen one
+  refers to read-only must not change either), static data apart;
+* what stays **writable** is every region reachable through read-write
+  references from everything else live: the rest of the stack (callers'
+  slots included, since a node's stack is the whole stack), and the locals
+  and local instances that this node, and each caller at its call, may
+  still use (`liveness`);
+
+and the two must not meet. A reference made later can only be copied from
+one of those, and what is read through the frozen one is read-only. Heap
+objects are told apart by allocation site, so a buffer another live list
+reaches through a read-write reference cannot be frozen, even if it is not
+the same buffer; nor can a local instance used after the freeze.
+-/
+
+/-- The locals, and the local instances and arrays (numbered as their
+regions are: instances, then arrays), that a function may use from each of
+its opcodes on, the opcode included; one more entry, past the end, for
+nothing. -/
+structure Liveness where
+  locals : Array (Array Bool)
+  slots : Array (Array Bool)
+  deriving Inhabited
+
+/-- Liveness by backward data flow, to a fixed point: each round only adds,
+so there are at most as many rounds as bits. -/
+def liveness (c : Code) : Liveness := Id.run do
+  let n := c.ops.size
+  let nl := c.localTypes.size
+  let ne := c.embedTypes.size
+  let ns := ne + c.arrays.size
+  let mut lo : Array (Array Bool) := Array.replicate (n + 1) (Array.replicate nl false)
+  let mut sl : Array (Array Bool) := Array.replicate (n + 1) (Array.replicate ns false)
+  let union (a b : Array Bool) : Array Bool := (a.zip b).map fun (x, y) => x || y
+  for _ in [0:(nl + ns) * n + 2] do
+    let mut changed := false
+    for k in [0:n] do
+      let pc := n - 1 - k
+      let op := c.ops[pc]!
+      let succs : List Nat := match op with
+        | .ret => []
+        | .jump t => [t]
+        | .jumpIf t | .jumpIfNot t => [pc + 1, t]
+        | _ => [pc + 1]
+      let mut l := Array.replicate nl false
+      let mut sv := Array.replicate ns false
+      for q in succs do
+        l := union l (lo[q]?.getD l)
+        sv := union sv (sl[q]?.getD sv)
+      match op with
+      | .getLocal i => l := l.set! i true
+      | .putLocal i _ => l := l.set! i false
+      | .refLocal i => sv := sv.set! i true
+      | .getLocalIdx a | .putLocalIdx a _ | .refLocalIdx a | .viewLocal a _ =>
+        sv := sv.set! (ne + a) true
+      | _ => pure ()
+      if l != lo[pc]! || sv != sl[pc]! then
+        lo := lo.set! pc l
+        sl := sl.set! pc sv
+        changed := true
+    if !changed then break
+  return { locals := lo, slots := sl }
+
+/-- The values each region's cells may hold. -/
+def contents (cells : Std.HashMap Key ASet) : Std.HashMap Region (List AVal) :=
+  cells.fold (init := {}) fun acc k v =>
+    let src := match k with
+      | .field _ r _ | .elems _ r | .view _ r => r
+    acc.insert src (acc.getD src [] ++ v.vals.toList)
+
+/-- The regions reachable from some values, static data apart: through
+every reference, or through read-write ones only. -/
+def reachable (cs : Std.HashMap Region (List AVal)) (start : List AVal) (rwOnly : Bool) :
+    List Region := Id.run do
+  let mut seen : List Region := []
+  let mut todo := start
+  let bound := cs.fold (fun n _ vs => n + vs.length) 0 + start.length + 1
+  for _ in [0:bound] do
+    match todo with
+    | [] => break
+    | v :: rest =>
+      todo := rest
+      if v.region == .value || v.region == .static || (rwOnly && v.ro) then continue
+      unless seen.contains v.region do
+        seen := v.region :: seen
+        todo := cs.getD v.region [] ++ todo
+  return seen
+
+def checkFreeze (s : AState) : Except String Unit := do
+  let cs := contents s.cells
+  let mut lives : Std.HashMap FnId Liveness := {}
+  for n in [0:s.nodes.size] do
+    let x := s.nodes[n]!
+    for pc in [0:x.code.ops.size] do
+      let some st := x.states[pc]?.getD none | continue
+      let op := x.code.ops[pc]!
+      -- Only `std::freeze` may resolve to it: names are qualified.
+      let freezes := match op with
+        | .prim .freeze => true
+        | .call "std::freeze" | .callFn _ =>
+          (primTargets s op st.stack).any fun (p, _) => (p matches .freeze)
+        | _ => false
+      let some slot := st.stack.head? | continue
+      unless freezes do continue
+      let frozen := reachable cs slot.vals.toList false
+      if frozen.isEmpty then continue
+      let clash (vs : List AVal) : Option Region :=
+        (reachable cs vs true).find? frozen.contains
+      let fail (r : Region) (through : String) : Except String Unit :=
+        throw s!"freeze in {x.code.name}, at opcode {pc}: what it freezes ({r}) may still be \
+          written through {through}"
+      if let some r := clash ((st.stack.drop 1).flatMap (·.vals.toList)) then
+        fail r "another value on the stack"
+      -- This node after the freeze, then each caller after its call.
+      let mut cur := n
+      let mut here := pc
+      let mut locals := st.locals
+      for _ in [0:s.nodes.size] do
+        let y := s.nodes[cur]!
+        let lv ← match lives[y.fn]? with
+          | some lv => pure lv
+          | none => do
+            let lv := liveness y.code
+            lives := lives.insert y.fn lv
+            pure lv
+        let lo := lv.locals[here + 1]?.getD #[]
+        for i in [0:locals.size] do
+          if lo[i]?.getD false then
+            if let some r := clash locals[i]!.vals.toList then
+              fail r s!"a local variable of {y.code.name}"
+        let sl := lv.slots[here + 1]?.getD #[]
+        for k in [0:sl.size] do
+          if sl[k]! then
+            if let some r := clash [{ ty := TypeId.object, region := .frame cur k }] then
+              fail r s!"a local instance of {y.code.name}"
+        match y.site with
+        | some (p, cpc) =>
+          cur := p
+          here := cpc
+          locals := ((s.nodes[p]!.states[cpc]?.getD none).map (·.locals)).getD #[]
+        | none => break
+
 /-- Closes every type that is defined but still open, as compiling does,
 registering their accessors. -/
 def closeAll (m : Machine) : Except String Machine := do
@@ -919,6 +1192,7 @@ def analyze (m : Machine) (entry : String) : Except String Result := do
     | none => pure ()
   let (_, s) ← StateT.run go ({ m } : AState)
   checkExclusivity s
+  checkFreeze s
   let names := s.nodes.map (·.code.name) |>.toList.eraseDups.toArray
   return { m := s.m, nodes := s.nodes, steps := s.steps, functions := names }
 

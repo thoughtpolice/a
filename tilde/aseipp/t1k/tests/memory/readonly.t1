@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
+
+# readonly gives a reference to the same object that cannot be written
+# through, and what is read through it is read-only too. Reading is as
+# before, the object stays the same object, and writes through other
+# references show. Compiled code does not represent the capability: the
+# analysis tracks it, and rejects programs that may write through it.
+
+struct cell v int next cell end
+
+: main ()
+    cell new ->{ c }  5 c ->v
+    cell new ->{ d }  7 d ->v  d c ->next
+    c readonly ->{ r }
+    r v println                 # CHECK: 5
+    r next v println            # CHECK-NEXT: 7
+    r c = println               # CHECK-NEXT: true
+    9 c ->v  r v println        # CHECK-NEXT: 9
+    3 (int array) new make ->{ a }
+    4 1 a ->@
+    a readonly ->{ ra }
+    1 ra @ println              # CHECK-NEXT: 4
+    # A view made from a read-only one reads the same storage.
+    (int array) new ->{ s }
+    1 2 ra s sub
+    0 s @ println               # CHECK-NEXT: 4
+    s length println            # CHECK-NEXT: 2
+    # readonly on a value that is not an object changes nothing.
+    3 readonly 1 + println      # CHECK-NEXT: 4
+    ;
+start main

@@ -84,7 +84,7 @@ end
     # A view of static storage is read-only (the analysis tracks what each
     # view may designate, so this one stays apart from w).
     2 3 "abcdef" r& sub  r& println  r& length println  0 r& @ println
-    1 1 r& subself  r& println
+    1 1 r& dup sub  r& println
     "abc" "abc" = println  "abc" "abd" = println ;
 
 : main () origin show frames views ;

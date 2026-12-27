@@ -302,7 +302,6 @@ def selPrim (p : Prim) (st : AStack) : GenM (Array Instr) := do
   | .wordCount k op => return #[.op .wcount [kc k, op.code]]
   | .wordDivMod k => return #[.op .wdivmod [kc k]]
   | .mulX k => return #[.op .mulx [kc k]]
-  | .mulH k => return #[.op .mulh [kc k]]
   | .mulHL k => return #[.op .mulhl [kc k]]
   | .conv src dst =>
     let code (k? : Option IntKind) : Nat := match k? with
@@ -323,14 +322,25 @@ def selPrim (p : Prim) (st : AStack) : GenM (Array Instr) := do
   | .isSubtype => return #[.op .subtype []]
   | .new => return #[.op .new []]
   | .arrMake _ => return #[.op .amake []]
+  | .newIn => return #[.op .newin []]
+  | .arrMakeIn _ => return #[.op .makein []]
   | .strConcat => return #[.op .scat []]
   | .toString => return #[.op .tostr [(cls 0).code]]
-  | .typeName => return #[.op .tname []]
   | .readByte => return #[.op .readb []]
   | .atEof => return #[.op .eof []]
   | .writeByte => return #[.op .writeb []]
   | .yield => return #[.op .yield []]
   | .callExtern i _ => return #[.op .extern [i]]
+  -- Capabilities are the analysis's: compiled code does not represent them.
+  | .readonly | .freeze => return #[]
+  | .copy t => do
+    -- Each instance's part of type `t`, then the bytes after its header.
+    let (size, _) ← liftE ((← get).L.instanceSize t)
+    let part (s : AStack) : GenM (Array Instr) :=
+      byPart s t fun off => return if off == 0 then #[] else #[.op .eref [off]]
+    let dst ← part st
+    let src ← part (match st with | d :: s :: r => s :: d :: r | _ => st)
+    return dst ++ (← word 2 [1, 0]) ++ src |>.push (.op .copy [size])
   | .fieldGet owner i | .fieldPut owner i | .fieldClear owner i _ | .fieldTest owner i => do
     let L := (← get).L
     let s := Sto.ofType (← fieldType L.types owner i)
@@ -373,7 +383,7 @@ def selPrim (p : Prim) (st : AStack) : GenM (Array Instr) := do
       | _ => return #[.op .xview [← eltSize et emb, off, n]]
     byPart st owner body
   | .arrGet t | .arrPut t | .arrClear t | .arrIsEltInit t | .arrRef t | .arrLength t
-  | .arrIsInit t | .arrSub t | .arrSubSelf t => do
+  | .arrIsInit t | .arrSub t | .arrCopy t => do
     let (e, emb) ← match ((← get).L.types.get t).kind with
       | .array e emb => pure (e, emb)
       | _ => throw "array accessor on a non-array type"
@@ -387,7 +397,7 @@ def selPrim (p : Prim) (st : AStack) : GenM (Array Instr) := do
     | .arrLength _ => return #[.op .alen []]
     | .arrIsInit _ => return #[.op .ainit []]
     | .arrSub _ => return #[.op .asub [← eltSize e emb]]
-    | _ => return #[.op .asubs [← eltSize e emb]]
+    | _ => return #[.op .acopy [← eltSize e emb]]
   | _ => unsupported
 
 /-- What instruction selection needs to know about the node it compiles. -/
@@ -468,7 +478,7 @@ def selOp (ctx : NodeCtx) (pc : Nat) (st : State) (op : Op) : GenM (Array Instr)
   | .const v =>
     match v with
     | .type t => return #[.op .const [← constIndex (.desc t)]]
-    | .ref a => return #[.op .const [← constIndex (.obj a)]]
+    | .ref a _ => return #[.op .const [← constIndex (.obj a)]]
     | v => match valueNum v, v.basicType? with
       | some n, some t => return #[lit tg (Sto.ofType t) n]
       | _, _ => throw "unexpected constant"
@@ -696,7 +706,7 @@ def closeTypes (img : Image) : GenM Unit := do
     | .struct t fields _ _ =>
       discard <| typeIndex t
       for t' in typeValues fields do discard <| typeIndex t'
-    | .array t _ => discard <| typeIndex t
+    | .array t _ | .arena t _ => discard <| typeIndex t
     | .chunk slots => for t' in typeValues slots do discard <| typeIndex t'
   discard <| typeIndex m.strType
   let L := (← get).L

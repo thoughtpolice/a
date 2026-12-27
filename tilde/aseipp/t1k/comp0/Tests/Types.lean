@@ -13,7 +13,7 @@ def mk (names : List String) : Types × List TypeId :=
     (Types.init, [])
 
 -- The basic types, and nothing else, exist from the start.
-#guard Types.init.infos.size == 14
+#guard Types.init.infos.size == 15
 
 -- Elements, counted by kind, get their offsets when the structure closes,
 -- which closes what it embeds first.

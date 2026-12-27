@@ -80,6 +80,7 @@ with the sanitizers too (`%{exe-san}`).
 | `types/` | structures, embedding, extension, sub-typing, array types |
 | `dispatch/` | multiple dispatch |
 | `heap/` | instances, arrays and views |
+| `memory/` | the memory model: read-only references, `copy`, arenas, `freeze` |
 | `interp/` | the interpreter: definitions, control structures, locals, immediate functions, namespaces, the stack |
 | `kernel/` | the kernel's library: strings, lists, maps, formatting |
 | `analysis/` | the flow analysis (`--analyze`) |

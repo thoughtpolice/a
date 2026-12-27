@@ -345,7 +345,7 @@ def slotInit (w : Writer) (s : Sto) (x : Slot) : Except String (Option String) :
   | none => return none
   | some v =>
     match v, s with
-    | .ref r, .ref => return some s!"(void *)&{w.home r}"
+    | .ref r _, .ref => return some s!"(void *)&{w.home r}"
     | .type t, .ref => return some s!"(void *){← w.typeRef t}"
     | v, s =>
       match valueNum v with
@@ -388,11 +388,12 @@ def instInit (w : Writer) : Nat → Addr → Except String CInit
             items := items ++ [(d, .group (xs.map fun x => (none, .leaf (x.getD "0"))))]
         | .embeds _ _ =>
           let xs ← (← h.chunkSlots arrays[e.off]!).toList.mapM fun
-            | some (.ref x) => instInit w fuel x
+            | some (.ref x _) => instInit w fuel x
             | _ => throw "embedded array of instances without its instances"
           items := items ++ [(d, .group (xs.map (none, ·)))]
       return .group items
     | .chunk _ => throw "storage is not an instance"
+    | .arena .. => throw "an arena cannot be static data"
 
 /-- The top-level objects a static object's initializer refers to. -/
 def refsOf (w : Writer) : Nat → Addr → Except String (List Addr)
@@ -401,7 +402,7 @@ def refsOf (w : Writer) : Nat → Addr → Except String (List Addr)
     let h := w.p.m.heap
     let img := w.p.image
     let refs (slots : Array Slot) : List Addr :=
-      slots.toList.filterMap fun | some (.ref r) => some (img.topOf r) | _ => none
+      slots.toList.filterMap fun | some (.ref r _) => some (img.topOf r) | _ => none
     match ← h.get a with
     | .array _ view => return (view.map (img.topOf ·.chunk)).toList
     | .struct t fields embeds arrays =>
@@ -413,15 +414,16 @@ def refsOf (w : Writer) : Nat → Addr → Except String (List Addr)
         | .embeds _ _ =>
           -- The instances themselves, which are part of this object.
           for s in ← h.chunkSlots arrays[e.off]! do
-            if let some (.ref x) := s then out := out ++ (← refsOf w fuel x)
+            if let some (.ref x _) := s then out := out ++ (← refsOf w fuel x)
         | .field _ => pure ()
       return out
+    | .arena .. => return []
     | .chunk slots =>
       match img.chunks[a]? with
       | some (_, true) =>
         let mut out := []
         for s in slots do
-          if let some (.ref x) := s then out := out ++ (← refsOf w fuel x)
+          if let some (.ref x _) := s then out := out ++ (← refsOf w fuel x)
         return out
       | _ => return refs slots
 
@@ -453,12 +455,13 @@ def staticDef (w : Writer) (a : Addr) : Except String (String × String) := do
   | .struct t .. | .array t _ =>
     let decl := s!"static const {w.instType t} {name}"
     return (decl, (← w.instInit fuel a).render 0 (decl.length + 4))
+  | .arena .. => throw "an arena cannot be static data"
   | .chunk slots =>
     let some (e, emb) := img.chunks[a]? | throw "storage without a type"
     let n := Nat.max 1 slots.size
     if emb then
       let xs ← slots.toList.mapM fun
-        | some (.ref x) => w.instInit fuel x
+        | some (.ref x _) => w.instInit fuel x
         | _ => throw "array of instances without its instances"
       let decl := s!"static const {w.instType e} {name}[{n}]"
       return (decl, (CInit.group (xs.map (none, ·))).render 0 (decl.length + 4))
@@ -572,7 +575,7 @@ def describe (w : Writer) (target : Nat → Nat) : Instr → String
       | .wcmp => s!"{stoName (a 0)} {opName cmpNames (a 1)}"
       | .wshift => s!"{stoName (a 0)} {opName shiftNames (a 1)}"
       | .wcount => s!"{stoName (a 0)} {opName countNames (a 1)}"
-      | .wdivmod | .mulx | .mulh | .mulhl => stoName (a 0)
+      | .wdivmod | .mulx | .mulhl => stoName (a 0)
       | .conv => s!"{stoName (a 0)} {stoName (a 1)}"
       | .bool => opName boolNames (a 0)
       | .call => ((w.p.fns[a 0]?).map (·.name)).getD s!"?{a 0}"
@@ -753,7 +756,7 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
     ("T1K_STRING_TYPE", toString (← w.typeIdx p.m.strType))]
   if opts.cMain then
     config := config.push ("T1K_HOSTED", "1")
-    if [Opc.new, .amake, .scat, .tostr, .tname].any p.used.contains then
+    if [Opc.new, .amake, .scat, .tostr].any p.used.contains then
       config := config.push ("T1K_HOSTED_HEAP", toString opts.heapSize)
   let cw := config.foldl (fun n (k, _) => Nat.max n k.length) 0
   out := out.push ("/* What the VM needs to know of the program. */\n" ++
@@ -817,6 +820,7 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
         s!".esize = {(← p.L.elementSize t).1}"]
       if emb then fs := fs ++ [".eflags = T1K_ELEM_INSTANCES", s!".elem = {← w.typeRef e}"]
       else if Sto.ofType e == .ref then fs := fs ++ [".eflags = T1K_ELEM_REFS"]
+    | .arena _ => fs := fs ++ [".kind = T1K_KIND_ARENA", s!".size = {(← p.L.instanceSize t).1}"]
     | _ =>
       match p.L.struct? t with
       | some l =>

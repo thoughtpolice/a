@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: cannot embed type (64 std::arena)
+
+# An arena dies with the frame that holds it: no structure embeds one.
+struct pool a && (64 arena) end
+: main () pool new drop ;
+start main

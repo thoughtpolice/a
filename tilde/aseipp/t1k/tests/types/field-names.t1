@@ -6,20 +6,20 @@
 # CHECK-NEXT: 36
 # CHECK-NEXT: true
 # CHECK-NEXT: false
-# CHECK-NEXT: def::person
+# CHECK-NEXT: 3
 # CHECK-NEXT: 7
 
 # Each accessor's name is completed where the structure is defined, as if
-# written there: a field called name adds a getter to the imported
-# std::name, which still names types, and defines ->name, name? and Z->name
-# in the current namespace.
-struct person name string age int end
+# written there: a field called length adds a getter to the imported
+# std::length, which still measures arrays, and defines ->length, length?
+# and Z->length in the current namespace.
+struct person length string age int end
 person new ->{ p }
-"Ada" p ->name  36 p ->age
-p name println  p age println
-p name? println
-p Z->name p name? println
-person name println
+"Ada" p ->length  36 p ->age
+p length println  p age println
+p length? println
+p Z->length p length? println
+"abc" length println
 
 # A qualified element name keeps its namespace for every accessor.
 struct pet other::tag u8 end

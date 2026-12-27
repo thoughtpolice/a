@@ -67,6 +67,7 @@ values of both stacks in one picture: `i` is an `int` index, `o` an object,
 | `FCLR` | `s off` | `( o -- )` back to zero, false or uninitialized |
 | `FTEST` | `off` | `( o -- bool )` whether a reference field is initialized |
 | `EREF` | `off` | `( o -- o' )` the embedded instance at `off` |
+| `COPY` | `size` | `( o o' -- )` copies the elements of `o'` over those of `o`, both instances of `size` bytes: everything after the header |
 | `XGET` | `s off n` | `( i o -- v )` element `i` of the `n` at `off`; aborts unless `0 <= i < n`, and on an uninitialized reference |
 | `XPUT` | `s off n` | `( v i o -- )` |
 | `XCLR` | `s off n` | `( i o -- )` |
@@ -81,12 +82,13 @@ values of both stacks in one picture: `i` is an `int` index, `o` an object,
 | `ALEN` | | `( a -- i )` aborts if `a` is uninitialized |
 | `AINIT` | | `( a -- bool )` |
 | `ASUB` | `size` | `( off len a b -- )` makes `b` a view of elements `off` to `off+len` of `a` |
-| `ASUBS` | `size` | `( off len a -- )` the same, with `a` for `b` |
+| `ACOPY` | `size` | `( a b -- )` copies the first elements of `a` over those of `b`, as many as the shorter has (`memmove`) |
 | `NEW` | | `( t -- o )` a new instance of the type, on the heap: a structure with its fields at zero, false or uninitialized, or an uninitialized array view |
 | `AMAKE` | | `( n a -- a )` points `a` to `n` new elements on the heap; aborts if `n` is negative |
+| `NEWIN` | | `( t r -- o )` as `NEW`, in the arena `r`; aborts if it has no room |
+| `MAKEIN` | | `( n a r -- a )` as `AMAKE`, in the arena `r` |
 | `SCAT` | | `( s s' -- s'' )` a new string, the concatenation |
 | `TOSTR` | `s` | `( v -- string )` a new string, what `PRINT` writes |
-| `TNAME` | | `( t -- string )` a new string, the type's name |
 | `IBIN` | `op` | `( x y -- z )` on `int`; aborts on overflow and division by zero |
 | `IUN` | `op` | `( x -- y )` |
 | `ICMP` | `op` | `( x y -- bool )` |
@@ -99,7 +101,6 @@ values of both stacks in one picture: `i` is an `int` index, `o` an object,
 | `WCOUNT` | `k op` | `( x -- n )` |
 | `WDIVMOD` | `k` | `( x y -- q r )` |
 | `MULX` | `k` | `( x y -- z )` the product in the type of twice the width |
-| `MULH` | `k` | `( x y -- z )` the high half of the product |
 | `MULHL` | `k` | `( x y -- hi lo )` |
 | `CONV` | `s s'` | `( x -- y )` between integer classes, as `^T`; to `int`, aborts if out of range |
 | `EQ` | `s` | `( v v -- bool )` same value, or same reference |
@@ -162,7 +163,7 @@ several through pointers after the parameters.
 
 ## The heap
 
-A program that allocates (`NEW`, `AMAKE`, `SCAT`, `TOSTR`, `TNAME`) needs
+A program that allocates (`NEW`, `AMAKE`, `SCAT`, `TOSTR`) needs
 a region from its host, `prog_heap`. Allocation that
 fails even after a collection aborts the program with "out of memory".
 
@@ -188,6 +189,16 @@ holds pointers into them (a view's data, an embedded instance):
 
 An instruction that allocates keeps its operands on the object stack until
 it is done, so that a collection in the middle sees them.
+
+**Arenas.** An arena is a local instance of a frame: a header, the number
+of bytes it has handed out (32 bits), then its bytes from
+`T1K_ARENA_DATA` on, the next multiple of 8. `NEWIN` and `MAKEIN` take a
+block from them laid out as the heap's, the 16-byte header then the
+contents rounded up to 8 bytes, and the interpreter charges the same, so
+that both run out at the same point. An arena is never collected: its
+blocks die with the frame. But they may hold references to the heap, so
+the collector walks the blocks of every arena in the frames it scans
+(their descriptors have the kind `T1K_KIND_ARENA`), as roots.
 
 Since nothing moves, free space can end up in pieces too small for a large
 request (a table or list doubling) while their total would do: give the

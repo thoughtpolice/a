@@ -40,6 +40,8 @@ input or output and resumes where it stopped.
   for its formal semantics and code generation.
 - [docs/kernel-abi.md](docs/kernel-abi.md): the natives the kernel is built
   on, the contract between the implementations.
+- [docs/kernel-review.md](docs/kernel-review.md): whether the kernel can be
+  simpler, natives and `kern.t1` both.
 - [docs/vm.md](docs/vm.md): the threaded VM's instructions and its host
   interface.
 - [docs/selfhost.md](docs/selfhost.md): the plan for the self-hosted

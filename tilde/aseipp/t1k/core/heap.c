@@ -188,10 +188,12 @@ mark_slots(t1k_heap_state *h, const unsigned char *p, const t1k_span *s, uint32_
 	}
 }
 
+static void scan_block(t1k_heap_state *h, const t1k_block *b);
+
 /*
- * The references in an instance: an array view's data, or a structure's
+ * The references in an instance: an array view's data, a structure's
  * reference slots and, recursively, those of its embedded instances (as
- * deep as the embedding of types).
+ * deep as the embedding of types), or those of the blocks an arena holds.
  */
 static void
 mark_instance(t1k_heap_state *h, const unsigned char *p, const t1k_type *d)
@@ -200,6 +202,17 @@ mark_instance(t1k_heap_state *h, const unsigned char *p, const t1k_type *d)
 
 	if (d->kind == T1K_KIND_ARRAY) {
 		mark_ptr(h, ((const t1k_array *)(const void *)p)->data);
+		return;
+	}
+	if (d->kind == T1K_KIND_ARENA) {
+		const unsigned char *b = p + T1K_ARENA_DATA;
+		uint32_t used;
+
+		memcpy(&used, p + sizeof(void *), sizeof used);
+		while (b < p + T1K_ARENA_DATA + used) {
+			scan_block(h, (const t1k_block *)(const void *)b);
+			b += (size_t)((const t1k_block *)(const void *)b)->size * T1K_GRANULE;
+		}
 		return;
 	}
 	mark_slots(h, p, d->spans, d->nspans);
@@ -213,7 +226,7 @@ mark_instance(t1k_heap_state *h, const unsigned char *p, const t1k_type *d)
 }
 
 static void
-scan_block(t1k_heap_state *h, t1k_block *b)
+scan_block(t1k_heap_state *h, const t1k_block *b)
 {
 	const unsigned char *p = (const unsigned char *)b + T1K_HDR;
 	const t1k_type *d = b->u.type;
@@ -321,6 +334,41 @@ t1k_collect(t1k_vm *vm)
 			prev = b;
 		}
 	}
+}
+
+/*
+ * Allocates bytes of contents in an arena, a local instance (t1k.h): a
+ * block laid out as the heap's, after those the arena holds already, so
+ * that the collector can walk them; the arena is in a frame, zeroed when
+ * its function was entered, and never reuses its bytes, so the contents
+ * are zero. Null when the arena has no room left.
+ */
+static void *
+t1k_arena_alloc(unsigned char *arena, const t1k_type *type, uint32_t count, uint64_t bytes,
+    int storage)
+{
+	const t1k_type *d;
+	uint32_t used;
+	uint64_t cap, need;
+	t1k_block *b;
+
+	memcpy(&d, arena, sizeof d);
+	memcpy(&used, arena + sizeof(void *), sizeof used);
+	cap = d->size - T1K_ARENA_DATA;
+	if (bytes > cap) {
+		return 0;
+	}
+	need = T1K_HDR + granules((size_t)bytes) * T1K_GRANULE;
+	if (need > cap - used) {
+		return 0;
+	}
+	b = (t1k_block *)(void *)(arena + T1K_ARENA_DATA + used);
+	b->size = (uint32_t)(need / T1K_GRANULE);
+	b->info = T1K_USED | (storage ? T1K_STORAGE : 0) | (count << 3);
+	b->u.type = type;
+	used += (uint32_t)need;
+	memcpy(arena + sizeof(void *), &used, sizeof used);
+	return (unsigned char *)b + T1K_HDR;
 }
 
 /* First fit among the free blocks; the rest of a large block stays free. */

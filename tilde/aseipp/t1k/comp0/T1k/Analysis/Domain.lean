@@ -12,13 +12,25 @@ type, and, for an object, its *region*, the allocation point of
 `docs/design.md` section 4.1:
 
 * `static`: created while interpreting, emitted as constant data;
-* `heap`: allocated by compiled code;
+* `heap f pc`: allocated by compiled code, at opcode `pc` of function `f`
+  (the allocation site), or held by an array that such an object views:
+  `make` puts the elements of a heap array where the array is, so that a
+  list's buffer goes with the list. Telling heap objects apart keeps them
+  from sharing abstract contents: a read-only view made at one site does
+  not make every view read-only, and `freeze` can tell the buffers of two
+  sites apart. Sites are per function, not per call path: the call tree of
+  a program the size of a compiler has thousands of nodes, and values that
+  carried a region per node would make the analysis quadratic in them;
 * `frame n k`: local instance (or local array) `k` of call-tree node `n`,
-  which dies when that call returns.
+  which dies when that call returns;
+* `arena n k`: allocated (`new-in`, `make-in`) in the arena that is local
+  instance `k` of node `n`, which dies with it.
 
-Booleans and integers have no region (`value`). A `std::type` value also
-records which type it denotes, which `new` needs, and an integer constant
-its value.
+Booleans and integers have no region (`value`). An object also has a
+capability, read-write or read-only (section 4.2): a read-only reference
+cannot be written through, and what is read through it is read-only. A
+`std::type` value also records which type it denotes, which `new` needs,
+and an integer constant its value.
 
 A slot (a stack entry, a local, a field) holds a *set* of abstract values,
 the ones it may hold over all executions reaching that point. Sets are
@@ -41,13 +53,17 @@ abbrev NodeId := Nat
 inductive Region
   | value
   | static
-  | heap
+  /-- `fn` is a function's index (`FnId`). -/
+  | heap (fn : Nat) (pc : Nat)
   | frame (node : NodeId) (slot : Nat)
+  | arena (node : NodeId) (slot : Nat)
   deriving DecidableEq, Repr, Inhabited, Ord, Hashable
 
 structure AVal where
   ty : TypeId
   region : Region := .value
+  /-- Whether the reference is read-only. -/
+  ro : Bool := false
   /-- For a `std::type` value, the type it denotes, when known. -/
   ofType : Option TypeId := none
   /-- For a `std::int`, its value when it is a constant (what `pick` and
@@ -60,8 +76,9 @@ instance : ToString Region where
   toString
     | .value => "value"
     | .static => "static"
-    | .heap => "heap"
+    | .heap f pc => s!"heap({f},{pc})"
     | .frame n k => s!"frame({n},{k})"
+    | .arena n k => s!"arena({n},{k})"
 
 /-- Whether values of this type need storage of their own: booleans and
 integers. -/
@@ -87,12 +104,22 @@ def types (s : ASet) : Array TypeId := (s.vals.map (·.ty)).toList.eraseDups.toA
 
 def contains (s : ASet) (v : AVal) : Bool := s.vals.contains v
 
-/-- Inserts in order. -/
+/-- Inserts in order: before the first greater value. -/
 def insert (s : ASet) (v : AVal) : ASet :=
   if s.contains v then s
-  else { vals := (s.vals.push v).qsort (· < ·) }
+  else
+    let i := (s.vals.findIdx? (v < ·)).getD s.vals.size
+    { vals := s.vals.insertIdx! i v }
 
 def subset (a b : ASet) : Bool := a.vals.all b.contains
+
+/-- The set with every object read-only, as seen through a read-only
+reference (or `readonly`). -/
+def readonly (s : ASet) : ASet :=
+  s.vals.foldl (fun acc v => acc.insert (if v.region == .value then v else { v with ro := true })) {}
+
+/-- The set as seen through a reference whose capability is `ro`. -/
+def through (ro : Bool) (s : ASet) : ASet := if ro then s.readonly else s
 
 /-- The restricted type of a set, if it holds one. -/
 def restrictedType? (s : ASet) : Option TypeId :=
@@ -120,16 +147,22 @@ def describe (ts : Types) (s : ASet) : String :=
   "{" ++ ", ".intercalate (s.vals.toList.map fun v =>
     match v.region with
     | .value => ts.name v.ty
-    | r => s!"{ts.name v.ty}@{r}") ++ "}"
+    | r => s!"{ts.name v.ty}@{r}{if v.ro then " ro" else ""}") ++ "}"
 
 end ASet
+
+/-- The call node whose return ends a region's objects, if any. -/
+def Region.owner? : Region → Option NodeId
+  | .frame n _ | .arena n _ => some n
+  | _ => none
 
 /-- Whether objects of region `a` outlive those of region `b`, so that a
 reference to an `a` object may be stored in a `b` object. `ancestor m n`
 says whether call node `m` is `n` or one of its ancestors. -/
-def outlives (ancestor : NodeId → NodeId → Bool) : Region → Region → Bool
-  | .value, _ | .static, _ | .heap, _ => true
-  | .frame n _, .frame m _ => ancestor n m
-  | .frame .., _ => false
+def outlives (ancestor : NodeId → NodeId → Bool) (a b : Region) : Bool :=
+  match a.owner?, b.owner? with
+  | none, _ => true
+  | some n, some m => ancestor n m
+  | some _, none => false
 
 end T1k.Analysis

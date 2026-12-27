@@ -43,14 +43,13 @@ namespace T1k
 inductive Native
   | nextToken | pushbackToken | completeName | parseConstant
   | literal | compileCall | interpretName | runInterpreter
-  | ahead | aheadIf | aheadIfNot | resolve | mark | again | againIf | againIfNot
+  | forward | resolve | mark | backward
   | csRoll | csPick | csDrop | compileRet
   | colon | semicolon
-  | defineLocal | defineLocalArray | defineLocalEmbed | defineLocalEmbedArray | doLocal
-  | startStruct | endStruct | addStructElement | addStructExtend | addStructSuper
+  | declareLocal | doLocal
+  | startStruct | endStruct | addStructElement | addStructExtend
   | setNamespace | importNamespace | addAlias | exportName
-  | isQualified | rawName | namespaceOf | findType
-  | concatObjects | checkTypeElements | toTypeElement
+  | findType | typeNamed
   | addExtern
   | isCompiling | addEntry
   | depth | debugStack
@@ -72,13 +71,13 @@ inductive Prim
   | wordBin (k : IntKind) (op : Arith.Bin) | wordUn (k : IntKind) (op : Arith.Un)
   | wordCmp (k : IntKind) (op : Arith.Cmp) | wordShift (k : IntKind) (op : Arith.Shift)
   | wordCount (k : IntKind) (op : Arith.Count) | wordDivMod (k : IntKind)
-  | mulX (k : IntKind) | mulH (k : IntKind) | mulHL (k : IntKind)
+  | mulX (k : IntKind) | mulHL (k : IntKind)
   /-- Conversion; `none` is `std::int`. -/
   | conv (src dst : Option IntKind)
   -- Types and instances.
   /-- The function named after a type, which pushes it. -/
   | pushType (t : TypeId)
-  | new | typeName | arrayType (embedded : Bool) | subtype | closeType
+  | new | arrayType (embedded : Bool) | subtype | closeType
   -- Structure accessors: the owner type, then the index of the field, of the
   -- embedded instance, or of the embedded array.
   | fieldGet (owner : TypeId) (off : Nat) | fieldPut (owner : TypeId) (off : Nat)
@@ -91,11 +90,22 @@ inductive Prim
   /-- `x*`: makes an array instance a view of an embedded array. -/
   | arrayView (owner : TypeId) (arr : Nat) (aty : TypeId)
   -- Array accessors, by array type.
-  | arrMake (t : TypeId) | arrSub (t : TypeId) | arrSubSelf (t : TypeId)
+  | arrMake (t : TypeId) | arrSub (t : TypeId) | arrCopy (t : TypeId)
   | arrIsInit (t : TypeId) | arrLength (t : TypeId) | arrGet (t : TypeId) | arrPut (t : TypeId)
   | arrClear (t : TypeId) | arrIsEltInit (t : TypeId) | arrRef (t : TypeId)
   -- Strings, errors and output.
   | strConcat | fail | print | println | toString | typeOf | isSubtype
+  /-- A read-only reference to the same object (`docs/design.md`, 4.2). -/
+  | readonly
+  /-- The same, checked by the analysis to be the object's only reference
+  (`docs/design.md`, 4.4). -/
+  | freeze
+  /-- Copies the elements of structure `t` from one instance over another's
+  (`docs/design.md`, 4.3). -/
+  | copy (t : TypeId)
+  -- Arenas (`docs/design.md`, 4.1): the arena type of a capacity, an
+  -- instance in an arena, and `make` in an arena for array type `t`.
+  | arenaType | newIn | arrMakeIn (t : TypeId)
   -- The ports and suspension (`docs/design.md`, section 6.3).
   | readByte | atEof | writeByte | yield
   /-- A C function declared with `extern`, by its index in

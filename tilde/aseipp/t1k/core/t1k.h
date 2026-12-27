@@ -46,7 +46,14 @@ typedef struct {
 } t1k_span;
 
 /* What a type descriptor describes. */
-enum { T1K_KIND_STRUCT = 0, T1K_KIND_ARRAY = 1, T1K_KIND_OTHER = 2 };
+enum { T1K_KIND_STRUCT = 0, T1K_KIND_ARRAY = 1, T1K_KIND_OTHER = 2, T1K_KIND_ARENA = 3 };
+
+/*
+ * An arena, a local instance: its header, the bytes it has handed out,
+ * then its bytes from T1K_ARENA_DATA on, which hold blocks laid out as the
+ * heap's (heap.c), so that the collector can walk them.
+ */
+#define T1K_ARENA_DATA ((sizeof(void *) + 4 + 7) / 8 * 8)
 
 /* The elements of an array type. */
 enum { T1K_ELEM_REFS = 1, T1K_ELEM_INSTANCES = 2 };

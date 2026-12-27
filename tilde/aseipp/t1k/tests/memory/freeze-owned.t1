@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: may still be written through a local variable of def::main
+
+# freeze needs the only reference: the box refers to a point that another local may still write.
+struct point v int end
+struct box p point end
+: main () point new ->{ q }  box new ->{ x }  q x ->p  x freeze drop  1 q ->v ;
+start main

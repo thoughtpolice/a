@@ -31,7 +31,7 @@ l length println
 l capacity println
 l items length println
 21 l items @ println
-(int list) name println
+(int list) println
 (string list) new ->{ s }
 "a" s push "b" s push
 s items length println

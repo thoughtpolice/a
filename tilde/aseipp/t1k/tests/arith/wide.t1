@@ -6,14 +6,14 @@
 # RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
 
 # Widening and high multiplications: *x returns the exact product in the
-# type of twice the width and the same signedness, *h the high half of
-# the product, and *hl the high half, then the low half as an unsigned
-# value. Each value is printed with its type. The operands are parameters,
-# so that compiled code multiplies at run time.
+# type of twice the width and the same signedness, and *hl the high half of
+# the product, then the low half as an unsigned value (*h. keeps the high
+# half alone). Each value is printed with its type. The operands are
+# parameters, so that compiled code multiplies at run time.
 
 : typed. (object) dup print " " print type-of println ;
 : *x. (object object) *x typed. ;
-: *h. (object object) *h typed. ;
+: *h. (object object) *hl drop typed. ;
 : *hl. (object object) *hl swap typed. typed. ;
 
 : main ()

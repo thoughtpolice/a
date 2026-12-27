@@ -28,14 +28,24 @@
 #
 # Each building context keeps a control-flow stack of *origins* (forward
 # jumps waiting for their target) and *destinations* (targets waiting for a
-# backward jump). The natives cs-ahead, cs-ahead-if and cs-ahead-ifnot add a
-# forward jump and push it as an origin; cs-resolve pops an origin and points
-# it at the next opcode; cs-mark pushes the next opcode as a destination;
-# cs-again, cs-again-if and cs-again-ifnot pop a destination and jump back to
-# it; cs-roll and cs-pick rearrange the control-flow stack like roll and pick.
+# backward jump). The native cs-forward adds a forward jump and pushes it as
+# an origin; cs-resolve pops an origin and points it at the next opcode;
+# cs-mark pushes the next opcode as a destination; cs-backward pops a
+# destination and jumps back to it; cs-roll and cs-pick rearrange the
+# control-flow stack like roll and pick. A jump's kind is 0 to jump always,
+# 1 if the boolean on top of the stack is true, 2 if it is false.
 #
 # Control structures work at the top level too: a top-level statement runs
 # once its structures are all closed.
+
+# The jumps by name: cs-ahead, cs-ahead-if and cs-ahead-ifnot add a forward
+# jump, cs-again, cs-again-if and cs-again-ifnot one back.
+: cs-ahead () 0 cs-forward ;
+: cs-ahead-if () 1 cs-forward ;
+: cs-ahead-ifnot () 2 cs-forward ;
+: cs-again () 0 cs-backward ;
+: cs-again-if () 1 cs-backward ;
+: cs-again-ifnot () 2 cs-backward ;
 
 # if ... then, if ... else ... then: run the first part if the boolean on top
 # of the stack (consumed) is true, the else part otherwise.
@@ -85,9 +95,26 @@
 #
 # Locals live for the whole function. Their names are recognised by the
 # interpreter before aliases and namespaces: x reads local x, ->x writes it.
-# The natives define-local, define-local-array, define-local-embed and
-# define-local-embed-array declare locals on the function being built;
-# do-local compiles the accessor of a local name, if there is one.
+# The native declare-local ( name embedded elements -- ) declares a local on
+# the function being built, from a type reference as structure elements
+# have (a type, or a count and a type, below); declaring a local again,
+# identically, reuses it. do-local compiles the accessor of a local name, if
+# there is one.
+
+# ( x -- array ) and ( x y -- array ) Arrays of one and two objects,
+# written with the natives alone, since the syntax below needs them.
+: singleton (object) object array new 1 swap make swap over 0 swap ->@ ;
+: pair (object object)
+    object array new 2 swap make swap over 1 swap ->@ swap over 0 swap ->@ ;
+
+# ( name type -- ) A local variable: accessors name and ->name.
+: define-local (string type) singleton false swap declare-local ;
+# ( name n type -- ) A local array: name@, ->name@ and name*.
+: define-local-array (string int type) pair false swap declare-local ;
+# ( name type -- ) A local instance: name&.
+: define-local-embed (string type) singleton true swap declare-local ;
+# ( name n type -- ) A local array of instances: name@& and name*.
+: define-local-embed-array (string int type) pair true swap declare-local ;
 
 # { a b c } declares untyped locals a, b and c (immediate).
 : { <export> <immediate> ()
@@ -189,9 +216,37 @@
 # Structure elements and typed locals are declared with a type reference:
 # a type name, or an element count then a type name, or a parenthesized
 # expression that leaves such a sequence ((u8 array), 4 (int list), ...).
-# The native to-type-element turns a token into an integer or a type (a type
-# name creates the type if it is new); check-type-elements says whether a
-# sequence is complete; concat joins two arrays of objects.
+
+# ( a b -- a++b ) A new array of the objects of both.
+: concat ((object array) (object array))
+    ->{ a b }
+    a length b length + (object array) new make ->{ c }
+    0 begin dup a length < while  dup a @ over c ->@  1 + repeat drop
+    0 begin dup b length < while  dup b @ over a length + c ->@  1 + repeat drop
+    c ;
+
+# ( tok -- int-or-type ) A constant, or the type a name stands for (created
+# if new), or a literal string names.
+: to-type-element (string)
+    dup 0 swap @ 34u8 = if complete-name type-named ret then
+    dup parse-constant if swap drop ret then
+    complete-name type-named ;
+
+# ( elements -- bool ) true when a type reference is complete (a type, or an
+# integer then a type), false while more is to come (nothing, or an integer
+# alone); aborts on anything else.
+: check-type-elements ((object array))
+    ->{ e }
+    e length 0 = if false ret then
+    0 e @ type-of ->{ t0 }
+    e length 1 = if
+        t0 int = if false ret then
+        t0 type = if true ret then
+    then
+    e length 2 = if
+        t0 int = 1 e @ type-of type = and if true ret then
+    then
+    "invalid type reference" fail ;
 
 # ( first-token -- elements ) Parses a type reference whose first token is
 # already read.
@@ -255,14 +310,14 @@
     again ;
 
 : struct <export> <immediate> ()
-    next-token complete-name start-struct
+    next-token complete-name start-struct ->{ st }
     false next-token
     begin
         dup "<export>" = if
             drop drop true next-token
         else
             dup "<sub>" = if
-                drop parse-single-type add-struct-super next-token
+                drop st parse-single-type subtype next-token
             else
                 struct-elements ret
             then
@@ -283,26 +338,11 @@
 # ->x, x@ and ->x@ (by index), x& and x@& (references), x* (an array view
 # of a local array). Writes to a typed local check the type of the value.
 
-# ( name embedded elements -- )
-: define-typed-local ()
-    ->{ name embedded elems }
-    elems length 1 = if
-        0 elems @ ->{ t }
-        embedded if name t define-local-embed else name t define-local then
-        ret
-    then
-    elems length 2 = if
-        0 elems @ 1 elems @ ->{ n t2 }
-        embedded if name n t2 define-local-embed-array else name n t2 define-local-array then
-        ret
-    then
-    "invalid local type" fail ;
-
 : local <export> <immediate> ()
     begin
         next-token
         dup "end" = if drop ret then
-        parse-type define-typed-local
+        parse-type declare-local
     again ;
 
 # ----------------------------------------------------------------------------
@@ -355,6 +395,38 @@
     compiling? ifnot n interpret-name then ;
 
 # ----------------------------------------------------------------------------
+# Names
+#
+# A name containing :: is qualified: the part before the first :: is its
+# namespace, and the rest, further :: included, its raw name.
+
+# ( name -- i ) Where the first :: of the name is, or -1.
+: name-sep (string)
+    ->{ s }
+    0 begin dup 1 + s length < while
+        dup s @ `: = if dup 1 + s @ `: = if ret then then
+        1 +
+    repeat
+    drop -1 ;
+
+# ( name -- bool )
+: qualified? (string) name-sep 0 >= ;
+
+# ( name -- raw ) The name without its namespace.
+: raw-name (string)
+    ->{ s }
+    s name-sep ->{ i }
+    i 0 < if s ret then
+    string new ->{ r }  i 2 +  s length i - 2 -  s r sub  r ;
+
+# ( name -- ns true | false ) The namespace of a qualified name.
+: namespace-of (string)
+    ->{ s }
+    s name-sep ->{ i }
+    i 0 < if false ret then
+    string new ->{ r }  0 i s r sub  r true ;
+
+# ----------------------------------------------------------------------------
 # Namespaces
 #
 # namespace foo     makes foo the current namespace (and resets the aliases
@@ -402,11 +474,25 @@
 #
 # runs the body with the local i (an int) taking the values start,
 # start + 1, ..., limit - 1; not at all if start >= limit. The name after do
-# is declared as a local of the function, so two loops in one function need
-# two names. ret leaves the loop (and the function).
+# is declared as a local of the function: loops one after another may count
+# with the same name, which they share, but a loop nested in another may
+# not. ret leaves the loop (and the function).
+
+# The counters of the loops being built, innermost last.
+struct loop-stack loop-names 32 string loop-depth int end
+: open-loops () ( loop-stack new ) ;
 
 : do <export> <immediate> ()
     next-token ->{ name }
+    open-loops ->{ ol }
+    0 begin dup ol loop-depth < while
+        dup ol loop-names@ name = if
+            "do: a loop in another cannot count with the same name: " name + fail
+        then
+        1 +
+    repeat drop
+    name ol loop-depth ol ->loop-names@
+    ol loop-depth 1 + ol ->loop-depth
     "limit>" name + ->{ lim }
     name int define-local
     lim int define-local
@@ -419,6 +505,7 @@
 
 : loop <export> <immediate> ()
     ->{ name }
+    open-loops ->{ ol }  ol loop-depth 1 - ol ->loop-depth
     name do-local drop 1 literal "std::+" compile-call "->" name + do-local drop
     cs-again cs-resolve ;
 
@@ -485,8 +572,10 @@
 # Growable lists
 #
 # (T list) is the type of growable lists of T, created by list the first
-# time it is asked for. A list holds an array view of a buffer, which it
-# replaces by one twice as large when it is full, and its length:
+# time it is asked for. A list holds its storage, an array view of a buffer
+# that it replaces by one twice as large when it is full, and a view of the
+# part of the storage its elements fill, through which they are read and
+# written, so that an index is checked against the list's length:
 #
 #   (int list) new ->{ l }
 #   1 l push 2 l push       # [1 2]
@@ -499,85 +588,102 @@
 # its elements (valid until the list grows), for code that wants one.
 # Elements keep their type: pushing a value of the wrong type fails when it
 # is stored in the buffer.
+#
+# A list allocates its buffers on the heap, and an arena list (below) in an
+# arena: the operations allocate through new-for and fill, the only words
+# written for each.
 
 struct any-list <export> end
 
-# ( x -- array ) A one-element array of objects.
-: singleton (object)
-    ->{ x } 1 (object array) new make ->{ a } x 0 a ->@ a ;
-
-# ( elem-type -- list-type )
-: list <export> (type)
-    ->{ t }
-    "(" t name + " std::list)" + ->{ n }
+# ( name base elem-type -- list-type ) The list type of that name, created
+# if new: a sub-type of base, or an extension of it if extend.
+: list-type (string type bool type)
+    ->{ n base extend t }
     n find-type if ret then
-    n start-struct
-    any-list add-struct-super
-    "std::buf" true t array singleton add-struct-element
-    "std::len" false int singleton add-struct-element
+    n start-struct ->{ lt }
+    extend if base add-struct-extend else lt base subtype then
+    "std::store" true t array singleton add-struct-element
+    "std::elems" true t array singleton add-struct-element
     false end-struct
     n find-type drop ;
 
-# ( l -- ) Gives a new list its empty buffer (its length starts at zero).
+# ( elem-type -- list-type )
+: list <export> (type)
+    ->{ t } "(" t to-string + " std::list)" + any-list false t list-type ;
+
+# ( type l -- obj ) A new instance for the list, where it allocates.
+: new-for (type any-list) drop new ;
+
+# ( n arr l -- arr ) make, where the list allocates.
+: fill (int object any-list) drop make ;
+
+# ( l -- ) Gives a new list its empty storage, which the words that write
+# a list call first. Those that only read it take a list without storage
+# for an empty one, so that they work through a read-only reference.
 : ready (any-list)
     ->{ l }
-    l buf& init? ifnot 0 l buf& make drop then ;
+    l store& init? ifnot  0 l store& l fill drop  0 0 l store& l elems& sub  then ;
 
 # ( l -- n )
-: length <export> (any-list) dup ready len ;
+: length <export> (any-list)
+    dup elems& init? if elems& length else drop 0 then ;
 
 # ( l -- n ) The number of elements the buffer holds before it must grow.
-: capacity <export> (any-list) dup ready buf& length ;
+: capacity <export> (any-list)
+    dup store& init? if store& length else drop 0 then ;
 
-# ( i l -- ) Aborts unless 0 <= i < length.
-: check-index (int any-list)
-    length ->{ n } ->{ i }
-    i 0 < i n >= or if "list index " i to-string + " out of bounds (length " + n to-string + ")" + fail then ;
-
-# ( i l -- x )
-: @ <export> (int any-list) dup2 check-index buf& @ ;
+# ( i l -- x ) Without storage, the index is checked against an empty
+# array, which rejects it (and the analysis sees that nothing comes back).
+: @ <export> (int any-list)
+    dup elems& init? if elems& @ else drop ( 0 (object array) new make ) @ then ;
 
 # ( x i l -- )
-: ->@ <export> (object int any-list) dup2 check-index buf& ->@ ;
+: ->@ <export> (object int any-list) dup ready elems& ->@ ;
 
 # ( l -- ) Doubles the buffer (at least 4 elements), copying the elements.
+# The new buffer is made on the list's own storage view, so that the
+# analysis finds it where the list is (freeze tells lists apart by that).
 : grow (any-list)
     ->{ l }
     l length ->{ n }
-    l buf& type-of new ->{ b }
-    n 2 * 4 max b make drop
-    n 0 do i i l buf& @ i b ->@ loop
-    0 b length b l buf& sub ;
+    l elems& type-of l new-for ->{ old }
+    0 n l elems& old sub
+    n 2 * 4 max l store& l fill drop
+    old l store& copy
+    0 n l store& l elems& sub ;
 
 # ( x l -- ) Appends x.
 : push <export> (object any-list)
     ->{ x l }
+    l ready
     l length ->{ n }
     n l capacity = if l grow then
-    x n l buf& ->@
-    n 1 + l ->len ;
+    0 n 1 + l store& l elems& sub
+    x n l elems& ->@ ;
 
 # ( l -- x ) Removes and returns the last element.
 : pop <export> (any-list)
     ->{ l }
+    l ready
     l length ->{ n }
     n 0 = if "pop from an empty list" fail then
-    n 1 - l buf& @
-    n 1 - l buf& Z->@
-    n 1 - l ->len ;
+    n 1 - l elems& @
+    n 1 - l elems& Z->@
+    0 n 1 - l store& l elems& sub ;
 
 # ( l -- ) Removes every element.
 : clear <export> (any-list)
     ->{ l }
-    l length 0 do i i l buf& Z->@ loop
-    0 l ->len ;
+    l ready
+    l length 0 do i i l elems& Z->@ loop
+    0 0 l store& l elems& sub ;
 
 # ( l -- array ) An array view of the elements, sharing the list's buffer
 # until the list grows.
 : items <export> (any-list)
     ->{ l }
-    l buf& type-of new ->{ v }
-    0 l length l buf& v sub
+    l elems& type-of l new-for ->{ v }
+    l elems& init? if 0 l length l elems& v sub else 0 v l fill drop then
     v ;
 
 # ( x i l -- ) Inserts x at position i (0 to length), moving the elements
@@ -585,7 +691,8 @@ struct any-list <export> end
 : insert <export> (object int any-list)
     ->{ x i l }
     l length ->{ n }
-    i 0 < i n > or if "list insertion index " i to-string + " out of bounds" + fail then
+    # Out of bounds, i is too as an index of the elements, which says so.
+    i 0 < i n > or if i l @ drop then
     x l push
     n i - 0 do j  n j - 1 - l @  n j - l ->@  loop
     x i l ->@ ;
@@ -623,6 +730,35 @@ struct any-list <export> end
     begin s 0 > while s 1 - ->s  s n l sift-down repeat
     n ->{ e }
     begin e 1 > while e 1 - ->e  0 e l swap-items  0 e l sift-down repeat ;
+
+# ----------------------------------------------------------------------------
+# Lists in arenas
+#
+#   local a && (4096 arena) end
+#   (int arena-list) a& new-list-in ->{ l }
+#   1 l push 2 l push
+#
+# (T arena-list) is a list that allocates in an arena, given when it is
+# made, rather than on the heap: it has every operation of lists, and needs
+# no heap. It dies with the arena, and the buffers it outgrows stay in the
+# arena until then.
+
+struct any-arena-list <export> <sub> any-list
+    list-arena any-arena
+end
+
+# ( elem-type -- arena-list-type )
+: arena-list <export> (type)
+    ->{ t } "(" t to-string + " std::arena-list)" + any-arena-list true t list-type ;
+
+# ( list-type arena -- l ) A new list of the type in the arena, where its
+# buffers go too.
+: new-list-in <export> (type any-arena)
+    ->{ t a }
+    t a new-in ->{ l }  a l ->list-arena  l ;
+
+: new-for (type any-arena-list) list-arena new-in ;
+: fill (int object any-arena-list) list-arena make-in ;
 
 # ----------------------------------------------------------------------------
 # Byte buffers
@@ -862,10 +998,9 @@ struct any-map <export> end
 # ( key-type value-type -- map-type )
 : map <export> (type type)
     ->{ k v }
-    "(" k name + " " + v name + " std::map)" + ->{ n }
+    "(" k to-string + " " + v to-string + " std::map)" + ->{ n }
     n find-type if ret then
-    n start-struct
-    any-map add-struct-super
+    n start-struct any-map subtype
     "std::keys" true k array singleton add-struct-element
     "std::vals" true v array singleton add-struct-element
     "std::used" true bool array singleton add-struct-element
@@ -878,14 +1013,19 @@ struct any-map <export> end
     ->{ cap m }
     cap m keys& make drop  cap m vals& make drop  cap m used& make drop ;
 
+# ( m -- ) Gives a new map its tables, which the words that write a map
+# call first. Those that only read it take a map without tables for an
+# empty one, so that they work through a read-only reference.
 : map-ready (any-map) ->{ m } m used& init? ifnot 8 m map-tables then ;
 
 # ( m -- n ) The number of slots.
-: capacity <export> (any-map) dup map-ready used& length ;
+: capacity <export> (any-map)
+    dup used& init? if used& length else drop 0 then ;
 
-: length <export> (any-map) dup map-ready count ;
+: length <export> (any-map) count ;
 
-# ( k m -- i ) The slot holding k, or the empty slot where it would go.
+# ( k m -- i ) The slot holding k, or the empty slot where it would go, in a
+# map with tables.
 : map-slot (object any-map)
     ->{ k m }
     m capacity 1 - ->{ mask }
@@ -896,20 +1036,21 @@ struct any-map <export> end
     i ;
 
 # ( k m -- bool ) Whether the map holds k.
-: @? <export> (object any-map) ->{ k m } k m map-slot m used& @ ;
+: @? <export> (object any-map)
+    ->{ k m }
+    m used& init? ifnot false ret then
+    k m map-slot m used& @ ;
 
 # ( k m -- v ) The value of k; aborts if the map does not hold it.
 : @ <export> (object any-map)
     ->{ k m }
-    k m map-slot ->{ i }
-    i m used& @ ifnot "key not in map: " k to-string + fail then
-    i m vals& @ ;
+    k m @? ifnot "key not in map: " k to-string + fail then
+    k m map-slot m vals& @ ;
 
 # ( d k m -- v ) The value of k, or d if the map does not hold it.
 : get-or <export> (object object any-map)
     ->{ d k m }
-    k m map-slot ->{ i }
-    i m used& @ if i m vals& @ else d then ;
+    k m @? if k m map-slot m vals& @ else d then ;
 
 # ( v k m -- ) Sets the value of k, without growing the tables.
 : map-insert (object object any-map)
@@ -934,14 +1075,15 @@ struct any-map <export> end
 # ( v k m -- ) Sets the value of k.
 : ->@ <export> (object object any-map)
     ->{ v k m }
+    m map-ready
     m count 1 + 4 * m capacity 3 * > if m map-grow then
     v k m map-insert ;
 
 # ( k m -- ) Removes k, if the map holds it.
 : Z->@ <export> (object any-map)
     ->{ k m }
+    k m @? ifnot ret then
     k m map-slot ->{ i }
-    i m used& @ ifnot ret then
     m capacity 1 - ->{ mask }
     i ->{ j }
     begin j 1 + mask and ->j  j m used& @ while
@@ -960,7 +1102,7 @@ struct any-map <export> end
 
 # ( i m -- bool ) Whether slot i holds an entry, whose key and value
 # key-at and value-at give.
-: slot? <export> (int any-map) dup map-ready used& @ ;
+: slot? <export> (int any-map) used& @ ;
 : key-at <export> (int any-map) keys& @ ;
 : value-at <export> (int any-map) vals& @ ;
 
@@ -980,10 +1122,9 @@ struct any-sorted-map <export> end
 # ( key-type value-type -- sorted-map-type )
 : sorted-map <export> (type type)
     ->{ k v }
-    "(" k name + " " + v name + " std::sorted-map)" + ->{ n }
+    "(" k to-string + " " + v to-string + " std::sorted-map)" + ->{ n }
     n find-type if ret then
-    n start-struct
-    any-sorted-map add-struct-super
+    n start-struct any-sorted-map subtype
     "std::skeys" true k list singleton add-struct-element
     "std::svals" true v list singleton add-struct-element
     false end-struct

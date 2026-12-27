@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe-san} %s && %t | FileCheck %s --match-full-lines
+# RUN: %t1k --target p32 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefix=C
+
+# copy ( src dst -- ) copies the elements of one instance over those of
+# another of the same structure: fields, embedded arrays, embedded
+# instances. A plain-data structure (booleans and integers, embedded) thus
+# behaves as a value; references are copied, not what they designate.
+
+struct point x int y int end
+struct seg a && point b && point tag 2 u8 end
+struct holder pt point end
+# A named extends point: copy on points copies the point part of a named.
+struct named && point label string end
+
+: show (point) ->{ p } p x print " " print p y println ;
+
+: main ()
+    local s && seg  t && seg end
+    1 s& a& ->x  2 s& a& ->y  3 s& b& ->x  4 s& b& ->y  7u8 1 s& ->tag@
+    s& t& copy
+    9 s& a& ->x
+    t& a& show                  # CHECK: 1 2
+    t& b& show                  # CHECK-NEXT: 3 4
+    1 t& tag@ println           # CHECK-NEXT: 7
+    s& a& show                  # CHECK-NEXT: 9 2
+    s& s& copy  s& a& show      # CHECK-NEXT: 9 2
+    # A reference is shared by the copy.
+    point new ->{ q }  5 q ->x
+    holder new ->{ h }  q h ->pt
+    holder new ->{ c }  h c copy
+    6 q ->x  c pt x println     # CHECK-NEXT: 6
+    # The point part of a named, both ways.
+    named new ->{ n }  10 n ->x  20 n ->y  "n" n ->label
+    point new ->{ p }  n p copy
+    p show                      # CHECK-NEXT: 10 20
+    30 p ->x  p n copy
+    n show                      # CHECK-NEXT: 30 20
+    n label println             # CHECK-NEXT: n
+    ;
+start main
+
+# The bytes after the header: 4 + 12 + 12 + 2, rounded to 32.
+# C: /* [[#]] COPY 32 */
+# The point part of a named starts after its header.
+# C: /* [[#]] EREF 4 */
+# C: /* [[#]] COPY 12 */

@@ -2,8 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
-# CHECK: list index 1 out of bounds (length 1)
+# RUN: %{exe} --no-heap %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: array index 1 out of bounds (length 1)
 
-(int list) new ->{ l }
-1 l push
-1 l @
+# A list reads its elements through a view of exactly them, whose bounds
+# are the list's; checking them builds no message on the heap, so lists
+# in arenas run on targets without one.
+: main ()
+    local a && (256 arena) end
+    (int arena-list) a& new-list-in ->{ l }
+    1 l push
+    1 l @ drop ;
+start main

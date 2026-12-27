@@ -191,12 +191,33 @@ def warnHidden (loc : String) (names : List String) : M Unit := do
     let what := if hidden.length == 1 then "the accessor" else "the accessors"
     warn s!"the local {loc} hides {what} {" and ".intercalate hidden} of {ts.name t}"
 
+/-- The jump of a control-flow native's kind: 0 always, 1 if true, 2 if
+false (`cs-forward`, `cs-backward`). -/
+def jumpKind (k : Int) (t : Nat) : M Op :=
+  match k with
+  | 0 => pure (.jump t)
+  | 1 => pure (.jumpIf t)
+  | 2 => pure (.jumpIfNot t)
+  | _ => fail s!"invalid jump kind {k}"
+
+/-- Whether the current builder declares a local of these accessors already,
+as `same` says, in which case declaring it again reuses it: two counted
+loops in a function may count with the same name. -/
+def redeclared (names : List String) (same : List Op → Bool) : M Bool := do
+  let b ← cur
+  match names.mapM b.local? with
+  | some ops => return same ops
+  | none => return false
+
 def addLocal (n : String) (op : Op) : M Unit := do
   if (← lookupLocal n).isSome then fail s!"local name collision on {n}"
   let b ← cur
   setCur { b with locals := b.locals.push (n, op) }
 
 def defineLocal (n : String) (ty : TypeId) : M Unit := do
+  if ← redeclared [n, "->" ++ n] (fun
+      | [_, .putLocal _ t] | [_, .prim (.slotPut _ t)] => t == ty
+      | _ => false) then return
   warnHidden n [n, "->" ++ n]
   let b ← cur
   if b.auto then
@@ -211,6 +232,10 @@ def defineLocal (n : String) (ty : TypeId) : M Unit := do
 
 def defineLocalArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
   if len ≤ 0 then fail s!"invalid local array length {len}"
+  let arrays := (← cur).arrays
+  if ← redeclared [n ++ "@"] (fun
+      | [.getLocalIdx a] => arrays[a]? == some { name := n, len := len.toNat, elem := ty, embedded := false }
+      | _ => false) then return
   warnHidden n [n ++ "@", "->" ++ n ++ "@", n ++ "*"]
   let aty ← arrayType ty false
   let b ← cur
@@ -227,12 +252,17 @@ def defineLocalArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
     addLocal (n ++ "*") (.viewLocal a aty)
 
 def defineLocalEmbed (n : String) (ty : TypeId) : M Unit := do
-  unless (← get).types.isEmbeddable ty do fail s!"cannot embed type {← typeName ty}"
+  let embeds := (← cur).embedTypes
+  if ← redeclared [n ++ "&"] (fun
+      | [.refLocal i] => embeds[i]? == some ty
+      | _ => false) then return
+  let ts := (← get).types
+  unless ts.isEmbeddable ty || ts.isArena ty do fail s!"cannot embed type {← typeName ty}"
   warnHidden n [n ++ "&"]
   let b ← cur
   if b.auto then
     let a ← instantiate ty
-    addLocal (n ++ "&") (.const (.ref a))
+    addLocal (n ++ "&") (.const (.ref a false))
   else
     let i := b.embedTypes.size
     setCur { b with embedTypes := b.embedTypes.push ty }
@@ -240,13 +270,17 @@ def defineLocalEmbed (n : String) (ty : TypeId) : M Unit := do
 
 def defineLocalEmbedArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
   if len ≤ 0 then fail s!"invalid local array length {len}"
+  let arrays := (← cur).arrays
+  if ← redeclared [n ++ "@&"] (fun
+      | [.refLocalIdx a] => arrays[a]? == some { name := n, len := len.toNat, elem := ty, embedded := true }
+      | _ => false) then return
   unless (← get).types.isEmbeddable ty do fail s!"cannot embed type {← typeName ty}"
   warnHidden n [n ++ "@&", n ++ "*"]
   let aty ← arrayType ty true
   let b ← cur
   if b.auto then
     let mut refs : Array Slot := #[]
-    for _ in [0:len.toNat] do refs := refs.push (some (.ref (← instantiate ty)))
+    for _ in [0:len.toNat] do refs := refs.push (some (.ref (← instantiate ty) false))
     let c ← alloc (.chunk refs)
     addLocal (n ++ "@&") (.prim (.chunkGet c n))
     addLocal (n ++ "*") (.prim (.chunkView c aty))
@@ -374,28 +408,6 @@ def constOf (t : Token) : M (Option Value) := do
     | some (.error e) => fail e
     | none => return none
 
-/-- The element of a type reference that a token stands for: an integer, or
-the type it names (created if new). -/
-def typeElement (t : Token) : M Value := do
-  match t with
-  | .str b =>
-    match String.fromUTF8? b with
-    | some n => return .type (← typeNamed n)
-    | none => fail "type name is not valid UTF-8"
-  | _ =>
-    match ← constOf t with
-    | some v => return v
-    | none => return .type (← typeNamed (← completeName (← tokenName t).1))
-
-/-- Checks the list of a type reference: `true` for a type alone or an
-integer then a type, `false` for nothing or an integer alone (more is to
-come), an error otherwise. -/
-def checkTypeElements (vs : Array Value) : M Bool := do
-  match vs with
-  | #[] | #[.int _] => return false
-  | #[.type _] | #[.int _, .type _] => return true
-  | _ => fail "invalid type reference"
-
 def curStruct : M TypeId := do
   match (← interp).structs with
   | t :: _ => return t
@@ -425,26 +437,30 @@ def native (n : Native) : M Unit := do
     | some f => invoke f
     | none => append (.call q)
   | .runInterpreter => startNested (← popString) .nestedDone
-  | .ahead => setCur ((← cur).ahead (.jump 0))
-  | .aheadIf => setCur ((← cur).ahead (.jumpIf 0))
-  | .aheadIfNot => setCur ((← cur).ahead (.jumpIfNot 0))
+  | .forward => do
+    let op ← jumpKind (← popInt) 0
+    setCur ((← cur).ahead op)
   | .resolve => onCur Builder.resolve
   | .mark => setCur (← cur).mark
-  | .again => onCur (·.again .jump)
-  | .againIf => onCur (·.again .jumpIf)
-  | .againIfNot => onCur (·.again .jumpIfNot)
+  | .backward => do
+    let k ← popInt
+    discard <| jumpKind k 0
+    onCur (·.again fun t => match k with | 1 => .jumpIf t | 2 => .jumpIfNot t | _ => .jump t)
   | .csRoll => do let k ← popInt; onCur (·.csRoll k.toNat)
   | .csPick => do let k ← popInt; onCur (·.csPick k.toNat)
   | .csDrop => onCur Builder.csDrop
   | .compileRet => append .ret
   | .colon => colon
   | .semicolon => semicolon
-  | .defineLocal => do let ty ← popType; defineLocal (← popString) ty
-  | .defineLocalArray => do
-    let ty ← popType; let len ← popInt; defineLocalArray (← popString) len ty
-  | .defineLocalEmbed => do let ty ← popType; defineLocalEmbed (← popString) ty
-  | .defineLocalEmbedArray => do
-    let ty ← popType; let len ← popInt; defineLocalEmbedArray (← popString) len ty
+  | .declareLocal => do
+    let elems ← arrayValues (← popRef)
+    let embed ← popBool
+    let n ← popString
+    match elems with
+    | #[.type ty] => if embed then defineLocalEmbed n ty else defineLocal n ty
+    | #[.int len, .type ty] =>
+      if embed then defineLocalEmbedArray n len ty else defineLocalArray n len ty
+    | _ => fail "invalid type reference"
   | .doLocal => do
     match ← lookupLocal (← popString) with
     | some op => append op; push (.bool true)
@@ -454,6 +470,7 @@ def native (n : Native) : M Unit := do
     onTypes (·.open t)
     let i ← interp
     setInterp { i with structs := t :: i.structs }
+    push (.type t)
   | .endStruct => do
     let exported ← popBool
     let t ← curStruct
@@ -486,32 +503,16 @@ def native (n : Native) : M Unit := do
     let base ← popType
     let t ← curStruct
     onTypes (·.addExtension t base)
-  | .addStructSuper => do
-    let sup ← popType
-    let t ← curStruct
-    onTypes (·.addSuper t sup)
   | .setNamespace => setNamespace (← popString)
   | .importNamespace => importNamespace (← popString)
   | .addAlias => do let dest ← popString; addAlias (← popString) dest
   | .exportName => do
     let n ← popString
     exportName (← completeName n)
-  | .isQualified => do push (.bool (Name.isQualified (← popString)))
-  | .rawName => do push (← newString (Name.raw (← popString)).toUTF8)
-  | .namespaceOf => do
-    let n ← popString
-    match Name.namespace? n with
-    | some ns => push (← newString ns.toUTF8); push (.bool true)
-    | none => push (.bool false)
   | .findType => do
     match (← get).types.lookup? (← popString) with
     | some t => push (.type t); push (.bool true)
     | none => push (.bool false)
-  | .concatObjects => do
-    let b ← arrayValues (← popRef)
-    let a ← arrayValues (← popRef)
-    push (← newObjectArray (a ++ b))
-  | .checkTypeElements => push (.bool (← checkTypeElements (← arrayValues (← popRef))))
   | .addExtern => do
     let cname ← popString
     let types (vs : Array Value) : M (Array TypeId) := vs.mapM fun
@@ -529,7 +530,7 @@ def native (n : Native) : M Unit := do
     let i := (← get).externs.size
     modify fun m => { m with externs := m.externs.push { name, params, results, cname } }
     discard <| register name params (.prim name (.callExtern i params.size))
-  | .toTypeElement => push (← typeElement (← popToken))
+  | .typeNamed => push (.type (← typeNamed (← popString)))
   | .depth => push (.int (← depth))
   | .isCompiling => push (.bool (← get).compiling)
   | .addEntry => do
@@ -590,15 +591,16 @@ def exec (op : Op) : M Unit := do
     let v ← pop
     needsWrite v ty "a local array"
     chunkSet c j (some v)
-  | .refLocal i => do push (.ref (← topFrame).embeds[i]!)
+  | .refLocal i => do push (.ref (← topFrame).embeds[i]! false)
   | .refLocalIdx a => do
     let c ← localChunk a
     let j ← chunkIndex c (← popInt)
     push (← readSlot (← chunkAt c)[j]! "local instance")
   | .viewLocal a aty => do
     let c ← localChunk a
-    let (dst, _) ← popArray aty
-    heapU fun h => h.viewChunk dst c
+    let dst ← popArray aty
+    needRw dst.ro
+    heapU fun h => h.viewChunk dst.addr c
   | .jump t => do let f ← topFrame; setTopFrame { f with ip := t }
   | .jumpIf t => do
     if ← popBool then let f ← topFrame; setTopFrame { f with ip := t }

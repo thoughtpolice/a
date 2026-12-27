@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --no-heap %s && %t | FileCheck %s --match-full-lines
+
+# A list in an arena grows there, without a heap, and has every operation
+# of lists.
+: main ()
+    local a && (1024 arena) end
+    (int arena-list) a& new-list-in ->{ l }
+    10 0 do i  10 i - i * l push  loop
+    l length println                    # CHECK: 10
+    l capacity println                  # CHECK-NEXT: 16
+    l pop println                       # CHECK-NEXT: 9
+    77 2 l insert  2 l @ println        # CHECK-NEXT: 77
+    l sort
+    l items ->{ v }
+    v length 0 do j  j v @ print " " print  loop nl
+                                        # CHECK-NEXT: 0 9 16 16 21 21 24 24 25 77 {{$}}
+    ;
+start main

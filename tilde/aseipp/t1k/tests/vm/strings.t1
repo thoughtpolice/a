@@ -23,5 +23,5 @@
     point-name ->{ n }  n length println ;
 
 struct point x int end
-: point-name () point name ;
+: point-name () point to-string ;
 main

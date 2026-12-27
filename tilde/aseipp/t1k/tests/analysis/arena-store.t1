@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: a reference to a local instance (arena({{[0-9]+,[0-9]+}})) may escape into field def::p (heap(
+
+# The heap outlives an arena: no heap object may refer to what it holds.
+struct point x int end
+struct holder p point end
+: main ()
+    local a && (64 arena) end
+    point a& new-in  holder new ->p ;
+start main

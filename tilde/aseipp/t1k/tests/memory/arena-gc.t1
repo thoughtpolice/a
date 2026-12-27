@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --heap 8192 %s && %t | FileCheck %s --match-full-lines
+
+# What an arena holds may refer to the heap: the collector walks the
+# arenas of the frames it scans, so a heap string kept only by an object
+# in an arena survives the collections that the loop's garbage causes
+# (with the sanitizers, a freed string would be poisoned).
+struct cell v string end
+: main ()
+    local a && (512 arena) end
+    cell a& new-in ->{ c }
+    "hel" "lo" + c ->v
+    2000 0 do i  "x" "y" + drop  loop
+    c v println ;                             # CHECK: hello
+start main

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: may still be written through a local instance of def::main
+
+# freeze needs the only reference: the local instance is named again after the freeze.
+struct cell v int end
+: main () local c && cell end  c& freeze drop  1 c& ->v ;
+start main

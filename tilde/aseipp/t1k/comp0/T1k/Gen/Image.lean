@@ -74,7 +74,7 @@ def collect (m : Machine) (roots : List Addr) : Except String Image := do
       seen := seen.insert a ()
       img := { img with objs := img.objs.push a }
       let refs (slots : Array Slot) : List Addr :=
-        slots.toList.filterMap fun | some (.ref r) => some r | _ => none
+        slots.toList.filterMap fun | some (.ref r _) => some r | _ => none
       match ← h.get a with
       | .struct t fields embeds arrays =>
         todo := refs fields ++ todo
@@ -110,6 +110,8 @@ def collect (m : Machine) (roots : List Addr) : Except String Image := do
               img := { img with chunks := img.chunks.insert v.chunk (e, emb) }
             todo := v.chunk :: todo
           | _ => throw "array of a non-array type"
+      | .arena t _ =>
+        throw s!"an arena ({ts.name t}) made while interpreting cannot be part of compiled code"
       | .chunk slots =>
         match img.chunks[a]? with
         | some (_, true) =>

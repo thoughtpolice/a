@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe-san} %s && %t | FileCheck %s --match-full-lines
+# RUN: %t1k --target p32 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefix=C
+
+# copy on arrays copies the first elements of one view over those of
+# another, as many as the shorter has; views of one buffer may overlap, as
+# with memmove. An array of instances copies their contents.
+
+struct point x int end
+
+: show ((int array)) ->{ a } a length 0 do i  i a @ print " " print  loop nl ;
+
+: main ()
+    5 (int array) new make ->{ a }
+    5 0 do i  i 10 * i a ->@  loop
+    3 (int array) new make ->{ b }
+    a b copy  b show                    # CHECK: 0 10 20 {{$}}
+    (int array) new ->{ lo }  (int array) new ->{ hi }
+    0 4 a lo sub  1 4 a hi sub
+    lo hi copy  a show                  # CHECK-NEXT: 0 0 10 20 30 {{$}}
+    hi lo copy  a show                  # CHECK-NEXT: 0 10 20 30 30 {{$}}
+    2 (point array&) new make ->{ ps }
+    2 (point array&) new make ->{ qs }
+    7 0 ps @& ->x
+    ps qs copy
+    8 0 ps @& ->x
+    0 qs @& x println                   # CHECK-NEXT: 7
+    ;
+start main
+
+# The element size: 4 bytes for an int, 8 for a point.
+# C: /* [[#]] ACOPY 4 */
+# C: /* [[#]] ACOPY 8 */

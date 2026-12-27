@@ -5,5 +5,5 @@
 # CHECK: jump resolved twice
 
 # A copy of an origin, made with cs-pick, cannot resolve the jump again.
-: copy <immediate> () 0 cs-pick ;
-: f () true if copy then then ;
+: cs-dup <immediate> () 0 cs-pick ;
+: f () true if cs-dup then then ;

@@ -159,10 +159,10 @@ T1K is T1 with the following changes. Each one has a test in `tests/`.
   array) exist.
 - Each accessor's name is completed where its structure is defined, as if
   written there. The bootstrap completed the element's name and decorated
-  that, so a field named like an imported word (`name`) put `->name` and
-  `name?` in the imported namespace, unexported and unreachable. Now
-  `name` is an overload of `std::name` on the structure, and `->name`,
-  `name?` and `Z->name` are in the current namespace.
+  that, so a field named like an imported word (`length`) put `->length`
+  and `length?` in the imported namespace, unexported and unreachable. Now
+  `length` is an overload of `std::length` on the structure, and
+  `->length`, `length?` and `Z->length` are in the current namespace.
 - Locals still hide functions, accessors included, as in T1, but the
   interpreter warns when a local's accessors hide a structure's: with a
   local `km`, `v e ->km` sets the local rather than the field of `e`.
@@ -176,7 +176,10 @@ T1K is T1 with the following changes. Each one has a test in `tests/`.
   not sub-types of `(T array)` as T1 planned: making them so would make
   every array and list function ambiguous on lists. They are sub-types of
   `any-list`, the operations are written once on it, and `items` gives an
-  array view of the elements.
+  array view of the elements. A list reads and writes its elements through
+  a view of exactly them, which checks indices without building a message
+  on the heap. `(T arena-list)`, made by `new-list-in`, allocates in an
+  arena instead (section 4.1): only the two words that allocate differ.
 - The kernel's other collections follow the same pattern, in T1K and so
   shared by both implementations: `buffer` (a `(u8 list)` with `append`),
   hash maps `(K V map)` and sorted maps `(K V sorted-map)`, which use the
@@ -228,6 +231,12 @@ Every object lives in a region:
 | `frame(N)` | local instances of call-tree node N | N returns |
 | `arena(N, k)` | `new-in`/`make-in` on arena k, itself a local instance of N | N returns |
 
+The analysis tells heap objects apart by *allocation site*, the function
+and opcode that allocate them, and puts the elements `make` gives a heap
+array where the array is, so that a list's buffer goes with the list. Sites
+are per function rather than per call path: values carrying a region per
+call node made the analysis quadratic in a call tree of thousands of nodes.
+
 `R1` *outlives* `R2` if R1 is `static` or `heap`, or R1 is `frame(N)` /
 `arena(N, k)` and R2 is `frame(M)` / `arena(M, j)` with M equal to or a
 descendant of N. The rules:
@@ -246,6 +255,18 @@ instance with a compile-time capacity, and everything allocated in it
 dies with its owner's frame. There is no reset; reuse an arena by calling
 the function that owns it again.
 
+An arena of `n` bytes (a positive multiple of 8) is the type `(n arena)`,
+a sub-type of `any-arena`, and is only ever a single local instance,
+`local scratch && (4096 arena) end`: no structure or array embeds one,
+and `new` refuses to make one. `new-in ( type arena -- obj )` and `make-in
+( n arr arena -- arr )` allocate in it, as `new` and `make` do on the heap;
+a function given an arena allocates in its caller's frame, and may return
+what it made there. Each allocation takes a block laid out as the heap's
+(a 16-byte header, then the contents rounded up to 8 bytes), so that the
+collector can walk the arenas of the frames it scans: what an arena holds
+may refer to the heap. When an arena has no room, the program aborts
+(`arena of N bytes exhausted`).
+
 The interpreter does not enforce region rules (T1's interpretation is
 dynamic), but it does enforce arena capacity, using the target's layout,
 so that what runs at compile time fails the same way it would on the
@@ -253,23 +274,41 @@ target.
 
 ### 4.2 Read-only references
 
-Abstract values also carry a capability, `rw` or `ro`. Static objects are
-`ro`. `readonly ( a -- a' )` returns a read-only view of an array, and
-`freeze` (below) makes an object permanently immutable. Writing through
-an `ro` reference is rejected by the analysis, and aborts in the
-interpreter (views carry the flag).
+References carry a capability, `rw` or `ro`, which belongs to the
+reference, not to the object. `readonly ( obj -- obj' )` returns a
+read-only reference to the same object, and `freeze` (below) one for
+which no read-write reference remains. The capability is deep: a
+reference read through a read-only one (a field, an element, an embedded
+instance) is read-only, and an array view made from a read-only one
+(`sub`, `x*`) has read-only storage, so that nothing reached from an `ro`
+reference can be written. Writing through one is rejected by the
+analysis, which tracks capabilities in abstract values and in the storage
+of abstract views, and aborts in the interpreter, whose references and
+views carry the flag. Compiled code does not represent it. Static objects
+are `ro` in compiled code.
 
 ### 4.3 Plain-data structures
 
-A structure whose elements are all booleans, modular integers and
-embedded plain-data structures is *plain data*. `copy ( src dst -- )`
-copies one plain-data instance over another of the same type, which gives
+A structure whose elements are all booleans, integers and embedded
+plain-data structures is *plain data*. `copy ( src dst -- )` copies the
+elements of one instance of a structure over those of another (the parts
+of type `S` of both, for the `copy` registered on `S`): fields, embedded
+arrays and embedded instances, recursively. On plain data this gives
 embedded and local instances value-like assignment without making them
-values. (`copy` on other structures copies the references, shallowly.)
+values; on other structures it copies the references, shallowly, read-only
+if the source was, and the analysis checks them like any other write. A
+copy of an instance onto itself changes nothing.
 
 ### 4.4 The law of exclusivity
 
-A *place* is a frame or arena object, or an object embedded in one. A
+A *place* is a frame object (a local instance or local array of a call),
+or an object embedded in one. Arena objects are not places, though places
+may be reached through them: an arena's objects share one abstract region,
+so treating them as places would reject any call taking two objects of
+one arena, and an arena never frees, so what the law protects against (a
+write through one argument invalidating what another designates) cannot
+make one unsafe. (This departs from the first version of this section,
+decided with the user on 2026-10-30.) A
 *borrow* of a place is any reference to it, wherever it is held: on the
 stack, in a local, or in a field of another place. The analysis already
 knows the region of every abstract value, and the abstract contents of
@@ -300,14 +339,27 @@ What it buys:
   (Hylo, Swift `inout`) and T1's reference semantics then coincide on
   places, and local reasoning about a function's mutable arguments is
   sound.
-- **Safe `freeze`.** `freeze ( obj -- obj' )` requires the frozen object
-  to be reachable from the one consumed slot only; the result is `ro`,
-  and no `rw` borrow remains, so the object is immutable from then on.
-  Building a string in a buffer and freezing it gives a truly immutable
-  string at no run-time cost.
-- **Growable containers in arenas.** An append that reallocates may not
-  run while a view into the old storage is live, Rust's "no push while
-  iterating", which is what makes growable lists safe without a GC.
+- **Safe `freeze`.** `freeze ( obj -- obj' )` returns an `ro` reference
+  that the analysis proves to be the only way left to write what it
+  reaches, so that the object is immutable from then on, at no cost at
+  run time: building a string in a buffer and freezing it gives a truly
+  immutable string. The check is not the law itself, whose callers'
+  borrows outlive the call: at each `freeze`, on the analysis's fixed
+  point, nothing that the frozen slot reaches (through references of any
+  capability, static data apart) may be reachable through read-write
+  references from anything else live, which is the rest of the stack and
+  the locals and local instances that the node, and each caller at its
+  call, may still use (a liveness pass over each function). A reference
+  made later can only be copied from those, and what is read through the
+  frozen one is read-only. Heap objects being told apart by allocation
+  site, two buffers made at one site look alike to it. The interpreter,
+  which does not enforce region rules, treats `freeze` as `readonly`.
+  (The first version of this section required the object "to be
+  reachable from the one consumed slot only", which the caller's own
+  locals defeat; decided with the user on 2026-10-30.)
+- **Growable containers stay safe without the law's help.** An append
+  that reallocates leaves a view taken before it designating the old
+  storage, which the collector or the arena keeps: stale, never freed.
 
 ### 4.5 Order of implementation
 
@@ -477,7 +529,9 @@ moves because compiled code holds pointers into objects (`docs/vm.md`,
 
 ### 6.4 Direct C
 
-Later: one C function per merged node, with stack slots as C locals.
+Later, and not in comp0 (decided with the user on 2026-10-30, since the
+compiler may move into T1K with comp1): one C function per merged node,
+with stack slots as C locals.
 Faster and larger; coroutines need a state-machine transform, so this back
 end is for code that does not suspend. It shares everything above but the
 bytecode.
@@ -496,7 +550,7 @@ Each step is a series of small commits with tests.
 | 2. Lean core: names, lexer, literals, values, arithmetic, types, heap, dispatch, code, machine, natives, interpreter loop, driver | done |
 | 3. `kern.t1`: the bootstrap kernel, the syntax moved out of the natives, stack words, counted loops, strings, lists, byte buffers, hash and sorted maps, sorting, formatting | done |
 | 4. Examples and a conformance suite run by Buck | done (`tests/`) |
-| 5. Flow analysis with regions, then exclusivity (`t1k --analyze`) | done; read-only views, `freeze`, arenas and `copy` next |
-| 6. Threaded VM back end and C runtime, then direct C | VM done, with the heap and its collector (`docs/vm.md`); direct C next |
+| 5. Flow analysis with regions, then exclusivity (`t1k --analyze`), read-only references, `copy`, arenas, `freeze` | done |
+| 6. Threaded VM back end and C runtime, then direct C | VM done, with the heap, its collector and arenas (`docs/vm.md`); direct C left for comp1 |
 | 7. Semantics: first lemmas (`T1k.Semantics.Basic`), then denotation, adequacy, the rest of section 5, soundness | started |
 | 8. The self-hosted compiler ([selfhost.md](selfhost.md)) | planned |

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: do: a loop in another cannot count with the same name: i
+
+# A loop in another would share its counter.
+: main () 3 0 do i  2 0 do i  loop  loop ;

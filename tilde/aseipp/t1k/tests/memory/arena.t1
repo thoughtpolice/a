@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe-san} --no-heap %s && %t | FileCheck %s --match-full-lines
+# RUN: %t1k --target p32 --no-heap -o %t.c %s && FileCheck %s --input-file %t.c --check-prefix=C
+
+# An arena is a local instance that allocates, without a heap: new-in and
+# make-in take their room from it, and what it holds dies when the
+# function that owns it returns. A function given an arena allocates in
+# its caller's frame, and may return what it made there.
+
+struct point x int y int next point end
+
+# ( x y a -- p ) A point in the arena a.
+: make-point (int int any-arena)
+    ->{ px py a }
+    point a new-in ->{ p }  px p ->x  py p ->y  p ;
+
+: main ()
+    local a && (256 arena) end
+    1 2 a& make-point ->{ p }
+    3 4 a& make-point ->{ q }
+    q p ->next
+    p x p next y + println              # CHECK: 5
+    p next? println                     # CHECK-NEXT: true
+    q next? println                     # CHECK-NEXT: false
+    4 (int array) a& new-in a& make-in ->{ xs }
+    7 2 xs ->@
+    xs length println                   # CHECK-NEXT: 4
+    2 xs @ 0 xs @ + println             # CHECK-NEXT: 7
+    a& println                          # CHECK-NEXT: <(256 std::arena)>
+    ;
+start main
+
+# C: /* [[#]] NEWIN */
+# C: /* [[#]] MAKEIN */
+# The arena's descriptor: its 256 bytes after a header and a count, 8 in
+# all on a 32-bit target.
+# C:      .kind = T1K_KIND_ARENA, .size = 264,
+# C-NEXT: .name = "(256 std::arena)",

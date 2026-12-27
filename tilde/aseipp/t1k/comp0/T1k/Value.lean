@@ -15,7 +15,12 @@ unboxed:
   around. They are bit vectors; the signedness only changes how operations
   read them;
 * `std::type` instances, which name a type;
-* references to heap objects (structures and arrays).
+* references to heap objects (structures and arrays). A reference is
+  read-write or read-only (`docs/design.md`, section 4.2): writing through a
+  read-only one aborts, and whatever is read through it is read-only too.
+  The capability belongs to the reference, not to the object, which other
+  references may still write; compiled code does not represent it, since the
+  analysis rejects programs that could write through a read-only reference.
 
 There is no null value. A *slot* (a field, an array element, a local
 variable) may be uninitialized, which is `Slot = Option Value`; values on
@@ -133,7 +138,7 @@ inductive Value
   | bool (b : Bool)
   | int (n : Int)
   | word (k : IntKind) (x : BitVec k.width)
-  | ref (a : Addr)
+  | ref (a : Addr) (ro : Bool)
   | type (t : TypeId)
   deriving DecidableEq, Repr
 
@@ -145,13 +150,29 @@ namespace Value
 def ofInt (k : IntKind) (n : Int) : Value :=
   .word k (BitVec.ofInt k.width n)
 
+/-- The value with a read-only capability, if it is a reference. -/
+def readonly : Value → Value
+  | .ref a _ => .ref a true
+  | v => v
+
+/-- The value as seen through a reference whose capability is `ro`: a
+reference read through a read-only one is read-only. -/
+def through (ro : Bool) (v : Value) : Value :=
+  if ro then v.readonly else v
+
+/-- Equality of values, which ignores capabilities: two references to one
+object are the same, whatever they allow. -/
+def same : Value → Value → Bool
+  | .ref a _, .ref b _ => a == b
+  | a, b => a == b
+
 /-- The type of a value that is not a reference; references need the heap. -/
 def basicType? : Value → Option TypeId
   | .bool _ => some TypeId.bool
   | .int _ => some TypeId.int
   | .word k _ => some (TypeId.ofKind k)
   | .type _ => some TypeId.type
-  | .ref _ => none
+  | .ref .. => none
 
 /-- The integer a modular value stands for, by the signedness of its kind. -/
 def wordInt (k : IntKind) (x : BitVec k.width) : Int :=
@@ -163,7 +184,7 @@ def basicToString : Value → String
   | .int n => toString n
   | .word k x => toString (wordInt k x)
   | .type t => s!"<type {t}>"
-  | .ref a => s!"<object {a}>"
+  | .ref a _ => s!"<object {a}>"
 
 end Value
 

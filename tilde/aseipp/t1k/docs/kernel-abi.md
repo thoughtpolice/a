@@ -17,10 +17,11 @@ the kernel itself, which is in namespace `std`.
 
 | Name | Params | Effect | Exported |
 | --- | --- | --- | --- |
-| `object` `bool` `int` `type` `u8` ... `i64` `any-array` `any-array&` `string` | | `( -- type )` | yes |
+| `object` `bool` `int` `type` `u8` ... `i64` `any-array` `any-array&` `any-arena` `string` | | `( -- type )` | yes |
 | any type's name `T` | | `( -- type )` the type function, registered when `T` is first named | if `T` is |
-| `new` | type | `( type -- obj )` closes a structure type and instantiates it; for an array type, an uninitialized view | yes |
-| `name` | type | `( type -- string )` | yes |
+| `new` | type | `( type -- obj )` closes a structure type and instantiates it on the heap; for an array type, an uninitialized view; not for an arena | yes |
+| `arena` | int | `( n -- type )` the type of arenas of `n` bytes, a positive multiple of 8, `(n std::arena)`, a sub-type of `std::any-arena` | yes |
+| `new-in` | type any-arena | `( type arena -- obj )` as `new`, in the arena | yes |
 | `array` `array&` | type | `( elem -- array-type )` creates the array type and its accessors on first use | yes |
 | `subtype` | type type | `( sub super -- )` | yes |
 | `close` | type | `( type -- )` closes a structure, registering its accessors | yes |
@@ -66,7 +67,6 @@ and each modular type `T` (wrapping), with operands of the same type:
 | `popcount` `clz` `ctz` | `( a -- n )` | modular types only; result is an `int` |
 | `/%` | `( a b -- q r )` | |
 | `*x` | `( a b -- c )` | product in the type of twice the width; not on 64-bit types |
-| `*h` | `( a b -- c )` | high half of the product |
 | `*hl` | `( a b -- hi lo )` | `lo` is unsigned (`u8` for `i8`) |
 | `^int` `^u8` ... `^i64` | `( a -- b )` | conversion; reduces modulo 2^width, sign-extending a signed source; `^int` aborts if out of range |
 
@@ -85,13 +85,18 @@ structure `S`:
 An extension `&& T` is an embedded instance named after `T`: `T& ( s -- t
 )`. Accessors of `T` also work on `S`, through the extension.
 
+Each structure `S` also gets `std::copy` (exported), with parameters `S
+S`: `( src dst -- )` copies the elements of `src` over those of `dst`
+(design.md, section 4.3).
+
 Registered when an array type `A` of element type `E` is created:
 
 | Name | Params | Effect |
 | --- | --- | --- |
 | `make` | int A | `( n arr -- arr )` points `arr` to `n` new elements (zero, false, uninitialized, or new instances) |
+| `make-in` | int A any-arena | `( n arr arena -- arr )` as `make`, in the arena |
 | `sub` | int int A A | `( off len src dst -- )` points `dst` to part of `src` |
-| `subself` | int int A | `( off len arr -- )` |
+| `copy` | A A | `( src dst -- )` copies the first elements of `src` over those of `dst`, as many as the shorter has (the contents, for instances); the views may overlap |
 | `init?` | A | `( arr -- bool )` |
 | `length` | A | `( arr -- n )` |
 | `@` `->@` `Z->@` `@?` | int A (`->@`: E int A) | arrays of references: read, write, clear, is initialized |
@@ -106,6 +111,17 @@ Registered when an array type `A` of element type `E` is created:
 | `print` `println` | object | `( v -- )` writes `v` (a string as its bytes), `println` then a newline | yes |
 | `to-string` | object | `( v -- string )` what `print` would write | yes |
 | `DEBUG` | | `( -- )` prints the stack | yes |
+
+## Capabilities
+
+References are read-write or read-only (design.md, section 4.2): writing
+through a read-only reference aborts, and what is read through it is
+read-only too, views made from it included.
+
+| Name | Params | Effect | Exported |
+| --- | --- | --- | --- |
+| `readonly` | object | `( v -- v' )` a read-only reference to the same object; any other value unchanged | yes |
+| `freeze` | object | `( v -- v' )` the same, which the analysis proves to leave no other way to write what it reaches (design.md, section 4.4) | yes |
 
 ## Ports
 
@@ -130,7 +146,14 @@ contents, a character constant is `` ` `` followed by the character.
 The implementation exports `:` and `;`. The kernel exports, so that
 programs may build syntax of their own, those from `next-token` to
 `do-local` in the table, `depth`, and `compiling?`; the others are reached
-as `std::name`.
+as `std::name`. Where the kernel builds words of its own on these, a note
+says so: the kernel's `cs-ahead`, `cs-ahead-if` and `cs-ahead-ifnot` are
+`cs-forward` of kinds 0 to 2, its `cs-again` words `cs-backward`, and its
+`define-local`, `define-local-array`, `define-local-embed` and
+`define-local-embed-array` are `declare-local`; `qualified?`, `raw-name`,
+`namespace-of` (for names), `concat`, `to-type-element` and
+`check-type-elements` (for type references) are kernel words with no
+native at all (docs/kernel-review.md).
 
 | Name | Params | Effect |
 | --- | --- | --- |
@@ -144,34 +167,25 @@ as `std::name`.
 | `compile-call` | string | `( name -- )` compiles a call |
 | `interpret-name` | string | `( name -- )` runs the immediate function `name`, or compiles a call to it |
 | `run-interpreter` | string | `( stop -- array )` runs a nested interpreter, with a stack of its own, up to the token `stop`, and returns what it left |
-| `cs-ahead` `cs-ahead-if` `cs-ahead-ifnot` | | compile a forward jump (always, if true, if false) and push it as an origin |
+| `cs-forward` | int | `( kind -- )` compiles a forward jump of the kind (0 always, 1 if true, 2 if false) and pushes it as an origin |
 | `cs-resolve` | | pop an origin and point it at the next opcode |
 | `cs-mark` | | push the next opcode as a destination |
-| `cs-again` `cs-again-if` `cs-again-ifnot` | | pop a destination and compile a jump back to it |
+| `cs-backward` | int | `( kind -- )` pops a destination and compiles a jump of the kind back to it |
 | `cs-roll` `cs-pick` | int | rearrange the control-flow stack |
 | `cs-drop` | | drop its top entry |
 | `compile-ret` | | compile `ret` |
-| `define-local` | string type | `( name type -- )` a local variable: accessors `name`, `->name` |
-| `define-local-array` | string int type | `( name n type -- )`: `name@`, `->name@`, `name*` |
-| `define-local-embed` | string type | `( name type -- )`: `name&` |
-| `define-local-embed-array` | string int type | `( name n type -- )`: `name@&`, `name*` |
+| `declare-local` | string bool (object array) | `( name embedded elements -- )` declares a local from a type reference, as `add-struct-element` an element: a variable (accessors `name`, `->name`), an array (`name@`, `->name@`, `name*`), an instance (`name&`) or an array of instances (`name@&`, `name*`); declaring one again, identically, reuses it |
 | `do-local` | string | `( name -- bool )` compiles the accessor `name` if it exists |
-| `start-struct` | string | `( name -- )` opens a structure and makes it current |
+| `start-struct` | string | `( name -- type )` opens a structure and makes it current |
 | `end-struct` | bool | `( exported -- )` |
 | `add-struct-element` | string bool (object array) | `( name embedded elements -- )` elements: a type, or a count and a type; `name` as written, each accessor's name being completed (aliases, then the current namespace) like any name written here |
 | `add-struct-extend` | type | `( base -- )` |
-| `add-struct-super` | type | `( super -- )` |
 | `set-namespace` | string | `( ns -- )` |
 | `import-namespace` | string | `( ns -- )` |
 | `add-alias` | string string | `( raw dest -- )` |
 | `export-name` | string | `( name -- )` qualifies the name and adds it to its namespace's export list |
-| `qualified?` | string | `( name -- bool )` |
-| `raw-name` | string | `( name -- raw )` |
-| `namespace-of` | string | `( name -- ns true \| false )` |
 | `find-type` | string | `( name -- type true \| false )` an existing type by its full name |
-| `concat` | (object array) (object array) | `( a b -- a++b )` |
-| `check-type-elements` | (object array) | `( elements -- bool )` true when a type reference is complete |
-| `to-type-element` | string | `( tok -- int-or-type )` |
+| `type-named` | string | `( name -- type )` the type of a full name, created (named, with its type function) if new |
 | `add-extern` | string (object array) (object array) string | `( name params results c-name -- )` registers `name` as the C function `c-name` (the kernel's `extern`) |
 | `compiling?` | | `( -- bool )` whether the script is interpreted to be compiled |
 | `add-entry` | string | `( name -- )` makes the function `name` an entry point of the compiled program (the kernel's `start`) |

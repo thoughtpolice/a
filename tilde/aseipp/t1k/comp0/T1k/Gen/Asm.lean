@@ -31,12 +31,12 @@ inductive Opc
   | operm | wperm
   | const | lit | lit2
   | lget | lput | lref
-  | fget | fput | fclr | ftest | eref
+  | fget | fput | fclr | ftest | eref | copy
   | xget | xput | xclr | xtest | xref | xview
-  | aget | aput | aclr | atest | aref | alen | ainit | asub | asubs
-  | new | amake | scat | tostr | tname
+  | aget | aput | aclr | atest | aref | alen | ainit | asub | acopy
+  | new | amake | newin | makein | scat | tostr
   | ibin | iun | icmp | ishift | idivmod
-  | wbin | wun | wcmp | wshift | wcount | wdivmod | mulx | mulh | mulhl
+  | wbin | wun | wcmp | wshift | wcount | wdivmod | mulx | mulhl
   | conv | eq | bool
   | jmp | jz | jnz | call | ret | tcase
   | typeof | subtype
@@ -48,12 +48,12 @@ namespace Opc
 
 def all : List Opc :=
   [.operm, .wperm, .const, .lit, .lit2, .lget, .lput, .lref,
-   .fget, .fput, .fclr, .ftest, .eref,
+   .fget, .fput, .fclr, .ftest, .eref, .copy,
    .xget, .xput, .xclr, .xtest, .xref, .xview,
-   .aget, .aput, .aclr, .atest, .aref, .alen, .ainit, .asub, .asubs,
-   .new, .amake, .scat, .tostr, .tname,
+   .aget, .aput, .aclr, .atest, .aref, .alen, .ainit, .asub, .acopy,
+   .new, .amake, .newin, .makein, .scat, .tostr,
    .ibin, .iun, .icmp, .ishift, .idivmod,
-   .wbin, .wun, .wcmp, .wshift, .wcount, .wdivmod, .mulx, .mulh, .mulhl,
+   .wbin, .wun, .wcmp, .wshift, .wcount, .wdivmod, .mulx, .mulhl,
    .conv, .eq, .bool,
    .jmp, .jz, .jnz, .call, .ret, .tcase,
    .typeof, .subtype,

@@ -18,8 +18,8 @@ struct B && A  n u8  inner && A end
     b x? println                    # CHECK-NEXT: true
     b n? println                    # CHECK-NEXT: true
     b inner& x println              # CHECK-NEXT: 0
-    b A& type-of name println       # CHECK-NEXT: def::A
-    b inner& type-of name println   # CHECK-NEXT: def::A
+    b A& type-of println       # CHECK-NEXT: def::A
+    b inner& type-of println   # CHECK-NEXT: def::A
     b A& b = println                # CHECK-NEXT: false
     b A& b inner& = println         # CHECK-NEXT: false
     5 b ->x

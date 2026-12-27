@@ -6,7 +6,7 @@
 # RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
 
 # ( v -- ) Prints the type of v, then v.
-: show (object) dup type-of name print " " print println ;
+: show (object) dup type-of print " " print println ;
 
 : main ()
     true show                        # CHECK: std::bool true

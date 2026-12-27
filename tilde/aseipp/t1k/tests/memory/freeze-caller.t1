@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: may still be written through a local variable of def::main
+
+# freeze needs the only reference: the caller uses the buffer after the call.
+: fr (buffer) freeze drop ;
+: main () buffer new ->{ b }  b fr  "y" b append ;
+start main

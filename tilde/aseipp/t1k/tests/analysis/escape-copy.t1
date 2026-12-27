@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s
+# CHECK: a reference to a local instance (frame({{[0-9]+,[0-9]+}})) may escape into a copy of def::holder (heap(
+
+# Copying a structure copies its references, which must outlive the copy.
+struct point x int end
+struct holder pt point end
+: main ()
+    local p && point  h && holder end
+    p& h& ->pt
+    holder new ->{ c }  h& c copy ;
+start main

@@ -34,6 +34,12 @@ array-of-references type is a sub-type of `std::any-array`, and every
 array-of-instances type of `std::any-array&`, so that generic functions
 over arrays (element-wise `=`, say) are written once, in the kernel.
 
+**Arenas** (`docs/design.md`, section 4.1) are types too, created on demand:
+`(n std::arena)` holds `n` bytes, and every arena type is a sub-type of
+`std::any-arena`. An arena is only ever a local instance of a function,
+whose allocations die with it: it cannot be embedded in a structure or an
+array, nor created by `new`.
+
 Ported from `XType.cs` of the T1 bootstrap (© 2019 Thomas Pornin, MIT;
 see `LICENSE-T1.md`).
 -/
@@ -89,6 +95,8 @@ inductive TypeKind
   | basic
   | struct
   | array (elem : TypeId) (embedded : Bool)
+  /-- An arena of `cap` bytes. -/
+  | arena (cap : Nat)
   deriving DecidableEq, Repr, Inhabited
 
 structure TypeInfo where
@@ -118,6 +126,8 @@ namespace TypeId
 /-- The abstract roots of array types (after the basic types). -/
 def anyArray : TypeId := 12
 def anyArrayEmbed : TypeId := 13
+/-- The root of the arena types. -/
+def anyArena : TypeId := 14
 
 end TypeId
 
@@ -153,7 +163,7 @@ def init : Types :=
   let names : List (String × Bool) :=
     [("std::object", true), ("std::bool", false), ("std::int", false), ("std::type", false)] ++
     IntKind.all.map (fun k => ("std::" ++ k.name, false)) ++
-    [("std::any-array", true), ("std::any-array&", true)]
+    [("std::any-array", true), ("std::any-array&", true), ("std::any-arena", true)]
   names.foldl (fun ts (n, s) => (ts.add (basic n s)).1) { infos := #[], byName := {} }
 
 /-- The type of a name, created in the named state if it is new. -/
@@ -166,8 +176,14 @@ def lookupOrCreate (ts : Types) (n : String) : Types × TypeId × Bool :=
 
 def isBasic (ts : Types) (t : TypeId) : Bool := (ts.get t).kind == .basic
 
-/-- Whether instances of the type can be embedded (and created by `new`). -/
-def isEmbeddable (ts : Types) (t : TypeId) : Bool := !ts.isBasic t
+def isArena (ts : Types) (t : TypeId) : Bool :=
+  match (ts.get t).kind with
+  | .arena _ => true
+  | _ => false
+
+/-- Whether instances of the type can be embedded (and created by `new`):
+not basic types, nor arenas, which are only local instances. -/
+def isEmbeddable (ts : Types) (t : TypeId) : Bool := !ts.isBasic t && !ts.isArena t
 
 def isArray (ts : Types) (t : TypeId) : Bool :=
   match (ts.get t).kind with
@@ -338,6 +354,20 @@ def arrayOf (ts : Types) (elem : TypeId) (embedded : Bool) :
     let root := if embedded then TypeId.anyArrayEmbed else TypeId.anyArray
     let (ts, t) := ts.add
       { name := n, kind := .array elem embedded, state := .closed, supers := #[root] }
+    return (ts, t, true)
+
+/-- The arena type of `cap` bytes, created if needed; the flag says it is
+new. The capacity is a positive multiple of 8, the granule that arenas
+allocate by (`core/heap.c`). -/
+def arenaOf (ts : Types) (cap : Int) : Except String (Types × TypeId × Bool) := do
+  unless 0 < cap && cap % 8 == 0 do
+    throw s!"arena capacity {cap} is not a positive multiple of 8"
+  let n := s!"({cap} std::arena)"
+  match ts.lookup? n with
+  | some t => return (ts, t, false)
+  | none =>
+    let (ts, t) := ts.add { name := n, kind := .arena cap.toNat, state := .closed,
+                            allowsSub := false, supers := #[TypeId.anyArena] }
     return (ts, t, true)
 
 /-- Gives a type a second name (`std::string` for `(std::u8 std::array)`). -/

@@ -1,9 +1,0 @@
-# SPDX-FileCopyrightText: © 2026 Austin Seipp
-# SPDX-License-Identifier: Apache-2.0
-
-# RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
-# CHECK: an array view (static) may outlive the local array it views
-
-# A frame does not outlive a static object: an array view made while
-# interpreting may not view a local array.
-: main () local buf 4 u8 end ( (u8 array) new ) ->{ w } w buf* ;

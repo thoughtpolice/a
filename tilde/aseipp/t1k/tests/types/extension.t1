@@ -21,7 +21,7 @@ struct D && B && C end
     B new ->{ b }  5 b ->x
     b x println                     # CHECK-NEXT: 5
     b A& x println                  # CHECK-NEXT: 5
-    b A& type-of name println       # CHECK-NEXT: def::A
+    b A& type-of println       # CHECK-NEXT: def::A
     D new ->{ d }  1 d ->bx  2 d B& ->x  3 d C& ->x
     d bx println                    # CHECK-NEXT: 1
     d B& bx println                 # CHECK-NEXT: 1
