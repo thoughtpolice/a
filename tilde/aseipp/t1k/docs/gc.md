@@ -150,8 +150,9 @@ go.
 Concurrent, snapshot-at-the-beginning:
 
 1. **Pause:** every region's top is recorded (what is allocated after it
-   is live, allocated black), and the roots marked: the object stack, the
-   frames and the arenas in them, the pending output.
+   is live, allocated black), and the roots marked: the object slots of
+   the frames' windows, the frames of bytes and the arenas in them, the
+   pending output.
 2. **Concurrent:** GC threads trace from the roots through the live
    bitmap, in parallel with work stealing, counting each region's live
    bytes. While marking runs, every reference store the program makes
@@ -404,7 +405,7 @@ reorganization, the host chooses it explicitly:
 ## Benchmarks
 
 `bench/gcbench.c` drives the runtime directly from C, as compiled code
-would (the barriers, safepoints, roots in the object stack), so that it
+would (the barriers, safepoints, roots in the object slots), so that it
 measures the collectors and not a program's interpretation; it is built
 by `buck2 build depot-tilde//aseipp/t1k:gcbench`, and `bench/gcbench.sh
 GCBENCH [SCALE]` runs its workloads with each collector, one 16 GiB heap

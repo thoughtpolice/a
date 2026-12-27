@@ -27,10 +27,10 @@ start main
 # OUT-NEXT: 0
 # OUT-NEXT: x
 
-# CHECK:      [[#]], [[#]], 4, /* [[#V:]] FGET ref 4 */
-# CHECK:      [[#]], [[#]], 8, 3, /* [[#BUF:]] XGET ref 8 [3] */
-# CHECK:      [[#]], [[#]], 20, /* [[#]] FGET int 20 */
-# CHECK:      [[#]], [[#]], 0, 2, /* [[#XS:]] XGET ref 0 [2] */
+# CHECK:      0x{{[0-9a-f]+}}, /* [[#V:]] FGET_REF r[[#]] r[[#]] 4 */
+# CHECK:      0x{{[0-9a-f]+}}, 0x00000008, 0x00000003, /* [[#BUF:]] XGET_REF r[[#]] r[[#]] w[[#]] 8 3 */
+# CHECK:      0x{{[0-9a-f]+}}, /* [[#]] FGET_I32 w[[#]] r[[#]] 20 */
+# CHECK:      0x{{[0-9a-f]+}}, 0x00000000, 0x00000002, /* [[#XS:]] XGET_REF r[[#]] r[[#]] w[[#]] 0 2 */
 # CHECK:      #define T1K_NOTES 3
 # CHECK-NEXT: static const t1k_note t1k_notes[3] = {
 # CHECK-NEXT: { .pc = [[#V]], .what = "field def::v" },

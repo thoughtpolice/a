@@ -6,7 +6,7 @@
 
 # What memory/copy.t1 compiles to.
 # The bytes after the header: 4 + 12 + 12 + 2, rounded to 32.
-# CHECK: /* [[#]] COPY 32 */
+# CHECK: /* [[#]] COPY r[[#]] r[[#]] 32 */
 # The point part of a named starts after its header.
-# CHECK: /* [[#]] EREF 4 */
-# CHECK: /* [[#]] COPY 12 */
+# CHECK: /* [[#]] EREF r[[#]] r[[#]] 4 */
+# CHECK: /* [[#]] COPY r[[#]] r[[#]] 12 */

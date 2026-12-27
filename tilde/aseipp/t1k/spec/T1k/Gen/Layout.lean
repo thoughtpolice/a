@@ -11,8 +11,8 @@ How compiled code stores values (`docs/design.md`, section 6.1).
 Every slot has a **storage class**: one of the restricted types, stored as
 a machine integer (`bool` as a byte, `std::int` as the smallest signed
 integer that holds the target's width), or a reference, stored as a
-pointer. On the VM's stacks, a reference takes one cell of the object
-stack, a 64-bit integer two cells of the word stack, any other integer one.
+pointer. In the VM's slots, a reference takes an object slot, and any
+integer a 64-bit word slot, zero- or sign-extended (`docs/vm.md`).
 
 A **structure instance** is a header (a pointer to the type descriptor)
 followed by its elements in declaration order, each at its natural
@@ -101,10 +101,11 @@ def align (tg : Target) (s : Sto) : Nat :=
   | some k => kindAlign tg k
   | none => tg.ptrAlign
 
-/-- The cells a value takes on the object stack and on the word stack. -/
+/-- The slots a value takes on the object stack and on the word stack: a
+word slot holds 64 bits. -/
 def cells (tg : Target) (s : Sto) : Nat × Nat :=
   match s.kind? tg with
-  | some k => (0, if k.width == 64 then 2 else 1)
+  | some _ => (0, 1)
   | none => (1, 0)
 
 end Sto

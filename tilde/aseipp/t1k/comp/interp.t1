@@ -685,7 +685,7 @@
     ->{ o w }
     o opc ->{ c }
     c 16 >= if o w exec-prim ret then
-    c op-call = if o ofn w resolve w call-fn ret then
+    c op-call = if o w resolve w call-fn ret then
     c op-const = if o ob ^u8 o oa ^i64 o oobj w vpush ret then
     c op-getlocal = if
         w top-frame ->{ frm }  o oa ->{ i }

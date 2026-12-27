@@ -13,22 +13,22 @@
 # the C.
 
 : early () 1 println ret ;
-# EARLY-LABEL: /* def::early */
-# EARLY-NEXT:  [[#]], [[#]], /* [[#]] LIT 1 */
-# EARLY-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
-# EARLY-NEXT:  [[#]], /* [[#]] RET */
+# EARLY-LABEL: /* def::early: {{.*}} */
+# EARLY-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] KW w0 1 */
+# EARLY-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# EARLY-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
 # EARLY-EMPTY:
 
 : nothing () ;
-# EMPTY-LABEL: /* def::nothing */
-# EMPTY-NEXT:  [[#]], /* [[#]] RET */
+# EMPTY-LABEL: /* def::nothing: {{.*}} */
+# EMPTY-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
 # EMPTY-EMPTY:
 
 : forever () begin 1 println again ;
-# LOOP-LABEL: /* def::forever */
-# LOOP-NEXT:  [[#]], [[#]], /* [[#START:]] LIT 1 */
-# LOOP-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
-# LOOP-NEXT:  [[#]], [[#]], /* [[#]] JMP [[#START]] */
+# LOOP-LABEL: /* def::forever: {{.*}} */
+# LOOP-NEXT:  0x{{[0-9a-f]+}}, /* [[#START:]] KW w0 1 */
+# LOOP-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# LOOP-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] JMP [[#START]] */
 # LOOP-EMPTY:
 
 : main () early nothing eof? if forever then ;

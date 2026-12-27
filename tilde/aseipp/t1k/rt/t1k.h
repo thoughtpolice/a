@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /*
- * The runtime of T1K's threaded VM (docs/vm.md, docs/design.md section 6).
+ * The runtime of T1K's register VM (docs/vm.md, docs/design.md section 6).
  *
  * The runtime is four files, which t1k makes part of every C file it
  * writes: this header (the types and the host interface, which a
@@ -33,7 +33,7 @@
  * that includes the headers of several programs, and t1k_init for one
  * that is given a program's descriptor.
  */
-#define T1K_ABI 2
+#define T1K_ABI 4
 
 /* What t1k_run returns. */
 enum { T1K_DONE = 0, T1K_YIELD = 1, T1K_ERROR = 2, T1K_RUNNING = 3 };
@@ -143,11 +143,14 @@ typedef struct {
 } t1k_array;
 
 /*
- * A compiled function: entry point, frame size, the instances in its
- * frame (whose headers are written on entry) and its reference slots.
+ * A compiled function: where its code starts, in words; the size of its
+ * window of object slots, which the collectors look at; its frame of bytes,
+ * for local instances and arrays, the instances in it (whose headers are
+ * written on entry) and its reference slots.
  */
 typedef struct {
 	uint32_t code;
+	uint32_t nr;
 	uint32_t frame;
 	uint32_t ninits;
 	const t1k_inst *inits;
@@ -161,11 +164,21 @@ typedef struct {
 	const char *what;
 } t1k_note;
 
-/* A return-stack entry: where to resume, the caller and its frame. */
+/* From offset pc on, the code is function fn's, inlined into the one it is
+in, or that one's own again (t1k_origin_at). */
 typedef struct {
 	uint32_t pc;
-	uint32_t fp;
 	uint32_t fn;
+} t1k_origin;
+
+/* A return-stack entry: where to resume, the caller's windows of object
+and word slots, and its frame of bytes. The caller is the function the
+code to resume is in (t1k_fn_at). */
+typedef struct {
+	const uint32_t *pc;
+	void **R;
+	uint64_t *W;
+	uint32_t fp;
 } t1k_ret;
 
 /* The unit of the frame stack, aligned for anything a frame holds. */
@@ -342,16 +355,27 @@ struct t1k_vm {
 	uint8_t *out;
 	size_t out_cap, out_len;
 
-	/* The stacks, and the positions in them. */
+	/*
+	 * The slots, of objects and of 64-bit words; the return stack; the
+	 * frames of bytes. Where the running function's windows of slots
+	 * start, the depth of the return stack, its frame and the end of the
+	 * frames, and where it stopped (in words of code): the instructions
+	 * keep the windows, the depth and where they are in registers, and
+	 * write them here when they stop, or when the collector may look; the
+	 * frames, which only CALLF and RETF change, stay here.
+	 */
 	void **os;
-	uint32_t *ws;
+	uint64_t *ws;
 	t1k_ret *rs;
 	unsigned char *fs;
-	uint32_t osp, wsp, rsp, fp, fsp, pc;
+	uint32_t ro, wo, rsp, fp, fsp, pc;
+	/* The object slots the context has. */
+	uint32_t nos;
 
-	/* The functions, and the one running. */
+	/* The code, and the functions: the one running is the one the code at
+	 * pc is in. */
+	const uint32_t *code;
 	const t1k_fn *fns;
-	uint32_t fn;
 
 	/*
 	 * The heap the host chose (T1K_HEAP_*): the portable collector's, or
@@ -389,6 +413,10 @@ struct t1k_vm {
 	uint8_t *eout;
 	size_t eout_cap, eout_len;
 
+	/* Objects an instruction holds while it allocates, which the
+	 * collectors see. */
+	void *temp[2];
+
 	/*
 	 * Output of print not yet written to the output port: up to two
 	 * pieces (a string, then its newline).
@@ -399,14 +427,6 @@ struct t1k_vm {
 	size_t pend2_len;
 	uint8_t pbuf[96];
 };
-
-/*
- * An instruction of the VM: a function that runs it, given the instruction
- * pointer after its opcode and the stacks, and ends by calling the next
- * instruction's (vm.c). The program's file lists those it uses, by opcode,
- * in t1k_ops.
- */
-typedef int t1k_op(t1k_vm *vm, const uint8_t *p, void **os, uint32_t *ws);
 
 /*
  * The host interface (docs/vm.md). The host gives the context: prefix_ctx,
@@ -578,8 +598,8 @@ t1k_exit_status(const t1k_vm *vm)
 
 /* After T1K_ERROR: why (T1K_ERR_*), the message, the same as the
  * interpreter's for the same failure, and where: the function, and the
- * offset in the bytecode of the instruction that failed (the C file's
- * listing says which). */
+ * offset in words of the instruction that failed in the code (the C
+ * file's listing says which). */
 static inline int
 t1k_error_code(const t1k_vm *vm)
 {
@@ -747,9 +767,10 @@ t1k_arena_alloc(unsigned char *arena, const t1k_type *type, uint32_t count, uint
  * What objects refer to, given to a visitor with the collector's context:
  * the address of each reference slot. An instance's: an array view's
  * data, a structure's slots and those of the instances it embeds, the
- * blocks an arena holds; a block's; the roots: the object stack, every
- * frame (its slots, instances and arenas), and print's pending output,
- * which may be a string's bytes.
+ * blocks an arena holds; a block's; the roots: the object slots of every
+ * frame's window, every frame of bytes (its slots, instances and arenas),
+ * the objects an instruction holds while it allocates, and print's pending
+ * output, which may be a string's bytes.
  */
 typedef void t1k_visit(void *cx, unsigned char *slot);
 
@@ -863,22 +884,104 @@ t1k_refs_frame(void *cx, t1k_vm *vm, uint32_t fn, uint32_t fp, t1k_visit *f)
 	}
 }
 
+/*
+ * The function the code at offset pc is in: the last that starts at or
+ * before it, as functions are laid out in order. Neither calls nor returns
+ * keep the function running anywhere; what needs it finds it, rarely.
+ */
+static inline uint32_t
+t1k_fn_at(const t1k_vm *vm, uint32_t pc)
+{
+	uint32_t lo = 0, hi = vm->program->nfns;
+
+	while (hi - lo > 1) {
+		uint32_t mid = lo + (hi - lo) / 2;
+
+		if (vm->fns[mid].code <= pc) {
+			lo = mid;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+/* Where a caller resumes, as an offset in the code: within the caller, as
+ * a call is never a function's last instruction. */
+static inline uint32_t
+t1k_ret_at(const t1k_vm *vm, const t1k_ret *r)
+{
+	return (uint32_t)(r->pc - vm->code) - 1;
+}
+
 static inline void
 t1k_refs_roots(void *cx, t1k_vm *vm, t1k_visit *f)
 {
-	uint32_t i;
+	uint32_t i, end;
 
-	for (i = 0; i < vm->osp; i++) {
-		f(cx, (unsigned char *)&vm->os[i]);
+	/*
+	 * The object slots of every frame's window, once: a callee's window
+	 * starts inside its caller's, at its first argument, so the windows
+	 * cover the slots from the first to the furthest end of any. Those past
+	 * them are cleared, so that none holds an object across a collection:
+	 * every slot, in a window or not, is null or an object, and a call
+	 * need not clear the window it enters (code never reads a slot it has
+	 * not written). The collectors walk the roots only while the program
+	 * is stopped. Only a program that runs, or waits, has frames.
+	 */
+	end = 0;
+	if (vm->status == T1K_RUNNING || vm->status == T1K_YIELD) {
+		uint32_t fn = t1k_fn_at(vm, vm->pc);
+
+		end = vm->ro + vm->fns[fn].nr;
+		t1k_refs_frame(cx, vm, fn, vm->fp, f);
+		for (i = 0; i < vm->rsp; i++) {
+			const t1k_ret *r = &vm->rs[i];
+			uint32_t caller = t1k_fn_at(vm, t1k_ret_at(vm, r)), e;
+
+			e = (uint32_t)(r->R - vm->os) + vm->fns[caller].nr;
+			end = e > end ? e : end;
+			t1k_refs_frame(cx, vm, caller, r->fp, f);
+		}
+		for (i = 0; i < end; i++) {
+			f(cx, (unsigned char *)&vm->os[i]);
+		}
 	}
-	t1k_refs_frame(cx, vm, vm->fn, vm->fp, f);
-	for (i = 0; i < vm->rsp; i++) {
-		t1k_refs_frame(cx, vm, vm->rs[i].fn, vm->rs[i].fp, f);
+	for (i = end; i < vm->nos; i++) {
+		vm->os[i] = 0;
+	}
+	for (i = 0; i < 2; i++) {
+		f(cx, (unsigned char *)&vm->temp[i]);
 	}
 	if (vm->pend_len) {
 		f(cx, (unsigned char *)&vm->pend);
 	}
 }
+
+/*
+ * The calling convention of the VM's instructions: with clang (x86-64 and
+ * AArch64), every register carries arguments and none is saved, so that the
+ * machine's registers stay in registers from one instruction to the next and
+ * an instruction saves nothing it does not use.
+ */
+#if defined __has_attribute && (defined __x86_64__ || defined __aarch64__)
+#if __has_attribute(preserve_none)
+#define T1K_CC __attribute__((preserve_none))
+#endif
+#endif
+#ifndef T1K_CC
+#define T1K_CC
+#endif
+
+/*
+ * An instruction of the VM: a function that runs it, given the machine's
+ * registers (the code at the instruction, the windows of object and word
+ * slots, the steps the run may still take) and the instruction's first
+ * word, and ends by calling the next instruction's (vm.c). The program's file lists those it uses, by opcode,
+ * in t1k_ops.
+ */
+typedef T1K_CC int t1k_op(t1k_vm *vm, const uint32_t *pc, void **R, uint64_t *W, t1k_ret *RS,
+    int64_t fuel, uint32_t ins);
 #endif /* T1K_RUNTIME */
 
 #endif /* T1K_H */

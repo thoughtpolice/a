@@ -530,27 +530,10 @@ def nameObjects (w : Writer) (order : Array Addr) : Except String (Writer × Arr
     if chunk then nd := nd + 1 else no := no + 1
   return (w, kept)
 
-/-! ## The bytecode listing -/
+/-! ## The code listing -/
 
 def stoName (s : Nat) : String :=
   (["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "bool", "int", "ref"][s]?).getD s!"?{s}"
-
-def opName (names : List String) (i : Nat) : String := (names[i]?).getD s!"?{i}"
-
-/-- A permutation as a stack effect: `( a b -- a b a )`. -/
-def stackEffect (n : Nat) (outs : List Nat) : String :=
-  let cell (i : Nat) : String :=
-    if i < 26 then (Char.ofNat (97 + i)).toString else s!"c{i}"
-  let ins := (List.range n).map cell
-  "( " ++ " ".intercalate ins ++ (if n == 0 then "" else " ") ++ "--" ++
-    (if outs.isEmpty then "" else " ") ++ " ".intercalate (outs.map cell) ++ " )"
-
-def binNames : List String := ["+", "-", "*", "/", "%", "and", "or", "xor", "eqv", "min", "max"]
-def unNames : List String := ["neg", "++", "--", "not"]
-def cmpNames : List String := ["<", "<=", ">", ">="]
-def shiftNames : List String := ["<<", ">>", "rotl", "rotr"]
-def countNames : List String := ["popcount", "clz", "ctz"]
-def boolNames : List String := ["not", "and", "or", "xor", "eqv"]
 
 /-- What a constant is, for a comment: a string's text, a type's name, or
 the object's C name. -/
@@ -569,44 +552,44 @@ def constText (w : Writer) (c : Nat) : String :=
       | .error _ => w.home a
   | none => s!"?{c}"
 
-/-- An instruction, as its comment says it. -/
-def describe (w : Writer) (target : Nat → Nat) : Instr → String
-  | .label _ | .note _ => ""
-  | .jump o t => s!"{o.name} {target t}"
-  | .tcase d cs =>
+/-- A 32-bit word in hexadecimal, as C writes it. -/
+def hexWord (x : UInt32) : String :=
+  let d := Nat.toDigits 16 x.toNat
+  "0x" ++ String.ofList (List.replicate (8 - d.length) '0' ++ d)
+
+/-- An instruction, as its comment says it: its mnemonic, then its
+operands (slots as `r3` and `w5`, jumps by the offset they go to), and
+what it names (a function, an extern, a constant). -/
+def describe (w : Writer) (target : Nat → Nat) : RInstr → String
+  | .label _ | .note _ | .inl _ | .inlEnd => ""
+  | .tcase slot cs =>
     let cases := cs.map fun (ty, l) =>
       s!"{(w.p.types[ty]?.map w.ts.name).getD "?"} {target l}"
-    s!"TCASE {d}: " ++ ", ".intercalate cases
-  | .op o args =>
-    let a (i : Nat) : Nat := (args[i]?).getD 0
-    let rest := match o with
-      | .operm | .wperm => stackEffect (a 0) (args.drop 2)
-      | .const => w.constText (a 0)
-      | .lit | .lit2 => toString (unzigzag (a 0))
-      | .lget | .lput | .fget | .fput | .fclr => s!"{stoName (a 0)} {a 1}"
-      | .xget | .xput | .xclr | .xtest => s!"{stoName (a 0)} {a 1} [{a 2}]"
-      | .xref | .xview => s!"{a 0} {a 1} [{a 2}]"
-      | .aget | .aput | .aclr | .atest | .eq | .print | .println | .tostr => stoName (a 0)
-      | .ibin => opName binNames (a 0)
-      | .iun => opName unNames (a 0)
-      | .icmp => opName cmpNames (a 0)
-      | .ishift => opName shiftNames (a 0)
-      | .wbin => s!"{stoName (a 0)} {opName binNames (a 1)}"
-      | .wun => s!"{stoName (a 0)} {opName unNames (a 1)}"
-      | .wcmp => s!"{stoName (a 0)} {opName cmpNames (a 1)}"
-      | .wshift => s!"{stoName (a 0)} {opName shiftNames (a 1)}"
-      | .wcount => s!"{stoName (a 0)} {opName countNames (a 1)}"
-      | .wdivmod | .mulx | .mulhl => stoName (a 0)
-      | .conv => s!"{stoName (a 0)} {stoName (a 1)}"
-      | .bool => opName boolNames (a 0)
-      | .call => ((w.p.fns[a 0]?).map (·.name)).getD s!"?{a 0}"
-      | .extern => ((w.p.m.externs[a 0]?).map (·.name)).getD s!"?{a 0}"
-      | _ => " ".intercalate (args.map toString)
-    if rest.isEmpty then o.name else o.name ++ " " ++ rest
+    s!"TCASE r{slot}: " ++ ", ".intercalate cases
+  | .i o fs _ =>
+    let fld : Fld → String
+      | .r n => s!"r{n}" | .w n => s!"w{n}" | .rs k => s!"rs{k}" | .ws k => s!"ws{k}"
+      | .u8 v | .u16 v | .u32 v => toString v
+      | .s8 v | .s16 v | .s32 v => toString v
+      | .lab16 l | .lab32 l => s!"{target l}"
+      | .fnAt g => toString ((w.p.offsets[g]?).getD 0)
+    let shown := match o, fs with
+      | .kw64, [d, .u32 lo, .u32 hi] =>
+        [fld d, toString (signedBits 64 ((hi * 2 ^ 32 + lo : Nat) : Int))]
+      | _, _ => fs.map fld
+    let extra := match o, fs with
+      | .call, [_, _, _, .fnAt g] | .callf, [_, _, _, .fnAt g] =>
+        " " ++ ((w.p.fns[g]?).map (·.name)).getD s!"?{g}"
+      | .extern, [_, _, .u32 e] => " " ++ ((w.p.m.externs[e]?).map (·.name)).getD s!"?{e}"
+      | .kr, [_, .u16 c] | .newk, [_, .u16 c] => " " ++ w.constText c
+      | .tostr, [_, _, .u8 k] | .print, [_, .u8 k] | .println, [_, .u8 k] => " " ++ stoName k
+      | _, _ => ""
+    o.name ++ (if shown.isEmpty then "" else " " ++ " ".intercalate shown) ++ extra
 
-/-- The bytecode: each function's instructions, a line each, with its
-offset and what it does; its size; and the notes (`Instr.note`) by offset. -/
-def codeListing (w : Writer) (num : Opc → Nat) :
+/-- The code: each function's instructions, a line each, with its words,
+its offset in words and what it does; its size; and the notes
+(`RInstr.note`) by offset. -/
+def codeListing (w : Writer) (num : RO → Nat) :
     Except String (String × Nat × Array (Nat × String)) := do
   let total := w.p.code.size
   let width := (toString total).length
@@ -615,17 +598,27 @@ def codeListing (w : Writer) (num : Opc → Nat) :
   for i in [0:w.p.fns.size] do
     let f := w.p.fns[i]!
     let base := w.p.offsets[i]!
-    let listing ← assembleListing num f.code
+    let listing ← assembleR num f.code fun g => (w.p.offsets[g]?).getD 0
     let labels := listing.toList.filterMap fun
       | (.label l, at_, _) => some (l, base + at_)
       | _ => none
     let target (l : Nat) : Nat := ((labels.find? (·.1 == l)).map (·.2)).getD 0
     unless lines.isEmpty do lines := lines.push ""
-    lines := lines.push s!"\t/* {cComment f.name} */"
-    for (ins, at_, bytes) in listing do
+    lines := lines.push s!"\t/* {cComment f.name}: {f.nr} object and {f.nw} word slots */"
+    let name (g : Nat) : String := cComment (((w.p.fns[g]?).map (·.name)).getD s!"?{g}")
+    let mut inside : List Nat := []
+    for (ins, at_, words) in listing do
       if let .note what := ins then notes := notes.push (base + at_, what)
-      if bytes.isEmpty then continue
-      let text := ", ".intercalate (bytes.map toString) ++ ","
+      match ins with
+      | .inl g =>
+        inside := g :: inside
+        lines := lines.push s!"\t/* {name g}, inlined: */"
+      | .inlEnd =>
+        if let some g := inside.head? then lines := lines.push s!"\t/* end of {name g} */"
+        inside := inside.tail
+      | _ => pure ()
+      if words.isEmpty then continue
+      let text := ", ".intercalate (words.map hexWord) ++ ","
       lines := lines.push s!"\t{padTo text 24} /* {padLeft (toString (base + at_)) width}  \
         {cComment (w.describe target ins)} */"
   return ("\n".intercalate lines.toList, total, notes)
@@ -647,17 +640,19 @@ def externField (w : Writer) (e : Extern) : String :=
 /-- The externs the program calls, by index. -/
 def usedExterns (w : Writer) : List (Nat × Extern) :=
   let used := w.p.fns.toList.flatMap fun f => f.code.toList.filterMap fun
-    | .op .extern [i] => some i
+    | .i .extern [_, _, .u32 i] _ => some i
     | _ => none
   (List.range w.p.m.externs.size).filterMap fun i =>
     if used.contains i then w.p.m.externs[i]?.map (i, ·) else none
 
-/-- The function the VM's `EXTERN` calls: each extern's arguments popped
-into C variables, the call, the results pushed. -/
+/-- The function the VM's `EXTERN` calls: each extern's arguments read into
+C variables from the slots that hold them, objects from `r` and words from
+`w`, in order; the call; the results written to the first word slots, in
+their canonical form (`docs/vm.md`). -/
 def externCall (w : Writer) (pre : String) : String := Id.run do
-  let mut lines := #["static int", "t1k_extern_call(t1k_vm *vm, uint32_t e)", "{",
+  let mut lines := #["static int", "t1k_extern_call(t1k_vm *vm, uint32_t e, void **r, uint64_t *w)", "{",
     s!"\tconst {pre}_externs *x = (const {pre}_externs *)vm->externs;", "",
-    "\tswitch (e) {"]
+    "\t(void)r;", "\t(void)w;", "\tswitch (e) {"]
   for (i, e) in w.usedExterns do
     lines := lines.push s!"\tcase {i}: \{\t/* {cComment e.name} */"
     for j in [0:e.params.size] do
@@ -669,18 +664,28 @@ def externCall (w : Writer) (pre : String) : String := Id.run do
     lines := lines.push (s!"\t\t\treturn t1k_abort(vm, T1K_ERR_EXTERN, " ++
       cString s!"{e.name}: the host gave no C function {e.cname}" ++ ");")
     lines := lines.push "\t\t}"
-    for j' in [0:e.params.size] do
-      let j := e.params.size - 1 - j'
+    let mut nr := 0
+    let mut nw := 0
+    for j in [0:e.params.size] do
       let s := Sto.ofType e.params[j]!
-      if s == .ref then lines := lines.push s!"\t\ta{j} = vm->os[--vm->osp];"
-      else lines := lines.push s!"\t\ta{j} = ({cType w.tg s})t1k_popv(vm, T1K_{(stoName s.code).toUpper});"
+      if s == .ref then
+        lines := lines.push s!"\t\ta{j} = r[{nr}];"
+        nr := nr + 1
+      else
+        lines := lines.push s!"\t\ta{j} = ({cType w.tg s})w[{nw}];"
+        nw := nw + 1
     let args := "vm->user" :: (List.range e.params.size).map (s!"a{·}")
     let outs := if e.results.size ≥ 2 then (List.range e.results.size).map (s!"&r{·}") else []
     let call := s!"x->{e.cname}({", ".intercalate (args ++ outs)});"
     lines := lines.push (if e.results.size == 1 then s!"\t\tr0 = {call}" else s!"\t\t{call}")
     for j in [0:e.results.size] do
-      lines := lines.push
-        s!"\t\tt1k_pushv(vm, T1K_{(stoName (Sto.ofType e.results[j]!).code).toUpper}, r{j});"
+      let s := Sto.ofType e.results[j]!
+      let v := match s with
+        | .bool => s!"r{j} != 0"
+        | .int => s!"(uint64_t)(int64_t)r{j}"
+        | .word k => if k.signed then s!"(uint64_t)(int64_t)r{j}" else s!"(uint64_t)r{j}"
+        | .ref => s!"(uint64_t)0"
+      lines := lines.push s!"\t\tw[{j}] = {v};"
     lines := lines.push "\t\tbreak;"
     lines := lines.push "\t}"
   lines := lines ++ #["\t}", "\treturn T1K_RUNNING;", "}"]
@@ -691,12 +696,12 @@ def ctxType (w : Writer) (pre : String) : String :=
   let b := w.p.bounds
   let cell := 8
   wrapComment s!"The context of the program, all the memory it needs but its heap: \
-    at most {plural b.os "reference"} and {plural b.ws "word"} on its stacks, \
+    at most {plural b.os "object slot"} and {plural b.ws "word slot"} in its windows, \
     {plural b.rs "call"} deep, and {plural b.fs "byte"} of frames." ++ s!"
 typedef struct \{
 \tt1k_vm vm;
 \tvoid *os[{b.os + 1}];
-\tuint32_t ws[{b.ws + 1}];
+\tuint64_t ws[{b.ws + 1}];
 \tt1k_ret rs[{b.rs + 1}];
 \tt1k_cell fs[{(b.fs + cell - 1) / cell + 1}];
 } {pre}_ctx;"
@@ -793,7 +798,7 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
   -- and a program that allocates has both collectors: the portable one,
   -- and on Linux the concurrent one (unless T1K_NO_C4, which tests the
   -- other alone), which needs the C library's system interface.
-  let allocates := [Opc.new, .amake, .scat, .tostr].any p.used.contains
+  let allocates := [RO.new, .newk, .amake, .scat, .tostr].any p.used.contains
   -- What the runtime needs to know of the program, all of it here.
   let mut config := #[("T1K_RUNTIME", "1", "the runtime's own part of t1k.h"),
     ("T1K_INT_BITS", toString tg.intBits, "the width of std::int"),
@@ -829,10 +834,10 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
   for t in ← w.structOrder do
     out := out.push (← w.structDef t)
   -- The bytecode.
-  let num (o : Opc) : Nat := (p.used.findIdx? (· == o)).getD 0
+  let num (o : RO) : Nat := (p.used.findIdx? (· == o)).getD 0
   let (listing, size, notes) ← w.codeListing num
-  out := out.push s!"/* The bytecode: each instruction, its offset and what it does. */\n\
-    static const uint8_t t1k_code[{Nat.max 1 size}] = \{\n{listing}\n};"
+  out := out.push s!"/* The code: each instruction's words, its offset and what it does. */\n\
+    static const uint32_t t1k_code[{Nat.max 1 size}] = \{\n{listing}\n};"
   unless notes.isEmpty do
     out := out.push ("/* What the instructions that read references read, by offset: the VM\n" ++
       " * names it when there is nothing to read. */\n" ++
@@ -840,6 +845,14 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
       s!"static const t1k_note t1k_notes[{notes.size}] = \{\n" ++
       String.join ((notes.qsort (·.1 < ·.1)).toList.map fun (pc, what) =>
         s!"\t\{ .pc = {pc}, .what = {cString what} },\n") ++ "};")
+  unless p.origins.isEmpty do
+    out := out.push ("/* Code inlined from other functions: where each run of it, or of the\n" ++
+      " * code around it, starts, by offset, and whose code it is, which an error\n" ++
+      " * names. */\n" ++
+      s!"#define T1K_ORIGINS {p.origins.size}\n" ++
+      s!"static const t1k_origin t1k_origins[{p.origins.size}] = \{\n" ++
+      commented (p.origins.map fun (pc, f) =>
+        (s!"\{ .pc = {pc}, .fn = {f} },", cComment ((p.fns[f]?.map (·.name)).getD ""))) ++ "};")
   -- The tables: instances to initialise, reference slots, super-types,
   -- then the functions and the type descriptors that point into them.
   let mut inits : Array String := #[]
@@ -861,7 +874,7 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
     inits := t1
     let (t2, ss) := intern spans (f.spans.map fun sp => spanText sp.off sp.count sp.stride)
     spans := t2
-    let mut fs := [s!".code = {p.offsets[i]!}"]
+    let mut fs := [s!".code = {p.offsets[i]!}", s!".nr = {f.nr}"]
     if f.frameSize != 0 then fs := fs ++ [s!".frame = {f.frameSize}"]
     unless f.inits.isEmpty do
       fs := fs ++ [s!".ninits = {f.inits.size}", s!".inits = {ptr "t1k_inits" is f.inits.size}"]
@@ -925,7 +938,7 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
     out := out.push ("/* Super-types, for subtype?, by index in t1k_types. */\n" ++
       s!"static const uint32_t t1k_supers[{supers.size}] = " ++
       (CInit.group (supers.toList.map fun x => (none, .leaf x))).render 0 40 ++ ";")
-  out := out.push ("/* The functions: where their code starts, their frames. */\n" ++
+  out := out.push ("/* The functions: where their code starts, their windows, their frames. */\n" ++
     s!"static const t1k_fn t1k_fns[{p.fns.size}] = \{\n" ++ commented fnRows ++ "};")
   out := out.push ("/* The types the program has instances or values of. */\n" ++
     s!"static const t1k_type t1k_types[{p.types.size}] = \{\n" ++
@@ -954,15 +967,20 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
     commented entryRows ++ "};")
   let externs := w.usedExterns
   unless externs.isEmpty do
-    out := out.push "static int t1k_extern_call(t1k_vm *vm, uint32_t e);"
+    out := out.push "static int t1k_extern_call(t1k_vm *vm, uint32_t e, void **r, uint64_t *w);"
   -- The VM: a function per instruction the program uses, defined by the
   -- runtime, in a table by opcode, through which each calls the next.
-  let opFn (o : Opc) : String := s!"t1k_op_{o.name.toLower}"
+  let opFn (o : RO) : String := s!"t1k_op_{o.name.toLower}"
   out := out.push ("/* The instructions the program uses: a function each (rt/vm.c), by opcode. */\n" ++
     String.join (p.used.toList.map fun o => s!"static t1k_op {opFn o};\n") ++
     s!"static t1k_op *const t1k_ops[{p.used.size}] = \{\n" ++
     String.join (p.used.toList.map fun o => s!"\t{opFn o},\n") ++ "};")
   out := out.push rt.vm
+  -- The functions of the opcodes of the runtime's families it uses.
+  let defs := p.used.toList.filterMap RO.family?
+  unless defs.isEmpty do
+    out := out.push ("/* The instructions the program uses of the runtime's families (rt/vm.c). */\n" ++
+      "\n".intercalate defs)
   -- The host interface: the context, the externs, the descriptor.
   out := out.push (heading "The host interface.")
   out := out.push (w.ctxType pre)
@@ -982,7 +1000,8 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
     (p.fns.toList.map (·.name)))
   out := out.push (s!"static int\nt1k_program_init(t1k_vm *vm, const t1k_config *config)\n\{\n" ++
     s!"\t{pre}_ctx *ctx = ({pre}_ctx *)(void *)vm;\n\n" ++
-    s!"\treturn t1k_vm_init(vm, &{pre}_program, config, ctx->os, ctx->ws, ctx->rs, ctx->fs);\n}")
+    s!"\treturn t1k_vm_init(vm, &{pre}_program, config, ctx->os, \
+      (uint32_t)(sizeof ctx->os / sizeof *ctx->os), ctx->ws, ctx->rs, ctx->fs);\n}")
   let fields : List (String × String) := [
     ("abi", "T1K_ABI"), ("name", cString pre), ("ctx_size", s!"sizeof({pre}_ctx)"),
     ("nentries", toString p.entries.size), ("entries", "t1k_entry_names"),

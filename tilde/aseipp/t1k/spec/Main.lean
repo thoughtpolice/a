@@ -201,7 +201,10 @@ def buildC (o : Options) (c : String) (object : Bool) (out : System.FilePath) : 
   try
     let src := dir / "prog.c"
     IO.FS.writeFile src c
-    let args := ccArgs ++ ["-std=c11", "-O2"] ++ (if object then ["-c"] else []) ++
+    -- The VM's instructions are leaves (each ends in a tail call): they need
+    -- no frame pointer, which every other function keeps.
+    let args := ccArgs ++ ["-std=c11", "-O2", "-momit-leaf-frame-pointer"] ++
+      (if object then ["-c"] else []) ++
       [src.toString, "-o", out.toString]
     let r ← IO.Process.output { cmd := cc, args := args.toArray }
     unless r.stdout.isEmpty do IO.print r.stdout

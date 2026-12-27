@@ -6,31 +6,35 @@ import T1k.Analysis.Flow
 import T1k.Gen.Asm
 import T1k.Gen.Image
 import T1k.Gen.Layout
+import T1k.Gen.Reg
+import T1k.Gen.Opt
 
 /-!
 # Instruction selection
 
-Turns the analysed call graph into compiled functions for the threaded VM
-(`docs/design.md`, section 6.2). The analysis gives, for every opcode of
+Turns the analysed call graph into compiled functions for the register VM
+(`docs/design.md`, section 6.2): stack code, which `lower` (`Reg.lean`)
+turns into register code. The analysis gives, for every opcode of
 every node, the abstract stack and locals it runs with, hence the storage
 class of each slot; selection picks the instructions for that shape:
 
-* a stack word becomes one permutation per physical stack (`OPERM`,
-  `WPERM`), or nothing, when it only exchanges references with integers;
+* a stack word becomes one permutation per stack (`OPERM`, `WPERM`), or
+  nothing, when it only exchanges references with integers, which
+  lowering turns into nothing at all;
 * a call with one target becomes `CALL` of the compiled function of the
   child node, or the instructions of the primitive it resolves to;
-* each local gets a frame slot of its class.
+* each local gets a slot of its class; local instances and arrays, a place
+  in the frame of bytes.
 
 Nodes are compiled in the analysis's order, reversed: the nodes a node
 calls first. A node whose compiled code and frame are identical
 to an earlier one's reuses that function: this is all the merging there
 is, so merging never adds run-time dispatch.
 
-The bounds of the stacks come from the same states: a node's states hold
-its part of the stack, over what its callers keep below what they give it,
-so the deepest stack along the longest path to each node bounds the data
-stacks, and the longest path and the frame sizes along it bound the return
-and frame stacks.
+The bounds come from the register code: where each function's windows
+start at most, along the call chains (its caller's start plus its call's
+first argument), and their sizes bound the slots; the longest chain and
+the frame sizes along it bound the return stack and the frames.
 -/
 
 namespace T1k.Gen
@@ -60,25 +64,36 @@ structure Span where
   stride : Nat
   deriving DecidableEq, Hashable, Repr, Inhabited
 
-/-- A compiled function. -/
+/-- A compiled function: its register code (`Reg.lean`), the sizes of its
+windows of object and word slots, its parameters and results of each
+kind, and its frame of bytes for local instances and arrays, with the
+headers its prologue writes and its references. -/
 structure CFn where
   name : String
-  code : Array Instr
+  code : Array RInstr
+  nr : Nat
+  nw : Nat
+  npr : Nat
+  npw : Nat
+  nrr : Nat
+  nrw : Nat
   frameSize : Nat
   inits : Array Init
   spans : Array Span
   deriving DecidableEq, Hashable, Repr, Inhabited
 
-/-- Where a node keeps its locals: the class and offset of each local
-variable (`none` if it is never written), and the offsets of its local
-instances and arrays. -/
+/-- Where a node keeps its locals: the class and slot of each local
+variable (`none` if it is never written), its locals of each kind, and
+the offsets of its local instances and arrays in its frame of bytes. -/
 structure Frame where
   locals : Array (Option (Sto × Nat))
+  nlr : Nat
+  nlw : Nat
   embeds : Array Nat
   arrays : Array Nat
   size : Nat
   inits : Array Init
-  /-- Reference locals and local arrays of references. -/
+  /-- Local arrays of references. -/
   spans : Array Span
   deriving Inhabited
 
@@ -149,15 +164,10 @@ def classOf (s : ASet) : Sto :=
 def frameAlign (tg : Target) : Nat :=
   [tg.ptrAlign, tg.align32, tg.align64].foldl Nat.max 1
 
-/-- The low `bits` bits of `v`, read as a signed number. -/
-def signedBits (bits : Nat) (v : Int) : Int :=
-  let r := v % (2 ^ bits : Int)
-  if r ≥ 2 ^ (bits - 1) then r - 2 ^ bits else r
-
-/-- The instruction that pushes the integer `v` of class `s`. -/
+/-- The instruction that pushes the integer `v` of class `s`: its 64 bits
+in a word slot, wrapped to the class and extended. -/
 def lit (tg : Target) (s : Sto) (v : Int) : Instr :=
-  if (s.cells tg).2 == 2 then .op .lit2 [zigzag (signedBits 64 v)]
-  else .op .lit [zigzag (signedBits 32 v)]
+  .op .lit [zigzag (signedBits 64 (canonical tg s v))]
 
 /-- The number a restricted value stands for. -/
 def valueNum : Value → Option Int
@@ -528,9 +538,16 @@ def frameOf (x : Node) : GenM Frame := do
           | some k' =>
             if k != k' then throw s!"local {i} of {c.name} holds values of different storage classes"
   let L := (← get).L
-  let mut items : Array (Nat × Nat) := cls.map fun
-    | some k => (k.size tg, k.align tg)
-    | none => (0, 1)
+  -- Locals: the slots of their class, in order.
+  let mut nlr := 0
+  let mut nlw := 0
+  let mut locals : Array (Option (Sto × Nat)) := #[]
+  for k? in cls do
+    match k? with
+    | some .ref => locals := locals.push (some (.ref, nlr)); nlr := nlr + 1
+    | some k => locals := locals.push (some (k, nlw)); nlw := nlw + 1
+    | none => locals := locals.push none
+  let mut items : Array (Nat × Nat) := #[]
   for t in c.embedTypes do
     items := items.push (← liftE (L.instanceSize t))
   let mut strides : Array Nat := #[]
@@ -541,11 +558,9 @@ def frameOf (x : Node) : GenM Frame := do
     strides := strides.push sz
     items := items.push (la.len * sz, al)
   let lay := pack items
-  let nl := cls.size
   let ne := c.embedTypes.size
-  let locals := (List.range nl).toArray.map fun i => cls[i]!.map (·, lay.offsets[i]!)
-  let embeds := (List.range ne).toArray.map fun i => lay.offsets[nl + i]!
-  let arrays := (List.range c.arrays.size).toArray.map fun a => lay.offsets[nl + ne + a]!
+  let embeds := (List.range ne).toArray.map fun i => lay.offsets[i]!
+  let arrays := (List.range c.arrays.size).toArray.map fun a => lay.offsets[ne + a]!
   -- Headers to write: local instances, and the elements of arrays of them.
   let mut inits : Array Init := #[]
   for i in [0:ne] do
@@ -558,13 +573,11 @@ def frameOf (x : Node) : GenM Frame := do
       discard <| typeIndex la.elem
       inits := inits.push { off := arrays[a]!, ty := la.elem, count := la.len, stride := strides[a]! }
   let mut spans : Array Span := #[]
-  for (slot : Option (Sto × Nat)) in locals do
-    if let some (.ref, off) := slot then spans := spans.push { off, count := 1, stride := 0 }
   for a in [0:c.arrays.size] do
     let la := c.arrays[a]!
     if !la.embedded && Sto.ofType la.elem == .ref then
       spans := spans.push { off := arrays[a]!, count := la.len, stride := tg.ptrBytes }
-  return { locals, embeds, arrays, size := roundUp lay.size (frameAlign tg), inits, spans }
+  return { locals, nlr, nlw, embeds, arrays, size := roundUp lay.size (frameAlign tg), inits, spans }
 
 /-- The composition of two permutations of one stack (`OPERM`, `WPERM`):
 each takes `n` cells and leaves those of its list, numbered from the
@@ -625,6 +638,47 @@ def Bounds.max (a b : Bounds) : Bounds :=
   { os := Nat.max a.os b.os, ws := Nat.max a.ws b.ws, rs := Nat.max a.rs b.rs,
     fs := Nat.max a.fs b.fs }
 
+/-- The locals every path to each opcode has written (`none` where no path
+reaches): a forward dataflow over the code, meeting by intersection. -/
+def definitelyAssigned (ops : Array Op) (n : Nat) : Array (Option (Array Bool)) := Id.run do
+  let mut at_ : Array (Option (Array Bool)) := Array.replicate ops.size none
+  if ops.size == 0 then return at_
+  at_ := at_.set! 0 (some (Array.replicate n false))
+  let mut work : List Nat := [0]
+  for _ in [0:ops.size * (n + 2) + 2] do
+    match work with
+    | [] => break
+    | pc :: rest =>
+      work := rest
+      let some set := at_[pc]! | continue
+      let op := ops[pc]!
+      let out := match op with
+        | .putLocal i _ => if i < n then set.set! i true else set
+        | _ => set
+      let succs := (match op with
+        | .jump t | .jumpIf t | .jumpIfNot t => [t]
+        | _ => []) ++ (if op.mayFallThrough pc then [pc + 1] else [])
+      for t in succs do
+        if t < ops.size then
+          let merged := match at_[t]! with
+            | none => out
+            | some old => (List.range n).toArray.map fun i => old[i]! && out[i]!
+          if at_[t]! != some merged then
+            at_ := at_.set! t (some merged)
+            work := t :: work
+  return at_
+
+/-- The labels that jumps and type cases name. -/
+def jumpTargets (code : Array Instr) : List Nat :=
+  code.toList.flatMap fun
+    | .jump _ t => [t]
+    | .tcase _ cs => cs.map (·.2)
+    | _ => []
+
+/-- The objects and words of an abstract stack. -/
+def classCounts (st : AStack) : Nat × Nat :=
+  st.foldl (fun (r, w) s => if classOf s == .ref then (r + 1, w) else (r, w + 1)) (0, 0)
+
 /-- Compiles the nodes of one call graph, those `order` lists, each before
 those it calls; returns the compiled function of its entry point and the
 bounds it needs. -/
@@ -649,43 +703,100 @@ def genTree (nodes : Array Node) (order : Array NodeId) : GenM (Nat × Bounds) :
         -- into whatever follows: a trap stops it instead.
         if op.mayFallThrough pc && (x.states[pc + 1]?.getD none).isNone then
           code := code.push (.op .trap [])
-    let f ← addFn { name := x.code.name, code := mergePerms code, frameSize := frame.size,
+    let stackCode := mergePerms code
+    -- A word local some path reads before writing (`local x u16 end`)
+    -- reads zero: such locals start at zero, as frames of bytes do. Object
+    -- slots start null anyway.
+    let assigned := definitelyAssigned x.code.ops frame.locals.size
+    let mut zeroing : Array Instr := #[]
+    for i in [0:frame.locals.size] do
+      if let some (sto, slot) := frame.locals[i]! then
+        if sto != .ref then
+          let readsUnwritten := (List.range x.code.ops.size).any fun pc =>
+            match x.code.ops[pc]!, assigned[pc]? with
+            | .getLocal j, some (some set) => j == i && !(set[i]?.getD false)
+            | _, _ => false
+          if readsUnwritten then zeroing := zeroing ++ #[.op .lit [0], .op .lput [sto.code, slot]]
+    -- Its parameters are the stack it starts with; its results, what the
+    -- lowering finds at its returns.
+    let entry := ((x.states[0]?.getD none).map (·.stack)).getD x.key
+    let (npr, npw) := classCounts entry
+    let s ← get
+    let fns := s.fns
+    let m := s.m
+    let lin : LowerIn :=
+      { tg, s0r := frame.nlr, s0w := frame.nlw, npr, npw,
+        sig := fun f => match fns[f]? with
+          | some g => (g.npr, g.npw, g.nrr, g.nrw)
+          | none => (0, 0, 0, 0)
+        frame := fun f => match fns[f]? with
+          | some g => g.frameSize != 0
+          | none => false
+        ext := fun e => match m.externs[e]? with
+          | some ex => (ex.params.toList.map (Sto.ofType · == .ref),
+                        ex.results.toList.map (Sto.ofType · == .ref))
+          | none => ([], [])
+        framed := frame.size != 0
+        targets := jumpTargets stackCode
+        expect := fun l => if l < x.code.ops.size then
+            (x.states[l]?.getD none).map (classCounts ·.stack)
+          else none
+        rets := x.ret.map classCounts }
+    let rf ← match lower lin (zeroing ++ stackCode) with
+      | .ok rf => pure rf
+      | .error e => throw s!"in {x.code.name}: {e}"
+    -- The code of small callees instead of their calls (Opt.lean), then
+    -- what that and lowering leave cleaned up.
+    let callee (g : Nat) : Option Inlinee := match fns[g]? with
+      | some cf =>
+        if cf.frameSize == 0 && inlineSize cf.code ≤ inlineLimit then
+          some { code := cf.code, nr := cf.nr, nw := cf.nw }
+        else none
+      | none => none
+    let (inlined, nr, nw) := inlineCalls callee rf.code rf.nr rf.nw
+    let counts (ps : List Bool) : Nat × Nat := (ps.countP id, ps.length - ps.countP id)
+    let sg : Sigs :=
+      { call := lin.sig,
+        ext := fun e => let (ps, rs) := lin.ext e; let (a, b) := counts ps; let (c, d) := counts rs
+                        (a, b, c, d),
+        rets := (rf.nrr, rf.nrw) }
+    let regCode := optimize sg inlined nr nw
+    let (nr, nw) := windows sg regCode (npr, npw)
+    let f ← addFn { name := x.code.name, code := regCode, nr, nw, npr, npw,
+                    nrr := rf.nrr, nrw := rf.nrw, frameSize := frame.size,
                     inits := frame.inits, spans := frame.spans }
     nodeFn := nodeFn.set! i (some f)
-  -- Bounds, along the longest path to each node, the callers first: the
-  -- deepest return stack, the largest sum of frames, and the deepest data
-  -- stacks, a node's own (its states hold only its part) over the cells its
-  -- callers keep below what they give it.
+  -- Bounds, along the call chains from the entry point, callers first (a
+  -- callee was compiled before any function that calls it, so it has the
+  -- lower index): where each function's windows start at most, which is
+  -- where a caller's starts plus the slot of its call's first argument;
+  -- how deep it is called; and the bytes of the frames under it.
   let fns := (← get).fns
-  let size (i : Nat) : Nat := match nodeFn[i]!.bind (fns[·]?) with
-    | some f => f.frameSize
-    | none => 0
-  let cells (stack : AStack) : Nat × Nat := stack.foldl (fun (o, w) s =>
-    let (co, cw) := (classOf s).cells tg
-    (o + co, w + cw)) (0, 0)
+  let n := fns.size
+  let rootFn := ((order[0]?.bind (nodeFn[·]!)).getD 0)
+  let mut baseR : Array Nat := Array.replicate n 0
+  let mut baseW : Array Nat := Array.replicate n 0
+  let mut depth : Array Nat := Array.replicate n 0
+  let mut frames : Array Nat := Array.replicate n 0
+  let mut live : Array Bool := Array.replicate n false
   let mut b : Bounds := {}
-  let mut depth : Array Nat := Array.replicate nodes.size 0
-  let mut frames : Array Nat := Array.replicate nodes.size 0
-  let mut base : Array (Nat × Nat) := Array.replicate nodes.size (0, 0)
-  if let some root := order[0]? then
-    depth := depth.set! root 1
-    frames := frames.set! root (size root)
-  for i in order do
-    let x := nodes[i]!
-    let (bo, bw) := base[i]!
-    b := b.max { rs := depth[i]!, fs := frames[i]! }
-    for st? in x.states do
-      if let some st := st? then
-        let (o, w) := cells st.stack
-        b := b.max { os := bo + o, ws := bw + w }
-    for ((pc, _), k) in x.children do
-      let some st := x.states[pc]?.getD none | continue
-      let (o, w) := cells (st.stack.drop nodes[k]!.key.length)
-      let (ko, kw) := base[k]!
-      base := base.set! k (Nat.max ko (bo + o), Nat.max kw (bw + w))
-      depth := depth.set! k (Nat.max depth[k]! (depth[i]! + 1))
-      frames := frames.set! k (Nat.max frames[k]! (frames[i]! + size k))
-  return (((order[0]?.bind (nodeFn[·]!)).getD 0), b)
+  if rootFn < n then
+    live := live.set! rootFn true
+    depth := depth.set! rootFn 1
+    frames := frames.set! rootFn fns[rootFn]!.frameSize
+  for j in (List.range (rootFn + 1)).reverse do
+    unless live[j]?.getD false do continue
+    let f := fns[j]!
+    b := b.max { os := baseR[j]! + f.nr, ws := baseW[j]! + f.nw, rs := depth[j]!, fs := frames[j]! }
+    for ins in f.code do
+      if let .i o [.r br, .w bw, _, .fnAt g] _ := ins then
+        if (o == .call || o == .callf) && g < n then
+          live := live.set! g true
+          baseR := baseR.set! g (Nat.max baseR[g]! (baseR[j]! + br))
+          baseW := baseW.set! g (Nat.max baseW[g]! (baseW[j]! + bw))
+          depth := depth.set! g (Nat.max depth[g]! (depth[j]! + 1))
+          frames := frames.set! g (Nat.max frames[g]! (frames[j]! + fns[g]!.frameSize))
+  return (rootFn, b)
 
 /-- A compiled program, ready to be written as C. -/
 structure Program where
@@ -695,10 +806,15 @@ structure Program where
   entries : Array (String × Nat)
   fns : Array CFn
   /-- The opcodes the program uses, in the order that numbers them. -/
-  used : Array Opc
-  code : ByteArray
-  /-- Where each function starts in `code`. -/
+  used : Array RO
+  /-- The register code, in 32-bit words. -/
+  code : Array UInt32
+  /-- Where each function starts in `code`, in words. -/
   offsets : Array Nat
+  /-- Where code inlined from another function starts, and where the code
+  around it goes on, by offset, with the function the code is from; for
+  errors, which name it. -/
+  origins : Array (Nat × Nat)
   consts : Array Const
   /-- The descriptor table: every type with instances at run time, and the
   types of `CONST`s. -/
@@ -761,15 +877,44 @@ def generate (entries : Array (String × Analysis.Result)) : Except String Progr
     closeTypes img
     return (r, img)
   let (((roots, bounds), image), s) ← withData.run { m, L }
-  let used := (Opc.all.filter fun o =>
-    s.fns.any fun f => f.code.any (·.opc? == some o)).toArray
-  let num (o : Opc) : Nat := (used.findIdx? (· == o)).getD 0
-  let mut code := ByteArray.empty
+  -- Jumps take their long forms where they must, then the opcodes left are
+  -- numbered, in the order of `RO.all`.
+  let fns ← s.fns.mapM fun f => do
+    let asm : Array (RInstr × Nat × List UInt32) ← assembleR RO.rank f.code
+    return { f with code := asm.map (·.1) }
+  let used := (RO.all.filter fun o => fns.any fun f => f.code.any (·.op? == some o)).toArray
+  unless used.size ≤ 256 do throw s!"the program uses {used.size} opcodes: the VM numbers 256"
+  let num (o : RO) : Nat := (used.findIdx? (· == o)).getD 0
+  -- Where each function starts, then its words, calls knowing where.
   let mut offsets := #[]
-  for f in s.fns do
-    offsets := offsets.push code.size
-    code := code ++ (← assemble num f.code)
-  return { m, L, entries := roots, fns := s.fns, used, code, offsets, consts := s.consts,
+  let mut at_ := 0
+  for f in fns do
+    offsets := offsets.push at_
+    at_ := at_ + (f.code.map RInstr.length).foldl (· + ·) 0
+  let fnOff (g : Nat) : Nat := offsets[g]?.getD 0
+  let mut code : Array UInt32 := #[]
+  let mut points : Array (Nat × Nat) := #[]
+  for fi in [0:fns.size] do
+    let base := offsets[fi]!
+    let fend := base + (fns[fi]!.code.map RInstr.length).foldl (· + ·) 0
+    -- The functions whose code is inlined around the instruction, inner
+    -- first. A point at the function's end is the next one's start.
+    let mut inside : List Nat := []
+    for (ins, off, ws) in ← assembleR num fns[fi]!.code fnOff do
+      match ins with
+      | .inl g =>
+        inside := g :: inside
+        if base + off < fend then points := points.push (base + off, g)
+      | .inlEnd =>
+        inside := inside.tail
+        if base + off < fend then points := points.push (base + off, inside.head?.getD fi)
+      | _ => pure ()
+      for w in ws do code := code.push w
+  -- Of the points at one offset, the last says what follows.
+  let origins := (List.range points.size).toArray.filterMap fun i =>
+    if (points[i + 1]?.map fun (o : Nat × Nat) => o.1) == some points[i]!.1 then none
+    else some points[i]!
+  return { m, L, entries := roots, fns, used, code, offsets, origins, consts := s.consts,
            types := s.types, image, bounds }
 
 end T1k.Gen

@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# CHECK: 7
+# CHECK-NEXT: true
+# CHECK-NEXT: 1
+# CHECK-NEXT: false
+
+# Found by the fuzzer (fuzz/fuzz.sh), seed 7214, reduced: a branch on the
+# negation of a local. Compiled, the branch takes the negation into its
+# condition, and took in the negation that computed the local as well, as
+# if the local were a temporary nothing reads again; the local lost its
+# value. So did a comparison assigned to a local, then branched on.
+
+: negated () false not ->{ v } v not if 0u16 else 7u16 then println  v println ;
+: compared (int) 3 < ->{ c } c if 0 else 1 then println  c println ;
+: main () negated 5 compared ;
+main

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>/dev/null | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && not %t 2>/dev/null | FileCheck %s --match-full-lines
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s --check-prefix=ERR
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s --check-prefix=ERR
+# CHECK: 4294967295
+# CHECK-NEXT: -1
+# CHECK-NEXT: 255
+# ERR: overflow in conversion of 18446744073709551615 to std::int
+
+# Found by the fuzzer (fuzz/fuzz.sh), seed 1210, reduced: converting a
+# constant u64 the compiler knows, which it folds. Its 64 bits read as a
+# signed number are -1, which would fit std::int; as a u64 it does not,
+# and the conversion aborts, in compiled code too.
+
+: main ()
+    18446744073709551615u64 ^u32 println
+    18446744073709551615u64 ^i64 println
+    18446744073709551615u64 ^u8 println
+    18446744073709551615u64 ^int println ;
+start main

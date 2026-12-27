@@ -10,9 +10,12 @@
  * an argument N, both collect every N allocations, checking their heaps.
  */
 
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "gc-embed.h"
 
@@ -62,6 +65,26 @@ start(struct prog *p, size_t limit, unsigned workers)
 	p->done = 0;
 }
 
+/*
+ * What the heap went through, once it has collected: a cycle the program
+ * asked for may start after the program ends, which a busy machine makes
+ * likely, as the collector runs on threads of its own; a second at most.
+ */
+static void
+stats_after_a_cycle(struct prog *p, t1k_heap_stats *s)
+{
+	struct timespec ms = { 0, 1000 * 1000 };
+	int i;
+
+	for (i = 0; i < 1000; i++) {
+		t1k_stats(&p->ctx.vm, s);
+		if (s->collections) {
+			return;
+		}
+		nanosleep(&ms, 0);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -81,8 +104,8 @@ main(int argc, char **argv)
 	}
 	fwrite(a.out, 1, a.len, stdout);
 	printf("host: the same output: %s\n", a.len == b.len && memcmp(a.out, b.out, a.len) == 0 ? "yes" : "no");
-	t1k_stats(&a.ctx.vm, &sa);
-	t1k_stats(&b.ctx.vm, &sb);
+	stats_after_a_cycle(&a, &sa);
+	stats_after_a_cycle(&b, &sb);
 	printf("host: collected: %s, %s\n", sa.collections ? "yes" : "no", sb.collections ? "yes" : "no");
 	printf("host: limits: %zu MiB, %s\n", sa.limit >> 20, sb.limit > sa.limit ? "more" : "no more");
 	printf("host: workers: %u, %s\n", sa.workers, sb.workers >= 1 ? "some" : "none");

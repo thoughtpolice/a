@@ -6,5 +6,5 @@
 
 # What memory/copy-array.t1 compiles to.
 # The element size: 4 bytes for an int, 8 for a point.
-# CHECK: /* [[#]] ACOPY 4 */
-# CHECK: /* [[#]] ACOPY 8 */
+# CHECK: /* [[#]] ACOPY r[[#]] r[[#]] 4 */
+# CHECK: /* [[#]] ACOPY r[[#]] r[[#]] 8 */

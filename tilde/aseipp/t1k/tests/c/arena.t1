@@ -5,8 +5,8 @@
 # REQUIRES: compile
 
 # What memory/arena.t1 compiles to.
-# CHECK: /* [[#]] NEWIN */
-# CHECK: /* [[#]] MAKEIN */
+# CHECK: /* [[#]] NEWIN r[[#]] r[[#]] r[[#]] */
+# CHECK: /* [[#]] MAKEIN r[[#]] w[[#]] r[[#]] */
 # The arena's descriptor: its 256 bytes after a header and a count, 8 in
 # all on a 32-bit target.
 # CHECK:      .kind = T1K_KIND_ARENA, .size = 264,

@@ -448,30 +448,38 @@ the C ABI is a compile-time error rather than a corrupted heap. Objects
 created at interpretation time and reachable from compiled code become
 `const` C initializers of those layouts (ROM).
 
-### 6.2 The threaded VM
+### 6.2 The register VM
 
-The VM runs bytecode: one-byte opcodes, operands as 7-bit varints (as
-the bootstrap planned), relative jumps, and calls by function index
-through a table that gives each compiled function's entry point and
-frame. Each instruction is a C function that ends with a guaranteed tail
-call of the next instruction's (`musttail`), so that the instruction
-pointer and the stacks stay in registers (vm.md, "Running"). Its state:
+The VM runs register code (vm.md): 32-bit instructions, an opcode byte
+and operand bytes that name slots, with words after them for what does not
+fit, relative jumps, and calls by function index through a table that
+gives each compiled function's entry point, window and frame. Each
+instruction is a C function that ends with a guaranteed tail call of the
+next instruction's (`musttail`, with clang's `preserve_none`), so that the
+machine's registers stay in registers (vm.md, "Running"). Its state:
 
-- **Two data stacks.** The *object stack* holds references, the *word
-  stack* 32-bit cells (64-bit values take two). The generator knows the
-  storage class of every slot, so a stack word such as `swap` becomes one
-  permutation per stack (or nothing, when it exchanges a reference and an
-  integer), and a garbage collector will find every reference on the
-  object stack without stack maps.
-- **A return stack** of return addresses and frame pointers, and a
-  **frame stack**. Each compiled function has a fixed frame (its locals,
-  local instances and local arrays), zeroed when it is entered, after
-  which the headers of its instances are written.
+- **Two arrays of slots.** Object slots hold references, word slots
+  64-bit integers, each restricted class in one canonical form, zero- or
+  sign-extended. Each function has a window of each: its locals, then a
+  slot for each position of its stack. The generator knows the storage
+  class of every slot, and where each value of the stack is, so a stack
+  word such as `swap` costs nothing, a local is read where it is, and a
+  garbage collector finds every reference in the object windows without
+  stack maps. A callee's windows start at its first argument, and it
+  returns its results in its first slots, so a call copies nothing.
+- **A return stack** of return addresses, windows and frames, and a
+  **frame of bytes** for each function with local instances or local
+  arrays, zeroed when it is entered, after which the headers of its
+  instances are written.
 - The **sizes** of all four are bounds computed from the call graph, along
-  the longest path to each node: the deepest stack of any state over what
-  the callers keep below, the length of the path, and the largest sum of
-  frame sizes along it. A compiled program therefore needs a
-  context of fixed size, known when it is compiled.
+  the longest path to each function: where its windows start at most and
+  their sizes, the length of the path, and the largest sum of frame sizes
+  along it. A compiled program therefore needs a context of fixed size,
+  known when it is compiled.
+
+The register code comes from the stack code that selection writes, which
+lowering runs on a virtual stack of locations (vm.md, "Register code");
+the stack code remains the generator's intermediate form.
 
 The call graph has a node per function and context; **merging** turns it
 back into functions. Nodes of the same function whose generated code is identical

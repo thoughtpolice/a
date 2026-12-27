@@ -20,7 +20,7 @@
 # CHECK-NEXT: host: interrupted before starting: forgotten
 # CHECK-NEXT: host: interrupted before running: at its first step, then done
 # CHECK-NEXT: host: spinning: interrupted from another thread
-# CHECK-NEXT: host: failing: T1K_ERR_FAIL (the host asked for it in def::fails)
+# CHECK-NEXT: host: failing: T1K_ERR_FAIL (the host asked for it in def::refuse)
 # CHECK-NEXT: host: no externs: T1K_ERR_EXTERN (def::tick: the host gave no C function tick)
 # CHECK-NEXT: host: finished with: T1K_BAD_STATE, T1K_ERR_STATE (finished with (t1k_fini))
 # CHECK-NEXT: host: another program, sensor: T1K_ERR_EXTERN (def::sensor-read: the host gave no C function sensor_read)
@@ -33,7 +33,8 @@
 # a budget of steps, which changes where it stops but not what it does;
 # interrupts, from an extern, before a run, and from another thread, also
 # under ThreadSanitizer; failures and their codes, the program's own and
-# an extern the host did not give.
+# an extern the host did not give, and where the program failed: in the
+# function it was written in, though its code is inlined in another.
 
 extern tick ( int -- ) "tick"
 
@@ -50,4 +51,5 @@ extern tick ( int -- ) "tick"
 : main () 10 count-to ;
 : count () 1000 count-to ;
 : spin () begin true while repeat ;
-: fails () "the host asked for it" fail ;
+: refuse (string) fail ;
+: fails () "the host asked for it" refuse ;

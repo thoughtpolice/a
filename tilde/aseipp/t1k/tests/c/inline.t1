@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %s
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=SMALL
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=BIG
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=FRAME
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=NESTED
+# RUN: %t1k %s | FileCheck %s --match-full-lines --check-prefix=OUT
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines --check-prefix=OUT
+# REQUIRES: compile
+
+# Calls of small functions are replaced with their code (docs/vm.md,
+# "Register code"; spec/T1k/Gen/Opt.lean). A callee's window starts at its
+# first argument, so its code runs in its caller's window as it is, its
+# slots moved up to there: here, the second copy of the point goes to slot
+# 1 for the call, which then reads it in slot 0, where it already is, and
+# the move goes.
+
+struct pt x int y int end
+: y-of (pt) y ;
+: twice-y (pt) dup y-of println y-of println ;
+# SMALL-LABEL: /* def::twice-y: {{.*}} */
+# SMALL-NEXT:  /* def::y-of, inlined: */
+# SMALL-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] FGET_I32 w0 r0 8 */
+# SMALL-NEXT:  /* end of def::y-of */
+# SMALL-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# SMALL-NEXT:  /* def::y-of, inlined: */
+# SMALL-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] FGET_I32 w0 r0 8 */
+# SMALL-NEXT:  /* end of def::y-of */
+# SMALL-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# SMALL-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
+
+# A function of more instructions than a call is worth stays one.
+: big (int)
+    dup println dup println dup println dup println dup println dup println
+    dup println dup println dup println dup println dup println dup println
+    dup println dup println dup println dup println dup println drop ;
+: call-big () 7 big ;
+# BIG-LABEL: /* def::call-big: {{.*}} */
+# BIG-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] KW w0 7 */
+# BIG-NEXT:  0x{{[0-9a-f]+}}, 0x{{[0-9a-f]+}}, /* [[#]] CALL r0 w0 0 [[#]] def::big */
+
+# So does one with a frame of bytes, which its call makes (CALLF) and its
+# return ends (RETF).
+: framed () local q && pt end q& x println ;
+: call-framed () framed ;
+# FRAME-LABEL: /* def::framed: {{.*}} */
+# FRAME:       0x{{[0-9a-f]+}}, /* [[#]] RETF */
+# FRAME-LABEL: /* def::call-framed: {{.*}} */
+# FRAME-NEXT:  0x{{[0-9a-f]+}}, 0x{{[0-9a-f]+}}, /* [[#]] CALLF r0 w0 1 [[#]] def::framed */
+
+# A callee's own calls were inlined first, and its returns jump past its
+# code; what an inlined function's code fails in is that function, which
+# t1k_origins says by offset.
+: sign (int) 0 < if "-" else "+" then ;
+: show-sign (int) sign println ;
+: both () -3 show-sign 4 show-sign ;
+# NESTED-LABEL: /* def::both: {{.*}} */
+# NESTED:       /* def::show-sign, inlined: */
+# NESTED-NEXT:  /* def::sign, inlined: */
+# NESTED:       /* end of def::sign */
+# NESTED-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN r0 10 ref */
+# NESTED-NEXT:  /* end of def::show-sign */
+# NESTED-LABEL: static const t1k_origin t1k_origins[{{[0-9]+}}] = {
+# NESTED:       { .pc = [[#]], .fn = [[#]] }, /* def::sign */
+# NESTED:       { .pc = [[#]], .fn = [[#]] }, /* def::show-sign */
+
+: main ()
+    pt new ->{ p }  1 p ->x  2 p ->y  p twice-y
+    call-big call-framed both ;
+start main
+
+# OUT:      2
+# OUT-NEXT: 2
+# OUT-NEXT: 7
+# OUT:      0
+# OUT-NEXT: -
+# OUT-NEXT: +

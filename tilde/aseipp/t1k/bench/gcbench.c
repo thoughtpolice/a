@@ -4,7 +4,7 @@
 /*
  * gcbench: a benchmark of T1K's two collectors (docs/gc.md), driving the
  * runtime directly from C as compiled code would (the write and load
- * barriers, safepoints, roots in the object stack), so that what it
+ * barriers, safepoints, roots in the object slots), so that what it
  * measures is the collectors rather than a program's interpretation.
  *
  *   gcbench WORKLOAD COLLECTOR HEAP THREADS ALLOC [LIVE]
@@ -66,11 +66,12 @@ static const t1k_type type_refs = {
 static const t1k_type type_bytes = {
 	.kind = T1K_KIND_ARRAY, .size = sizeof(t1k_array), .esize = 1, .name = "bytes"
 };
-/* The one function, whose frame holds nothing. */
-static const t1k_fn fns[1];
-
 enum { W_CHURN, W_LIVE, W_MIXED };
 enum { ROOTS = 8 };
+
+/* The one function, whose window holds the roots, of a program of one. */
+static const t1k_fn fns[1] = { { .nr = ROOTS } };
+static const t1k_program prog = { .nfns = 1 };
 
 typedef struct {
 	t1k_vm vm;
@@ -301,8 +302,11 @@ run(void *arg)
 	bench *b = (bench *)arg;
 	uint64_t t0;
 
+	/* The roots: the window of one function, as running. */
+	b->vm.program = &prog;
 	b->vm.os = b->os;
-	b->vm.osp = ROOTS;
+	b->vm.nos = ROOTS;
+	b->vm.status = T1K_RUNNING;
 	b->vm.fs = (unsigned char *)b->fs;
 	b->vm.rs = b->rs;
 	b->vm.fns = fns;

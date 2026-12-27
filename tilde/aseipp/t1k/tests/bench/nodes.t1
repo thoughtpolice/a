@@ -12,5 +12,5 @@
 # graph of depth 5 and fan-out 3 has a node per function, where it has 3^4
 # paths to its bottom.
 
-# SEARCH: def::main: accepted (143 functions, 455 call nodes)
+# SEARCH: def::main: accepted (142 functions, 454 call nodes)
 # GRAPH: def::main: accepted (22 functions, 22 call nodes)

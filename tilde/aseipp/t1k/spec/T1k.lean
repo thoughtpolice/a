@@ -12,6 +12,8 @@ import T1k.Gen.Asm
 import T1k.Gen.Emit
 import T1k.Gen.Image
 import T1k.Gen.Layout
+import T1k.Gen.Opt
+import T1k.Gen.Reg
 import T1k.Gen.Select
 import T1k.Heap
 import T1k.Interp

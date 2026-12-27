@@ -108,16 +108,22 @@ struct any-map <export> end
     m used& init? ifnot false ret then
     k m map-slot m used& @ ;
 
-# ( k m -- v ) The value of k; aborts if the map does not hold it.
+# ( k m -- v ) The value of k; aborts if the map does not hold it. The
+# slot is found once, as in get-or.
 : @ <export> (object any-map)
     ->{ k m }
-    k m @? ifnot "key not in map: " k to-string + fail then
-    k m map-slot m vals& @ ;
+    m used& init? if
+        k m map-slot ->{ i }
+        i m used& @ if i m vals& @ ret then
+    then
+    "key not in map: " k to-string + fail ;
 
 # ( d k m -- v ) The value of k, or d if the map does not hold it.
 : get-or <export> (object object any-map)
     ->{ d k m }
-    k m @? if k m map-slot m vals& @ else d then ;
+    m used& init? ifnot d ret then
+    k m map-slot ->{ i }
+    i m used& @ if i m vals& @ else d then ;
 
 # ( v k m -- ) Sets the value of k, without growing the tables.
 : map-insert (object object any-map)

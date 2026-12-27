@@ -122,9 +122,15 @@ struct op
     ofn fname
     oobj hobj
     ostr string
+    # A call's last resolution (machine.t1's resolve): the stamp and the key
+    # it was made under, and the function; no stamp is -1.
+    icstamp int
+    ickey int
+    icfn int
 end
 
-: op-new (int int int) ->{ c a b } op new ->{ o }  c o ->opc  a o ->oa  b o ->ob  o ;
+: op-new (int int int)
+    ->{ c a b } op new ->{ o }  c o ->opc  a o ->oa  b o ->ob  -1 o ->icstamp  o ;
 : op0 (int) 0 0 op-new ;
 : op1 (int int) 0 op-new ;
 

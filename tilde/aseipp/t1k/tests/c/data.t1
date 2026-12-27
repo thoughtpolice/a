@@ -32,8 +32,8 @@ start main
 # OUT-NEXT:39000
 
 # The instructions name the constants they push.
-# CHECK: [[#]], [[#]], /* [[#]] CONST "a\"b\\c ?\?( x\012" */
-# CHECK: [[#]], [[#]], /* [[#]] CONST "01234567890123456789012345678901..." */
+# CHECK: 0x{{[0-9a-f]+}}, /* [[#]] KR r[[#]] [[#]] "a\"b\\c ?\?( x\012" */
+# CHECK: 0x{{[0-9a-f]+}}, /* [[#]] KR r[[#]] [[#]] "01234567890123456789012345678901..." */
 
 # CHECK-LABEL: /* The objects the program was given when it was compiled, read-only. */
 # CHECK-NEXT: static const uint8_t t1k_data_[[#]][13] = "a\"b\\c ?\?( x\012";

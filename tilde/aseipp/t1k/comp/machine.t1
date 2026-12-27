@@ -59,6 +59,8 @@ struct world
     sr (hobj array)
     sp int
     marks (int list)
+    # The innermost stack's base: the last mark, or 0 (sbase).
+    stack-base int
     # The frames: those below fdepth are live.
     frames (frame list)
     fdepth int
@@ -161,7 +163,7 @@ end
 : push-ref (hobj bool world) ->{ r rdo w } rdo if k-ref-ro else k-ref then 0i64 r w vpush ;
 
 # The base of the innermost stack, and its depth.
-: sbase (world) ->{ w } w marks length 0 = if 0 else w marks length 1 - w marks @ then ;
+: sbase (world) stack-base ;
 : sdepth (world) ->{ w } w sp w sbase - ;
 
 : vpop (world)
@@ -190,7 +192,7 @@ end
     k top w sk ->@  x top w sw ->@  r top w sr ->@ ;
 
 # Nested stacks, for nested interpreters.
-: push-mark (world) ->{ w } w sp w marks push ;
+: push-mark (world) ->{ w } w sp w marks push  w sp w ->stack-base ;
 
 # ( w -- ks ws rs ) Ends the innermost stack, giving its values, bottom
 # first.
@@ -198,6 +200,7 @@ end
     ->{ w }
     w marks length 0 = if "no nested stack to end" w die then
     w marks pop ->{ b }
+    w marks length 0 = if 0 else w marks length 1 - w marks @ then w ->stack-base
     w sp b - ->{ n }
     n (u8 array) new make ->{ ks }  n (i64 array) new make ->{ ws }
     n (hobj array) new make ->{ rs }
@@ -595,11 +598,14 @@ end
 # edges, which only grow.
 : stamp (world) ->{ w } w wreg count w wtypes tcount + w wtypes edges + ;
 
-# ( f w -- fn ) Resolves a call through dispatch. What a call resolved to
-# stands while the stamp holds, by the types it looked at, packed in an int
-# when they are few (four at most, under 32767 types).
-: resolve (fname world)
-    ->{ f w }
+# ( o w -- fn ) Resolves the call opcode o through dispatch. What a call
+# resolved to stands while the stamp holds, by the types it looked at,
+# packed in an int when they are few (four at most, under 32767 types): in
+# the name's cache, and for the opcode's last types in the opcode itself,
+# which most calls find without a lookup (an inline cache).
+: resolve (op world)
+    ->{ o w }
+    o ofn ->{ f }
     w stamp ->{ st }
     f stamp st <> if  f cache clear  st f ->stamp  then
     f arity w sdepth min ->{ n }
@@ -607,14 +613,15 @@ end
     0 ->{ key }
     cacheable if
         n 0 do i  key 32768 * n 1 - i - w vpeek w vtype 1 + + ->key  loop
+        o icstamp st = if o ickey key = if o icfn ret then then
         -1 key f cache get-or ->{ hit }
-        hit 0 >= if hit ret then
+        hit 0 >= if  st o ->icstamp  key o ->ickey  hit o ->icfn  hit ret  then
     then
     n (int array) new make ->{ tys }
     n 0 do i  n 1 - i - w vpeek w vtype i tys ->@  loop
     f tys w wtypes resolve-call ->{ found msg }
     msg w check
-    cacheable if found key f cache ->@ then
+    cacheable if  found key f cache ->@  st o ->icstamp  key o ->ickey  found o ->icfn  then
     found ;
 
 # ----------------------------------------------------------------------------

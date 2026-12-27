@@ -27,7 +27,7 @@ p norm2 println          # 25
 A T1K program is a script: interpreting it defines types and functions, and
 may run arbitrary code while doing so, which is how syntax, generics and
 constant tables are built. Compiling it analyses everything reachable from
-the entry points and emits C for a small threaded VM: a coroutine whose
+the entry points and emits C for a small register VM: a coroutine whose
 memory is one context of fixed size, which suspends when it waits for
 input or output and resumes where it stopped.
 
@@ -42,7 +42,7 @@ input or output and resumes where it stopped.
   on, the contract between the implementations.
 - [docs/kernel-review.md](docs/kernel-review.md): whether the kernel can be
   simpler, natives and kernel both.
-- [docs/vm.md](docs/vm.md): the threaded VM's instructions and its host
+- [docs/vm.md](docs/vm.md): the register VM's instructions and its host
   interface.
 - [docs/selfhost.md](docs/selfhost.md): the plan for the self-hosted
   compiler, in [comp](comp).

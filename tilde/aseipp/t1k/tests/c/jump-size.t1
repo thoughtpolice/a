@@ -6,38 +6,30 @@
 # RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=GROWS
 # REQUIRES: compile
 
-# Backward jumps at the edge of one-byte displacements (docs/vm.md,
-# "Encoding"). Each loop's body is made of 4-byte instructions (LIT 1 and
-# PRINTLN int, 2 bytes each) and 2-byte calls. After 62 bytes, a two-byte
-# jump ends 64 bytes after the start: -64 is zigzag 127, one byte. After 64
-# bytes it would need -66, zigzag 131, two bytes, so the jump grows to
-# three bytes and its displacement to -67 (zigzag 133). The loops never
-# end, so this test only writes the C.
+# Backward jumps at the edge of 16-bit displacements (docs/vm.md,
+# "Encoding"), in words. Each loop's body is literals and prints, two words
+# each, which words generate when the loops are compiled, each literal
+# another, so that none is a value a slot already holds. After 16383 of
+# them, 32766 words, the jump back ends 32767 words after the start: -32767
+# fits. After 16384 it would need -32769, which does not, so the jump takes
+# its long form, a word of displacement after it, and the displacement is
+# -32770. The loops never end, so this test only writes the C.
 
-: spin62 ()
-    begin
-        1 println 1 println 1 println 1 println 1 println
-        1 println 1 println 1 println 1 println 1 println
-        1 println 1 println 1 println 1 println 1 println
-        nl
-    again ;
+: prints (int)
+    begin dup 0 > while dup literal "std::println" compile-call 1 - repeat drop ;
+: body16383 <immediate> () 16383 prints ;
+: body16384 <immediate> () 16384 prints ;
 
-: spin64 ()
-    begin
-        1 println 1 println 1 println 1 println 1 println
-        1 println 1 println 1 println 1 println 1 println
-        1 println 1 println 1 println 1 println 1 println
-        1 println
-    again ;
+: spin16383 () begin body16383 again ;
+: spin16384 () begin body16384 again ;
 
-: main () eof? if spin62 else spin64 then ;
+: main () eof? if spin16383 else spin16384 then ;
 start main
 
-# FITS-LABEL: /* def::spin62 */
-# FITS-NEXT:  [[#]], 2, /* [[#START:]] LIT 1 */
-# FITS:       [[#]], [[#]], /* [[#START+60]] CALL std::nl */
-# FITS-NEXT:  [[#]], 127, /* [[#START+62]] JMP [[#START]] */
+# FITS-LABEL: /* def::spin16383: {{.*}} */
+# FITS-NEXT:  0x{{[0-9a-f]+}}, /* [[#START:]] KW w0 16383 */
+# FITS:       0x800100{{[0-9a-f][0-9a-f]}}, /* [[#START+32766]] JMP [[#START]] */
 
-# GROWS-LABEL: /* def::spin64 */
-# GROWS-NEXT:  [[#]], 2, /* [[#START:]] LIT 1 */
-# GROWS:       [[#]], 129, 5, /* [[#START+64]] JMP [[#START]] */
+# GROWS-LABEL: /* def::spin16384: {{.*}} */
+# GROWS-NEXT:  0x{{[0-9a-f]+}}, /* [[#START:]] KW w0 16384 */
+# GROWS:       0x{{[0-9a-f]+}}, 0xffff7ffe, /* [[#START+32768]] JMPL [[#START]] */

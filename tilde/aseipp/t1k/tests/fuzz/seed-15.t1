@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
+# CHECK: 152411370
+# CHECK-NEXT: 0
+# CHECK-NEXT: 1
+# CHECK-NEXT: 65535
+
+# Found by the fuzzer (fuzz/fuzz.sh), seed 15, reduced: a word local that
+# `local` declares, read before anything writes it, reads zero. In compiled
+# code its word slot is not cleared on a call, unlike the object slots: the
+# compiler clears the locals some path reads before writing
+# (docs/vm.md), here in a window `dirty` has just filled.
+
+: dirty (int) ->{ x } x x * x + println ;
+: f () local v u16 end
+    v println  v ^u16 1u16 or println  65535u16 v ^u16 1u16 or / println ;
+: main () 12345 dirty f ;
+main

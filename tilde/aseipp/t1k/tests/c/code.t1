@@ -10,81 +10,84 @@
 # RUN: %{exe} %s && %t | FileCheck %s --check-prefix=OUT --match-full-lines
 # REQUIRES: compile
 
-# The bytecode (docs/vm.md, "Encoding"), as the C file lists it: each
-# instruction's bytes, then its offset and what it does. Operands are
-# varints, 7-bit groups with the most significant first; literals and
-# jump displacements are zigzag-encoded, and a displacement counts from
-# the end of its instruction.
+# The code (docs/vm.md, "Encoding"), as the C file lists it: each
+# instruction's 32-bit words, then its offset in words and what it does.
+# An instruction is an opcode byte and operand bytes, slots of the object
+# window (r) or the word window (w), with more words for what does not fit;
+# a displacement counts words from the end of its instruction.
 
 struct A end
 struct B end
 : show (A) drop "A" println ;
 : show (B) drop "B" println ;
 
-# Literals at the edges of each varint length, which the VM must decode
-# back.
+# Literals: 16 bits in the instruction itself, 32 in a word after it, 64 in
+# two. The VM reads them back.
 : lits ()
-    0 println  -1 println  63 println  64 println  150 println
-    -64 println  -65 println  -2147483648 println  2147483647 println ;
+    0 println  -1 println  32767 println  32768 println  -32768 println
+    -32769 println  -2147483648 println  2147483647 println
+    9223372036854775807u64 println ;
 # OUT:      0
 # OUT-NEXT: -1
-# OUT-NEXT: 63
-# OUT-NEXT: 64
-# OUT-NEXT: 150
-# OUT-NEXT: -64
-# OUT-NEXT: -65
+# OUT-NEXT: 32767
+# OUT-NEXT: 32768
+# OUT-NEXT: -32768
+# OUT-NEXT: -32769
 # OUT-NEXT: -2147483648
 # OUT-NEXT: 2147483647
+# OUT-NEXT: 9223372036854775807
 
-# LITS: /* def::lits */
-# LITS:      [[#]], 0, /* [[#]] LIT 0 */
-# LITS:      [[#]], 1, /* [[#]] LIT -1 */
-# LITS:      [[#]], 126, /* [[#]] LIT 63 */
-# LITS:      [[#]], 129, 0, /* [[#]] LIT 64 */
-# LITS:      [[#]], 130, 44, /* [[#]] LIT 150 */
-# LITS:      [[#]], 127, /* [[#]] LIT -64 */
-# LITS:      [[#]], 129, 1, /* [[#]] LIT -65 */
-# LITS:      [[#]], 143, 255, 255, 255, 127, /* [[#]] LIT -2147483648 */
-# LITS:      [[#]], 143, 255, 255, 255, 126, /* [[#]] LIT 2147483647 */
+# LITS: /* def::lits: {{.*}} */
+# LITS:      0x000000{{[0-9a-f][0-9a-f]}}, /* [[#]] KW w0 0 */
+# LITS:      0xffff00{{[0-9a-f][0-9a-f]}}, /* [[#]] KW w0 -1 */
+# LITS:      0x7fff00{{[0-9a-f][0-9a-f]}}, /* [[#]] KW w0 32767 */
+# LITS:      0x000000{{[0-9a-f][0-9a-f]}}, 0x00008000, /* [[#]] KW32 w0 32768 */
+# LITS:      0x800000{{[0-9a-f][0-9a-f]}}, /* [[#]] KW w0 -32768 */
+# LITS:      0x000000{{[0-9a-f][0-9a-f]}}, 0xffff7fff, /* [[#]] KW32 w0 -32769 */
+# LITS:      0x000000{{[0-9a-f][0-9a-f]}}, 0x80000000, /* [[#]] KW32 w0 -2147483648 */
+# LITS:      0x000000{{[0-9a-f][0-9a-f]}}, 0x7fffffff, /* [[#]] KW32 w0 2147483647 */
+# LITS:      0x{{[0-9a-f]+}}, 0xffffffff, 0x7fffffff, /* [[#]] KW64 w0 9223372036854775807 */
 
-# A loop: the condition's jump forward over the body (6 bytes, zigzag 12),
-# and the jump back to the start (-17, zigzag 33).
+# A loop: the comparison and the branch on it are one instruction, with the
+# literal in it (JLEI, to the exit when the condition fails, the word after
+# it the displacement); 1 - is one, too; the jump back is a step.
 : back (int) begin dup 0 > while 1 - repeat drop ;
 
-# LOOP: /* def::back */
-# LOOP-NEXT: [[#]], 1, 2, 0, 0, /* [[#LOOP:]] WPERM ( a -- a a ) */
-# LOOP:      [[#]], 12, /* [[#]] JZ [[#EXIT:]] */
-# LOOP:      [[#]], 33, /* [[#]] JMP [[#LOOP]] */
-# LOOP-NEXT: [[#]], 1, 0, /* [[#EXIT]] WPERM ( a -- ) */
+# LOOP: /* def::back: {{.*}} */
+# LOOP:      0x{{[0-9a-f]+}}, 0x00000002, /* [[#LOOP:]] JLEI w[[#N:]] 0 [[#EXIT:]] */
+# LOOP-NEXT: 0x{{[0-9a-f]+}}, /* [[#]] ISUBI w[[#N]] w[[#N]] 1 */
+# LOOP-NEXT: 0xfffc{{[0-9a-f]+}}, /* [[#]] JMP [[#LOOP]] */
+# LOOP-NEXT: 0x{{[0-9a-f]+}}, /* [[#EXIT]] RET */
 
-# A jump over 80 bytes needs a displacement of two bytes (zigzag 160).
-: long (bool)
-    if
-        1 println 1 println 1 println 1 println 1 println
-        1 println 1 println 1 println 1 println 1 println
-        1 println 1 println 1 println 1 println 1 println
-        1 println 1 println 1 println 1 println 1 println
-    then ;
+# A jump has 16 bits of displacement, or a word of its own when that is
+# not enough: over 17000 literals and prints, two words each, which a word
+# generates when long is compiled, each literal another.
+: bulk <immediate> ()
+    17000 begin dup 0 > while dup literal "std::println" compile-call 1 - repeat drop ;
+: long (bool) if bulk then ;
 
-# LONG: /* def::long */
-# LONG-NEXT: [[#]], 129, 32, /* [[#]] JZ [[#AFTER:]] */
-# LONG:      [[#]], /* [[#AFTER]] RET */
+# LONG: /* def::long: {{.*}} */
+# LONG:      0x{{[0-9a-f]+}}, 0x000084d0, /* [[#]] JZL w[[#]] [[#AFTER:]] */
+# LONG:      0x{{[0-9a-f]+}}, /* [[#AFTER]] RET */
 
-# if ... else ... then: a jump to the else part if false, a jump over it at
-# the end of the true part. After it, the call dispatches on the type at
-# depth 0 with a type case: its depth, the number of types, then each type
-# and the displacement to its call.
+# if ... else ... then: drop and swap move nothing, as the stack's entries
+# are slots, and the branch on the condition skips the one move left.
+# After it, the call dispatches on the type of the object in a slot with a
+# type case: each type, by index, and the displacement to its call, here
+# the code of show, which is short enough to be inlined, and returns.
 : pick-one (object object bool) if drop else swap drop then show ;
 
-# CASE: /* def::pick-one */
-# CASE-NEXT: [[#]], 10, /* [[#]] JZ [[#ELSE:]] */
-# CASE-NEXT: [[#]], 1, 0, /* [[#]] OPERM ( a -- ) */
-# CASE-NEXT: [[#]], 8, /* [[#]] JMP [[#END:]] */
-# CASE-NEXT: [[#]], 2, 1, 1, /* [[#ELSE]] OPERM ( a b -- b ) */
-# CASE-NEXT: [[#]], 0, 2, [[#]], 0, [[#]], 8, /* [[#END]] TCASE 0: def::A [[#CALLA:]], def::B [[#CALLB:]] */
-# CASE-NEXT: [[#]], [[#]], /* [[#CALLA]] CALL def::show */
-# CASE-NEXT: [[#]], [[#]], /* [[#]] JMP [[#]] */
-# CASE-NEXT: [[#]], [[#]], /* [[#CALLB]] CALL def::show */
+# CASE: /* def::pick-one: {{.*}} */
+# CASE-NEXT: 0x{{[0-9a-f]+}}, /* [[#]] JNZ w0 [[#TEST:]] */
+# CASE-NEXT: 0x{{[0-9a-f]+}}, /* [[#]] MOVR r0 r1 */
+# CASE-NEXT: 0x{{[0-9a-f]+}}, 0x{{[0-9a-f]+}}, 0x00000000, 0x{{[0-9a-f]+}}, 0x00000003, /* [[#TEST]] TCASE r0: def::A [[#SHOWA:]], def::B [[#SHOWB:]] */
+# CASE-NEXT: /* def::show, inlined: */
+# CASE-NEXT: 0x{{[0-9a-f]+}}, /* [[#SHOWA]] KR r0 0 "A" */
+# CASE-NEXT: 0x{{[0-9a-f]+}}, /* [[#]] PRINTLN r0 10 ref */
+# CASE-NEXT: /* end of def::show */
+# CASE-NEXT: 0x{{[0-9a-f]+}}, /* [[#]] RET */
+# CASE-NEXT: /* def::show, inlined: */
+# CASE-NEXT: 0x{{[0-9a-f]+}}, /* [[#SHOWB]] KR r0 1 "B" */
 
 : main ()
     lits  3 back  false long

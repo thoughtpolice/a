@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %s
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=CODE
+# RUN: %t1k %s | FileCheck %s --match-full-lines --check-prefix=OUT
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines --check-prefix=OUT
+# REQUIRES: compile
+
+# Constants become immediates where an instruction has a form for one
+# (docs/vm.md, "Register code"): division and remainder of std::int by a
+# power of two are a shift and a mask, rounded towards zero as division
+# is, negative numbers included; a product takes a signed byte; a
+# compare-and-branch, 16 bits; a comparison with the constant first is
+# turned round.
+
+: halves (int) dup 4 / swap 4 % ;
+: scale (int) 3 * ;
+: big? (int) 1000 < if "small" else "big" then ;
+: below (int) 5 swap < ;
+
+# CODE-LABEL: /* def::halves: {{.*}} */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] IDIVP w[[#]] w0 2 */
+# CODE:       0x{{[0-9a-f]+}}, /* [[#]] IMODP w[[#]] w[[#]] 2 */
+# CODE-LABEL: /* def::scale: {{.*}} */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] IMULI w0 w0 3 */
+# CODE-LABEL: /* def::big?: {{.*}} */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, 0x{{[0-9a-f]+}}, /* [[#]] JGEI w0 1000 [[#]] */
+# CODE-LABEL: /* def::below: {{.*}} */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] IGTI w0 w0 5 */
+
+: main ()
+    7 halves println println  -7 halves println println
+    -8 halves println println  -1 halves println println
+    -2147483648 halves println println
+    5 scale println  -5 scale println
+    999 big? println  1000 big? println
+    9 below println  5 below println ;
+start main
+
+# OUT:      3
+# OUT-NEXT: 1
+# OUT-NEXT: -3
+# OUT-NEXT: -1
+# OUT-NEXT: 0
+# OUT-NEXT: -2
+# OUT-NEXT: -1
+# OUT-NEXT: 0
+# OUT-NEXT: 0
+# OUT-NEXT: -536870912
+# OUT-NEXT: 15
+# OUT-NEXT: -15
+# OUT-NEXT: small
+# OUT-NEXT: big
+# OUT-NEXT: true
+# OUT-NEXT: false

@@ -43,7 +43,9 @@ depot.genrule(
 depot.cxx_binary(
     name = "t1kc",
     srcs = [":stage0-c"],
-    compiler_flags = ["-std=c11", "-Wall", "-Wextra", "-Werror"],
+    # Optimized whatever the build mode: t1kc is the VM's largest program,
+    # and what the tests and the benchmarks run.
+    compiler_flags = ["-std=c11", "-O2", "-momit-leaf-frame-pointer", "-Wall", "-Wextra", "-Werror"],
     visibility = ["PUBLIC"],
 )
 

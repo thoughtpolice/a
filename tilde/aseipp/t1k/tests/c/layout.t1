@@ -126,16 +126,18 @@ start main
 # P64: _Static_assert(sizeof(struct t1s_pair) == 40
 # P64-NEXT: && offsetof(struct t1s_pair, ends) == 8,
 
-# A frame: the u64 first, then the u16, then the u8.
-# CHECK-LABEL: /* def::frame */
-# CHECK-NEXT:  LPUT u16 8 */
-# CHECK-NEXT:  LPUT u64 0 */
-# CHECK-NEXT:  LPUT u8 10 */
+# Locals are word slots, a whole one each whatever their class: the
+# parameters a function binds to them arrive in them, so binding moves
+# nothing.
+# CHECK-LABEL: /* def::frame: 0 object and {{[0-9]+}} word slots */
+# CHECK-NEXT:  PRINTLN w0 0 u8 */
+# CHECK-NEXT:  PRINTLN w1 3 u64 */
+# CHECK-NEXT:  PRINTLN w2 1 u16 */
 
 # x, through the extension: the point's offset plus x's.
-# CHECK-LABEL: /* def::main */
-# P32: FPUT int 12 */
-# P64: FPUT int 24 */
+# CHECK-LABEL: /* def::main: {{.*}} */
+# P32: FPUT_B32 w[[#]] r[[#]] 12 */
+# P64: FPUT_B32 w[[#]] r[[#]] 24 */
 
 # Embedded instances to create: named's point, pair's two points (one
 # point apart), holder's array.
@@ -147,7 +149,8 @@ start main
 # P64-NEXT: { .off = 8, .type = &t1k_types[[[#POINT]]], .count = 2, .stride = 16 },
 # P64-NEXT: { .off = 8, .type = &t1k_types[[[#U8ARRAY:]]], .count = 1 },
 
-# CHECK: { .code = 0, .frame = 16 }, /* def::frame */
+# Without local instances or arrays, it has no frame of bytes.
+# CHECK: { .code = 0, .nr = 0 }, /* def::frame */
 
 # Element sizes: instances, bytes, references.
 # P32: .kind = T1K_KIND_ARRAY, .size = 12, .esize = 12,

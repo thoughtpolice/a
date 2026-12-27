@@ -15,66 +15,73 @@
 # RUN: %{exe} %s && %t | FileCheck %s --match-full-lines --check-prefix=OUT
 # REQUIRES: compile
 
-# Stack words compile to permutations of the object stack (OPERM) or the
-# word stack (WPERM), whose comments give their stack effects, counted in
-# cells. Consecutive permutations of one stack are composed into one, and
-# vanish when they amount to nothing; a label that a jump reaches keeps
-# the two sides apart.
+# Stack words compile to nothing (docs/vm.md, "Register code"): the
+# compiler keeps where each entry of the stack is, a slot of the object
+# window (r) or the word window (w), and permutes that. Values move only
+# where paths meet, as at a label a jump reaches, or where a function
+# returns its results, in its first slots.
 
-# Two drops are one.
+# Two drops: nothing.
 : drops (object object) drop drop ;
-# DROPS-LABEL: /* def::drops */
-# DROPS-NEXT:  [[#]], 2, 0, /* [[#]] OPERM ( a b -- ) */
-# DROPS-NEXT:  [[#]], /* [[#]] RET */
+# DROPS-LABEL: /* def::drops: {{.*}} */
+# DROPS-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
 
-# dup then drop, swap then swap, over then drop: nothing.
+# dup then drop, swap then swap, over then drop: nothing; the prints read
+# the parameters where they are.
 : dupdrop (int) dup drop println ;
 : swaps (int int) swap swap println println ;
 : overdrop (int int) over drop println println ;
-# NONE-LABEL: /* def::dupdrop */
-# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
-# NONE-NEXT:  [[#]], /* [[#]] RET */
-# NONE-LABEL: /* def::swaps */
-# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
-# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
-# NONE-NEXT:  [[#]], /* [[#]] RET */
-# NONE-LABEL: /* def::overdrop */
-# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
-# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
-# NONE-NEXT:  [[#]], /* [[#]] RET */
+# NONE-LABEL: /* def::dupdrop: {{.*}} */
+# NONE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# NONE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
+# NONE-LABEL: /* def::swaps: {{.*}} */
+# NONE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w1 9 int */
+# NONE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# NONE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
+# NONE-LABEL: /* def::overdrop: {{.*}} */
+# NONE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w1 9 int */
+# NONE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# NONE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
 
-# Different stacks are not merged.
+# An object and a word dropped: nothing either.
 : mixed (object int) drop drop ;
-# MIXED-LABEL: /* def::mixed */
-# MIXED-NEXT:  [[#]], 1, 0, /* [[#]] WPERM ( a -- ) */
-# MIXED-NEXT:  [[#]], 1, 0, /* [[#]] OPERM ( a -- ) */
+# MIXED-LABEL: /* def::mixed: {{.*}} */
+# MIXED-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
 
-# swap then drop is one permutation...
+# swap then drop leaves the second parameter, which the function returns
+# in its first object slot...
 : swap-drop (object object) swap drop ;
-# NIP-LABEL: /* def::swap-drop */
-# NIP-NEXT:  [[#]], 2, 1, 1, /* [[#]] OPERM ( a b -- b ) */
-# NIP-NEXT:  [[#]], /* [[#]] RET */
+# NIP-LABEL: /* def::swap-drop: {{.*}} */
+# NIP-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] MOVR r0 r1 */
+# NIP-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] RET */
 
-# ...unless a jump reaches the drop.
+# ...and where a jump meets the swapped stack, it is moved back to the
+# slots of its positions, an exchange through a scratch slot, of which
+# only the move to the result is left once the moves nothing reads go
+# (spec/T1k/Gen/Opt.lean).
 : maybe-nip (object object bool) if swap then drop ;
-# LABEL-LABEL: /* def::maybe-nip */
-# LABEL-NEXT:  [[#]], [[#]], /* [[#]] JZ [[#DROP:]] */
-# LABEL-NEXT:  [[#]], 2, 2, 1, 0, /* [[#]] OPERM ( a b -- b a ) */
-# LABEL-NEXT:  [[#]], 1, 0, /* [[#DROP]] OPERM ( a -- ) */
+# LABEL-LABEL: /* def::maybe-nip: {{.*}} */
+# LABEL-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] JZ w0 [[#JOIN:]] */
+# LABEL-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] MOVR r0 r1 */
+# LABEL-NEXT:  0x{{[0-9a-f]+}}, /* [[#JOIN]] RET */
 
+# over: the copy is the same slot.
 : ov (int int) over println println println ;
-# OVER-LABEL: /* def::ov */
-# OVER-NEXT:  [[#]], 2, 3, 0, 1, 0, /* [[#]] WPERM ( a b -- a b a ) */
+# OVER-LABEL: /* def::ov: {{.*}} */
+# OVER-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# OVER-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w1 9 int */
+# OVER-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
 
-# A u64 is two cells of the word stack on 32-bit targets; so is std::int
-# when it has 64 bits.
+# A u64 takes one word slot, on 32-bit targets too; so does std::int,
+# whatever its width.
 : dup64 (u64) dup println println ;
 : dupint (int) dup println println ;
-# CELLS-LABEL: /* def::dup64 */
-# CELLS-NEXT:  [[#]], 2, 4, 0, 1, 0, 1, /* [[#]] WPERM ( a b -- a b a b ) */
-# CELLS-LABEL: /* def::dupint */
-# INT32-NEXT:  [[#]], 1, 2, 0, 0, /* [[#]] WPERM ( a -- a a ) */
-# INT64-NEXT:  [[#]], 2, 4, 0, 1, 0, 1, /* [[#]] WPERM ( a b -- a b a b ) */
+# CELLS-LABEL: /* def::dup64: {{.*}} */
+# CELLS-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 3 u64 */
+# CELLS-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 3 u64 */
+# CELLS-LABEL: /* def::dupint: {{.*}} */
+# INT32-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
+# INT64-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 9 int */
 
 : main ()
     "x" "y" drops  1 dupdrop  1 2 swaps  1 2 overdrop  "z" 3 mixed
