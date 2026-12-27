@@ -99,26 +99,22 @@ DEPS = [
     "third-party//by-name/vu/vulkan-headers:vulkan-headers",
 ]
 
-# asm_offset prints the struct offsets and sizes the trampolines need, as
-# gen_defines.asm.
-shims.cxx_binary(
-    name = "asm-offset",
-    srcs = [":src[loader/asm_offset.c]"],
-    compiler_flags = COMPILER_FLAGS,
-    preprocessor_flags = PREPROCESSOR_FLAGS,
-    deps = DEPS,
-)
-
-shims.genrule(
+# gen_defines/ has the struct offsets and sizes the trampolines need, for each
+# cpu. Upstream's build compiles loader/asm_offset.c and runs it to get them,
+# which describes the machine that builds rather than the one built for, so
+# what it writes is checked in here, below a license header.
+#
+# gen-defines-up-to-date fails when the offsets have moved on, as a version
+# bump may make them. To update a file, replace its .set lines with those that
+# `buck2 run third-party//by-name/vu/vulkan-loader:asm-offset -- GAS` writes to
+# ./gen_defines.asm on that cpu. For another cpu, compile asm_offset.c with
+# clang -S --target=...: the assembly has each value in a comment.
+shims.export_file(
     name = "gen_defines.asm",
-    out = "gen_defines.asm",
-    cmd = " && ".join([
-        "asm_offset=`realpath $(exe :asm-offset)`",
-        "out=`realpath -m $OUT`",
-        "cd `dirname $out`",
-        "$asm_offset GAS",
-        "test `basename $out` = gen_defines.asm",
-    ]),
+    src = shims.select({
+        "config//cpu:arm64": "gen_defines/aarch64.asm",
+        "config//cpu:x86_64": "gen_defines/x86_64.asm",
+    }),
 )
 
 shims.cxx_library(
@@ -160,6 +156,28 @@ shims.cxx_binary(
 shims.command_test(
     name = "test-loader",
     cmd = ["$(exe :test-loader-bin)"],
+)
+
+# asm_offset.c writes gen_defines.asm to the directory it runs in.
+shims.cxx_binary(
+    name = "asm-offset",
+    srcs = [":src[loader/asm_offset.c]"],
+    compiler_flags = COMPILER_FLAGS,
+    preprocessor_flags = PREPROCESSOR_FLAGS,
+    deps = DEPS,
+)
+
+shims.command_test(
+    name = "gen-defines-up-to-date",
+    script = """
+        asm_offset=`realpath $(location :asm-offset)`
+        dir=`mktemp -d`
+        trap 'rm -rf "$dir"' EXIT
+        (cd "$dir" && "$asm_offset" GAS)
+        grep '^[.]set' "$dir/gen_defines.asm" > "$dir/new"
+        grep '^[.]set' $(location :gen_defines.asm) > "$dir/checked-in"
+        diff -u "$dir/checked-in" "$dir/new"
+    """,
 )
 
 # The loader exports the Vulkan API and nothing of its own.
