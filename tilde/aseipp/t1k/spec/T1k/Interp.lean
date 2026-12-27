@@ -56,10 +56,29 @@ def setCur (b : Builder) : M Unit := do
   let bs ← builders
   setBuilders (bs.pop.push b)
 
-def onCur (f : Builder → Except String Builder) : M Unit := do
-  setCur (← liftE (f (← cur)))
+/-- The builders, and the interpreter state without them. Out of line, as
+`Machine.takeHeap`. -/
+@[noinline] private def takeBuilders (i : Interp) : Array Builder × Interp :=
+  (i.builders, { i with builders := #[] })
 
-def append (op : Op) : M Unit := do setCur ((← cur).append op)
+@[noinline] private def popLast (bs : Array Builder) : Builder × Array Builder :=
+  (bs.back!, bs.pop)
+
+/-- Updates the current builder in place: `f` gets the only reference to it,
+where reading it with `cur` would leave the builder stack's, and make
+appending each opcode a copy of the code so far. -/
+def onCur (f : Builder → Except String Builder) : M Unit := do
+  let (bs, i) := takeBuilders (← modifyGet Machine.takeInterp)
+  let put (bs : Array Builder) : M Unit := modify fun m => { m with interp := { i with builders := bs } }
+  if bs.isEmpty then
+    put bs
+    fail "no function is being built"
+  let (b, bs) := popLast bs
+  match f b with
+  | .ok b => put (bs.push b)
+  | .error e => put bs; fail e
+
+def append (op : Op) : M Unit := onCur fun b => .ok (b.append op)
 
 def pushBuilder (b : Builder) : M Unit := do setBuilders ((← builders).push b)
 
@@ -240,7 +259,7 @@ def defineLocalArray (n : String) (len : Int) (ty : TypeId) : M Unit := do
   let aty ← arrayType ty false
   let b ← cur
   if b.auto then
-    let c ← alloc (.chunk (Array.replicate len.toNat (Slot.init ty)))
+    let c ← alloc (Heap.newChunk ty len.toNat)
     addLocal (n ++ "@") (.prim (.chunkGet c n))
     addLocal ("->" ++ n ++ "@") (.prim (.chunkPut c ty))
     addLocal (n ++ "*") (.prim (.chunkView c aty))
@@ -439,9 +458,9 @@ def native (n : Native) : M Unit := do
   | .runInterpreter => startNested (← popString) .nestedDone
   | .forward => do
     let op ← jumpKind (← popInt) 0
-    setCur ((← cur).ahead op)
+    onCur fun b => .ok (b.ahead op)
   | .resolve => onCur Builder.resolve
-  | .mark => setCur (← cur).mark
+  | .mark => onCur fun b => .ok b.mark
   | .backward => do
     let k ← popInt
     discard <| jumpKind k 0
@@ -557,6 +576,7 @@ def execPrim (p : Prim) : M Unit :=
 
 /-- Runs a function: a frame for code, at once for a primitive. -/
 def callFn (f : FnId) : M Unit := do
+  countCall f
   match (← get).fns[f]? with
   | some (.code c) => enterCode c
   | some (.prim _ p) => execPrim p
@@ -584,7 +604,7 @@ def exec (op : Op) : M Unit := do
     let c ← localChunk a
     let j ← chunkIndex c (← popInt)
     let n := ((← topFrame).arrayNames[a]?).getD s!"#{a}"
-    push (← readSlot (← chunkAt c)[j]! s!"element {j} of local array {n}")
+    push (← readSlot (← slotAt c j) s!"element {j} of local array {n}")
   | .putLocalIdx a ty => do
     let c ← localChunk a
     let j ← chunkIndex c (← popInt)
@@ -595,7 +615,7 @@ def exec (op : Op) : M Unit := do
   | .refLocalIdx a => do
     let c ← localChunk a
     let j ← chunkIndex c (← popInt)
-    push (← readSlot (← chunkAt c)[j]! "local instance")
+    push (← readSlot (← slotAt c j) "local instance")
   | .viewLocal a aty => do
     let c ← localChunk a
     let dst ← popArray aty
@@ -638,35 +658,47 @@ namespace Machine
 
 def halted (m : Machine) : Bool := m.frames.isEmpty
 
+/-- One opcode; on an error, also the machine the failed opcode left, which
+is only good for its output (`runFor`). The machine before the step is not
+kept, so that every part of it is updated in place: an opcode that waits for
+input changes nothing but `waiting` (`M.waitForInput`). -/
+def advance (m : Machine) : Except (Err × Machine) Machine :=
+  match M.stepM.run m with
+  | .ok _ m' => .ok m'
+  | .error msg m' =>
+    .error ({ msg, file := m'.interp.file, pos := m'.interp.pos,
+              trace := (m'.frames.toList.reverse.map (·.name)).filter (· != "<interpreter>") }, m')
+
 /-- The transition function: one opcode. An opcode that waits for input
 leaves the machine as it was, flagged `waiting`. -/
 def step (m : Machine) : Except Err Machine :=
-  match M.stepM.run.run m with
-  | (.ok _, m') => .ok (if m'.waiting then { m with waiting := true } else m')
-  | (.error msg, m') =>
-    .error { msg, file := m'.interp.file, pos := m'.interp.pos,
-             trace := (m.frames.toList.reverse.map (·.name)).filter (· != "<interpreter>") }
+  match m.advance with
+  | .ok m' => .ok m'
+  | .error (e, _) => .error e
+
+theorem step_ok_iff {m m' : Machine} : m.step = .ok m' ↔ m.advance = .ok m' := by
+  cases h : m.advance <;> simp [step, h]
 
 /-- Runs at most `fuel` steps; stops early once halted or waiting for
-input. On an error, also returns the machine as it was before the failing
-step, whose output has not been taken yet. -/
+input. On an error, also returns the machine the failing step left, whose
+output has not been taken yet. -/
 def runFor (m : Machine) : Nat → Except (Err × Machine) Machine
   | 0 => .ok m
   | fuel + 1 =>
     if m.halted then .ok m
     else if m.waiting then .ok m
-    else match m.step with
+    else match m.advance with
       | .ok m' => m'.runFor fuel
-      | .error e => .error (e, m)
+      | .error e => .error e
 
 /-- Prepares to interpret a source: a fresh interpreter state (namespace
 `def`, the aliases of `std`, a top-level automatic builder) and the loop
 frame. Functions, types and export lists carry over between sources. -/
 def beginSource (m : Machine) (file : String) (src : ByteArray) : Except Err Machine :=
   let i : Interp := { sources := [Lexer.ofBytes file src], file, builders := #[{ auto := true, name := "<top level>" }] }
-  match (M.setNamespace "def").run.run { m with interp := i, frames := #[M.loopFrame 0 none] } with
-  | (.ok _, m') => .ok m'
-  | (.error msg, _) => .error { msg, file, pos := {}, trace := [] }
+  match (M.setNamespace "def").run { m with interp := i, frames := #[M.loopFrame 0 none] } with
+  | .ok _ m' => .ok m'
+  | .error msg _ => .error { msg, file, pos := {}, trace := [] }
 
 /-- Takes the pending output. -/
 def takeOut (m : Machine) : ByteArray × Machine :=

@@ -20,10 +20,15 @@
 
 struct buffer <export> && (u8 list) end
 
-# ( s b -- ) Appends the bytes of a string.
+# ( s b -- ) Appends the bytes of a string: room for them, then one copy.
 : append <export> (string buffer)
     ->{ s b }
-    s length 0 do i  i s @ b push  loop ;
+    b length ->{ n }
+    s length n + b reserve
+    0 s length n + b store& b elems& sub
+    (u8 array) new ->{ tail }
+    n s length b elems& tail sub
+    s tail copy ;
 
 # ( v b -- ) Appends what print would write for v.
 : append <export> (object buffer) swap to-string swap append ;

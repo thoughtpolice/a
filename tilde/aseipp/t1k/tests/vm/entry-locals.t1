@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
+
+# The entry point's local instances start as every function's do: their
+# integer fields at zero, which the analysis must know, or it finds nothing
+# in them and takes what follows a read for unreachable.
+
+struct pt x int end
+: main ()
+    local q && pt end
+    q& x 1 + println ;          # CHECK: 1
+start main

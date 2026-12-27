@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %S/../memory/copy-array.t1 && FileCheck %s --input-file %t.c
+# REQUIRES: compile
+
+# What memory/copy-array.t1 compiles to.
+# The element size: 4 bytes for an int, 8 for a point.
+# CHECK: /* [[#]] ACOPY 4 */
+# CHECK: /* [[#]] ACOPY 8 */

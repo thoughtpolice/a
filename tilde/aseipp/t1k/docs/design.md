@@ -218,7 +218,13 @@ static, heap, or slot k of call-tree node N. It forbids storing a
 reference to a local instance of N into anything that outlives N, and
 returning one from N. That is a region system with lifetimes inferred
 from the call tree, which is finite because there is no recursion. T1K
-makes it explicit, completes it, and adds exclusivity.
+makes it explicit, completes it, and adds exclusivity. Its analysis
+analyses a function once per *context* it is called in (the abstract
+values of the slots on top of the stack it reaches), not once per call
+path: the call tree becomes a call graph, acyclic because there is no
+recursion, which grows with the program rather than with its paths, and is
+as precise, since a node is only shared by calls that give it the same
+values.
 
 ### 4.1 Regions
 
@@ -228,14 +234,14 @@ Every object lives in a region:
 | --- | --- | --- |
 | `static` | anything created during interpretation and reachable from compiled code | forever (ROM) |
 | `heap` | `new`, `make` in compiled code | unreachable (GC); absent when the target has no heap |
-| `frame(N)` | local instances of call-tree node N | N returns |
+| `frame(N)` | local instances of call-graph node N | N returns |
 | `arena(N, k)` | `new-in`/`make-in` on arena k, itself a local instance of N | N returns |
 
 The analysis tells heap objects apart by *allocation site*, the function
 and opcode that allocate them, and puts the elements `make` gives a heap
 array where the array is, so that a list's buffer goes with the list. Sites
-are per function rather than per call path: values carrying a region per
-call node made the analysis quadratic in a call tree of thousands of nodes.
+are per function rather than per node: values carrying a region per node
+made the analysis quadratic in a program of thousands of nodes.
 
 `R1` *outlives* `R2` if R1 is `static` or `heap`, or R1 is `frame(N)` /
 `arena(N, k)` and R2 is `frame(M)` / `arena(M, j)` with M equal to or a
@@ -413,7 +419,7 @@ Proved early, because the rest depends on them:
 
 ## 6. Code generation
 
-Both back ends start from the analysed call tree. Generated code needs no
+Both back ends start from the analysed call graph. Generated code needs no
 run-time library beyond one C header, and nothing from the host but the
 memory it is given.
 
@@ -459,13 +465,14 @@ frame. Its state:
   **frame stack**. Each compiled function has a fixed frame (its locals,
   local instances and local arrays), zeroed when it is entered, after
   which the headers of its instances are written.
-- The **sizes** of all four are bounds computed from the call tree: the
-  deepest stack of any state, the depth of the tree, and the largest sum
-  of frame sizes along a path. A compiled program therefore needs a
+- The **sizes** of all four are bounds computed from the call graph, along
+  the longest path to each node: the deepest stack of any state over what
+  the callers keep below, the length of the path, and the largest sum of
+  frame sizes along it. A compiled program therefore needs a
   context of fixed size, known when it is compiled.
 
-The call tree has a node per call path; **merging** turns it back into
-functions. Nodes of the same function whose generated code is identical
+The call graph has a node per function and context; **merging** turns it
+back into functions. Nodes of the same function whose generated code is identical
 (same storage classes, same callees, same offsets) share one compiled
 function. T1 also merged nodes at the price of new run-time dispatch;
 T1K does not, for now, so merging never makes code slower.

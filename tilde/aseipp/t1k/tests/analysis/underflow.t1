@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# A function reaching below what its callers have: as it is interpreted,
+# the stack underflows, and the second drop resolves to nothing.
+# CHECK: no matching function for call std::drop on: <nothing>
+: two () drop drop ;
+: main () 1 two ;
+start main

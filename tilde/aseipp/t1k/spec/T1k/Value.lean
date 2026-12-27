@@ -104,6 +104,23 @@ def intMax (t : Target) : Int := 2 ^ (t.intBits - 1) - 1
 def intFits (t : Target) (n : Int) : Bool :=
   t.intMin ≤ n && n ≤ t.intMax
 
+/-- `intFits` as compiled code computes it, with the bounds of the usual
+widths as constants: `intMin` and `intMax` compute a power of two, which
+every `std::int` operation would otherwise do. -/
+def intFitsFast (t : Target) (n : Int) : Bool :=
+  if t.intBits = 32 then -2147483648 ≤ n && n ≤ 2147483647
+  else if t.intBits = 64 then -9223372036854775808 ≤ n && n ≤ 9223372036854775807
+  else t.intMin ≤ n && n ≤ t.intMax
+
+@[csimp] theorem intFits_eq_fast : @intFits = @intFitsFast := by
+  funext t n
+  simp only [intFits, intFitsFast, intMin, intMax]
+  split
+  · rename_i h; simp [h]
+  · split
+    · rename_i h; simp [h]
+    · rfl
+
 end Target
 
 /-- The address of an object in the heap. -/

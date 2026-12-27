@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --int-bits 8 %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} --int-bits 8 %s && not %t 2>&1 >/dev/null | FileCheck %s
+
+# Past 127, an 8-bit std::int overflows, which aborts.
+# CHECK: std::int overflow (128)
+: main () 127 1 + println ;
+start main

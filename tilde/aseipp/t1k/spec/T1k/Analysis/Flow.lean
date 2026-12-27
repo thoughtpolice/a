@@ -23,20 +23,31 @@ of the errors the compiler promises to rule out:
 * a write to a static object, or through a read-only reference;
 * a reference to a frame object stored where it would outlive the frame,
   or returned from it;
-* recursion beyond a bounded depth (the call tree must be finite);
+* recursion (the call graph must be acyclic);
 * an operation that only exists at interpretation time (creating types,
   reading source), or a heap allocation on a target without a heap.
 
-**The call tree.** Every call of a function from a call site of a call node
-is a node of its own, analysed with the stack it receives; a function is
-therefore analysed once per path from the entry point, which makes every
-function generic. A node has an abstract state for each opcode, the stack
-and the locals, and the analysis is a worklist over (node, opcode) pairs:
-an opcode is processed again whenever its state grows. A call looks at
-every combination of the types its arguments may have, resolves each, and
-enters each target with the stack narrowed to the types that lead to it.
-A node's return stack flows back to the opcode after its call site, with
-the caller's locals of that moment.
+**The call graph.** A function is analysed once per *context* it is called
+in: the abstract values of the slots on top of the stack that it reaches,
+integer constants apart (but for a function that uses `pick` or `roll`). A node is a function in a context, which every call
+giving that context enters; it is as precise as a node per path from the
+entry point would be (every function is generic, analysed for what it is
+given), but a library word called from a thousand places with the same
+kinds of values is analysed once, so the graph grows with the program
+rather than with its paths. A node's key takes as many slots as the
+function's parameters at first, and more when the function is found to
+reach deeper (dispatch included): its nodes are then superseded, and the
+calls that entered them enter deeper ones (`deepen`). A node has an
+abstract state for each opcode, its part of the stack and the locals, and
+the analysis is a worklist over (node, opcode) pairs: an opcode is
+processed again whenever its state grows. A call looks at every
+combination of the types its arguments may have, resolves each, and enters
+each target with the stack narrowed to the types that lead to it. A node's
+return stack flows back to the opcode after every call that entered it,
+over what that caller keeps below the key, with the caller's locals of that
+moment. A call that comes back to a node that entered it is recursion,
+which compiled code, giving each call a frame on a stack of fixed size,
+cannot have (`order`).
 
 **The abstract heap.** Objects are summarised by type and region: the
 fields of every `foo` allocated at one site share one abstract slot each,
@@ -85,38 +96,67 @@ def Key.at : Key → Region → Key
   | .elems e _, r => .elems e r
   | .view t _, r => .view t r
 
+/-- A node of the call graph: a function analysed in one context. -/
 structure Node where
   fn : FnId
   code : Code
-  parent : Option NodeId
-  /-- The call site: caller node and the index of the call opcode. -/
+  /-- The context: the abstract values of the slots on top of the stack at
+  entry that the function reaches, top first, integer constants left out
+  (`keyOf`).
+  With `fn`, the key the node is found by; its states hold only the part
+  of the stack above what its callers keep below the key. -/
+  key : AStack
+  /-- The call that made the node, caller and opcode: the chain of these is
+  how the node was first reached, which messages show, and on which every
+  node a frame region of the node's own values belongs to lies. -/
   site : Option (NodeId × Nat)
+  /-- Every call that enters the node, which its return goes back to. -/
+  sites : Array (NodeId × Nat) := #[]
   states : Array (Option State)
   /-- The stacks the node returns, merged. -/
   ret : Option AStack := none
-  /-- Child nodes by (call opcode index, function). -/
+  /-- The node each call enters, by (call opcode index, function): the one
+  of the call's present context. -/
   children : Array ((Nat × FnId) × NodeId) := #[]
+  /-- Superseded: the function reaches deeper than the key, and its callers
+  enter a node with a deeper one. -/
+  stale : Bool := false
   deriving Inhabited
+
+/-- The most opcode visits before giving up, by default. -/
+def stepLimit : Nat := 2000000
 
 structure AState where
   m : Machine
   nodes : Array Node := #[]
+  /-- The node of each function and context. -/
+  byKey : Std.HashMap (FnId × AStack) NodeId := {}
+  /-- The nodes of each function. -/
+  byFn : Std.HashMap FnId (Array NodeId) := {}
+  /-- How many slots of the stack each function's key takes: its parameters
+  at first, more once it is found to reach deeper. -/
+  depth : Std.HashMap FnId Nat := {}
   cells : Std.HashMap Key ASet := {}
   readers : Std.HashMap Key (Array (NodeId × Nat)) := {}
   queue : Array (NodeId × Nat) := #[]
   queued : Std.HashSet (NodeId × Nat) := {}
   walked : Std.HashSet Addr := {}
   steps : Nat := 0
+  /-- The most opcode visits before giving up. -/
+  limit : Nat := stepLimit
 
-abbrev AM := StateT AState (Except String)
+/-- Analysis operations: errors over state, as `M`. The state survives an
+error, so that the worklist's handler (`run`) can describe where the
+analysis stopped without having kept the state from before the failing
+visit, which would make every update of the next visit a copy. -/
+abbrev AM := EStateM String AState
 
-/-- How many times a function may appear among the ancestors of a node:
-bounded recursion is tolerated (over nested structures of decreasing types),
-unbounded recursion makes the call tree infinite. -/
+/-- How many times a function may appear on the chain of calls that made a
+node: recursion that makes a new context at every level (over nested
+structures of decreasing types) is followed this far, which bounds the
+nodes it makes; recursion that comes back to a context is a cycle. -/
 def recursionLimit : Nat := 5
 
-/-- The most opcode visits before giving up. -/
-def stepLimit : Nat := 2000000
 
 def State.join (ts : Types) (a b : State) : Except String State := do
   unless a.stack.length == b.stack.length do
@@ -179,12 +219,23 @@ def node (n : NodeId) : AM Node := do
 def setNode (n : NodeId) (x : Node) : AM Unit :=
   modify fun s => { s with nodes := s.nodes.set! n x }
 
+/-- Updates node `n` in place: `f` gets the only reference to it, where
+reading it with `node` and writing it back with `setNode` would leave the
+node array's, and copy the node's states on every update. -/
+def modifyNode (n : NodeId) (f : Node → Node) : AM Unit := do
+  unless n < (← get).nodes.size do fail s!"invalid node {n}"
+  modify fun s => { s with nodes := s.nodes.modify n f }
+
 def enqueue (n : NodeId) (pc : Nat) : AM Unit := do
   let s ← get
   unless s.queued.contains (n, pc) do
     set { s with queue := s.queue.push (n, pc), queued := s.queued.insert (n, pc) }
 
-/-- Whether node `a` is `n` or one of its ancestors. -/
+/-- Whether node `a` is `n` or one of its ancestors: on the chain of calls
+that made `n`. A frame region of node `a` only reaches nodes that every path
+from the entry point to them passes `a` on (no reference to it may outlive
+the call that made it), so for the regions of the values a node holds, this
+chain is as good as every path. -/
 def isAncestor (a n : NodeId) : AM Bool := do
   let mut cur : Option NodeId := some n
   for _ in [0:(← get).nodes.size + 1] do
@@ -192,7 +243,7 @@ def isAncestor (a n : NodeId) : AM Bool := do
     | none => return false
     | some c =>
       if c == a then return true
-      cur := (← node c).parent
+      cur := (← node c).site.map (·.1)
   return false
 
 def outlivesM (a b : Region) : AM Bool := do
@@ -203,10 +254,10 @@ def outlivesM (a b : Region) : AM Bool := do
 /-! ## The abstract heap -/
 
 def readCell (k : Key) (reader : NodeId × Nat) : AM ASet := do
-  let s ← get
-  let rs := s.readers.getD k #[]
-  unless rs.contains reader do
-    set { s with readers := s.readers.insert k (rs.push reader) }
+  unless ((← get).readers.getD k #[]).contains reader do
+    modify fun s => { s with readers := s.readers.alter k fun
+      | some rs => some (rs.push reader)
+      | none => some #[reader] }
   return (← get).cells.getD k {}
 
 def joinCell (k : Key) (v : ASet) : AM Unit := do
@@ -305,7 +356,7 @@ def walk (a : Addr) : AM Unit := do
             | _ => fail "array without element type"
           for x in ← liftE (m.heap.chunkSlots v.chunk) do
             if let some x := x then todo := (← record (.elems e .static) x) ++ todo
-      | .chunk _ | .arena .. => pure ()
+      | .chunk _ | .bytes _ | .arena .. => pure ()
   fail "static data walk did not finish"
 
 /-- The abstract value of a concrete one; objects are summarised as static,
@@ -318,45 +369,13 @@ def absValue (v : Value) : AM AVal := do
 
 /-- Merges a state into an opcode's, queueing the opcode if it grew. -/
 def propagate (n : NodeId) (pc : Nat) (st : State) : AM Unit := do
-  let x ← node n
-  let old := x.states[pc]?.getD none
+  let old := (← node n).states[pc]?.getD none
   let new ← match old with
     | none => pure st
     | some o => liftE (State.join (← types) o st)
   if old != some new then
-    setNode n { x with states := x.states.set! pc (some new) }
+    modifyNode n fun x => { x with states := x.states.set! pc (some new) }
     enqueue n pc
-
-/-- The node for a call of `f` from opcode `pc` of node `n`, created (and
-its frame objects recorded) if new. -/
-def child (n : NodeId) (pc : Nat) (f : FnId) (c : Code) : AM NodeId := do
-  let x ← node n
-  if let some (_, k) := x.children.find? (·.1 == (pc, f)) then return k
-  -- Recursion: count the ancestors running the same function.
-  let mut count := 0
-  let mut cur : Option NodeId := some n
-  for _ in [0:(← get).nodes.size + 1] do
-    match cur with
-    | none => break
-    | some a =>
-      let y ← node a
-      if y.fn == f then count := count + 1
-      cur := y.parent
-  if count ≥ recursionLimit then
-    fail s!"unbounded recursion through {c.name} (the call tree must be finite)"
-  let k := (← get).nodes.size
-  let fresh : Node := { fn := f, code := c, parent := some n, site := some (n, pc),
-                        states := Array.replicate c.ops.size none }
-  modify fun s => { s with nodes := s.nodes.push fresh }
-  setNode n { x with children := x.children.push ((pc, f), k) }
-  let ne := c.embedTypes.size
-  for i in [0:ne] do initObject c.embedTypes[i]! (.frame k i)
-  for a in [0:c.arrays.size] do
-    let la := c.arrays[a]!
-    let r := Region.frame k (ne + a)
-    if la.embedded then initObject la.elem r
-    else if restricted la.elem then joinCell (.elems la.elem r) (.ofType la.elem)
-  return k
 
 /-- The state on entry of a function with a given stack. -/
 def entryState (c : Code) (stack : AStack) : State :=
@@ -364,12 +383,118 @@ def entryState (c : Code) (stack : AStack) : State :=
     locals := c.localTypes.map fun t => if restricted t then .ofType t else {},
     uninit := c.localTypes.map fun t => !restricted t }
 
+/-- Records the initial contents of the frame objects of node `k`, running
+code `c`: its local instances, and its local arrays. -/
+def initFrame (k : NodeId) (c : Code) : AM Unit := do
+  let ne := c.embedTypes.size
+  for i in [0:ne] do initObject c.embedTypes[i]! (.frame k i)
+  for a in [0:c.arrays.size] do
+    let la := c.arrays[a]!
+    let r := Region.frame k (ne + a)
+    if la.embedded then initObject la.elem r
+    else if restricted la.elem then joinCell (.elems la.elem r) (.ofType la.elem)
+
+/-- How many slots of the stack a function's key takes. -/
+def keyDepth (f : FnId) : AM Nat := do
+  let s ← get
+  match s.depth[f]? with
+  | some d => return d
+  | none =>
+    -- Its parameters, the most of any of its registrations.
+    let d := s.m.registry.byName.fold (init := 0) fun d _ regs =>
+      regs.foldl (fun d r => if r.fn == f then Nat.max d r.types.size else d) d
+    modify fun s => { s with depth := s.depth.insert f d }
+    return d
+
+/-- A value in a key: integer constants are left out, unless the function
+uses `pick` or `roll`, the only words that look at them, so that a caller
+may give it the depth; kept everywhere, they would make a node of every
+constant a caller passes. -/
+def keyOf (keepLits : Bool) (s : ASet) : ASet :=
+  if keepLits then s else s.vals.foldl (fun acc v => acc.insert { v with lit := none }) {}
+
+/-- Whether code uses `pick` or `roll`. -/
+def usesPick (c : Code) : Bool :=
+  c.ops.any fun
+    | .call "std::pick" | .call "std::roll" | .prim .pick | .prim .roll => true
+    | _ => false
+
+/-- The node that analyses `f` (code `c`) for a call from opcode `pc` of
+node `n`, which gives it the stack `stack`: the node of its context, made
+(and its frame objects recorded) if new. -/
+def enter (n pc : Nat) (f : FnId) (c : Code) (stack : AStack) : AM NodeId := do
+  let key := (stack.take (← keyDepth f)).map (keyOf (usesPick c))
+  -- A superseded node of that key (whose callers could not give it as much
+  -- as it took) is not reused: one with the same key starts again, now as
+  -- deep as its callers allow.
+  let found ← match (← get).byKey[(f, key)]? with
+    | some k => do pure (if (← node k).stale then none else some k)
+    | none => pure none
+  let k ← match found with
+    | some k => pure k
+    | none => do
+      -- Recursion that makes new contexts at every level: count the
+      -- ancestors running the same function. (Recursion that comes back
+      -- to a context is a cycle, which `order` finds.)
+      let mut count := 0
+      let mut cur : Option NodeId := some n
+      for _ in [0:(← get).nodes.size + 1] do
+        match cur with
+        | none => break
+        | some a =>
+          let y ← node a
+          if y.fn == f then count := count + 1
+          cur := y.site.map (·.1)
+      if count ≥ recursionLimit then
+        fail s!"unbounded recursion through {c.name} (the call graph must be finite)"
+      let k := (← get).nodes.size
+      let fresh : Node := { fn := f, code := c, key, site := some (n, pc),
+                            states := Array.replicate c.ops.size none }
+      modify fun s => { s with nodes := s.nodes.push fresh, byKey := s.byKey.insert (f, key) k,
+                               byFn := s.byFn.insert f ((s.byFn.getD f #[]).push k) }
+      initFrame k c
+      propagate k 0 (entryState c key)
+      pure k
+  modifyNode k fun x => if x.sites.contains (n, pc) then x else { x with sites := x.sites.push (n, pc) }
+  modifyNode n fun x =>
+    let others := x.children.filter (·.1 != (pc, f))
+    { x with children := others.push ((pc, f), k) }
+  return k
+
+/-- What a node signals when its function reaches below its key, with how
+many more slots it needs (`run` deepens the key). -/
+def underflowMark : String := "\x00underflow "
+
+def underflow {α : Type} (extra : Nat) : AM α := fail s!"{underflowMark}{extra}"
+
+/-- Whether node `n`'s callers may give it more of the stack: it is entered,
+and with as deep a key as its function's. -/
+def canDeepen (n : NodeId) : AM Bool := do
+  let x ← node n
+  return !x.sites.isEmpty && x.key.length == (← keyDepth x.fn)
+
+/-- Deepens the key of node `n`'s function by `extra` slots: its nodes with
+a shallower key are superseded, and the calls that entered them enter a
+deeper one when visited again. If the node's callers could not give it more,
+the stack underflows. -/
+def deepen (n : NodeId) (extra : Nat) : AM Unit := do
+  let x ← node n
+  let d ← keyDepth x.fn
+  if x.sites.isEmpty || x.key.length < d then fail "stack underflow"
+  let d := x.key.length + extra
+  modify fun s => { s with depth := s.depth.insert x.fn d }
+  for k in (← get).byFn.getD x.fn #[] do
+    let y ← node k
+    if !y.stale && y.key.length < d then
+      modifyNode k fun y => { y with stale := true }
+      for (c, cpc) in y.sites do enqueue c cpc
+
 /-! ## Opcodes -/
 
 def pop (st : AStack) : AM (ASet × AStack) :=
   match st with
   | x :: rest => pure (x, rest)
-  | [] => fail "stack underflow"
+  | [] => underflow 1
 
 def expectOnly (s : ASet) (t : TypeId) : AM Unit := do
   for v in s.vals do
@@ -427,7 +552,7 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
   let me := (n, pc)
   let ty (t : TypeId) : ASet := .ofType t
   let popN (k : Nat) (st : AStack) : AM AStack := do
-    if st.length < k then fail "stack underflow"
+    if st.length < k then underflow (k - st.length)
     return st.drop k
   match p with
   | .dup => let (a, r) ← pop st; return some (a :: a :: r)
@@ -445,13 +570,13 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
     let k ← constInt k
     match r[k]? with
     | some x => return some (x :: r)
-    | none => fail "stack underflow"
+    | none => underflow (k + 1 - r.length)
   | .roll => do
     let (k, r) ← pop st
     let k ← constInt k
     match r[k]? with
     | some x => return some (x :: r.eraseIdx k)
-    | none => fail "stack underflow"
+    | none => underflow (k + 1 - r.length)
   | .eq | .ne => return some (ty TypeId.bool :: (← popN 2 st))
   | .bnot => return some (ty TypeId.bool :: (← popN 1 st))
   | .band | .bor | .bxor | .beqv => return some (ty TypeId.bool :: (← popN 2 st))
@@ -667,8 +792,8 @@ def prim (n pc : Nat) (st : AStack) (p : Prim) : AM (Option AStack) := do
         checkWrite dreg dro v s!"a copy of {← tname t}"
         joinCell (k.at dreg) v
     return some r
-  | .fail => return none
-  | .print | .println | .writeByte => return some (← popN 1 st)
+  | .fail | .exit => return none
+  | .print | .println | .writeByte | .writeErrorByte => return some (← popN 1 st)
   | .readByte => return some (ty (TypeId.ofKind .u8) :: st)
   | .atEof => return some (ty TypeId.bool :: st)
   | .yield => return some st
@@ -720,6 +845,7 @@ def resolveCall (name : String) (st : AStack) : AM (Array (FnId × AStack)) := d
 /-- Processes one opcode of one node. -/
 def visit (n pc : Nat) : AM Unit := do
   let x ← node n
+  if x.stale then return
   let some st := x.states[pc]?.getD none | return
   let some op := x.code.ops[pc]? | fail "opcode index out of range"
   let next (stack : AStack) : AM Unit := propagate n (pc + 1) { st with stack }
@@ -796,10 +922,15 @@ def visit (n pc : Nat) : AM Unit := do
         (old.zip st.stack).mapM fun (a, b) => join a b
     if x.ret != some ret then
       setNode n { x with ret := some ret }
-      if let some (c, cpc) := x.site then enqueue c cpc
+      for (c, cpc) in x.sites do enqueue c cpc
   | .prim p => do
     if let some r ← prim n pc st.stack p then next r
-  | .call name => callTargets (← resolveCall name st.stack)
+  | .call name => do
+    -- Dispatch looks at as many slots as the longest parameter list: those
+    -- the callers keep, too, when they may give them.
+    let need := Dispatch.maxArity ((← get).m.registry.get name)
+    if st.stack.length < need && (← canDeepen n) then underflow (need - st.stack.length)
+    callTargets (← resolveCall name st.stack)
   | .callFn f => callTargets #[(f, st.stack)]
 where
   callTargets (targets : Array (FnId × AStack)) : AM Unit := do
@@ -807,29 +938,36 @@ where
     for (f, stack) in targets do
       match (← get).m.fns[f]? with
       | some (.code c) =>
-        let k ← child n pc f c
-        propagate k 0 (entryState c stack)
-        if let some r := (← node k).ret then
-          propagate n (pc + 1) { st with stack := r }
+        let k ← enter n pc f c stack
+        let y ← node k
+        -- The callee's stack returned, over what the caller keeps below.
+        if let some r := y.ret then
+          propagate n (pc + 1) { st with stack := r ++ stack.drop y.key.length }
       | some (.prim _ p) =>
         if let some r ← prim n pc stack p then propagate n (pc + 1) { st with stack := r }
       | none => fail s!"invalid function {f}"
 
 /-- Runs the worklist to its fixed point. -/
 def run : AM Unit := do
-  for _ in [0:stepLimit] do
+  for _ in [0:(← get).limit] do
     let s ← get
     match s.queue.back? with
     | none => return
     | some (n, pc) =>
       set { s with queue := s.queue.pop, queued := s.queued.erase (n, pc), steps := s.steps + 1 }
-      try visit n pc
-      catch e =>
+      let some e ← tryCatch (do visit n pc; pure none) (fun e => pure (some e)) | continue
+      -- Reaching below the key deepens it, unless the callers have no more.
+      let e ← if e.startsWith underflowMark then
+          match (e.drop underflowMark.length).toNat? with
+          | some extra => tryCatch (do deepen n extra; pure "") (fun e => pure e)
+          | none => pure e
+        else pure e
+      unless e.isEmpty do
         let x ← node n
         let opText := match x.code.ops[pc]? with
           | some op => (repr op).pretty 60
           | none => "?"
-        -- The calls that led there, up to the entry point.
+        -- The calls that led there first, up to the entry point.
         let mut trail := ""
         let mut site := x.site
         for _ in [0:(← get).nodes.size] do
@@ -838,9 +976,38 @@ def run : AM Unit := do
           trail := trail ++ s!"\n  called from {y.code.name}, at opcode {callPc}"
           site := y.site
         throw s!"in {x.code.name}, at opcode {pc} ({opText}): {e}{trail}"
-  fail "the analysis did not converge"
+  fail s!"the analysis did not converge within {(← get).limit} opcode visits"
 
 end AM
+
+/-- The nodes the entry point reaches through the calls as they stand, each
+before those it calls: a topological order of the call graph, which the
+checks below and the code generator work in. A call that comes back to a
+node that entered it is recursion, which the graph must not have: compiled
+code gives each call a frame of its own on a frame stack of fixed size. -/
+def order (s : AState) : Except String (Array NodeId) := do
+  let ns := s.nodes
+  -- 0: not seen; 1: entered, its calls being followed; 2: done.
+  let mut mark : Array Nat := (Array.replicate ns.size 0).set! 0 1
+  let mut post : Array NodeId := #[]
+  let mut todo : Array (NodeId × Nat) := #[(0, 0)]
+  for _ in [0:ns.foldl (fun n x => n + x.children.size + 1) 1] do
+    let some (i, j) := todo.back? | break
+    -- The calls in the order of the code, whatever order they were made in.
+    let cs := ns[i]!.children.qsort fun a b => a.1.1 < b.1.1 || (a.1.1 == b.1.1 && a.1.2 < b.1.2)
+    if h : j < cs.size then
+      todo := todo.set! (todo.size - 1) (i, j + 1)
+      let k := cs[j].2
+      unless ns[k]!.stale do
+        match mark[k]! with
+        | 0 => mark := mark.set! k 1; todo := todo.push (k, 0)
+        | 1 => throw s!"unbounded recursion through {ns[k]!.code.name} (the call graph must be acyclic)"
+        | _ => pure ()
+    else
+      mark := mark.set! i 2
+      post := post.push i
+      todo := todo.pop
+  return post.reverse
 
 /-! ## The law of exclusivity
 
@@ -850,7 +1017,8 @@ be reachable from at most one of the stack slots the callee consumes, so
 that the callee never writes a place through one argument while holding it
 through another. The check runs on the analysis's fixed point:
 
-* the **write set** of a node: the places it or its descendants may write,
+* the **write set** of a node: the places it or the nodes it calls, and so
+  on, may write,
   read off the final states (the object or view a write accessor is applied
   to, the storage of the views an element write goes through);
 * the **consumed depth** of a node: how deep below its entry stack it
@@ -870,7 +1038,8 @@ allocating in an arena is not a write of it.
 def Prim.consumes (st : AStack) : Prim → Nat
   | .dup | .drop | .bnot | .intUn _ | .wordUn .. | .wordCount .. | .conv .. | .new
   | .toString | .typeOf | .fieldGet .. | .fieldClear .. | .fieldTest .. | .embedRef ..
-  | .arrIsInit _ | .arrLength _ | .fail | .print | .println | .writeByte | .readonly
+  | .arrIsInit _ | .arrLength _ | .fail | .print | .println | .writeByte | .writeErrorByte
+  | .exit | .readonly
   | .freeze | .arenaType => 1
   | .swap | .over | .eq | .ne | .band | .bor | .bxor | .beqv | .intBin _ | .intCmp _
   | .intShift _ | .intDivMod | .wordBin .. | .wordCmp .. | .wordShift .. | .wordDivMod _
@@ -960,13 +1129,13 @@ def writes (s : AState) (st : State) (n : NodeId) (code : Code) (op : Op) : List
   | .putLocalIdx a _ => [.frame n (code.embedTypes.size + a)]
   | _ => []
 
-def checkExclusivity (s : AState) : Except String Unit := do
+def checkExclusivity (s : AState) (order : Array NodeId) : Except String Unit := do
   let es := edges s.cells
   let ns := s.nodes
-  -- Write sets and consumed depths, children (which have larger indices) first.
+  -- Write sets and consumed depths, the nodes called first.
   let mut wr : Array (List Region) := Array.replicate ns.size []
   let mut cons : Array Nat := Array.replicate ns.size 0
-  for i in (List.range ns.size).reverse do
+  for i in order.reverse do
     let x := ns[i]!
     let entry := (x.states[0]?.getD none).map (·.stack.length) |>.getD 0
     let mut w : List Region := []
@@ -991,7 +1160,9 @@ def checkExclusivity (s : AState) : Except String Unit := do
     wr := wr.set! i w.eraseDups
     cons := cons.set! i (entry - low)
   -- At each call, each written place of a caller is reached from one slot.
-  for i in [0:ns.size] do
+  -- (What the callee and those it calls write of their own frames cannot be
+  -- reached from what it is given: those frames are made after it.)
+  for i in order do
     let x := ns[i]!
     for ((_, f), k) in x.children do
       let y := ns[k]!
@@ -999,9 +1170,7 @@ def checkExclusivity (s : AState) : Except String Unit := do
       let slots := st.stack.take cons[k]!
       let reached := slots.map (reach es)
       for p in wr[k]! do
-        let owner := match p with | .frame m _ => m | _ => k
-        -- Only places of the callers: the callee's own frame is fresh.
-        if owner < k && (reached.filter (·.contains p)).length ≥ 2 then
+        if (reached.filter (·.contains p)).length ≥ 2 then
           let fname := match s.m.fns[f]? with | some fn => fn.name | none => "?"
           throw s!"exclusivity: {fname}, called from {x.code.name}, writes the local instance {p}, \
             which it may reach through two of its arguments"
@@ -1102,59 +1271,77 @@ def reachable (cs : Std.HashMap Region (List AVal)) (start : List AVal) (rwOnly 
         todo := cs.getD v.region [] ++ todo
   return seen
 
-def checkFreeze (s : AState) : Except String Unit := do
+def checkFreeze (s : AState) (order : Array NodeId) : Except String Unit := do
   let cs := contents s.cells
-  let mut lives : Std.HashMap FnId Liveness := {}
-  for n in [0:s.nodes.size] do
-    let x := s.nodes[n]!
+  let ns := s.nodes
+  let isFreeze (op : Op) (st : State) : Bool := match op with
+    | .prim .freeze => true
+    -- Only `std::freeze` may resolve to it: names are qualified.
+    | .call "std::freeze" | .callFn _ =>
+      (primTargets s op st.stack).any fun (p, _) => (p matches .freeze)
+    | _ => false
+  let mut freezes : Array (NodeId × Nat) := #[]
+  for n in order do
+    let x := ns[n]!
     for pc in [0:x.code.ops.size] do
       let some st := x.states[pc]?.getD none | continue
-      let op := x.code.ops[pc]!
-      -- Only `std::freeze` may resolve to it: names are qualified.
-      let freezes := match op with
-        | .prim .freeze => true
-        | .call "std::freeze" | .callFn _ =>
-          (primTargets s op st.stack).any fun (p, _) => (p matches .freeze)
-        | _ => false
-      let some slot := st.stack.head? | continue
-      unless freezes do continue
-      let frozen := reachable cs slot.vals.toList false
-      if frozen.isEmpty then continue
-      let clash (vs : List AVal) : Option Region :=
-        (reachable cs vs true).find? frozen.contains
-      let fail (r : Region) (through : String) : Except String Unit :=
-        throw s!"freeze in {x.code.name}, at opcode {pc}: what it freezes ({r}) may still be \
-          written through {through}"
-      if let some r := clash ((st.stack.drop 1).flatMap (·.vals.toList)) then
-        fail r "another value on the stack"
-      -- This node after the freeze, then each caller after its call.
-      let mut cur := n
-      let mut here := pc
-      let mut locals := st.locals
-      for _ in [0:s.nodes.size] do
-        let y := s.nodes[cur]!
-        let lv ← match lives[y.fn]? with
-          | some lv => pure lv
-          | none => do
-            let lv := liveness y.code
-            lives := lives.insert y.fn lv
-            pure lv
-        let lo := lv.locals[here + 1]?.getD #[]
-        for i in [0:locals.size] do
-          if lo[i]?.getD false then
-            if let some r := clash locals[i]!.vals.toList then
-              fail r s!"a local variable of {y.code.name}"
-        let sl := lv.slots[here + 1]?.getD #[]
-        for k in [0:sl.size] do
-          if sl[k]! then
-            if let some r := clash [{ ty := TypeId.object, region := .frame cur k }] then
-              fail r s!"a local instance of {y.code.name}"
-        match y.site with
-        | some (p, cpc) =>
-          cur := p
-          here := cpc
-          locals := ((s.nodes[p]!.states[cpc]?.getD none).map (·.locals)).getD #[]
-        | none => break
+      if st.stack.head?.isSome && isFreeze x.code.ops[pc]! st then freezes := freezes.push (n, pc)
+  if freezes.isEmpty then return
+  let mut lives : Std.HashMap FnId Liveness := {}
+  for i in order do
+    unless lives.contains ns[i]!.fn do lives := lives.insert ns[i]!.fn (liveness ns[i]!.code)
+  let rw (vs : List AVal) (why : String) : List (Region × String) :=
+    (reachable cs vs true).map (·, why)
+  -- What a node may still write after opcode `pc` through its locals and
+  -- local instances.
+  let liveAfter (i pc : Nat) (st : State) : List (Region × String) := Id.run do
+    let x := ns[i]!
+    let lv := lives.getD x.fn default
+    let mut out := []
+    let lo := lv.locals[pc + 1]?.getD #[]
+    for l in [0:st.locals.size] do
+      if lo[l]?.getD false then out := rw st.locals[l]!.vals.toList s!"a local variable of {x.code.name}" ++ out
+    let sl := lv.slots[pc + 1]?.getD #[]
+    for k in [0:sl.size] do
+      if sl[k]! then
+        out := rw [{ ty := TypeId.object, region := .frame i k }] s!"a local instance of {x.code.name}" ++ out
+    return out
+  -- The nodes on the way to a freeze, from the entry point.
+  let live : Std.HashSet NodeId := order.foldl (·.insert ·) {}
+  let mut wanted : Std.HashSet NodeId := {}
+  let mut todo := freezes.toList.map (·.1)
+  for _ in [0:ns.size + freezes.size + 1] do
+    let k :: rest := todo | break
+    todo := rest
+    unless wanted.contains k do
+      wanted := wanted.insert k
+      todo := ns[k]!.sites.toList.filterMap (fun (c, _) => if live.contains c then some c else none) ++ todo
+  -- What stays writable outside each of them, with what makes it so: for
+  -- each call that enters it, what the caller keeps below what it gives,
+  -- the locals and local instances the caller may use after the call, and
+  -- what stays writable outside the caller. The callers come first.
+  let mut outside : Array (List (Region × String)) := Array.replicate ns.size []
+  for i in order do
+    unless wanted.contains i do continue
+    let x := ns[i]!
+    for ((pc, _), k) in x.children do
+      unless wanted.contains k do continue
+      let some st := x.states[pc]?.getD none | continue
+      let below := (st.stack.drop ns[k]!.key.length).flatMap (·.vals.toList)
+      let add := rw below "another value on the stack" ++ liveAfter i pc st ++ outside[i]!
+      outside := outside.set! k (add.foldl (fun acc (r, why) =>
+        if acc.any (·.1 == r) then acc else acc ++ [(r, why)]) outside[k]!)
+  for (n, pc) in freezes do
+    let x := ns[n]!
+    let some st := x.states[pc]?.getD none | continue
+    let some slot := st.stack.head? | continue
+    let frozen := reachable cs slot.vals.toList false
+    if frozen.isEmpty then continue
+    let writable := rw ((st.stack.drop 1).flatMap (·.vals.toList)) "another value on the stack" ++
+      liveAfter n pc st ++ outside[n]!
+    if let some (r, why) := writable.find? (frozen.contains ·.1) then
+      throw s!"freeze in {x.code.name}, at opcode {pc}: what it freezes ({r}) may still be \
+        written through {why}"
 
 /-- Closes every type that is defined but still open, as compiling does,
 registering their accessors. -/
@@ -1162,38 +1349,55 @@ def closeAll (m : Machine) : Except String Machine := do
   let mut m := m
   for t in [0:m.types.infos.size] do
     if (m.types.get t).state == .open then
-      m := (← (M.closeType t).run m).2
+      -- What closing leaves, whether it succeeded or not, as before.
+      m := match (M.closeType t).run m with
+        | .ok _ m' => m'
+        | .error _ m' => m'
   return m
 
 /-- What the analysis found. -/
 structure Result where
   /-- The machine the program was analysed in, with every type closed. -/
   m : Machine
+  /-- Every node made, the superseded ones included. -/
   nodes : Array Node
+  /-- The nodes of the call graph, each before those it calls (`order`):
+  the entry point first. -/
+  order : Array NodeId
+  /-- Opcode visits. -/
   steps : Nat
-  /-- The functions in the call tree. -/
+  /-- Cells of the abstract heap. -/
+  cells : Nat
+  /-- The functions in the call graph. -/
   functions : Array String
 
 /-- Analyses the program from an entry point, a function registered without
 parameters. -/
-def analyze (m : Machine) (entry : String) : Except String Result := do
+def analyze (m : Machine) (entry : String) (limit := stepLimit) : Except String Result := do
   let m ← closeAll m
   let some f := m.registry.noArgs? entry | throw s!"no entry point {entry}"
   let some (.code c) := m.fns[f]? | throw s!"entry point {entry} is not compiled code"
-  let root : Node := { fn := f, code := c, parent := none, site := none,
+  let root : Node := { fn := f, code := c, key := [], site := none,
                        states := Array.replicate c.ops.size none }
   let go : AM Unit := do
-    modify fun s => { s with nodes := #[root] }
+    modify fun s => { s with nodes := #[root], byKey := s.byKey.insert (f, []) 0,
+                             byFn := s.byFn.insert f #[0], depth := s.depth.insert f 0 }
+    -- The entry point's own local instances, as for every other node.
+    AM.initFrame 0 c
     AM.propagate 0 0 (AM.entryState c [])
     AM.run
     match (← AM.node 0).ret with
     | some [] => pure ()
     | some st => AM.fail s!"{entry} leaves {st.length} value(s) on the stack"
     | none => pure ()
-  let (_, s) ← StateT.run go ({ m } : AState)
-  checkExclusivity s
-  checkFreeze s
-  let names := s.nodes.map (·.code.name) |>.toList.eraseDups.toArray
-  return { m := s.m, nodes := s.nodes, steps := s.steps, functions := names }
+  let s ← match EStateM.run go ({ m, limit } : AState) with
+    | .ok _ s => pure s
+    | .error e _ => throw e
+  let order ← order s
+  checkExclusivity s order
+  checkFreeze s order
+  let names := order.map (s.nodes[·]!.code.name) |>.toList.eraseDups.toArray
+  return { m := s.m, nodes := s.nodes, order, steps := s.steps, cells := s.cells.size,
+           functions := names }
 
 end T1k.Analysis

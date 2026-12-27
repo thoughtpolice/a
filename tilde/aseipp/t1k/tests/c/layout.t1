@@ -6,6 +6,7 @@
 # RUN: %t1k --target i386 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefix=I386
 # RUN: %t1k --target p32 --int-bits 16 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefix=INT16
 # RUN: %{exe} %s && %t | FileCheck %s --check-prefix=OUT
+# REQUIRES: compile
 
 # How compiled code stores values (design.md, section 6.1), as the C file
 # declares and asserts it: structures by C's rules after a header holding

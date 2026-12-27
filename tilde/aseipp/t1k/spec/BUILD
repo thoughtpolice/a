@@ -15,7 +15,9 @@ depot.lean.library(
         "T1k/Analysis/Flow.lean",
         "T1k/Arith.lean",
         "T1k/Code.lean",
+        "T1k/Collect.lean",
         "T1k/Dispatch.lean",
+        "T1k/Dump.lean",
         "T1k/Gen/Asm.lean",
         "T1k/Gen/Emit.lean",
         "T1k/Gen/Image.lean",
@@ -50,12 +52,22 @@ depot.lean.binary(
     deps = [":t1k-lib"],
 )
 
+# t1k built in release mode wherever it is reached from: what the tests,
+# the benchmarks and stage 0 run, three times as fast as a debug build.
+# PACKAGE makes release the default for the targets here named on the
+# command line; this covers the targets that depend on them.
+depot.mode_binary(
+    name = "t1k-release",
+    actual = ":t1k-bin",
+    mode = "release",
+)
+
 # The specification, runnable: t1k with the parent package's kernel and
 # runtime, the package's default target (`buck2 run
 # depot-tilde//aseipp/t1k/spec -- ARGS`); --kernel and --runtime still win.
 depot.command_alias(
     name = "spec",
-    exe = ":t1k-bin",
+    exe = ":t1k-release",
     env = {
         "T1K_KERNEL": "$(location //aseipp/t1k:kernel)/kernel",
         "T1K_RUNTIME": "$(location //aseipp/t1k:rt)/rt",

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# A heap array may not view storage in an arena, which dies first.
+# CHECK: an array view (heap
+: main () local ar && (256 arena) end  (int array) new ->{ a }  3 a ar& make-in drop ;
+start main

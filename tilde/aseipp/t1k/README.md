@@ -46,6 +46,9 @@ input or output and resumes where it stopped.
   interface.
 - [docs/selfhost.md](docs/selfhost.md): the plan for the self-hosted
   compiler, in [comp](comp).
+- [docs/bootstrap.md](docs/bootstrap.md): what stands between T1K and a
+  compiler bootstrapped by interpretation alone, and the plans to remove
+  it.
 - [kernel/](kernel): the kernel, in T1K: every word a program
   sees, with its documentation.
 

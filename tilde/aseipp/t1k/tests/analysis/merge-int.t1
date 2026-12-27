@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
 # CHECK: forbidden merge of restricted type std::int with (std::u8 std::array)
 
 # std::int is restricted too: compiled code stores it as a machine integer,

@@ -3,7 +3,6 @@
 
 # RUN: %t1k %s | FileCheck %s --match-full-lines
 # RUN: %{exe-san} %s && %t | FileCheck %s --match-full-lines
-# RUN: %t1k --target p32 -o %t.c %s && FileCheck %s --input-file %t.c --check-prefix=C
 
 # copy on arrays copies the first elements of one view over those of
 # another, as many as the shorter has; views of one buffer may overlap, as
@@ -30,7 +29,3 @@ struct point x int end
     0 qs @& x println                   # CHECK-NEXT: 7
     ;
 start main
-
-# The element size: 4 bytes for an int, 8 for a point.
-# C: /* [[#]] ACOPY 4 */
-# C: /* [[#]] ACOPY 8 */

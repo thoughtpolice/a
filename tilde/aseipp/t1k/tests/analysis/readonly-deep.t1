@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %S/../memory/readonly-deep.t1 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# The analysis rejects the program of memory/readonly-deep.t1,
+# whose write through a read-only reference aborts when it is interpreted.
+# CHECK: write to field def::v through a read-only reference

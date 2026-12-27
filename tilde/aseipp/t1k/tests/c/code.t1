@@ -8,6 +8,7 @@
 # RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=CASE
 # RUN: %t1k %s | FileCheck %s --check-prefix=OUT --match-full-lines
 # RUN: %{exe} %s && %t | FileCheck %s --check-prefix=OUT --match-full-lines
+# REQUIRES: compile
 
 # The bytecode (docs/vm.md, "Encoding"), as the C file lists it: each
 # instruction's bytes, then its offset and what it does. Operands are

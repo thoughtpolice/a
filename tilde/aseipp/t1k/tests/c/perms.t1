@@ -13,6 +13,7 @@
 # RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefixes=CELLS,INT64
 # RUN: %t1k %s | FileCheck %s --match-full-lines --check-prefix=OUT
 # RUN: %{exe} %s && %t | FileCheck %s --match-full-lines --check-prefix=OUT
+# REQUIRES: compile
 
 # Stack words compile to permutations of the object stack (OPERM) or the
 # word stack (WPERM), whose comments give their stack effects, counted in
@@ -30,15 +31,15 @@
 : dupdrop (int) dup drop println ;
 : swaps (int int) swap swap println println ;
 : overdrop (int int) over drop println println ;
-# NONE-LABEL: /* def::overdrop */
-# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
+# NONE-LABEL: /* def::dupdrop */
 # NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
 # NONE-NEXT:  [[#]], /* [[#]] RET */
 # NONE-LABEL: /* def::swaps */
 # NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
 # NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
 # NONE-NEXT:  [[#]], /* [[#]] RET */
-# NONE-LABEL: /* def::dupdrop */
+# NONE-LABEL: /* def::overdrop */
+# NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
 # NONE-NEXT:  [[#]], [[#]], /* [[#]] PRINTLN int */
 # NONE-NEXT:  [[#]], /* [[#]] RET */
 
@@ -69,11 +70,11 @@
 # when it has 64 bits.
 : dup64 (u64) dup println println ;
 : dupint (int) dup println println ;
+# CELLS-LABEL: /* def::dup64 */
+# CELLS-NEXT:  [[#]], 2, 4, 0, 1, 0, 1, /* [[#]] WPERM ( a b -- a b a b ) */
 # CELLS-LABEL: /* def::dupint */
 # INT32-NEXT:  [[#]], 1, 2, 0, 0, /* [[#]] WPERM ( a -- a a ) */
 # INT64-NEXT:  [[#]], 2, 4, 0, 1, 0, 1, /* [[#]] WPERM ( a b -- a b a b ) */
-# CELLS-LABEL: /* def::dup64 */
-# CELLS-NEXT:  [[#]], 2, 4, 0, 1, 0, 1, /* [[#]] WPERM ( a b -- a b a b ) */
 
 : main ()
     "x" "y" drops  1 dupdrop  1 2 swaps  1 2 overdrop  "z" 3 mixed

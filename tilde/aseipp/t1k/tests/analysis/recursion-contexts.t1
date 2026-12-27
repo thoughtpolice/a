@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# Recursion that makes a new context at every level, here a reference to
+# CHECK: unbounded recursion through def::f (the call graph must be finite)
+# a new local instance each time, is followed a few levels, then refused.
+struct pt x int end
+: f (object) drop local x && pt end x& f ;
+: main () 0 f ;
+start main

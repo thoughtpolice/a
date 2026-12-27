@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
+
+# exit 0 ends the program as a success, from however deep it is called.
+
+: deep () 0 exit ;
+: main ()
+    "before" println            # CHECK: before
+    deep
+    "after" println ;           # CHECK-NOT: after
+start main

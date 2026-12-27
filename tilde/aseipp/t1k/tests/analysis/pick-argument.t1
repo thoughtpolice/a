@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
+
+# A function that uses pick may be given its depth by a caller, as a
+# constant: the analysis keeps the constants of such a function's context.
+
+: deep (int) pick ;
+: main ()
+    10 20 30 0 deep println     # CHECK: 30
+    2 deep println              # CHECK-NEXT: 10
+    drop drop drop ;
+start main

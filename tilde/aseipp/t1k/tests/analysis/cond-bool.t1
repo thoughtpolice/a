@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# A condition is a boolean.
+# CHECK: expected a std::bool, may get a std::int
+: main () 1 if 2 println then ;
+start main

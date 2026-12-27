@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --check %s | FileCheck %s --match-full-lines --check-prefix=ANALYZE
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
+# REQUIRES: analyze
+
+# A function is analysed once per context it is called in: the abstract
+# values of the slots it reaches on top of the stack. add3 declares no
+# parameter but adds three values, so its context deepens until it holds
+# them; each kind of call then has one node, however many calls there are.
+
+: add3 () + + ;
+: twice () 1 2 3 add3  4 5 6 add3 ;
+: main ()
+    twice + println             # CHECK: 21
+    twice + println ;           # CHECK-NEXT: 21
+start main
+
+# Four nodes: main, twice, and add3 once, twice entered from one context.
+# ANALYZE: def::main: accepted (3 functions, 3 call nodes)

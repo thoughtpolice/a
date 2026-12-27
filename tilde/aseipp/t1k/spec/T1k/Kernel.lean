@@ -125,6 +125,8 @@ def objectWords : M Unit := do
   exp "read-byte" #[] .readByte
   exp "eof?" #[] .atEof
   exp "write-byte" #[TypeId.ofKind .u8] .writeByte
+  exp "write-error-byte" #[TypeId.ofKind .u8] .writeErrorByte
+  exp "exit" #[TypeId.int] .exit
   exp "yield" #[] .yield
 
 def interpreterWords : M Unit := do
@@ -186,9 +188,9 @@ def boot (target : Target := {}) : Except String Machine :=
     for k in IntKind.all do Kernel.wordWords k
     Kernel.objectWords
     Kernel.interpreterWords
-  match init.run.run { target } with
-  | (.ok _, m) => .ok m
-  | (.error e, _) => .error s!"kernel initialization failed: {e}"
+  match init.run { target } with
+  | .ok _ m => .ok m
+  | .error e _ => .error s!"kernel initialization failed: {e}"
 
 /-- Interprets a whole source within `fuel` steps (for tests; the program
 uses an unbounded loop). -/

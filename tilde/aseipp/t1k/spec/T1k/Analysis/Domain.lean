@@ -18,10 +18,10 @@ type, and, for an object, its *region*, the allocation point of
   list's buffer goes with the list. Telling heap objects apart keeps them
   from sharing abstract contents: a read-only view made at one site does
   not make every view read-only, and `freeze` can tell the buffers of two
-  sites apart. Sites are per function, not per call path: the call tree of
-  a program the size of a compiler has thousands of nodes, and values that
-  carried a region per node would make the analysis quadratic in them;
-* `frame n k`: local instance (or local array) `k` of call-tree node `n`,
+  sites apart. Sites are per function, not per node: a program the size
+  of a compiler has thousands of nodes, and values that carried a region
+  per node would make the analysis quadratic in them;
+* `frame n k`: local instance (or local array) `k` of call-graph node `n`,
   which dies when that call returns;
 * `arena n k`: allocated (`new-in`, `make-in`) in the arena that is local
   instance `k` of node `n`, which dies with it.
@@ -47,7 +47,7 @@ see `LICENSE-T1.md`).
 
 namespace T1k.Analysis
 
-/-- A node of the call tree. -/
+/-- A node of the call graph: a function analysed in one context. -/
 abbrev NodeId := Nat
 
 inductive Region

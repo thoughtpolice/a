@@ -127,6 +127,9 @@ end Dispatch
 /-- The registrations of every function name. -/
 structure Registry where
   byName : Std.HashMap String (Array Reg) := {}
+  /-- Registrations made, which changes whenever a resolution may
+  (`M.resolve`'s cache). -/
+  count : Nat := 0
   deriving Inhabited
 
 namespace Registry
@@ -141,7 +144,7 @@ def register (r : Registry) (ts : Types) (name : String) (reg : Reg) : Except St
   for old in regs do
     if Dispatch.compare ts old.types reg.types == .same then
       throw s!"duplicate registration of {name} with types: {Dispatch.describeTypes ts reg.types}"
-  return { byName := r.byName.insert name (regs.push reg) }
+  return { byName := r.byName.insert name (regs.push reg), count := r.count + 1 }
 
 /-- The immediate function of a name, if any. -/
 def immediate? (r : Registry) (name : String) : Option FnId :=

@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --heap 8388608 %s && %t | FileCheck %s --match-full-lines
+
+# interp-alloc: the cost of objects. Builds a linked list of structures, then
+# walks it, reading and writing their fields, many times over: allocation,
+# field access, and (compiled) the collector.
+#
+#   t1k tests/bench/interp-alloc.t1
+
+struct cell
+    value int
+    next cell
+end
+
+# ( n -- head ) A list of n cells holding 0 to n-1, the last first.
+: build (int)
+    ->{ n }  cell new ->{ head }  0 head ->value
+    n 1 do i
+        cell new ->{ c }  i c ->value  head c ->next  c ->head
+    loop
+    head ;
+
+# ( head -- sum ) The sum of the values, each doubled on the way.
+: walk (cell)
+    ->{ c }  0 ->{ sum }
+    begin c next? while
+        c value 2 * 1023 and c ->value
+        sum c value + ->sum
+        c next ->c
+    repeat
+    sum c value + ;
+
+: main ()
+    0 ->{ total }
+    20 0 do r
+        2000 build walk total + 65535 and ->total
+    loop
+    total println ;     # CHECK: 6080
+start main

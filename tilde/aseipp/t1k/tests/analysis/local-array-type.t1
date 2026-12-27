@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# So does a local array.
+# CHECK: a std::bool may be written into a local array of type std::int
+: main () local a 2 int end  true 0 ->a@ ;
+start main

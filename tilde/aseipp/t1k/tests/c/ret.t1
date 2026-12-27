@@ -5,6 +5,7 @@
 # RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=EARLY
 # RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=EMPTY
 # RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=LOOP
+# REQUIRES: compile
 
 # A function's code ends with a RET only where the end can be reached: not
 # after a ret, nor after a jump back that nothing jumps past. A function

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+load("@root//buck/shims:package.bzl", "pkg")
+
+# The specification is an interpreter, which the tests, the benchmarks and
+# stage 0 run, and a debug build of it is three times slower: its targets
+# build in release mode unless the command line says otherwise (-m debug).
+# Targets elsewhere reach it through :t1k-release, which does the same.
+pkg.cfg_modifiers(["mode//:build-mode[release]"])

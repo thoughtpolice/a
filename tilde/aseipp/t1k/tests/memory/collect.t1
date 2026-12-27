@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --collect-every 3 %s | FileCheck %s --match-full-lines
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# REQUIRES: spec
+
+# spec frees what nothing can reach between batches of steps, and
+# --collect-every 3 makes a batch three steps long: every object below lives
+# through many collections while garbage is made around it, held only by one
+# kind of root each, and must come out intact. (Collection is spec's, which
+# no other implementation need have.)
+
+struct pt x int y int end
+struct pair a pt b && pt end
+
+# ( n -- ) Makes n objects that nothing keeps.
+: garbage (int) 0 do i  pt new drop  "g" i to-string + drop  loop ;
+
+# A string constant in the code of a function.
+: greeting () "hello" ;
+
+# A string constant in the code of the function being built when garbage is
+# made: run-garbage runs while bar is being built, after its first constant.
+: run-garbage <immediate> () 50 garbage ;
+: bar () "built" run-garbage " around" + ;
+
+# A top-level local, in a chunk the code refers to.
+pt new ->{ top }  41 top ->x
+
+: main ()
+    # On the stack.
+    pt new  dup 1 swap ->x
+    30 garbage
+    x println                               # CHECK: 1
+    # In a local, a local array and a local instance.
+    local
+        q pt
+        qs 2 pt
+        e && pt
+    end
+    pt new ->q  2 q ->x
+    pt new 1 ->qs@  3 1 qs@ ->x
+    4 e& ->x
+    30 garbage
+    q x println                             # CHECK-NEXT: 2
+    1 qs@ x println                         # CHECK-NEXT: 3
+    e& x println                            # CHECK-NEXT: 4
+    # An embedded instance, through its owner and alone.
+    pair new ->{ pr }  5 pr b& ->y  pr b& ->{ only }  pair new ->pr
+    30 garbage
+    only y println                          # CHECK-NEXT: 5
+    # A view, which keeps its storage once the array is gone.
+    (int array) new ->{ arr }  10 arr make drop  7 3 arr ->@
+    (int array) new ->{ view }  2 4 arr view sub
+    (int array) new ->arr
+    30 garbage
+    1 view @ println                        # CHECK-NEXT: 7
+    # The kernel's collections.
+    (string int map) new ->{ m }  6 "six" m ->@
+    (int list) new ->{ l }  20 0 do i  i l push  loop
+    30 garbage
+    "six" m @ println                       # CHECK-NEXT: 6
+    19 l @ println                          # CHECK-NEXT: 19
+    # An arena's objects.
+    local ar && (1024 arena) end
+    pt ar& new-in ->{ ap }  8 ap ->x
+    30 garbage
+    ap x println                            # CHECK-NEXT: 8
+    # Constants, and what a nested interpreter leaves on its stack while
+    # main is built, which becomes one.
+    greeting println                        # CHECK-NEXT: hello
+    bar println                             # CHECK-NEXT: built around
+    ( pt new 30 garbage ) ->{ nested }
+    9 nested ->y  nested y println ;        # CHECK-NEXT: 9
+main
+30 garbage
+top x println                               # CHECK-NEXT: 41

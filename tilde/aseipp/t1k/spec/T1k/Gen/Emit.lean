@@ -392,7 +392,7 @@ def instInit (w : Writer) : Nat → Addr → Except String CInit
             | _ => throw "embedded array of instances without its instances"
           items := items ++ [(d, .group (xs.map (none, ·)))]
       return .group items
-    | .chunk _ => throw "storage is not an instance"
+    | .chunk _ | .bytes _ => throw "storage is not an instance"
     | .arena .. => throw "an arena cannot be static data"
 
 /-- The top-level objects a static object's initializer refers to. -/
@@ -417,7 +417,7 @@ def refsOf (w : Writer) : Nat → Addr → Except String (List Addr)
             if let some (.ref x _) := s then out := out ++ (← refsOf w fuel x)
         | .field _ => pure ()
       return out
-    | .arena .. => return []
+    | .arena .. | .bytes _ => return []
     | .chunk slots =>
       match img.chunks[a]? with
       | some (_, true) =>
@@ -456,6 +456,8 @@ def staticDef (w : Writer) (a : Addr) : Except String (String × String) := do
     let decl := s!"static const {w.instType t} {name}"
     return (decl, (← w.instInit fuel a).render 0 (decl.length + 4))
   | .arena .. => throw "an arena cannot be static data"
+  -- `get` shows a chunk of bytes as its values.
+  | .bytes _ => throw "storage of bytes"
   | .chunk slots =>
     let some (e, emb) := img.chunks[a]? | throw "storage without a type"
     let n := Nat.max 1 slots.size

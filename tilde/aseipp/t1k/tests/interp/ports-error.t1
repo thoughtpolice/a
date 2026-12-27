@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s > %t.out 2> %t.err
+# RUN: FileCheck %s --input-file %t.out --match-full-lines
+# RUN: FileCheck %s --input-file %t.err --check-prefix=ERR --match-full-lines
+# RUN: %{exe} %s && not %t > %t.out 2> %t.err
+# RUN: FileCheck %s --input-file %t.out --match-full-lines
+# RUN: FileCheck %s --input-file %t.err --check-prefix=ERR --match-full-lines
+
+# write-error-byte writes to standard error, as write-byte to standard
+# output, and exit ends the program at once with a status: here 3, which
+# `not` sees as a failure, with nothing printed after it. A program can thus
+# report an error in its own words, interpreted or compiled alike.
+
+: say-error (string) ->{ s }  s length 0 do i  i s @ write-error-byte  loop ;
+
+: main ()
+    "on standard output" println            # CHECK: on standard output
+    "an error of our own\n" say-error       # ERR: an error of our own
+    3 exit
+    "not printed" println ;                 # CHECK-NOT: not printed
+start main

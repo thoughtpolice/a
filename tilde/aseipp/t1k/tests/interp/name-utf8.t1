@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# Names are text: a namespace named with bytes that are not UTF-8 aborts.
+# CHECK: string is not valid UTF-8
+"\xff" std::set-namespace

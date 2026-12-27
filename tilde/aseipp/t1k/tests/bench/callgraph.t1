@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: echo "2 2" | %t1k %s | FileCheck %s --match-full-lines
+# RUN: echo "3 4" | %t1k %s > %t.t1 && %t1k %t.t1 | FileCheck %s --check-prefix=PROGRAM
+
+# callgraph: writes a T1K program whose call graph has a given depth and
+# fan-out, to measure how the analysis grows with them (nodes.t1, and
+# run.sh for times). The input is the depth D and the fan-out K. The program
+# has K functions on each of D levels, each calling every function of the
+# level below, with the kernel's list words at the bottom: K^D paths
+# through it, as many layers of helpers have in a larger program.
+#
+#   echo "6 3" | t1k tests/bench/callgraph.t1 > /tmp/cg.t1
+#   t1k --check --stats /tmp/cg.t1
+
+# ( -- n ) A decimal number from the input, after any spaces.
+: read-int ()
+    0 ->{ n }  read-byte ->{ c }
+    begin c 32u8 = while read-byte ->c repeat
+    begin c 48u8 >= c 57u8 <= and while
+        n 10 * c ^int 48 - + ->n
+        eof? if 32u8 else read-byte then ->c
+    repeat
+    n ;
+
+: main ()
+    read-int ->{ depth }  read-int ->{ k }
+    depth k format "# A call graph of depth {}, fan-out {}." println
+    ": leaf (int (int list)) push ;" println
+    depth 0 do level
+        k 0 do i
+            level i format ": f{}-{} (int (int list))" print
+            level 1 + depth = if
+                i format " ->{{ x l }}  x {} + l leaf" println
+            else
+                "  ->{ x l }" println
+                k 0 do j  level 1 + j format "    x l f{}-{}" println  loop
+            then
+            "    ;" println
+        loop
+    loop
+    ": main () (int list) new ->{ l }  0 l f0-0  l length println ;" println
+    "start main" println ;
+start main
+
+# CHECK:      # A call graph of depth 2, fan-out 2.
+# CHECK-NEXT: : leaf (int (int list)) push ;
+# CHECK-NEXT: : f0-0 (int (int list))  ->{ x l }
+# CHECK-NEXT:     x l f1-0
+# CHECK-NEXT:     x l f1-1
+# CHECK-NEXT:     ;
+# CHECK-NEXT: : f0-1 (int (int list))  ->{ x l }
+# CHECK-NEXT:     x l f1-0
+# CHECK-NEXT:     x l f1-1
+# CHECK-NEXT:     ;
+# CHECK-NEXT: : f1-0 (int (int list)) ->{ x l }  x 0 + l leaf
+# CHECK-NEXT:     ;
+# CHECK-NEXT: : f1-1 (int (int list)) ->{ x l }  x 1 + l leaf
+# CHECK-NEXT:     ;
+# CHECK-NEXT: : main () (int list) new ->{ l }  0 l f0-0  l length println ;
+# CHECK-NEXT: start main
+
+# K^(D-1) calls reach the bottom from f0-0.
+# PROGRAM: 16

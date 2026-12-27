@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
 # CHECK: which it may reach through two of its arguments
 
 # Reaching a place through another one's field counts too.

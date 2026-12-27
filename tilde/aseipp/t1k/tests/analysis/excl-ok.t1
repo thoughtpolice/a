@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: %t1k --analyze main %s
+# REQUIRES: analyze
 
 # Exclusivity: a function may write what it is given, through one argument;
 # copies of the reference left further down the stack do not count.

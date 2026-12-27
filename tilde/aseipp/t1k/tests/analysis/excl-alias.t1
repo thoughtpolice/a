@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
 # CHECK: exclusivity: def::copy-v, called from def::main, writes the local instance
 
 # The same place through two arguments of a function that writes it.

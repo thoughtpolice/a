@@ -68,9 +68,9 @@ partial_fixpoint
 /-- The meaning of a function's code: entering it pushes its frame, which
 then runs until it returns. -/
 def denCode (c : Code) (m : Machine) : Outcome :=
-  match (M.enterCode c).run.run m with
-  | (.ok _, m') => den (depth m') m'
-  | (.error e, _) => some (.error e)
+  match (M.enterCode c).run m with
+  | .ok _ m' => den (depth m') m'
+  | .error e _ => some (.error e)
 
 /-! ## The operational side -/
 

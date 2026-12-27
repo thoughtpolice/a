@@ -41,7 +41,7 @@ inductive Opc
   | jmp | jz | jnz | call | ret | tcase
   | typeof | subtype
   | print | println | fail | trap
-  | readb | eof | writeb | yield | extern
+  | readb | eof | writeb | yield | extern | writeeb | exit
   deriving DecidableEq, Repr, Inhabited, Hashable, Ord
 
 namespace Opc
@@ -58,7 +58,7 @@ def all : List Opc :=
    .jmp, .jz, .jnz, .call, .ret, .tcase,
    .typeof, .subtype,
    .print, .println, .fail, .trap,
-   .readb, .eof, .writeb, .yield, .extern]
+   .readb, .eof, .writeb, .yield, .extern, .writeeb, .exit]
 
 /-- The position of an opcode in `all`, which orders them. -/
 def rank (o : Opc) : Nat := (all.findIdx? (· == o)).getD all.length

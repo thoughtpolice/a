@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# One function, two contexts: keep stores a heap object into a heap object,
+# which is fine, then a local instance, which would outlive its frame. The
+# contexts differ by the region of the value, so each is analysed apart,
+# and the second is refused however many times the first is called.
+# CHECK: may escape into field def::v
+struct cell v object end
+struct box w int end
+: keep (object cell) ->v ;
+: main ()
+    cell new ->{ c }
+    box new c keep  box new c keep
+    local b && box end
+    b& c keep ;
+start main

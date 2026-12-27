@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+
+# Kernel words the other tests leave out: clearing maps, presence in a
+# sorted map, comparing strings, printing a buffer, the local declarations
+# that the metaprogramming words build on, a backward jump taken while true,
+# and DEBUG, which only the interpreter has.
+
+struct pt x int end
+
+# Locals declared by an immediate function, as local would.
+: my-locals <immediate> ()
+    "buf" 3 u8 std::define-local-array
+    "inst" pt std::define-local-embed
+    "insts" 2 pt std::define-local-embed-array ;
+
+# begin ... cond again-if: back to begin while cond is true.
+: again-if <export> <immediate> () cs-again-if ;
+
+: main ()
+    (string int map) new ->{ m }
+    1 "a" m ->@  2 "b" m ->@  m clear
+    m length println  "a" m @? println          # CHECK: 0
+                                                # CHECK-NEXT: false
+    (string int sorted-map) new ->{ s }
+    3 "c" s ->@
+    "c" s @? println  "d" s @? println          # CHECK-NEXT: true
+                                                # CHECK-NEXT: false
+    s clear  s length println                   # CHECK-NEXT: 0
+    "abc" "abd" <= println  "abd" "abc" > println  "abc" "abc" >= println
+                                                # CHECK-NEXT: true
+                                                # CHECK-NEXT: true
+                                                # CHECK-NEXT: true
+    buffer new ->{ b }  "in a buffer" b append  b print nl
+                                                # CHECK-NEXT: in a buffer
+    my-locals
+    5u8 1 ->buf@  1 buf@ println                # CHECK-NEXT: 5
+    7 inst& ->x  inst& x println                # CHECK-NEXT: 7
+    9 1 insts@& ->x  1 insts@& x println        # CHECK-NEXT: 9
+    0 ->{ i }  begin i 1 + ->i  i 3 < again-if  i println
+                                                # CHECK-NEXT: 3
+    1 "two" DEBUG drop drop ;                   # CHECK-NEXT: STACK: 1 two
+start main

@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 -o %t.c %S/../memory/copy.t1 && FileCheck %s --input-file %t.c
+# REQUIRES: compile
+
+# What memory/copy.t1 compiles to.
+# The bytes after the header: 4 + 12 + 12 + 2, rounded to 32.
+# CHECK: /* [[#]] COPY 32 */
+# The point part of a named starts after its header.
+# CHECK: /* [[#]] EREF 4 */
+# CHECK: /* [[#]] COPY 12 */

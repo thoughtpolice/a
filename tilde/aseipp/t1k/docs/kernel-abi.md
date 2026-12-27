@@ -136,6 +136,8 @@ cannot proceed suspend the program until it has.
 | `eof?` | | `( -- bool )` whether the input has ended; waits until there is input or the host has ended it | yes |
 | `write-byte` | u8 | `( b -- )` | yes |
 | `yield` | | `( -- )` suspends, returning control to the host; nothing in the interpreter | yes |
+| `write-error-byte` | u8 | `( b -- )` writes to standard error (in compiled code, the host's error port) | yes |
+| `exit` | int | `( n -- )` ends the program with status `n`, 0 to 255 (aborts otherwise), as the host reports it; interpreting, the files that follow are not read, and nothing is compiled | yes |
 
 ## The interpreter
 

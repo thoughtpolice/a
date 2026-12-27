@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --target p32 --no-heap -o %t.c %S/../memory/arena.t1 && FileCheck %s --input-file %t.c
+# REQUIRES: compile
+
+# What memory/arena.t1 compiles to.
+# CHECK: /* [[#]] NEWIN */
+# CHECK: /* [[#]] MAKEIN */
+# The arena's descriptor: its 256 bytes after a header and a count, 8 in
+# all on a 32-bit target.
+# CHECK:      .kind = T1K_KIND_ARENA, .size = 264,
+# CHECK-NEXT: .name = "(256 std::arena)",

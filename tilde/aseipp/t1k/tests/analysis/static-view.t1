@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
 # CHECK: write to an array view of (std::u8 std::array) of a static object
 
 # A view made while interpreting is a constant, which sub cannot change.

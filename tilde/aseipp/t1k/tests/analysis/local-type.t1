@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# A local of a declared type holds values of that type only.
+# CHECK: a std::bool may be written into a local of type std::int
+: main () local n int end  true ->n ;
+start main

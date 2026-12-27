@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --int-bits 8 %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --int-bits 8 %s && %t | FileCheck %s --match-full-lines
+
+# std::int is as wide as --int-bits says, here 8 bits: -128 to 127, worked
+# out by hand. The bitwise words work on its two's complement, and stay in
+# range.
+
+: main ()
+    100 27 + println            # CHECK: 127
+    -100 -28 + println          # CHECK-NEXT: -128
+    127 not println             # CHECK-NEXT: -128
+    -128 1 >> println           # CHECK-NEXT: -64
+    -1 127 and println          # CHECK-NEXT: 127
+    85 -86 xor println          # CHECK-NEXT: -1
+    -7 2 / println              # CHECK-NEXT: -3
+    -7 2 % println              # CHECK-NEXT: -1
+    15 3 << println ;           # CHECK-NEXT: 120
+start main

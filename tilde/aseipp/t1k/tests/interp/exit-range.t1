@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+
+# An exit status is 0 to 255, as every host can report.
+
+: main () 256 exit ;
+# CHECK: exit status 256 out of range (0 to 255)
+start main

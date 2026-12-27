@@ -161,6 +161,12 @@ typedef struct {
 	int status;
 	int wait;
 	char error[96];
+	/* The status exit gave, else 0. */
+	int exit;
+
+	/* The error port: where write-error-byte writes, if the host gave one. */
+	uint8_t *eout;
+	size_t eout_cap, eout_len;
 
 	/*
 	 * Output of print not yet written to the output port: up to two
@@ -217,14 +223,37 @@ t1k_output_len(const t1k_vm *vm)
 	return vm->out_len;
 }
 
+/* Where write-error-byte writes (standard error, for the hosted main); with
+ * none, what it writes is dropped. */
+static inline void
+t1k_error_output(t1k_vm *vm, uint8_t *buf, size_t cap)
+{
+	vm->eout = buf;
+	vm->eout_cap = cap;
+	vm->eout_len = 0;
+}
+
+static inline size_t
+t1k_error_output_len(const t1k_vm *vm)
+{
+	return vm->eout_len;
+}
+
+/* After T1K_DONE: the status the program gave exit, else 0. */
+static inline int
+t1k_exit_status(const t1k_vm *vm)
+{
+	return vm->exit;
+}
+
 static inline const char *
 t1k_error(const t1k_vm *vm)
 {
 	return vm->error;
 }
 
-/* After T1K_YIELD: whether the program needs input, room for output, or
- * yielded of its own accord. */
+/* After T1K_YIELD: whether the program needs input, room for output (on
+ * either output port), or yielded of its own accord. */
 static inline int
 t1k_wait(const t1k_vm *vm)
 {

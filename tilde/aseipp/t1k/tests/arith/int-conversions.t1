@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --int-bits 64 %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --int-bits 64 %s && %t | FileCheck %s --match-full-lines
+
+# Conversions between std::int and the modular types, worked out by hand:
+# to a modular type, modulo 2^width (signed types then read as signed); to
+# int, the value itself, which a 64-bit int always holds but for a u64 past
+# its range (arith/toint-range.t1).
+
+: main ()
+    300 ^u8 println                 # CHECK: 44
+    -1 ^u16 println                 # CHECK-NEXT: 65535
+    -1 ^u32 println                 # CHECK-NEXT: 4294967295
+    -1 ^u64 println                 # CHECK-NEXT: 18446744073709551615
+    200 ^i8 println                 # CHECK-NEXT: -56
+    70000 ^i16 println              # CHECK-NEXT: 4464
+    -40000 ^i16 println             # CHECK-NEXT: 25536
+    3000000000 ^i32 println         # CHECK-NEXT: -1294967296
+    -5 ^i64 println                 # CHECK-NEXT: -5
+    7 ^int println                  # CHECK-NEXT: 7
+    255u8 ^int println              # CHECK-NEXT: 255
+    65535u16 ^int println           # CHECK-NEXT: 65535
+    4294967295u32 ^int println      # CHECK-NEXT: 4294967295
+    9223372036854775807u64 ^int println     # CHECK-NEXT: 9223372036854775807
+    -128i8 ^int println             # CHECK-NEXT: -128
+    -32768i16 ^int println          # CHECK-NEXT: -32768
+    -2147483648i32 ^int println     # CHECK-NEXT: -2147483648
+    -9223372036854775808i64 ^int println    # CHECK-NEXT: -9223372036854775808
+    ;
+start main

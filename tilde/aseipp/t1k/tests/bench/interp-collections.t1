@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --heap 8388608 %s && %t | FileCheck %s --match-full-lines
+
+# interp-collections: the cost of the kernel's collections, which are T1K
+# code: growable lists, hash maps keyed by strings and by integers, sorted
+# maps, and sorting.
+#
+#   t1k tests/bench/interp-collections.t1
+
+: main ()
+    (int list) new ->{ xs }
+    1000 0 do i  i 7919 * 4093 % xs push  loop
+    xs sort
+    0 xs @ println                  # CHECK: 0
+    999 xs @ println                # CHECK-NEXT: 4090
+
+    (int int map) new ->{ sq }
+    1000 0 do j  j j * j sq ->@  loop
+    0 ->{ s }
+    1000 0 do k  k sq @ s + 65535 and ->s  loop
+    s println                       # CHECK-NEXT: 41692
+
+    (string int map) new ->{ names }
+    300 0 do n  n  "k" n to-string +  names ->@  loop
+    "k299" names @ println          # CHECK-NEXT: 299
+    names length println            # CHECK-NEXT: 300
+
+    (int string sorted-map) new ->{ sm }
+    300 0 do m  m to-string  m 37 * 101 %  sm ->@  loop
+    sm length println ;             # CHECK-NEXT: 101
+start main

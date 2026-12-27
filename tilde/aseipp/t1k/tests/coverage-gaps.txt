@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+#
+# The functions of the kernel that no test calls (tests/coverage.sh), one
+# per line as the report names them. The list only shrinks: :coverage fails
+# when a function is missing from it that no test calls, or listed when a
+# test now does. What is left no program has a reason to call:
+#
+# - the type functions of the kernel's composite types, named like
+#   (std::u8 std::list), which no token can spell, and which programs reach
+#   through the words that make the types instead ((u8 list));
+# - the accessors generated for the fields of the kernel's own structures
+#   that the kernel does not use (fmt-names, loop-stack).
+
+(std::bool std::array) (<nothing>)
+std::copy (std::fmt-names std::fmt-names)
+std::copy (std::loop-stack std::loop-stack)
+std::fmt-next? (std::fmt-names)
+(std::i16 std::array) (<nothing>)
+(std::i32 std::array) (<nothing>)
+(std::i64 std::array) (<nothing>)
+(std::i8 std::array) (<nothing>)
+std::loop-depth? (std::loop-stack)
+std::loop-names@? (std::int std::loop-stack)
+std::loop-names* (((std::u8 std::array) std::array) std::loop-stack)
+(std::object std::array) (<nothing>)
+(std::object std::list) (<nothing>)
+(std::u16 std::array) (<nothing>)
+(std::u32 std::array) (<nothing>)
+(std::u64 std::array) (<nothing>)
+(std::u8 std::array) (<nothing>)
+((std::u8 std::array) std::array) (<nothing>)
+((std::u8 std::array) std::list) (<nothing>)
+(std::u8 std::list) (<nothing>)
+std::Z->fmt-next (std::fmt-names)
+std::Z->loop-depth (std::loop-stack)
+std::Z->loop-names@ (std::int std::loop-stack)

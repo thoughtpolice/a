@@ -15,7 +15,9 @@ self-hosted compiler contains a T1K interpreter as well as the analysis and
 the code generators. Concretely, it is a T1K program, `t1kc`, in
 [`comp/`](../comp), whose entry point (`t1kc.t1`) reads source files and
 writes C, structured module for module like the Lean implementation
-(spec):
+(spec), though not translated line for line: where spec is written to be
+easy to prove, t1kc is written to be fast, compiled and interpreted alike,
+and only what programs observe must agree:
 
 | Lean module | T1K source | Notes |
 | --- | --- | --- |
@@ -23,7 +25,7 @@ writes C, structured module for module like the Lean implementation
 | `T1k.Value`, `T1k.Arith` | `comp/value.t1` | values as a tagged structure; arithmetic through the kernel's natives |
 | `T1k.Types`, `T1k.Heap`, `T1k.Dispatch` | `comp/types.t1`, `comp/heap.t1`, `comp/dispatch.t1` | registries as growable lists and hash maps |
 | `T1k.Code`, `T1k.Machine`, `T1k.Kernel`, `T1k.Interp` | `comp/machine.t1` | the transition system: `step` as a `case` on opcodes and primitives |
-| `T1k.Analysis.*` | `comp/analysis.t1` | worklist over the call tree |
+| `T1k.Analysis.*` | `comp/analysis.t1` | worklist over the call graph |
 | `T1k.Gen.*` | `comp/gen.t1` | layouts, static data, threaded code, C |
 | `Main` | `comp/t1kc.t1` | the entry point |
 
@@ -55,9 +57,9 @@ analysis:
   free when it returns.
 - **Values of several kinds in one slot.** The interpreter's stack holds
   booleans, integers and references together, which the analysis forbids
-  for basic types (they would merge). The machine's values are therefore a
-  structure (`value` with a kind tag and a payload), exactly as in the Lean
-  `Value` inductive.
+  for basic types (they would merge). The machine keeps a value as a kind
+  byte, a 64-bit payload and a reference, in parallel arrays, rather than
+  as one allocated structure per value as the Lean `Value` would suggest.
 
 ## What the kernel needs first
 
@@ -66,27 +68,29 @@ The compiler needs library support that does not exist yet:
 1. growable lists `(T list)` and byte buffers (string builders);
 2. hash maps keyed by strings, and sorted maps (the registries; T1's own
    status page names "growable lists, and sorted maps" as the minimum);
-3. natives for files and processes: read a file, write a file, the command
-   line arguments, exit status;
-4. the compile-time natives that let a program read files while it is
-   interpreted, so that `t1kc` can embed the kernel's sources as static strings when
-   it is compiled: compile-time execution makes self-containment free.
+3. a way to read its sources and write C that behaves the same whether
+   t1kc runs interpreted or compiled.
 
 Items 1 and 2 are kernel code, written in T1K and shared by both
-implementations. Items 3 and 4 are natives, added to the kernel ABI.
+implementations, and done. Item 3 is the ports: t1kc reads a bundle of
+files on standard input and writes C on standard output, with two natives
+added for standard error and the exit status ([bootstrap.md](bootstrap.md),
+plan D), and no file or process natives, so that any interpreter can run
+it.
 
 ## Bootstrapping
 
-1. **Stage 0**: spec's `t1k` interprets t1kc's sources and compiles them
-   to C (`comp:stage0-c`), giving the `t1kc` binary (`comp:t1kc`).
-2. **Stage 1**: `t1kc` compiles its own sources again.
-3. The C of stage 0 and stage 1 must be identical (both implementations
-   generate the same code for the same program). A difference is a bug in
-   one of them, found by the same diff.
+1. **Stage 0**: an interpreter (spec's, or any other) runs t1kc on
+   t1kc's own sources, giving C (`comp:stage0-c`).
+2. That C compiled is the `t1kc` binary (`comp:t1kc`), which compiles its
+   own sources again (stage 1).
+3. The C of stage 0 and stage 1 must be identical: one program, run
+   interpreted and compiled on the same input. A difference is a bug in
+   the interpreter, the compiler or the runtime.
 
-Stage 0 runs the analysis of the whole compiler in the Lean interpreter,
-which is slow; it happens once per change of the compiler, and the result is
-cached by Buck like any other build step.
+No snapshot is involved, neither checked-in C nor a previous binary; what
+stands in the way of that is [bootstrap.md](bootstrap.md). Until t1kc
+works, `comp:stage0-c` compiles the sources with spec's compiler instead.
 
 ## Keeping the two in step
 
@@ -122,12 +126,11 @@ will be stated against (design.md, section 5).
 - **The analysis** is what the soundness theorem is about. If it moves,
   the Lean version stays as its specification, and comp's must agree with
   it, which the tests check as they do for the interpreter.
-- **Stage 0 needs a compiler.** If spec had none, it would have to
-  interpret t1kc compiling itself, inside the Lean machine; the analysis
-  of `tests/bench/search.t1` takes six seconds compiled from Lean, and
-  interpreting the same work would be orders of magnitude slower. So spec
-  keeps its compiler until a compiled t1kc exists, and drops it after, the
-  stage-0 C then checked in or built from a previous t1kc.
+- **Stage 0 needs only an interpreter.** Interpreting t1kc compiling
+  itself is far slower than running spec's compiler, so the interpreter
+  and the analysis must first be fast enough
+  ([bootstrap.md](bootstrap.md)); then spec drops its compiler, and no
+  stage-0 C is ever checked in.
 - **Reflection.** A compiler written in T1K and run at compile time (T1's
   original model) would need natives that expose the interpreted program to
   it: functions and their opcodes, the type registry, the static objects.
@@ -137,12 +140,13 @@ will be stated against (design.md, section 5).
 ## Order of work
 
 1. Kernel libraries: lists, byte buffers, maps (needed by both, testable
-   now in the interpreter).
+   now in the interpreter). Done.
 2. The Lean analysis and VM back end, so that a T1K program can be
-   compiled at all.
-3. File and process natives in both implementations.
+   compiled at all. Done.
+3. The roadblocks of [bootstrap.md](bootstrap.md): interpreter speed and
+   memory, an analysis that scales, the ports-only interface, the tests.
 4. `t1kc` module by module, in the table's order, each tested by running
    it under the Lean interpreter against the shared tests of its area in
    `tests/`, which hold what the Lean unit tests checked wherever a program
    can observe it.
-5. Stage 0 and the fixed point.
+5. Stage 0 and the fixed point; then spec without its compiler.

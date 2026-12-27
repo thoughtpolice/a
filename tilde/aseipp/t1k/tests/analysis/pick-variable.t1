@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# pick's depth fixes the shape of the stack, so compiled code needs it
+# constant: a computed one is not (analysis/pick-argument.t1 passes one).
+# CHECK: pick and roll need a constant depth in compiled code
+: main () 1 2 3 0 1 + pick println drop drop drop ;
+start main

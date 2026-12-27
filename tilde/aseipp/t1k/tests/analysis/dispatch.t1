@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
 # CHECK: no matching function for call std::+ on: std::int std::u8
 
 # Every call must resolve.

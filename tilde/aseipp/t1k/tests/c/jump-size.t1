@@ -4,6 +4,7 @@
 # RUN: %t1k --target p32 -o %t.c %s
 # RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=FITS
 # RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=GROWS
+# REQUIRES: compile
 
 # Backward jumps at the edge of one-byte displacements (docs/vm.md,
 # "Encoding"). Each loop's body is made of 4-byte instructions (LIT 1 and

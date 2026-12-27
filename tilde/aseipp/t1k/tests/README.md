@@ -14,18 +14,56 @@ implementation it lists:
 buck2 test depot-tilde//aseipp/t1k:spec-tests
 ```
 
+## Implementations
+
+Not every implementation does everything spec does. What one can do is a
+set of capabilities, each a lit feature, and each a part of spec's command
+line that the implementation must accept:
+
+| Capability | Command line |
+| --- | --- |
+| `run` | `t1k [--int-bits N] [--target T] [--heap N] [--no-heap] FILE...`: interprets the files |
+| `analyze` | also `--analyze NAME` (interpret, then analyse from NAME and report) and `--check` (interpret as compiling would, analyse the entry points, report) |
+| `compile` | also `-o FILE`, `--compile NAME`, `-c`, `--header FILE`, `--prefix P`, `--cc CC` |
+| `dump` | also `--dump tokens`, `--dump code` and `--dump analysis`, the canonical forms of [docs/dumps.md](../docs/dumps.md) |
+
+Every implementation can run; an interpreter written to bootstrap T1K
+(docs/bootstrap.md) can do nothing else, and must still pass every test
+that does not say otherwise. A test that needs more says so with
+`REQUIRES: analyze` or `REQUIRES: compile` (a compiler analyses too), and
+holds nothing an interpreter alone could check: a program the analysis
+rejects is in `memory/` with the abort the interpreter reports, and again
+in `analysis/` with the analysis's message (`%t1k --check
+%S/../memory/NAME.t1`). A test that compiles a program and runs it
+(`%{exe}`) needs nothing: where the implementation cannot compile,
+`%{exe}` writes an executable that interprets the program instead
+([interp-exe.sh](interp-exe.sh)), and the test checks the interpreter
+twice. `spec-run` is spec tested as such an interpreter would be, which
+keeps the suite usable by one.
+
+## Coverage
+
+`buck2 test depot-tilde//aseipp/t1k:coverage` runs every test with spec
+counting the calls of each function the kernel registers (natives,
+primitives for each type, kernel words), and fails if one that no test
+calls is missing from [coverage-gaps.txt](coverage-gaps.txt), or one listed
+there is now called: the list of gaps only shrinks. `buck2 run` instead of
+`buck2 test` prints the whole report ([coverage.sh](coverage.sh)), with the
+aborts and the analysis's rejections the tests saw. A test that closes a
+gap removes its line.
+
 ## Substitutions
 
 | Name | Meaning |
 | --- | --- |
-| `%t1k` | the implementation, with the kernel and runtime; it takes spec's `t1k` arguments |
+| `%t1k` | the implementation, with the kernel and runtime; it takes spec's `t1k` arguments, as its capabilities allow |
 | `%{exe}` | `%t1k` compiling to the executable `%t` with the C++ toolchain's C compiler, its warnings errors: `%{exe} --compile main %s && %t` |
 | `%{exe-san}` | the same with AddressSanitizer and UndefinedBehaviorSanitizer |
 | `%{cc}` | that C compiler, with the same warnings, for a C host |
 | `%s` `%S` `%t` `%T` | lit's: the test, its directory, a temporary file, a temporary directory |
 
-Each implementation is also a feature (`spec`), for `REQUIRES:`,
-`UNSUPPORTED:` and `XFAIL:`.
+Each implementation is also a feature (`spec`, `spec-run`), as is each
+of its capabilities, for `REQUIRES:`, `UNSUPPORTED:` and `XFAIL:`.
 
 ## Writing a test
 
@@ -60,7 +98,12 @@ main
 - **Warnings**: `%t1k %s 2>&1 >/dev/null | FileCheck %s --check-prefix=WARN`.
 - **The analysis report** that `--analyze main` prints after the output is
   not printed by compiled code: check it with another prefix,
-  `--check-prefixes=CHECK,ANALYZE`, after the `CHECK` lines.
+  `--check-prefixes=CHECK,ANALYZE`, after the `CHECK` lines, and add
+  `REQUIRES: analyze`.
+- **A program the analysis rejects**: `not %t1k --check %s 2>&1 >/dev/null
+  | FileCheck %s`, and `REQUIRES: analyze`. `--check` interprets the file
+  as compiling it would (`start main` does not run `main`), then analyses
+  the entry points.
 - **Input** comes from `NAME.in` beside the test: `%t1k %s < %S/NAME.in`.
 - **Long output** (`basics/`, `bench/`) stays in `NAME.out`,
   compared exactly: `%t1k %s < %S/NAME.in | diff %S/NAME.out -`.
@@ -74,7 +117,7 @@ with the sanitizers too (`%{exe-san}`).
 | Directory | Contents |
 | --- | --- |
 | `basics/` | the examples: commented programs, the place to start |
-| `bench/` | programs that measure the implementation |
+| `bench/` | programs that measure the implementation: the interpreter (`interp-*.t1`, `search.t1`) and the analysis (`callgraph.t1` writes call graphs of a given shape, `nodes.t1` pins the size of their call trees); `buck2 run depot-tilde//aseipp/t1k:bench` times them all ([run.sh](bench/run.sh)) |
 | `lex/` | tokens, constants, names |
 | `arith/` | integer kinds and arithmetic |
 | `types/` | structures, embedding, extension, sub-typing, array types |
@@ -86,6 +129,7 @@ with the sanitizers too (`%{exe-san}`).
 | `analysis/` | the flow analysis (`--analyze`) |
 | `vm/` | programs written for the VM, which use each of its features |
 | `c/` | the C file that `t1k -o` writes: layouts, bytecode, data |
+| `dump/` | the dumps (`--dump`) |
 
 [lit]: https://llvm.org/docs/CommandGuide/lit.html
 [FileCheck]: https://llvm.org/docs/CommandGuide/FileCheck.html

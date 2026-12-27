@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+
+# A pick depth is not negative (and compiled code needs it constant:
+# analysis/pick-negative.t1).
+# CHECK: negative pick depth
+: main () 1 2 -1 pick println ;
+start main

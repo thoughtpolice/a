@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --check %S/search.t1 | FileCheck %s --check-prefix=SEARCH
+# RUN: echo "5 3" | %t1k %S/callgraph.t1 > %t.t1 && %t1k --check %t.t1 | FileCheck %s --check-prefix=GRAPH
+# REQUIRES: analyze
+
+# The size of the analysis's call graph for the benchmarks, pinned so that a
+# change to it shows: the analysis must stay affordable for a program the
+# size of a compiler (docs/bootstrap.md, plan C). A function is analysed
+# once per context it is called in, not once per path to it, so a call
+# graph of depth 5 and fan-out 3 has a node per function, where it has 3^4
+# paths to its bottom.
+
+# SEARCH: def::main: accepted (143 functions, 455 call nodes)
+# GRAPH: def::main: accepted (22 functions, 22 call nodes)

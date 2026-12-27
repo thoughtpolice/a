@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} --heap 8388608 %s && %t | FileCheck %s --match-full-lines
+
+# interp-text: the cost of building text, as a compiler writing C does:
+# byte buffers, formatting, conversions, string comparison and hashing.
+#
+#   t1k tests/bench/interp-text.t1
+
+: main ()
+    buffer new ->{ b }
+    1000 0 do i
+        i  i 255 and ^u8  format "x{} = 0x{x};\n" b append
+    loop
+    b length println                    # CHECK: 12890
+    b to-string ->{ s }
+    s hash println                      # CHECK-NEXT: 1457411655
+    0 ->{ n }
+    s length 0 do j  j s @ 59u8 = if n 1 + ->n then  loop
+    n println ;                         # CHECK-NEXT: 1000
+start main

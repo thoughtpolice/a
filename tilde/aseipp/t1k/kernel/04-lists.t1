@@ -86,9 +86,16 @@ struct any-list <export> end
     l length ->{ n }
     l elems& type-of l new-for ->{ old }
     0 n l elems& old sub
-    n 2 * 4 max l store& l fill drop
+    l capacity 2 * 4 max l store& l fill drop
     old l store& copy
     0 n l store& l elems& sub ;
+
+# ( n l -- ) Makes room for n elements in all, doubling the buffer as many
+# times as that takes.
+: reserve <export> (int any-list)
+    ->{ want l }
+    l ready
+    begin want l capacity > while l grow repeat ;
 
 # ( x l -- ) Appends x.
 : push <export> (object any-list)

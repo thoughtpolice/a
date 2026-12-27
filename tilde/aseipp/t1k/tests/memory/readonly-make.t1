@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
-# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s --check-prefix=ANALYZE
 # CHECK: write through a read-only reference
-# ANALYZE: write to an array view of (std::int std::array) through a read-only reference
 
 # make changes the view itself, which a read-only reference cannot.
 : main () (int array) new readonly ->{ a }  3 a make drop ;

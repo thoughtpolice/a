@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# Types are made while interpreting, not by compiled code.
+# CHECK: types cannot be created or changed in compiled code
+: main () int array drop ;
+start main

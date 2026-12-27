@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --dump tokens %s | FileCheck %s --match-full-lines --strict-whitespace
+# REQUIRES: dump
+
+# The tokens of a source, as the lexer reads them (docs/dumps.md): the
+# comments and spaces gone, strings after their escapes, positions of first
+# bytes.
+
+: f ( x -- ) `a "tab\there\x00\"" 0x1Fu8 'q [ ] { } ;
+
+# CHECK:file {{.*}}tokens.t1
+# CHECK-NEXT:11:1 word :
+# CHECK-NEXT:11:3 word f
+# CHECK-NEXT:11:5 punct (
+# CHECK-NEXT:11:7 word x
+# CHECK-NEXT:11:9 word --
+# CHECK-NEXT:11:12 punct )
+# CHECK-NEXT:11:14 char 97
+# CHECK-NEXT:11:17 string "tab\x09here\x00\""
+# CHECK-NEXT:11:35 word 0x1Fu8
+# CHECK-NEXT:11:42 punct '
+# CHECK-NEXT:11:43 word q
+# CHECK-NEXT:11:45 punct [
+# CHECK-NEXT:11:47 punct ]
+# CHECK-NEXT:11:49 punct {
+# CHECK-NEXT:11:51 punct }
+# CHECK-NEXT:11:53 word ;
+# CHECK-EMPTY:

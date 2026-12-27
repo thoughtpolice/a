@@ -81,6 +81,14 @@ structure Extern where
   cname : String
   deriving Inhabited, Repr
 
+/-- What `M.resolve` knows of a name: the longest parameter list of its
+registrations, and the function a call resolved to for each list of types it
+looked at. -/
+structure Resolved where
+  arity : Nat
+  fns : Std.HashMap (Array TypeId) FnId := {}
+  deriving Inhabited
+
 structure Machine where
   target : Target := {}
   types : Types := Types.init
@@ -96,8 +104,11 @@ structure Machine where
   interp : Interp := {}
   /-- Output not flushed yet. -/
   out : ByteArray := .empty
-  /-- Warnings not shown yet (on standard error). -/
+  /-- Standard error not written yet: warnings, and what the program writes
+  there (`write-error-byte`). -/
   warnings : ByteArray := .empty
+  /-- The status the program ended with (`exit`), which halts it. -/
+  exitStatus : Option Nat := none
   /-- The input port: bytes supplied so far, how many were read, and whether
   the host has said no more will come. -/
   input : ByteArray := .empty
@@ -115,35 +126,59 @@ structure Machine where
   /-- `(std::u8 std::array)` and `(std::object std::array)`. -/
   strType : TypeId := 0
   objArrayType : TypeId := 0
+  /-- Resolutions made by `M.resolve`, by name: each is what
+  `Dispatch.resolve` gives while `dispatchStamp` holds (`Machine.stamp`). -/
+  dispatch : Std.HashMap String Resolved := {}
+  dispatchStamp : Nat := 0
+  /-- How many times each function was called, when the driver measures
+  what the tests cover (`--coverage`); `none` otherwise. -/
+  calls : Option (Std.HashMap FnId Nat) := none
   deriving Inhabited
+
+/-- How many registrations, types and sub-typing edges there are, together:
+each only grows, so their sum changes whenever one of them does, and with it
+what dispatch may resolve a call to. -/
+def Machine.stamp (m : Machine) : Nat :=
+  m.registry.count + m.types.infos.size + m.types.edges
 
 /-- Machine operations: errors over state. A failed operation's machine is
 not used, except to say where it stopped: the token it read last, or the
-one the lexer could not read (`Machine.step`). -/
-abbrev M := ExceptT String (StateM Machine)
+one the lexer could not read (`Machine.step`). `EStateM` returns a result
+and the state in one object, where `ExceptT` over `StateM` takes two. -/
+abbrev M := EStateM String Machine
+
+/-- The heap, and the machine without it (`M.heapE`). Out of line, so that
+the compiler cannot move the read of the heap after the update of the
+machine, where it would be a second reference again. -/
+@[noinline] def Machine.takeHeap (m : Machine) : Heap × Machine :=
+  (m.heap, { m with heap := {} })
+
+/-- The interpreter state, and the machine without it (`M.onCur`). -/
+@[noinline] def Machine.takeInterp (m : Machine) : Interp × Machine :=
+  (m.interp, { m with interp := {} })
 
 namespace M
 
 def fail {α : Type} (msg : String) : M α := throw msg
 
-def liftE {α : Type} (x : Except String α) : M α :=
+@[inline] def liftE {α : Type} (x : Except String α) : M α :=
   match x with
   | .ok a => pure a
   | .error e => throw e
 
 /-! ## The stack -/
 
-def base : M Nat := do
+@[inline] def base : M Nat := do
   return (← get).marks.head?.getD 0
 
 /-- Depth of the current (innermost) stack. -/
-def depth : M Nat := do
+@[inline] def depth : M Nat := do
   return (← get).stack.size - (← base)
 
-def push (v : Value) : M Unit :=
+@[inline] def push (v : Value) : M Unit :=
   modify fun m => { m with stack := m.stack.push v }
 
-def pop : M Value := do
+@[inline] def pop : M Value := do
   if (← depth) == 0 then fail "stack underflow"
   let m ← get
   let v := m.stack.back!
@@ -151,7 +186,7 @@ def pop : M Value := do
   return v
 
 /-- The value at depth `n` (0 is the top). -/
-def peek (n : Nat) : M Value := do
+@[inline] def peek (n : Nat) : M Value := do
   if n ≥ (← depth) then fail "stack underflow"
   let m ← get
   return m.stack[m.stack.size - 1 - n]!
@@ -178,7 +213,7 @@ def popMark : M (Array Value) := do
 
 /-! ## Values -/
 
-def typeOf (v : Value) : M TypeId := do
+@[inline] def typeOf (v : Value) : M TypeId := do
   liftE ((← get).heap.valueType v)
 
 def isSubtype (a b : TypeId) : M Bool := do
@@ -187,17 +222,17 @@ def isSubtype (a b : TypeId) : M Bool := do
 def typeName (t : TypeId) : M String := do
   return (← get).types.name t
 
-def popBool : M Bool := do
+@[inline] def popBool : M Bool := do
   match ← pop with
   | .bool b => return b
   | v => fail s!"expected a std::bool, got a {← typeName (← typeOf v)}"
 
-def popInt : M Int := do
+@[inline] def popInt : M Int := do
   match ← pop with
   | .int n => return n
   | v => fail s!"expected a std::int, got a {← typeName (← typeOf v)}"
 
-def popWord (k : IntKind) : M (BitVec k.width) := do
+@[inline] def popWord (k : IntKind) : M (BitVec k.width) := do
   match ← pop with
   | .word k' x =>
     if h : k' = k then return h ▸ x
@@ -205,46 +240,48 @@ def popWord (k : IntKind) : M (BitVec k.width) := do
   | v => fail s!"expected a std::{k.name}, got a {← typeName (← typeOf v)}"
 
 /-- A reference and whether it is read-only. -/
-def popRefCap : M (Addr × Bool) := do
+@[inline] def popRefCap : M (Addr × Bool) := do
   match ← pop with
   | .ref a ro => return (a, ro)
   | v => fail s!"expected an object, got a {← typeName (← typeOf v)}"
 
-def popRef : M Addr := do return (← popRefCap).1
+@[inline] def popRef : M Addr := do return (← popRefCap).1
 
 /-- Refuses a write through a read-only reference (`docs/design.md`, section
 4.2), which the analysis rules out in compiled code. -/
-def needRw (ro : Bool) : M Unit := do
+@[inline] def needRw (ro : Bool) : M Unit := do
   if ro then fail "write through a read-only reference"
 
-def popType : M TypeId := do
+@[inline] def popType : M TypeId := do
   match ← pop with
   | .type t => return t
   | v => fail s!"expected a std::type, got a {← typeName (← typeOf v)}"
 
-def getHeap : M Heap := do return (← get).heap
+@[inline] def getHeap : M Heap := do return (← get).heap
 
-def setHeap (h : Heap) : M Unit := modify fun m => { m with heap := h }
+@[inline] def setHeap (h : Heap) : M Unit := modify fun m => { m with heap := h }
 
-def heapE {α : Type} (f : Heap → Except String (Heap × α)) : M α := do
-  let (h, a) ← liftE (f (← getHeap))
-  setHeap h
-  return a
+/-- Takes the heap out of the machine while `f` updates it, so that `f`
+holds the only reference and updates it in place: reading it with
+`getHeap` would leave the machine's reference, and make every update a
+copy of the whole heap. A failed `f` leaves the machine without its heap,
+which only an error is made from. -/
+@[inline] def heapE {α : Type} (f : Heap → Except String (Heap × α)) : M α := do
+  match f (← modifyGet Machine.takeHeap) with
+  | .ok (h, a) => setHeap h; return a
+  | .error e => throw e
 
-def heapU (f : Heap → Except String Heap) : M Unit := do
-  setHeap (← liftE (f (← getHeap)))
+@[inline] def heapU (f : Heap → Except String Heap) : M Unit := do
+  match f (← modifyGet Machine.takeHeap) with
+  | .ok h => setHeap h
+  | .error e => throw e
 
-def alloc (o : Obj) : M Addr := do
-  let (h, a) := (← getHeap).alloc o
-  setHeap h
-  return a
+def alloc (o : Obj) : M Addr := heapE fun h => .ok (h.alloc o)
 
 /-- A new string object. -/
 def newString (b : ByteArray) : M Value := do
-  let m ← get
-  let (h, a) := m.heap.allocBytes m.strType b
-  set { m with heap := h }
-  return .ref a false
+  let st := (← get).strType
+  return .ref (← heapE fun h => .ok (h.allocBytes st b)) false
 
 def popBytes : M ByteArray := do
   let a ← popRef
@@ -286,7 +323,7 @@ def render (v : Value) : M ByteArray := do
         let len := view.map (·.len) |>.getD 0
         return s!"<{m.types.name t} {if view.isSome then s!"length {len}" else "uninitialized"}>".toUTF8
     | .struct t .. | .arena t _ => return s!"<{m.types.name t}>".toUTF8
-    | .chunk _ => return "<chunk>".toUTF8
+    | .chunk _ | .bytes _ => return "<chunk>".toUTF8
   | .type t => return (← typeName t).toUTF8
   | v => return v.basicToString.toUTF8
 
@@ -428,13 +465,22 @@ def instantiate (t : TypeId) : M Addr := do
 
 /-! ## Frames -/
 
-def topFrame : M Frame := do
+@[inline] def topFrame : M Frame := do
   match (← get).frames.back? with
   | some f => return f
   | none => fail "no frame"
 
-def setTopFrame (f : Frame) : M Unit :=
+@[inline] def setTopFrame (f : Frame) : M Unit :=
   modify fun m => { m with frames := m.frames.pop.push f }
+
+/-- Suspends the step running a primitive that needs input, before it has
+changed anything: the opcode that called the primitive (the step advanced
+past it, nothing else) runs again once input is supplied. The machine is
+the one the step started from, flagged `waiting`. -/
+def waitForInput : M Unit := do
+  let f ← topFrame
+  setTopFrame { f with ip := f.ip - 1 }
+  modify fun m => { m with waiting := true }
 
 /-- Enters a function of code: a new frame with fresh locals. -/
 def enterCode (c : Code) : M Unit := do
@@ -442,18 +488,24 @@ def enterCode (c : Code) : M Unit := do
   for la in c.arrays do
     let slots ← if la.embedded then
         (List.range la.len).toArray.mapM fun _ => do return some (.ref (← instantiate la.elem) false)
-      else pure (Array.replicate la.len (Slot.init la.elem))
-    arrays := arrays.push (← alloc (.chunk slots))
+      else pure #[]
+    arrays := arrays.push (← alloc (if la.embedded then .chunk slots else Heap.newChunk la.elem la.len))
   let embeds ← c.embedTypes.mapM instantiate
   let f : Frame := { name := c.name, ops := c.ops, locals := c.localTypes.map Slot.init, arrays,
                      arrayNames := c.arrays.map (·.name), embeds }
   modify fun m => { m with frames := m.frames.push f }
 
+/-- Counts a call of `f`, when calls are counted. -/
+@[inline] def countCall (f : FnId) : M Unit :=
+  modify fun m => match m.calls with
+    | none => m
+    | some c => { m with calls := some (c.insert f (c.getD f 0 + 1)) }
+
 /-- Arranges for a function to run next: its frame for code, a frame that
 runs it for a primitive. -/
 def invoke (f : FnId) : M Unit := do
   match (← get).fns[f]? with
-  | some (.code c) => enterCode c
+  | some (.code c) => countCall f; enterCode c
   | some (.prim n _) =>
     let fr : Frame := { name := n, ops := #[.callFn f, .ret] }
     modify fun m => { m with frames := m.frames.push fr }
@@ -462,12 +514,25 @@ def invoke (f : FnId) : M Unit := do
 /-- Resolves a call through dispatch. -/
 def resolve (name : String) : M FnId := do
   let m ← get
-  let regs := m.registry.get name
-  let n := Nat.min (Dispatch.maxArity regs) (← depth)
+  -- A resolution made before stands while nothing it depends on changed.
+  let stamp := m.stamp
+  let known := if stamp == m.dispatchStamp then m.dispatch[name]? else none
+  let arity := match known with
+    | some r => r.arity
+    | none => Dispatch.maxArity (m.registry.get name)
+  let n := Nat.min arity (← depth)
   let mut tys : Array TypeId := #[]
   for i in [0:n] do
     tys := tys.push (← typeOf (← peek (n - 1 - i)))
-  liftE (Dispatch.resolve m.types name regs tys)
+  if let some r := known then
+    if let some f := r.fns[tys]? then return f
+  let f ← liftE (Dispatch.resolve m.types name (m.registry.get name) tys)
+  modify fun m =>
+    let cache := if stamp == m.dispatchStamp then m.dispatch else {}
+    let r := cache[name]?.getD { arity }
+    { m with dispatch := cache.insert name { r with fns := r.fns.insert tys f },
+             dispatchStamp := stamp }
+  return f
 
 /-! ## Run-time primitives -/
 
@@ -486,22 +551,25 @@ def parts (owner : TypeId) : M Heap.Parts := do
   let m ← get
   return { ← liftE (m.heap.structOf m.types a owner) with ro }
 
-def setFields (p : Heap.Parts) (fields : Array Slot) : M Unit := do
-  let h ← getHeap
-  match ← liftE (h.get p.addr) with
-  | .struct t _ e arr => setHeap (h.set p.addr (.struct t fields e arr))
-  | _ => fail "not a structure"
+/-- The instance holding the elements of `owner` in the reference on top of
+the stack, for writing one: its address alone, so that no reference to its
+fields outlives the write. -/
+def popWritable (owner : TypeId) : M Addr := do
+  let (a, ro) ← popRefCap
+  needRw ro
+  let m ← get
+  liftE (m.heap.findExtended m.types a owner)
 
-def chunkAt (c : Addr) : M (Array Slot) := do liftE ((← getHeap).chunkSlots c)
+/-- Element `j` of the chunk at `c`. -/
+@[inline] def slotAt (c : Addr) (j : Nat) : M Slot := do liftE ((← getHeap).slotAt c j)
 
 def chunkIndex (c : Addr) (i : Int) : M Nat := do
-  let s ← chunkAt c
-  if 0 ≤ i && i < s.size then return i.toNat
-  else fail s!"index {i} out of bounds (length {s.size})"
+  let n ← liftE ((← getHeap).chunkSize c)
+  if 0 ≤ i && i < n then return i.toNat
+  else fail s!"index {i} out of bounds (length {n})"
 
-def chunkSet (c : Addr) (j : Nat) (x : Slot) : M Unit := do
-  let s ← chunkAt c
-  setHeap ((← getHeap).set c (.chunk (s.set! j x)))
+def chunkSet (c : Addr) (j : Nat) (x : Slot) : M Unit :=
+  heapU fun h => h.setSlot c j x
 
 /-- An array instance as an accessor sees it: its address, its view, and
 whether it was reached through a read-only reference. -/
@@ -527,7 +595,7 @@ def elemType (t : TypeId) : M TypeId := do
   | .array e _ => return e
   | _ => fail "not an array type"
 
-def readSlot (s : Slot) (what : String) : M Value :=
+@[inline] def readSlot (s : Slot) (what : String) : M Value :=
   match s with
   | some v => pure v
   | none => fail s!"reading uninitialized {what}"
@@ -538,13 +606,12 @@ def arenaLocal : String :=
 /-- Takes the block for `bytes` of contents from the arena at `a`, as
 compiled code would (`Gen.arenaBlock`), or aborts if it has no room. -/
 def charge (a : Addr) (bytes : Nat) : M Unit := do
-  let h ← getHeap
-  match ← liftE (h.get a) with
+  match ← liftE ((← getHeap).get a) with
   | .arena t used =>
     let cap := match ((← get).types.get t).kind with | .arena c => c | _ => 0
     let need := Gen.arenaBlock bytes
     if need > cap - used then fail s!"arena of {cap} bytes exhausted"
-    setHeap (h.set a (.arena t (used + need)))
+    heapU fun h => .ok (h.set a (.arena t (used + need)))
   | _ => fail "new-in and make-in need an arena"
 
 /-- Runs a run-time primitive; the interpreter primitives are `T1k.Interp`'s. -/
@@ -638,16 +705,16 @@ def runtime (p : Prim) : M Unit := do
   | .closeType => do closeType (← popType)
   | .fieldGet owner off => do
     let p ← parts owner
-    push ((← readSlot (p.fields[off]?.getD none) s!"field {← eltName owner off false}").through p.ro)
+    match p.fields[off]?.getD none with
+    | some v => push (v.through p.ro)
+    | none => fail s!"reading uninitialized field {← eltName owner off false}"
   | .fieldPut owner off => do
-    let p ← parts owner
-    needRw p.ro
+    let a ← popWritable owner
     let v ← pop
-    setFields p (p.fields.set! off (some v))
+    heapU fun h => h.setField a off (some v)
   | .fieldClear owner off init => do
-    let p ← parts owner
-    needRw p.ro
-    setFields p (p.fields.set! off init)
+    let a ← popWritable owner
+    heapU fun h => h.setField a off init
   | .fieldTest owner off => do
     let p ← parts owner
     push (.bool (p.fields[off]?.getD none).isSome)
@@ -658,7 +725,9 @@ def runtime (p : Prim) : M Unit := do
     let p ← parts owner
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
-    push ((← readSlot (← chunkAt c)[j]! s!"element {j} of field {← eltName owner arr true}").through p.ro)
+    match ← slotAt c j with
+    | some v => push (v.through p.ro)
+    | none => fail s!"reading uninitialized element {j} of field {← eltName owner arr true}"
   | .fieldsPut owner arr => do
     let p ← parts owner
     needRw p.ro
@@ -675,12 +744,12 @@ def runtime (p : Prim) : M Unit := do
     let p ← parts owner
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
-    push (.bool (← chunkAt c)[j]!.isSome)
+    push (.bool (← slotAt c j).isSome)
   | .embedsRef owner arr => do
     let p ← parts owner
     let c := p.arrays[arr]!
     let j ← chunkIndex c (← popInt)
-    push ((← readSlot (← chunkAt c)[j]! "embedded instance").through p.ro)
+    push ((← readSlot (← slotAt c j) "embedded instance").through p.ro)
   | .arrayView owner arr aty => do
     let p ← parts owner
     let dst ← popArray aty
@@ -767,33 +836,42 @@ def runtime (p : Prim) : M Unit := do
   | .readByte => do
     let m ← get
     if h : m.inPos < m.input.size then
+      let b := m.input[m.inPos]
       set { m with inPos := m.inPos + 1 }
-      push (Value.ofInt .u8 m.input[m.inPos].toNat)
+      push (Value.ofInt .u8 b.toNat)
     else if m.inEnd then fail "end of input"
-    else set { m with waiting := true }
+    else waitForInput
   | .atEof => do
     let m ← get
     if m.inPos < m.input.size then push (.bool false)
     else if m.inEnd then push (.bool true)
-    else set { m with waiting := true }
+    else waitForInput
   | .writeByte => do
     match ← pop with
     | .word .u8 x => emit (ByteArray.mk #[x.toNat.toUInt8])
     | _ => fail "write-byte needs a std::u8"
   | .yield => pure ()
+  | .writeErrorByte => do
+    match ← pop with
+    | .word .u8 x => modify fun m => { m with warnings := m.warnings.push x.toNat.toUInt8 }
+    | _ => fail "write-error-byte needs a std::u8"
+  | .exit => do
+    let n ← popInt
+    unless 0 ≤ n && n ≤ 255 do fail s!"exit status {n} out of range (0 to 255)"
+    modify fun m => { m with exitStatus := some n.toNat, frames := #[] }
   | .callExtern i _ => do
     let n := ((← get).externs[i]?.map (·.name)).getD "?"
     fail s!"{n} is a C function (extern): it only runs in compiled code"
   | .print => do emit (← render (← pop))
   | .println => do emit (← render (← pop)); emit "\n".toUTF8
-  | .slotGet c name => do push (← readSlot (← chunkAt c)[0]! s!"local {name}")
+  | .slotGet c name => do push (← readSlot (← slotAt c 0) s!"local {name}")
   | .slotPut c ty => do
     let v ← pop
     needsWrite v ty "a local variable"
     chunkSet c 0 (some v)
   | .chunkGet c name => do
     let j ← chunkIndex c (← popInt)
-    push (← readSlot (← chunkAt c)[j]! s!"element {j} of local array {name}")
+    push (← readSlot (← slotAt c j) s!"element {j} of local array {name}")
   | .chunkPut c ty => do
     let j ← chunkIndex c (← popInt)
     let v ← pop
@@ -814,7 +892,8 @@ def runtime (p : Prim) : M Unit := do
     let m ← get
     let d ← liftE (m.heap.findExtended m.types d ty)
     let s ← liftE (m.heap.findExtended m.types s ty)
-    heapU fun h => h.copy m.types ty s d sro
+    let ts := m.types
+    heapU fun h => h.copy ts ty s d sro
   | _ => fail "interpreter primitive outside the interpreter"
 
 end M

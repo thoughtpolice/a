@@ -6,6 +6,7 @@
 # RUN: FileCheck %s --input-file %t.c --check-prefix=TIDY
 # RUN: %t1k %s | FileCheck %s --match-full-lines --strict-whitespace --check-prefix=OUT
 # RUN: %{exe} %s && %t | FileCheck %s --match-full-lines --strict-whitespace --check-prefix=OUT
+# REQUIRES: compile
 
 # The objects a program was given when it was compiled become read-only C
 # data: strings as C string literals, which escape quotes and backslashes,

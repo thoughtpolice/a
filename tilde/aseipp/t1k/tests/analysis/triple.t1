@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: %t1k --analyze main %s | FileCheck %s --match-full-lines
+# REQUIRES: analyze
 # CHECK: def::main: accepted (2 functions, 3 call nodes)
 
 # The specification's example: triple is analysed once per call, with i32

@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --dump analysis %s | FileCheck %s --match-full-lines --strict-whitespace
+# REQUIRES: dump
+
+# The call graph the analysis finds (docs/dumps.md): a node per function and
+# context. bump is called three times, twice on objects of one allocation
+# site (in fresh) and once on a local instance: two contexts, two nodes, the
+# first entered twice; fresh, called twice with nothing, has one.
+
+struct pt x int end
+: fresh () pt new ;
+: bump (pt) ->{ p } p x 1 + p ->x ;
+: main ()
+    fresh bump  fresh bump
+    local q && pt end
+    q& bump ;
+start main
+
+# CHECK:entry def::main
+# CHECK-NEXT:node @0 def::main
+# CHECK-NEXT:  key
+# CHECK-NEXT:  call 0 def::fresh @1
+# CHECK-NEXT:  call 1 def::bump @2
+# CHECK-NEXT:  call 2 def::fresh @1
+# CHECK-NEXT:  call 3 def::bump @2
+# CHECK-NEXT:  call 5 def::bump @3
+# CHECK-NEXT:  returns
+# CHECK-NEXT:node @1 def::fresh
+# CHECK-NEXT:  key
+# CHECK-NEXT:  returns {def::pt heap def::fresh 1}
+# CHECK-NEXT:node @2 def::bump
+# CHECK-NEXT:  key {def::pt heap def::fresh 1}
+# CHECK-NEXT:  returns
+# CHECK-NEXT:node @3 def::bump
+# CHECK-NEXT:  key {def::pt frame @0 0}
+# CHECK-NEXT:  returns
+# CHECK-EMPTY:

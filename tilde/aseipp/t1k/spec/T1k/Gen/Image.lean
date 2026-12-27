@@ -112,6 +112,8 @@ def collect (m : Machine) (roots : List Addr) : Except String Image := do
           | _ => throw "array of a non-array type"
       | .arena t _ =>
         throw s!"an arena ({ts.name t}) made while interpreting cannot be part of compiled code"
+      -- Not shown by `get`, and holding no references anyway.
+      | .bytes _ => pure ()
       | .chunk slots =>
         match img.chunks[a]? with
         | some (_, true) =>

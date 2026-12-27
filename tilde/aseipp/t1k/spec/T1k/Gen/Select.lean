@@ -10,7 +10,7 @@ import T1k.Gen.Layout
 /-!
 # Instruction selection
 
-Turns the analysed call tree into compiled functions for the threaded VM
+Turns the analysed call graph into compiled functions for the threaded VM
 (`docs/design.md`, section 6.2). The analysis gives, for every opcode of
 every node, the abstract stack and locals it runs with, hence the storage
 class of each slot; selection picks the instructions for that shape:
@@ -21,15 +21,16 @@ class of each slot; selection picks the instructions for that shape:
   child node, or the instructions of the primitive it resolves to;
 * each local gets a frame slot of its class.
 
-Nodes are compiled children first (a child is created after its parent, so
-it has a larger index). A node whose compiled code and frame are identical
+Nodes are compiled in the analysis's order, reversed: the nodes a node
+calls first. A node whose compiled code and frame are identical
 to an earlier one's reuses that function: this is all the merging there
 is, so merging never adds run-time dispatch.
 
-The bounds of the stacks come from the same states: every state's stack is
-the whole stack, from the entry point down, so the deepest of them bounds
-the data stacks, and the depth of the tree and the frame sizes along its
-paths bound the return and frame stacks.
+The bounds of the stacks come from the same states: a node's states hold
+its part of the stack, over what its callers keep below what they give it,
+so the deepest stack along the longest path to each node bounds the data
+stacks, and the longest path and the frame sizes along it bound the return
+and frame stacks.
 -/
 
 namespace T1k.Gen
@@ -329,6 +330,8 @@ def selPrim (p : Prim) (st : AStack) : GenM (Array Instr) := do
   | .readByte => return #[.op .readb []]
   | .atEof => return #[.op .eof []]
   | .writeByte => return #[.op .writeb []]
+  | .writeErrorByte => return #[.op .writeeb []]
+  | .exit => return #[.op .exit []]
   | .yield => return #[.op .yield []]
   | .callExtern i _ => return #[.op .extern [i]]
   -- Capabilities are the analysis's: compiled code does not represent them.
@@ -609,7 +612,7 @@ def addFn (fn : CFn) : GenM Nat := do
     set { s with fns := s.fns.push fn, fnIndex := s.fnIndex.insert fn s.fns.size }
     return s.fns.size
 
-/-- The bounds a call tree needs: cells of the object and word stacks,
+/-- The bounds a call graph needs: cells of the object and word stacks,
 return-stack entries, frame-stack bytes. -/
 structure Bounds where
   os : Nat := 0
@@ -622,13 +625,14 @@ def Bounds.max (a b : Bounds) : Bounds :=
   { os := Nat.max a.os b.os, ws := Nat.max a.ws b.ws, rs := Nat.max a.rs b.rs,
     fs := Nat.max a.fs b.fs }
 
-/-- Compiles the nodes of one call tree; returns the compiled function of
-its root and the bounds it needs. -/
-def genTree (nodes : Array Node) : GenM (Nat × Bounds) := do
+/-- Compiles the nodes of one call graph, those `order` lists, each before
+those it calls; returns the compiled function of its entry point and the
+bounds it needs. -/
+def genTree (nodes : Array Node) (order : Array NodeId) : GenM (Nat × Bounds) := do
   let tg ← target
   let mut nodeFn : Array (Option Nat) := Array.replicate nodes.size none
-  for j in [0:nodes.size] do
-    let i := nodes.size - 1 - j
+  -- The nodes a node calls first, so that its calls know their functions.
+  for i in order.reverse do
     let x := nodes[i]!
     let frame ← frameOf x
     modify fun s => { s with label := x.code.ops.size }
@@ -648,29 +652,40 @@ def genTree (nodes : Array Node) : GenM (Nat × Bounds) := do
     let f ← addFn { name := x.code.name, code := mergePerms code, frameSize := frame.size,
                     inits := frame.inits, spans := frame.spans }
     nodeFn := nodeFn.set! i (some f)
-  -- Bounds: deepest stacks, deepest path, largest sum of frames on a path.
+  -- Bounds, along the longest path to each node, the callers first: the
+  -- deepest return stack, the largest sum of frames, and the deepest data
+  -- stacks, a node's own (its states hold only its part) over the cells its
+  -- callers keep below what they give it.
   let fns := (← get).fns
   let size (i : Nat) : Nat := match nodeFn[i]!.bind (fns[·]?) with
     | some f => f.frameSize
     | none => 0
+  let cells (stack : AStack) : Nat × Nat := stack.foldl (fun (o, w) s =>
+    let (co, cw) := (classOf s).cells tg
+    (o + co, w + cw)) (0, 0)
   let mut b : Bounds := {}
   let mut depth : Array Nat := Array.replicate nodes.size 0
   let mut frames : Array Nat := Array.replicate nodes.size 0
-  for i in [0:nodes.size] do
+  let mut base : Array (Nat × Nat) := Array.replicate nodes.size (0, 0)
+  if let some root := order[0]? then
+    depth := depth.set! root 1
+    frames := frames.set! root (size root)
+  for i in order do
     let x := nodes[i]!
-    let (d, f) := match x.parent with
-      | some p => (depth[p]! + 1, frames[p]! + size i)
-      | none => (1, size i)
-    depth := depth.set! i d
-    frames := frames.set! i f
-    b := b.max { rs := d, fs := f }
+    let (bo, bw) := base[i]!
+    b := b.max { rs := depth[i]!, fs := frames[i]! }
     for st? in x.states do
       if let some st := st? then
-        let (o, w) := st.stack.foldl (fun (o, w) s =>
-          let (co, cw) := (classOf s).cells tg
-          (o + co, w + cw)) (0, 0)
-        b := b.max { os := o, ws := w }
-  return ((nodeFn[0]?.getD none).getD 0, b)
+        let (o, w) := cells st.stack
+        b := b.max { os := bo + o, ws := bw + w }
+    for ((pc, _), k) in x.children do
+      let some st := x.states[pc]?.getD none | continue
+      let (o, w) := cells (st.stack.drop nodes[k]!.key.length)
+      let (ko, kw) := base[k]!
+      base := base.set! k (Nat.max ko (bo + o), Nat.max kw (bw + w))
+      depth := depth.set! k (Nat.max depth[k]! (depth[i]! + 1))
+      frames := frames.set! k (Nat.max frames[k]! (frames[i]! + size k))
+  return (((order[0]?.bind (nodeFn[·]!)).getD 0), b)
 
 /-- A compiled program, ready to be written as C. -/
 structure Program where
@@ -708,6 +723,7 @@ def closeTypes (img : Image) : GenM Unit := do
       for t' in typeValues fields do discard <| typeIndex t'
     | .array t _ | .arena t _ => discard <| typeIndex t
     | .chunk slots => for t' in typeValues slots do discard <| typeIndex t'
+    | .bytes _ => pure ()
   discard <| typeIndex m.strType
   let L := (← get).L
   let mut i := 0
@@ -721,7 +737,7 @@ def closeTypes (img : Image) : GenM Unit := do
       i := i + 1
     else break
 
-/-- Compiles the analysed call trees of a program's entry points. -/
+/-- Compiles the analysed call graphs of a program's entry points. -/
 def generate (entries : Array (String × Analysis.Result)) : Except String Program := do
   let some (_, r0) := entries[0]? | throw "no entry point to compile"
   let m := r0.m
@@ -731,7 +747,7 @@ def generate (entries : Array (String × Analysis.Result)) : Except String Progr
     let mut out := #[]
     let mut b : Bounds := {}
     for (name, r) in entries do
-      let (f, bt) ← genTree r.nodes
+      let (f, bt) ← genTree r.nodes r.order
       out := out.push (name, f)
       b := b.max bt
     return (out, b)

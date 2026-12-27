@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe-san} %s && %t | FileCheck %s --match-full-lines
+
+# The accessors of an array type, for every kind of element: each array type
+# gets its own (docs/kernel-abi.md). arr. takes a value v and four fresh
+# arrays of its type (the last unused), and prints
+#
+#   init? before and after make 3; length; v written at 1 and read back;
+#   @? at 0 (a restricted element starts at zero, a reference uninitialized);
+#   @? at 1 after Z->@ (zero again, or uninitialized); a view of 1 and 2 by
+#   sub, its length and its element 1 (v, written at 2); a copy of the view,
+#   element 1; v in an array made in an arena (the array itself in the arena
+#   too, since a view must not outlive what it views).
+
+: sp () " " print ;
+: arr. (object object object object object) ->{ v a b c d }
+    local ar && (1024 arena) end
+    a init? print sp
+    3 a make drop
+    a init? print sp  a length print sp
+    v 1 a ->@  1 a @ print sp
+    0 a @? print sp
+    1 a Z->@  1 a @? print sp
+    v 2 a ->@
+    1 2 a b sub  b length print sp  1 b @ print sp
+    2 c make drop  b c copy  1 c @ print sp
+    a type-of ar& new-in ->{ e }
+    1 e ar& make-in drop  v 0 e ->@  0 e @ println ;
+
+: main ()
+    true (bool array) new (bool array) new (bool array) new (bool array) new arr.
+    -5i8 (i8 array) new (i8 array) new (i8 array) new (i8 array) new arr.
+    -500i16 (i16 array) new (i16 array) new (i16 array) new (i16 array) new arr.
+    -70000i32 (i32 array) new (i32 array) new (i32 array) new (i32 array) new arr.
+    -5000000000i64 (i64 array) new (i64 array) new (i64 array) new (i64 array) new arr.
+    200u8 (u8 array) new (u8 array) new (u8 array) new (u8 array) new arr.
+    60000u16 (u16 array) new (u16 array) new (u16 array) new (u16 array) new arr.
+    4000000000u32 (u32 array) new (u32 array) new (u32 array) new (u32 array) new arr.
+    18000000000000000000u64 (u64 array) new (u64 array) new (u64 array) new (u64 array) new arr.
+    7 (int array) new (int array) new (int array) new (int array) new arr.
+    "obj" (object array) new (object array) new (object array) new (object array) new arr.
+    "str" (string array) new (string array) new (string array) new (string array) new arr. ;
+start main
+
+# CHECK:      false true 3 true true true 2 true true true
+# CHECK-NEXT: false true 3 -5 true true 2 -5 -5 -5
+# CHECK-NEXT: false true 3 -500 true true 2 -500 -500 -500
+# CHECK-NEXT: false true 3 -70000 true true 2 -70000 -70000 -70000
+# CHECK-NEXT: false true 3 -5000000000 true true 2 -5000000000 -5000000000 -5000000000
+# CHECK-NEXT: false true 3 200 true true 2 200 200 200
+# CHECK-NEXT: false true 3 60000 true true 2 60000 60000 60000
+# CHECK-NEXT: false true 3 4000000000 true true 2 4000000000 4000000000 4000000000
+# CHECK-NEXT: false true 3 18000000000000000000 true true 2 18000000000000000000 18000000000000000000 18000000000000000000
+# CHECK-NEXT: false true 3 7 true true 2 7 7 7
+# CHECK-NEXT: false true 3 obj false false 2 obj obj obj
+# CHECK-NEXT: false true 3 str false false 2 str str str

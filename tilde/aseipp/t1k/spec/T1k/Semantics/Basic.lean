@@ -111,7 +111,8 @@ theorem runFor_steps : ∀ (n : Nat) (m m' : Machine), m.runFor n = .ok m' → S
       · rename_i hw
         split at h
         · rename_i m'' hs
-          exact .step (by simpa using hh) (by simpa using hw) hs (runFor_steps n m'' m' h)
+          exact .step (by simpa using hh) (by simpa using hw) (step_ok_iff.mpr hs)
+            (runFor_steps n m'' m' h)
         · cases h
 
 /-- Every run of the transition relation is a bounded run: `runFor` and
@@ -121,7 +122,7 @@ theorem steps_runFor {m m' : Machine} (h : Steps m m') : ∃ n, m.runFor n = .ok
   | refl m => exact ⟨0, rfl⟩
   | @step m m1 _ hh hw hs _ ih =>
     obtain ⟨n, hn⟩ := ih
-    exact ⟨n + 1, by simp [runFor, hh, hw, hs, hn]⟩
+    exact ⟨n + 1, by simp [runFor, hh, hw, step_ok_iff.mp hs, hn]⟩
 
 theorem runFor_iff_steps {m m' : Machine} : (∃ n, m.runFor n = .ok m') ↔ Steps m m' :=
   ⟨fun ⟨n, h⟩ => runFor_steps n m m' h, steps_runFor⟩

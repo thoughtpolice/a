@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# Nor in an arena.
+# CHECK: cannot instantiate std::int in an arena
+: main () local ar && (256 arena) end  int ar& new-in drop ;
+start main

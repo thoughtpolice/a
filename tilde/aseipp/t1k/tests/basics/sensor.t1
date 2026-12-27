@@ -5,6 +5,7 @@
 # RUN: %t1k --cc '%{cc}' -c --prefix sensor -o %t.o --header %T/sensor.h %s
 # RUN: %{cc} -std=c11 -I%T %S/sensor-host.c %t.o -o %t
 # RUN: %t | diff %S/sensor-host.out -
+# REQUIRES: compile
 
 # Embedding a compiled program in a C application
 # (tests/basics/sensor-host.c).

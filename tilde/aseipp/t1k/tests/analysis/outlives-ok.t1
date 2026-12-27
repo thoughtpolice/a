@@ -4,6 +4,7 @@
 # RUN: %t1k --analyze main %s | FileCheck %s --match-full-lines --check-prefixes=CHECK,ANALYZE
 # RUN: %{exe} --compile main %s && %t | FileCheck %s --match-full-lines
 # RUN: %{exe-san} --compile main %s && %t | FileCheck %s --match-full-lines
+# REQUIRES: analyze
 
 # A reference may be stored in an object that dies no later than what it
 # refers to.

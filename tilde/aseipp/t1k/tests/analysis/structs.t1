@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: %t1k --analyze main %s
+# REQUIRES: analyze
 
 struct point x int y int end
 : norm2 (point) ->{ p } p x p x * p y p y * + ;

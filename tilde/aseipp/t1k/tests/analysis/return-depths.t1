@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# Each return of a function leaves the same number of values.
+# CHECK: returns stacks of different depths
+: f (bool) if 1 ret then 2 3 ;
+: main () true f drop ;
+start main

@@ -19,14 +19,20 @@ Objects live in a heap indexed by address. There are three kinds:
   nothing until it is initialized by `make` or `sub`. Arrays of embedded
   instances keep references to their (pre-allocated) instances in the chunk;
 * a **chunk** is the hidden storage behind arrays. T1 code never sees a
-  chunk, only views of it;
+  chunk, only views of it. The chunk of an array of `std::u8` (a string, a
+  buffer) holds bytes rather than values (`Obj.bytes`): its elements are
+  never uninitialized nor anything but `std::u8`, so the two are the same
+  chunk, the first a byte instead of a boxed value per element. `get` shows
+  it as values, and only the operations on elements look at the bytes;
 * an **arena** records how many of its bytes it has handed out. What it
   allocates is ordinary heap objects: the arena only accounts for them,
   as compiled code would lay them out, so that interpretation runs out of
   room exactly where the target would.
 
-Interpretation never frees an object. The heap is used linearly by the
-machine, so Lean updates it in place.
+The machine never frees an object; the driver collects the ones nothing
+can reach between batches of steps (`T1k.Collect`), and allocation reuses
+their addresses. The heap is used linearly by the machine, so Lean updates
+it in place.
 
 Ported from `XObject*.cs`, `XArray.cs` and `XBuffer.cs` of the T1 bootstrap
 (© 2019 Thomas Pornin, MIT; see `LICENSE-T1.md`). Typed chunks start at
@@ -46,35 +52,117 @@ structure View where
   ro : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
+private instance : Repr ByteArray := ⟨fun b _ => repr b.toList⟩
+
 inductive Obj
   | struct (ty : TypeId) (fields : Array Slot) (embeds : Array Addr) (arrays : Array Addr)
   | array (ty : TypeId) (view : Option View)
   | chunk (slots : Array Slot)
+  /-- A chunk of `std::u8` elements, which is `chunk` with `some (.word .u8
+  b)` for each byte `b`. -/
+  | bytes (data : ByteArray)
   | arena (ty : TypeId) (used : Nat)
   deriving Repr, Inhabited
 
 structure Heap where
   objs : Array Obj := #[]
+  /-- Addresses that hold nothing (the empty chunk) since the last
+  collection, which allocation reuses, last first. -/
+  free : Array Addr := #[]
+  /-- Objects allocated since the last collection. -/
+  allocs : Nat := 0
   deriving Inhabited
 
 namespace Heap
 
 def alloc (h : Heap) (o : Obj) : Heap × Addr :=
-  ({ objs := h.objs.push o }, h.objs.size)
+  if h.free.isEmpty then
+    -- The address is read first: read after the push, it would keep the
+    -- array alive through it, and the push would copy it.
+    let n := h.objs.size
+    ({ h with objs := h.objs.push o, allocs := h.allocs + 1 }, n)
+  else
+    let a := h.free.back!
+    ({ h with objs := h.objs.set! a o, free := h.free.pop, allocs := h.allocs + 1 }, a)
 
+/-- The values of a chunk of bytes. -/
+def byteSlots (b : ByteArray) : Array Slot :=
+  b.toList.toArray.map fun x => some (Value.ofInt .u8 x.toNat)
+
+/-- The object at an address, a chunk of bytes shown as the chunk of values
+it stands for. -/
 def get (h : Heap) (a : Addr) : Except String Obj :=
   match h.objs[a]? with
+  | some (.bytes b) => .ok (.chunk (byteSlots b))
   | some o => .ok o
   | none => .error s!"invalid address {a}"
 
+/-- A new chunk of `n` elements of type `elem`, at their initial values:
+bytes for `std::u8`. -/
+def newChunk (elem : TypeId) (n : Nat) : Obj :=
+  if elem == TypeId.ofKind .u8 then .bytes (ByteArray.mk (Array.replicate n 0))
+  else .chunk (Array.replicate n (Slot.init elem))
+
+/-- The number of elements of the chunk at `c`. -/
+def chunkSize (h : Heap) (c : Addr) : Except String Nat :=
+  match h.objs[c]? with
+  | some (.chunk s) => .ok s.size
+  | some (.bytes b) => .ok b.size
+  | _ => .error "invalid chunk"
+
+/-- Element `j` of the chunk at `c`. -/
+def slotAt (h : Heap) (c : Addr) (j : Nat) : Except String Slot :=
+  match h.objs[c]? with
+  | some (.chunk s) => match s[j]? with
+    | some x => .ok x
+    | none => .error "invalid chunk index"
+  | some (.bytes b) => if h : j < b.size then .ok (some (Value.ofInt .u8 b[j].toNat))
+                       else .error "invalid chunk index"
+  | _ => .error "invalid chunk"
+
 def set (h : Heap) (a : Addr) (o : Obj) : Heap :=
-  { objs := h.objs.set! a o }
+  { h with objs := h.objs.set! a o }
+
+/-- The object at `a`, and the heap with `default` in its place, so that
+both can be updated in place. Out of line, so that the compiler cannot move
+the read after the write, where it would be a second reference again. -/
+@[noinline] private def take (h : Heap) (a : Addr) : Obj × Heap :=
+  (h.objs[a]!, { h with objs := h.objs.set! a default })
+
+/-- Replaces the object at `a` by what `f` makes of it, in place when the
+heap is not shared: `f` gets the only reference to the object. -/
+@[inline] def modify (h : Heap) (a : Addr) (f : Obj → Except String Obj) : Except String Heap :=
+  if a < h.objs.size then
+    let (o, h) := h.take a
+    match f o with
+    | .ok o => .ok (h.set a o)
+    | .error e => .error e
+  else .error s!"invalid address {a}"
+
+/-- Sets slot `j` of the chunk at `c`. -/
+def setSlot (h : Heap) (c : Addr) (j : Nat) (x : Slot) : Except String Heap :=
+  h.modify c fun
+    | .chunk s => if j < s.size then .ok (.chunk (s.set! j x)) else .error "invalid chunk index"
+    | .bytes b =>
+      if j < b.size then
+        match x with
+        | some (.word .u8 v) => .ok (.bytes (b.set! j v.toNat.toUInt8))
+        | _ => .error "a chunk of bytes holds only std::u8"
+      else .error "invalid chunk index"
+    | _ => .error "invalid chunk"
+
+/-- Sets field `off` of the structure instance at `a`. -/
+def setField (h : Heap) (a : Addr) (off : Nat) (x : Slot) : Except String Heap :=
+  h.modify a fun
+    | .struct t fs e arr => if off < fs.size then .ok (.struct t (fs.set! off x) e arr)
+                            else .error "invalid field"
+    | _ => .error "not a structure"
 
 /-- The type of the object at an address; chunks are not T1 objects. -/
 def typeOf (h : Heap) (a : Addr) : Except String TypeId := do
   match ← h.get a with
   | .struct t .. | .array t _ | .arena t _ => return t
-  | .chunk _ => throw s!"address {a} is not an object"
+  | .chunk _ | .bytes _ => throw s!"address {a} is not an object"
 
 /-- The type of any value. -/
 def valueType (h : Heap) (v : Value) : Except String TypeId :=
@@ -110,7 +198,7 @@ where
           match e.kind with
           | .field ft => fields := fields.push (Slot.init ft)
           | .fields n ft =>
-            let (h', c) := h.alloc (.chunk (Array.replicate n (Slot.init ft)))
+            let (h', c) := h.alloc (newChunk ft n)
             h := h'; arrays := arrays.push c
           | .embed et _ =>
             let (h', a) ← go fuel h et
@@ -194,14 +282,14 @@ def make (ts : Types) (h : Heap) (a : Addr) (len : Int) : Except String Heap := 
       | .array e emb => pure (e, emb)
       | _ => throw "make on a non-array type"
     let mut h := h
-    let mut slots : Array Slot := #[]
+    let mut chunk := newChunk elem n
     if embedded then
+      let mut slots : Array Slot := #[]
       for _ in [0:n] do
         let (h', e) ← newInstance ts h elem
         h := h'; slots := slots.push (some (.ref e false))
-    else
-      slots := Array.replicate n (Slot.init elem)
-    let (h', c) := h.alloc (.chunk slots)
+      chunk := .chunk slots
+    let (h', c) := h.alloc chunk
     return h'.set a (.array t (some { chunk := c, off := 0, len := n }))
   | _ => throw "make on a non-array"
 
@@ -218,16 +306,10 @@ def sub (h : Heap) (dst : Addr) (src : View) (off len : Int) (ro : Bool) : Excep
   | _ => throw "sub on a non-array"
 
 def getElem (h : Heap) (v : View) (i : Int) : Except String Slot := do
-  let j ← index v i
-  let s ← h.chunkSlots v.chunk
-  match s[j]? with
-  | some x => return x
-  | none => throw "invalid chunk index"
+  h.slotAt v.chunk (← index v i)
 
 def setElem (h : Heap) (v : View) (i : Int) (x : Slot) : Except String Heap := do
-  let j ← index v i
-  let s ← h.chunkSlots v.chunk
-  return h.set v.chunk (.chunk (s.set! j x))
+  h.setSlot v.chunk (← index v i) x
 
 /-- `copy`: copies the elements of structure `t` from the instance at `src`
 over those of the instance at `dst`, both of type `t`: the fields, the
@@ -251,8 +333,13 @@ where
           | .field _ => pure ()
           | .embed et _ => h ← go fuel h et se[e.off]! de[e.off]!
           | .fields .. =>
-            let slots ← h.chunkSlots sa[e.off]!
-            h := h.set da[e.off]! (.chunk (slots.map (·.map (·.through ro))))
+            -- Values are copied as they are, bytes included, references
+            -- through `ro`.
+            match h.objs[sa[e.off]!]? with
+            | some (.bytes b) => h := h.set da[e.off]! (.bytes b)
+            | _ =>
+              let slots ← h.chunkSlots sa[e.off]!
+              h := h.set da[e.off]! (.chunk (slots.map (·.map (·.through ro))))
           | .embeds _ et =>
             let srcs ← h.chunkSlots sa[e.off]!
             let dsts ← h.chunkSlots da[e.off]!
@@ -268,15 +355,15 @@ where
 /-- A view of a whole chunk, as `x*` makes for an embedded array, read-only
 if the array's owner was reached through a read-only reference. -/
 def viewChunk (h : Heap) (dst : Addr) (c : Addr) (ro : Bool := false) : Except String Heap := do
-  let s ← h.chunkSlots c
+  let n ← h.chunkSize c
   match ← h.get dst with
-  | .array t _ => return h.set dst (.array t (some { chunk := c, off := 0, len := s.size, ro }))
+  | .array t _ => return h.set dst (.array t (some { chunk := c, off := 0, len := n, ro }))
   | _ => throw "array view of a non-array"
 
 /-- A new string: an array of bytes of the given type, which the caller
 looks up (it is `(std::u8 std::array)`). -/
 def allocBytes (h : Heap) (strType : TypeId) (b : ByteArray) : Heap × Addr :=
-  let (h, c) := h.alloc (.chunk (b.toList.toArray.map fun x => some (Value.ofInt .u8 x.toNat)))
+  let (h, c) := h.alloc (.bytes b)
   h.alloc (.array strType (some { chunk := c, off := 0, len := b.size }))
 
 /-- The elements of an initialized array view. -/
@@ -288,6 +375,8 @@ def viewSlots (h : Heap) (v : View) : Except String (Array Slot) := do
 def readBytes (h : Heap) (a : Addr) : Except String ByteArray := do
   match ← h.get a with
   | .array _ (some v) =>
+    if let some (.bytes b) := h.objs[v.chunk]? then
+      if v.off + v.len ≤ b.size then return b.extract v.off (v.off + v.len)
     let s ← h.viewSlots v
     let bs ← s.mapM fun
       | some (.word .u8 x) => pure x.toNat.toUInt8
@@ -305,6 +394,16 @@ from the far end when the destination comes after the source, as
 def copyElems (ts : Types) (h : Heap) (t : TypeId) (src dst : View) (ro : Bool) :
     Except String Heap := do
   let n := Nat.min src.len dst.len
+  -- Bytes over bytes: one copy, of the source's bytes taken first.
+  if let some (.bytes sb) := h.objs[src.chunk]? then
+    if src.off + n ≤ sb.size then
+      let piece := sb.extract src.off (src.off + n)
+      if let some (.bytes _) := h.objs[dst.chunk]? then
+        return ← h.modify dst.chunk fun
+          | .bytes db =>
+            if dst.off + n ≤ db.size then .ok (.bytes (piece.copySlice 0 db dst.off n))
+            else .error "invalid chunk index"
+          | _ => .error "invalid chunk"
   let ss ← h.viewSlots { src with len := n }
   match (ts.get t).kind with
   | .array e true =>
@@ -318,9 +417,19 @@ def copyElems (ts : Types) (h : Heap) (t : TypeId) (src dst : View) (ro : Bool) 
       | _, _ => throw "invalid embedded instance"
     return h
   | _ =>
-    let mut c ← h.chunkSlots dst.chunk
-    for i in [0:n] do c := c.set! (dst.off + i) (ss[i]!.map (·.through ro))
-    return h.set dst.chunk (.chunk c)
+    h.modify dst.chunk fun
+      | .chunk c => Id.run do
+        let mut c := c
+        for i in [0:n] do c := c.set! (dst.off + i) (ss[i]!.map (·.through ro))
+        return .ok (.chunk c)
+      | .bytes b => do
+        let mut b := b
+        for i in [0:n] do
+          match ss[i]! with
+          | some (.word .u8 v) => b := b.set! (dst.off + i) v.toNat.toUInt8
+          | _ => throw "a chunk of bytes holds only std::u8"
+        return .bytes b
+      | _ => .error "invalid chunk"
 
 end Heap
 

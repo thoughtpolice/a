@@ -653,6 +653,9 @@ t1k_start(t1k_vm *vm, void **os, uint32_t *ws, t1k_ret *rs, void *fs, uint32_t e
 	vm->in_end = 0;
 	vm->out = 0;
 	vm->out_cap = vm->out_len = 0;
+	vm->eout = 0;
+	vm->eout_cap = vm->eout_len = 0;
+	vm->exit = 0;
 	vm->user = 0;
 	vm->wait = T1K_WAIT_NONE;
 	vm->status = T1K_RUNNING;
@@ -1795,6 +1798,29 @@ t1k_run(t1k_vm *vm)
 			break;
 #endif
 
+#ifdef T1K_OP_WRITEEB
+		case T1K_OP_WRITEEB:
+			if (vm->eout && vm->eout_len >= vm->eout_cap) {
+				vm->wait = T1K_WAIT_OUTPUT;
+				vm->status = T1K_YIELD;
+				return T1K_YIELD;
+			}
+			c = ws[--vm->wsp];
+			if (vm->eout)
+				vm->eout[vm->eout_len++] = (uint8_t)c;
+			break;
+#endif
+
+#ifdef T1K_OP_EXIT
+		case T1K_OP_EXIT:
+			x = t1k_popv(vm, T1K_INT);
+			if (x < 0 || x > 255)
+				return t1k_abort_num(vm, "exit status ", T1K_I64, x, " out of range (0 to 255)");
+			vm->exit = (int)x;
+			vm->status = T1K_DONE;
+			return T1K_DONE;
+#endif
+
 #ifdef T1K_OP_EXTERN
 		case T1K_OP_EXTERN:
 			t1k_extern_call(vm, (uint32_t)t1k_var(&p));
@@ -1839,7 +1865,7 @@ static int
 t1k_hosted(t1k_vm *vm)
 {
 	static uint8_t in[256];
-	uint8_t out[256];
+	uint8_t out[256], eout[256];
 #ifdef T1K_HOSTED_HEAP
 	static uint64_t heap[(T1K_HOSTED_HEAP + 7) / 8];
 
@@ -1849,12 +1875,17 @@ t1k_hosted(t1k_vm *vm)
 		int r;
 
 		t1k_output(vm, out, sizeof out);
+		t1k_error_output(vm, eout, sizeof eout);
 		r = t1k_run(vm);
 		fwrite(out, 1, t1k_output_len(vm), stdout);
+		if (t1k_error_output_len(vm)) {
+			fflush(stdout);
+			fwrite(eout, 1, t1k_error_output_len(vm), stderr);
+		}
 		if (r == T1K_DONE) {
 			fflush(stdout);
 			t1k_stats(vm);
-			return 0;
+			return t1k_exit_status(vm);
 		}
 		if (r == T1K_ERROR) {
 			fflush(stdout);

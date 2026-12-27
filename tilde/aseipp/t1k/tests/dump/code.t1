@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k --dump code %s | FileCheck %s --match-full-lines
+# REQUIRES: dump
+
+# The functions a source registers, their code, and the objects it refers
+# to (docs/dumps.md): types by name, objects by the order of mention.
+
+struct pt x int end
+: twice (pt) ->{ p } p x 2 * p ->x ;
+: main () pt new ->{ q }  "hi" println  q twice ;
+start main
+
+# The type's function, then the functions in the order they were defined.
+# CHECK:      fn def::pt (<nothing>) = pushType def::pt
+# CHECK-NEXT: fn def::twice (def::pt)
+# CHECK-NEXT:   locals std::object
+# CHECK-NEXT:   0 putlocal 0 std::object
+# CHECK-NEXT:   1 getlocal 0
+# CHECK-NEXT:   2 call def::x
+# CHECK-NEXT:   3 const int 2
+# CHECK-NEXT:   4 call std::*
+# CHECK-NEXT:   5 getlocal 0
+# CHECK-NEXT:   6 call def::->x
+# CHECK-NEXT:   7 ret
+# CHECK-NEXT: fn def::main (<nothing>)
+# CHECK-NEXT:   locals std::object
+# CHECK-NEXT:   0 call def::pt
+# CHECK-NEXT:   1 call std::new
+# CHECK-NEXT:   2 putlocal 0 std::object
+# CHECK-NEXT:   3 const @0
+# CHECK-NEXT:   4 call std::println
+# CHECK-NEXT:   5 getlocal 0
+# CHECK-NEXT:   6 call def::twice
+# CHECK-NEXT:   7 ret
+# Closing the types still open, as compiling does, registered their
+# accessors and copy: the kernel's, then pt's.
+# CHECK:      fn std::copy (def::pt def::pt) = copy def::pt
+# CHECK-NEXT: fn def::x (def::pt) = fieldGet def::pt 0
+# CHECK-NEXT: fn def::->x (std::int def::pt) = fieldPut def::pt 0
+# CHECK-NEXT: fn def::Z->x (def::pt) = fieldClear def::pt 0 int 0
+# CHECK-NEXT: fn def::x? (def::pt) = fieldTest def::pt 0
+# The string constant: a view of its bytes.
+# CHECK-NEXT: object @0 array (std::u8 std::array) @1 0 2
+# CHECK-NEXT: object @1 bytes "hi"

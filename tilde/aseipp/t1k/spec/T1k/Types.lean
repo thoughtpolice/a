@@ -119,6 +119,9 @@ structure TypeInfo where
 structure Types where
   infos : Array TypeInfo
   byName : Std.HashMap String TypeId
+  /-- Sub-typing edges added by `addSuper`: with the number of types, what
+  changes whenever the sub-typing may (`M.resolve`'s cache). -/
+  edges : Nat := 0
   deriving Inhabited
 
 namespace TypeId
@@ -151,7 +154,7 @@ def lookup? (ts : Types) (n : String) : Option TypeId := ts.byName[n]?
 /-- Adds a type; the caller has checked that the name is free. -/
 def add (ts : Types) (info : TypeInfo) : Types × TypeId :=
   let t := ts.infos.size
-  ({ infos := ts.infos.push info, byName := ts.byName.insert info.name t }, t)
+  ({ ts with infos := ts.infos.push info, byName := ts.byName.insert info.name t }, t)
 
 def modify (ts : Types) (t : TypeId) (f : TypeInfo → TypeInfo) : Types :=
   { ts with infos := ts.infos.modify t f }
@@ -216,7 +219,7 @@ def addSuper (ts : Types) (sub super : TypeId) : Except String Types := do
     throw s!"basic type {ts.name sub} cannot become a sub-type of {ts.name super}"
   if ts.isSubtype super sub then
     throw s!"sub-typing cycle: {ts.name super} is already a sub-type of {ts.name sub}"
-  return ts.modify sub fun i => { i with supers := i.supers.push super }
+  return { ts.modify sub fun i => { i with supers := i.supers.push super } with edges := ts.edges + 1 }
 
 /-! ## Structures -/
 

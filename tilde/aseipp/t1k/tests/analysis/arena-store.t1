@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
-# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s
+# RUN: not %t1k --check %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
 # CHECK: a reference to a local instance (arena({{[0-9]+,[0-9]+}})) may escape into field def::p (heap(
 
 # The heap outlives an arena: no heap object may refer to what it holds.

@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
+
+# hash on every type it is defined on, at the edges of their ranges. The
+# expected values come from a model of the kernel's definitions written
+# apart (mix32 for integers, folding a u64's halves first; FNV-1a for
+# strings). By hand: "" hashes to the FNV offset basis, 2166136261, and
+# false to 0.
+
+: main ()
+    true hash println
+    false hash println
+    0 hash println
+    1 hash println
+    -1 hash println
+    2147483647 hash println
+    255u8 hash println
+    65535u16 hash println
+    4294967295u32 hash println
+    -128i8 hash println
+    -32768i16 hash println
+    -2147483648i32 hash println
+    18446744073709551615u64 hash println
+    4294967296u64 hash println
+    -1i64 hash println
+    -9223372036854775808i64 hash println
+    "" hash println
+    "a" hash println
+    "hash me" hash println
+    ;
+start main
+
+# CHECK: 1
+# CHECK-NEXT: 0
+# CHECK-NEXT: 0
+# CHECK-NEXT: 824515495
+# CHECK-NEXT: 539527247
+# CHECK-NEXT: 3192437470
+# CHECK-NEXT: 602665863
+# CHECK-NEXT: 3392487869
+# CHECK-NEXT: 539527247
+# CHECK-NEXT: 1598431687
+# CHECK-NEXT: 2254735647
+# CHECK-NEXT: 1029333365
+# CHECK-NEXT: 0
+# CHECK-NEXT: 824515495
+# CHECK-NEXT: 0
+# CHECK-NEXT: 1029333365
+# CHECK-NEXT: 2166136261
+# CHECK-NEXT: 3826002220
+# CHECK-NEXT: 2372640957

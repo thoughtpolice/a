@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k --analyze main %s 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
 # CHECK: a reference to a local instance {{.*}} may escape into field
 
 # A frame dies before its caller's: a function may not store a reference

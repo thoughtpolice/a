@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
-# RUN: not %t1k -o %t.c %s 2>&1 >/dev/null | FileCheck %s --check-prefix=ANALYZE
 # CHECK: write through a read-only reference
-# ANALYZE: write to a copy of def::point through a read-only reference
 
 struct point x int end
 : main () point new point new readonly copy ;

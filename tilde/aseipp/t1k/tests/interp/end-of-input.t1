@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s < /dev/null 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t < /dev/null 2>&1 >/dev/null | FileCheck %s
+
+# Reading past the end of the input aborts; eof? says when it is near.
+# CHECK: end of input
+: main () read-byte println ;
+start main

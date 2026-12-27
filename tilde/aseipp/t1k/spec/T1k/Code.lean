@@ -108,6 +108,8 @@ inductive Prim
   | arenaType | newIn | arrMakeIn (t : TypeId)
   -- The ports and suspension (`docs/design.md`, section 6.3).
   | readByte | atEof | writeByte | yield
+  -- Standard error, and the end of the program with a status.
+  | writeErrorByte | exit
   /-- A C function declared with `extern`, by its index in
   `Machine.externs`, taking `arity` values. -/
   | callExtern (i : Nat) (arity : Nat)

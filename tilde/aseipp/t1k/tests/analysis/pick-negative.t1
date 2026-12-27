@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k --check %S/../interp/pick-negative.t1 2>&1 >/dev/null | FileCheck %s
+# REQUIRES: analyze
+
+# The analysis refuses the program of interp/pick-negative.t1, whose pick
+# depth aborts when it is interpreted.
+# CHECK: pick and roll need a non-negative constant depth

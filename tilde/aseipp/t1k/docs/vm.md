@@ -122,6 +122,8 @@ values of both stacks in one picture: `i` is an `int` index, `o` an object,
 | `WRITEB` | | `( u8 -- )` suspends while the output is full |
 | `YIELD` | | suspends |
 | `EXTERN` | `e` | calls C function `e` |
+| `WRITEEB` | | `( u8 -- )` writes to the error port; suspends while it is full, drops the byte if the host gave none |
+| `EXIT` | | `( int -- )` ends the program (`T1K_DONE`) with a status from 0 to 255, else aborts |
 
 An instruction that suspends leaves the machine as it found it, and runs
 again when the host resumes.
@@ -142,6 +144,8 @@ for a host in another C file).
 | `t1k_input(&ctx->vm, buf, len)` | the bytes `read-byte` reads next; the buffer must stay until they are read |
 | `t1k_input_end(&ctx->vm)` | no more input: `eof?` becomes true once the input is read |
 | `t1k_output(&ctx->vm, buf, cap)` | where output goes next; `t1k_output_len` says how much was written |
+| `t1k_error_output(&ctx->vm, buf, cap)` | the same for the error port (`write-error-byte`), which the hosted `main` writes to standard error; with none, what goes there is dropped. `T1K_WAIT_OUTPUT` means either port is full |
+| `t1k_exit_status(&ctx->vm)` | after `T1K_DONE`: the status the program gave `exit`, else 0; the hosted `main` exits with it |
 | `t1k_error(&ctx->vm)` | the message of a failure, the interpreter's for the same error (the C file's `t1k_notes` say, by offset, what each instruction that may read a missing reference reads) |
 | `ctx->vm.user` | a pointer for the host, passed to every `extern` function |
 | `prog_heap(ctx, buf, size)` | the heap of a program that allocates, after starting it (`rt/heap.c`) |
