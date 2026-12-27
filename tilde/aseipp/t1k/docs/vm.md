@@ -147,46 +147,123 @@ again when the host resumes.
 
 ## The host interface
 
-`rt/t1k.h` declares it, and every C file t1k writes holds that and
-`rt/vm.c` (and the collectors, `rt/gc_portable.c` and `rt/gc_c4.c`, for
-a program that allocates), all static; a compiled program with prefix
-`prog` adds the context type `prog_ctx`, `prog_start_NAME` for each entry
-point, `prog_run`, `prog_heap`, `prog_heap_stats` and `prog_stop` (with
-`--header`, in a standalone header for a host in another C file). A
-context starts zeroed (static, or cleared).
+`rt/t1k.h` declares it. Every C file t1k writes holds that, `rt/vm.c`
+and, for a program that allocates, the collectors (`rt/gc_portable.c`
+and `rt/gc_c4.c`), all static. A program compiled with the prefix
+`prog` exports one thing, its descriptor `prog_program`, and its header
+(`--header`, for a host in another C file) adds three types: the
+context `prog_ctx`, all the memory the program needs but its heap, which
+starts with a `t1k_vm`; `prog_externs`, the C functions it calls; and the
+indices of its entry points, `PROG_ENTRY_NAME`. Every call takes the
+machine (`&ctx.vm`) and goes through the descriptor, so that one host
+can run any number of programs, of any kind, the same way, each in a
+context of its own; the header's `#if T1K_ABI` and `t1k_init` check that
+they were compiled with the same runtime.
 
-| Function | |
+```c
+static prog_ctx ctx;                          /* or program->ctx_size bytes */
+static const prog_externs ext = { .tick = my_tick };
+t1k_config c = { .user = me, .externs = &ext,
+                 .heap = { .kind = T1K_HEAP_SYSTEM } };
+
+t1k_init(&ctx.vm, &prog_program, &c);         /* once: user, externs, heap */
+t1k_start(&ctx.vm, PROG_ENTRY_MAIN);          /* as often as the host likes */
+t1k_output(&ctx.vm, out, sizeof out);
+switch (t1k_run(&ctx.vm)) { ... }              /* T1K_DONE, T1K_YIELD, T1K_ERROR */
+t1k_fini(&ctx.vm);                            /* the heap ends */
+```
+
+Nothing is hidden: the runtime reads no environment and keeps no global
+state, and everything it chooses by itself, the host may choose instead.
+
+| Call | |
 | --- | --- |
-| `prog_start_NAME(ctx)` | resets the context, ports and user pointer included, to run the entry point `NAME` |
-| `prog_run(ctx)` | runs until the program ends (`T1K_DONE`), fails (`T1K_ERROR`) or suspends (`T1K_YIELD`) |
-| `t1k_wait(&ctx->vm)` | after `T1K_YIELD`: `T1K_WAIT_INPUT`, `T1K_WAIT_OUTPUT` or `T1K_WAIT_YIELD` |
-| `t1k_input(&ctx->vm, buf, len)` | the bytes `read-byte` reads next; the buffer must stay until they are read |
-| `t1k_input_end(&ctx->vm)` | no more input: `eof?` becomes true once the input is read |
-| `t1k_output(&ctx->vm, buf, cap)` | where output goes next; `t1k_output_len` says how much was written |
-| `t1k_error_output(&ctx->vm, buf, cap)` | the same for the error port (`write-error-byte`), which the hosted `main` writes to standard error; with none, what goes there is dropped. `T1K_WAIT_OUTPUT` means either port is full |
-| `t1k_exit_status(&ctx->vm)` | after `T1K_DONE`: the status the program gave `exit`, else 0; the hosted `main` exits with it |
-| `t1k_error(&ctx->vm)` | the message of a failure, the interpreter's for the same error (the C file's `t1k_notes` say, by offset, what each instruction that may read a missing reference reads) |
-| `ctx->vm.user` | a pointer for the host, passed to every `extern` function |
-| `prog_heap(ctx, &config)` | chooses the heap of a program that allocates, after starting it and before it runs, once: `T1K_HEAP_REGION`, a region of memory the host gives (`.buf`, `.size`; `.flags` `T1K_HEAP_ZEROED` if it is zero already, as from `calloc`, which spares clearing the collector's tables, some 5% of it), which the portable collector manages; or `T1K_HEAP_SYSTEM`, the system's memory, which the concurrent collector maps (Linux), at most `.limit` bytes (0: what the process may use). Returns `T1K_HEAP_OK`, or why not: `T1K_HEAP_UNAVAILABLE`, `T1K_HEAP_TOO_SMALL`, `T1K_HEAP_CHOSEN` |
-| `prog_heap_stats(ctx, &stats)` | what the heap has been through (`t1k_heap_stats`: collections and how many of the young generation alone, bytes live, in use and moved, the limit, pauses and their time, stalls, the collector's threads) |
-| `prog_stop(ctx)` | ends the heap: the concurrent collector's threads end and its memory goes back; the host may then give the program another, and start it again |
+| `t1k_init(vm, program, &config)` | makes the context `program`'s, whatever it held (it need not be zeroed), with what the host chooses once: `.user`, a pointer passed to every extern; `.externs`, its `prog_externs` (below); `.heap` (below). A null `config` chooses nothing. Returns `T1K_OK`, or why not: `T1K_HEAP_UNAVAILABLE`, `T1K_HEAP_TOO_SMALL`, `T1K_BAD_ABI` |
+| `t1k_start(vm, entry)` | makes the program ready to run the entry point `entry` from the start: an index in `program->entries`, `PROG_ENTRY_NAME` or `t1k_entry(program, "name")`. It resets the machine (stacks, status, exit status, error, steps, a pending interrupt) and nothing the host set (ports, budget, heap). Returns `T1K_OK`, `T1K_BAD_ENTRY`, or `T1K_BAD_STATE` after `t1k_fini` |
+| `t1k_run(vm)` | runs until the program ends (`T1K_DONE`), fails (`T1K_ERROR`) or suspends (`T1K_YIELD`). Before `t1k_start`, or after `t1k_fini`, it fails with `T1K_ERR_STATE` |
+| `t1k_wait(vm)` | after `T1K_YIELD`, why: `T1K_WAIT_INPUT`, `T1K_WAIT_OUTPUT` (either output port is full), `T1K_WAIT_YIELD` (`yield`), `T1K_WAIT_INTERRUPT`, `T1K_WAIT_BUDGET` |
+| `t1k_input(vm, buf, len)` | the bytes `read-byte` reads next; the buffer must stay until they are read |
+| `t1k_input_end(vm)` | no more input: `eof?` becomes true once the input is read |
+| `t1k_output(vm, buf, cap)` | where output goes next; `t1k_output_len` says how much was written |
+| `t1k_error_output(vm, buf, cap)` | the same for the error port (`write-error-byte`), which the hosted `main` writes to standard error; with none, what goes there is dropped |
+| `t1k_budget(vm, steps)` | the most steps each run takes before it yields with `T1K_WAIT_BUDGET` (0: no limit). A step is a call or a backward jump, of which every loop takes one per turn, so that a budget bounds any run. A program takes the same steps whatever its budget, and does the same: only where it stops changes |
+| `t1k_steps(vm)` | the steps it has taken since it started |
+| `t1k_interrupt(vm)` | from any thread, or a signal handler: the program stops at its next step, and `t1k_run` returns `T1K_YIELD` with `T1K_WAIT_INTERRUPT`; if it is not running, at its next run's first step |
+| `t1k_exit_status(vm)` | after `T1K_DONE`: the status the program gave `exit`, else 0; the hosted `main` exits with it |
+| `t1k_error_code(vm)`, `t1k_error(vm)` | after `T1K_ERROR`: why (`T1K_ERR_FAIL`, its own `fail`; `T1K_ERR_BOUNDS`, `T1K_ERR_UNINIT`, `T1K_ERR_ARITH`, `T1K_ERR_LENGTH`, `T1K_ERR_CASE`, `T1K_ERR_ARENA`, `T1K_ERR_MEMORY`, `T1K_ERR_NO_HEAP`, `T1K_ERR_INPUT`, `T1K_ERR_EXIT`, `T1K_ERR_EXTERN`, `T1K_ERR_BUG`, `T1K_ERR_STATE`), and the message, the interpreter's for the same failure (the C file's `t1k_notes` say, by offset, what each instruction that may read a missing reference reads) |
+| `t1k_error_function(vm)`, `t1k_error_offset(vm)` | where it failed: the function's name, and the offset in the bytecode of the instruction, which the C file's listing shows |
+| `t1k_stats(vm, &stats)` | what the heap has been through (`t1k_heap_stats`: collections and how many of the young generation alone, bytes live, in use and moved, the limit, pauses and their time, stalls, the collector's threads, and what the concurrent collector found the system allows: memory, processors, the address space it reserved) |
+| `t1k_fini(vm)` | ends the heap: the concurrent collector's threads end and its memory goes back, and the host has its region back. The context may be initialized again, for this program or another |
 
-A failed program stays failed until it is started again; one that
-allocates with no heap fails with "no heap". With the portable
-collector, nothing in the runtime allocates or calls the C library
-beyond `memcpy`, `memset` and `strlen`. The `main` of a program compiled
-without `-c` uses standard I/O, gives a program that allocates the
-system's memory with the concurrent collector on Linux (else a region of
-the C library's, which `T1K_GC_MODE=portable` also asks for), and with
-`T1K_STATS` set in the environment, reports on the heap when the program
-ends.
+The heap (`t1k_heap_config`) is one of:
 
-An `extern` function receives the user pointer, then its parameters in
-order: `uint8_t` for `bool`, the `intN_t` of the target's `int` width for
-`int`, the exact-width types for the modular ones, and `void *` for a
-reference (a structure as laid out in the generated C, an array as a
-`t1k_array`). It returns its result, or `void` without one, or stores
-several through pointers after the parameters.
+- `T1K_HEAP_NONE`: none, which a program that never allocates may have;
+  one that does fails when it allocates, with `T1K_ERR_NO_HEAP`.
+- `T1K_HEAP_REGION`: a region of memory the host gives, `.buf` and
+  `.size`, which the portable collector manages until `t1k_fini`.
+  `.flags` `T1K_HEAP_ZEROED` says it is zero already, as from `calloc`,
+  which spares clearing the collector's tables, some 5% of it.
+- `T1K_HEAP_SYSTEM`: the system's memory, which the concurrent collector
+  maps (Linux), with each choice 0 for what the system allows: `.limit`,
+  the most bytes it may hold (seven eighths of the memory the process may
+  use, from its cgroup); `.reserve`, the address space it reserves (eight
+  times that memory, 64 GiB to 64 TiB, and twice the limit at least);
+  `.workers`, its threads (a quarter of the processors the process may
+  use, 1 to 16); `.mode`, when it moves objects (`T1K_HEAP_CONCURRENT`, or
+  for tests `T1K_HEAP_MARKING` or `T1K_HEAP_STOPPED`).
+
+For tests, with either collector, `.flags` `T1K_HEAP_VERIFY` checks the
+heap after every collection, and `.stress` collects every so many
+allocations.
+
+A failed program stays failed until it is started again. With the
+portable collector, nothing in the runtime allocates or calls the C
+library beyond `memcpy`, `memset` and `strlen`.
+
+The `main` of a program compiled without `-c` is a host like any other:
+it runs the first entry point with standard input and output as its
+ports, and gives a program that allocates the system's memory with the
+concurrent collector on Linux, else a region of the C library's. It, and
+nothing else, reads the environment, for tests: `T1K_GC_MODE=portable`
+asks for the region (of `T1K_GC_LIMIT` bytes, or 256 MiB), `marking` or
+`stopped` for those modes; `T1K_GC_LIMIT` is the system heap's limit;
+`T1K_GC_STRESS=N` collects every N allocations and checks the heap, as
+`T1K_GC_VERIFY` does; with `T1K_STATS`, it reports on the heap when the
+program ends.
+
+An `extern` function is a field of `prog_externs`, named by its C name.
+It receives the user pointer, then its parameters in order: `uint8_t`
+for `bool`, the `intN_t` of the target's `int` width for `int`, the
+exact-width types for the modular ones, and `void *` for a reference (a
+structure as laid out in the generated C, an array as a `t1k_array`). It
+returns its result, or `void` without one, or stores several through
+pointers after the parameters. One the host leaves null, or every one
+without `.externs`, fails the program when it calls it
+(`T1K_ERR_EXTERN`). It runs while the program runs: it must not block,
+and may interrupt the program (`t1k_interrupt`, with the machine as the
+user pointer, say), which then stops when the function returns.
+
+[tests/vm/host.t1](../tests/vm/host.t1) links two programs into one host
+and drives them through all of it: entry points by name, budgets,
+interrupts (from an extern, before a run, from another thread), failures
+and their codes, and the states before `t1k_start` and after `t1k_fini`;
+[tests/basics/sensor.t1](../tests/basics/sensor.t1) is a host with
+externs.
+
+## The compiled code
+
+What t1k writes for a program is data for the runtime, in one order
+(`rt/vm.c` lists it): the configuration, every macro the runtime reads
+(`T1K_RUNTIME`, `T1K_INT_BITS`, `T1K_STRING_TYPE`, and `T1K_ALLOCATES`,
+`T1K_HOSTED` and `T1K_C4` where they apply; defining `T1K_NO_C4` when
+compiling the file leaves the concurrent collector out); the runtime's
+`t1k.h` and collectors; the opcodes it uses (`T1K_OP_name`); its tables
+(the bytecode `t1k_code`, `t1k_notes`, the functions `t1k_fns`, the type
+descriptors `t1k_types`, its static objects, `t1k_consts`, its entry
+points `t1k_entries`, and `t1k_ops`); `vm.c`; then what the host sees:
+the context, the externs and the function that calls them
+(`t1k_extern_call`), the names of its entry points, externs and
+functions, and its descriptor.
 
 ## The heap
 

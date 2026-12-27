@@ -408,7 +408,10 @@ def run (o : Options) (cov : CoverageRef) : IO UInt32 := do
     let c ← match Gen.emit p opts rt with
       | .ok c => pure c
       | .error e => IO.eprintln s!"error: compiling: {e}"; return 1
-    if let some h := o.header then IO.FS.writeFile h (Gen.emitHeader p opts rt)
+    if let some h := o.header then
+      match Gen.emitHeader p opts rt with
+      | .ok text => IO.FS.writeFile h text
+      | .error e => IO.eprintln s!"error: compiling: {e}"; return 1
     if ext == some "c" then
       IO.FS.writeFile out c
       return 0

@@ -34,7 +34,7 @@
  * program that allocates, after t1k.h, whose blocks it lays out.
  */
 
-/* Every so many collections of the tests' stress is full. */
+/* Every so many collections the tests' stress forces is full. */
 #define T1K_PORTABLE_FULL_EVERY 8
 
 static inline size_t
@@ -124,11 +124,11 @@ t1k_portable_young(t1k_portable *h)
  * is too small to be worth it.
  */
 static int
-t1k_portable_init(t1k_vm *vm, void *buf, size_t size, unsigned flags)
+t1k_portable_init(t1k_vm *vm, const t1k_heap_config *c)
 {
 	t1k_portable *h = &vm->portable;
-	unsigned char *p = (unsigned char *)buf;
-	size_t skip = (size_t)((uintptr_t)p % T1K_GRANULE), stack, n, words;
+	unsigned char *p = (unsigned char *)c->buf;
+	size_t size = c->size, skip = (size_t)((uintptr_t)p % T1K_GRANULE), stack, n, words;
 
 	memset(h, 0, sizeof *h);
 	if (!p || size < skip + 4096) {
@@ -154,13 +154,14 @@ t1k_portable_init(t1k_vm *vm, void *buf, size_t size, unsigned flags)
 		memset(h, 0, sizeof *h);
 		return 0;
 	}
-	if (!(flags & T1K_HEAP_ZEROED)) {
+	if (!(c->flags & T1K_HEAP_ZEROED)) {
 		memset(h->starts, 0, words * sizeof(uint64_t));
 		memset(h->marks, 0, words * sizeof(uint64_t));
 		memset(h->cards, 0, words);
 	}
 	h->old_top = h->lo;
-	h->flags = flags;
+	h->flags = c->flags;
+	h->stress = c->stress;
 	t1k_portable_young(h);
 	poison(h->lo, (size_t)(h->hi - h->lo));
 	return 1;
@@ -382,7 +383,7 @@ t1k_portable_minor(t1k_vm *vm)
 	h->from_top = m.to_top;
 	h->collections++;
 	h->minor++;
-	if (h->flags & (T1K_HEAP_VERIFY | T1K_HEAP_STRESS)) {
+	if (h->flags & T1K_HEAP_VERIFY) {
 		t1k_portable_check(vm);
 	}
 }
@@ -558,7 +559,7 @@ t1k_portable_full(t1k_vm *vm)
 	t1k_portable_young(h);
 	poison(h->old_top, (size_t)(h->hi - h->old_top));
 	h->collections++;
-	if (h->flags & (T1K_HEAP_VERIFY | T1K_HEAP_STRESS)) {
+	if (h->flags & T1K_HEAP_VERIFY) {
 		t1k_portable_check(vm);
 	}
 }
@@ -624,8 +625,9 @@ t1k_portable_alloc(t1k_vm *vm, const t1k_type *type, uint32_t count, size_t byte
 	}
 	need = t1k_granules(T1K_HDR) + t1k_granules(bytes) + (storage ? 1 : 0);
 	size = need * T1K_GRANULE;
-	if (h->flags & T1K_HEAP_STRESS) {
-		if (++h->ticks % T1K_PORTABLE_FULL_EVERY) {
+	if (h->stress && ++h->ticks >= h->stress) {
+		h->ticks = 0;
+		if (++h->forced % T1K_PORTABLE_FULL_EVERY) {
 			t1k_portable_minor(vm);
 		} else {
 			t1k_portable_full(vm);
@@ -655,7 +657,7 @@ t1k_portable_alloc(t1k_vm *vm, const t1k_type *type, uint32_t count, size_t byte
 	return (unsigned char *)b + T1K_HDR;
 }
 
-/* What the heap has been through, for the host (prefix_heap_stats). */
+/* What the heap has been through, for the host (t1k_stats). */
 static void
 t1k_portable_stats(const t1k_vm *vm, t1k_heap_stats *s)
 {

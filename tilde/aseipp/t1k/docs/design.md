@@ -510,21 +510,27 @@ on standard input and output unless `-c` leaves it out for a C host. A
 script names its entry point with `start`, which also runs it when the
 script is interpreted rather than compiled.
 
-For an entry point `main` and the prefix `prog`, the host sees:
+For an entry point `main` and the prefix `prog`, the host sees one
+descriptor, `prog_program`, and drives it, as any other program, through
+the calls of `t1k.h` ([vm.md](vm.md), "The host interface"):
 
 ```c
 prog_ctx ctx;                         /* fixed size; anywhere */
-prog_start_main(&ctx);                /* or another entry point */
+t1k_init(&ctx.vm, &prog_program, &config);  /* user pointer, externs, heap */
+t1k_start(&ctx.vm, PROG_ENTRY_MAIN);  /* or another entry point */
 t1k_input(&ctx.vm, buf, len);         /* the bytes read-byte will see */
 t1k_output(&ctx.vm, out, cap);        /* where write-byte and print go */
-switch (prog_run(&ctx)) {             /* T1K_DONE, T1K_YIELD, T1K_ERROR */
+switch (t1k_run(&ctx.vm)) {           /* T1K_DONE, T1K_YIELD, T1K_ERROR */
 ...
 }
+t1k_fini(&ctx.vm);
 ```
 
 The coroutine suspends at instruction boundaries only, when it runs:
 
 - `yield`, which returns `T1K_YIELD` to the host;
+- a call or a backward jump, a step, when the host interrupted it, or its
+  run has taken the steps the host's budget allows;
 - `read-byte` on an empty input, or `write-byte` on a full output: the
   instruction runs again when the host resumes, after supplying input or
   draining output;
@@ -532,8 +538,9 @@ The coroutine suspends at instruction boundaries only, when it runs:
   full.
 
 C functions are declared from T1K with `extern`, giving the C name and a
-signature of restricted types and references; they are called directly,
-must not block (they return a status for T1K code to wait on with
+signature of restricted types and references; the host gives them per
+context, in a structure of pointers its header declares (`prog_externs`),
+and they must not block (they return a status for T1K code to wait on with
 `yield`), and do not exist during interpretation. In the interpreter, the
 ports are standard input and output, so a program that only uses ports
 runs unchanged in both.

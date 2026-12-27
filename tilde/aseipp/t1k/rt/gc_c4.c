@@ -173,8 +173,8 @@ struct t1k_c4 {
 	size_t page;
 	unsigned ncpus;
 	size_t collections, moved;
-	/* For tests: check the heap after every collection (T1K_GC_VERIFY);
-	 * start one every so many allocations (T1K_GC_STRESS), and count them. */
+	/* For tests: check the heap after every collection (T1K_HEAP_VERIFY);
+	 * start one every so many allocations (stress), and count them. */
 	int verify;
 	size_t stress, ticks;
 	size_t bad;
@@ -227,8 +227,8 @@ struct t1k_c4 {
 	 * towards the limit until they are given back, but not towards the
 	 * trigger or target, as they are as good as free. */
 	size_t evacuating;
-	/* For tests (T1K_GC_MODE): without the thread (stopped), or without
-	 * moving objects while the program runs (marking). */
+	/* When objects move (T1K_HEAP_*): while the program runs; for tests,
+	 * in the pause, or everything in pauses, without the thread. */
 	int mode;
 	/*
 	 * The collector's threads: the first is its own thread (or the
@@ -256,12 +256,13 @@ struct t1k_c4 {
 	/* When the cycle started, and the nanoseconds of cycles, in all and
 	 * at most, until they freed memory. */
 	uint64_t cycle_start, cycle_ns, cycle_max;
-	/* What was mapped, to give back (prefix_stop): the reservation, and
-	 * its size. The limit from the process's memory (and T1K_GC_LIMIT),
-	 * and the host's. What the program's host reads of the heap,
-	 * published under the lock after each pause. */
+	/* What was mapped, to give back (t1k_fini): the reservation, and
+	 * its size. The limit, the host's or from the process's memory, which
+	 * it found the process may use. What the program's host reads of the
+	 * heap, published under the lock after each pause. */
 	unsigned char *map;
-	size_t map_len, base_limit, host_limit;
+	size_t map_len, base_limit;
+	uint64_t memory;
 	t1k_heap_stats published;
 };
 
@@ -375,27 +376,6 @@ t1k_c4_limits(uint64_t *mem, unsigned *cpus)
 	}
 	*mem = m;
 	*cpus = cpu < 1 ? 1 : (unsigned)cpu;
-}
-
-/* A size from the environment, with an optional k, m or g; 0 if unset. */
-static uint64_t
-t1k_c4_env_size(const char *name)
-{
-	const char *e = getenv(name);
-	char *end;
-	uint64_t n;
-
-	if (!e || !*e) {
-		return 0;
-	}
-	n = strtoull(e, &end, 10);
-	switch (*end) {
-	case 'g': case 'G': n <<= 30; break;
-	case 'm': case 'M': n <<= 20; break;
-	case 'k': case 'K': n <<= 10; break;
-	default: break;
-	}
-	return n;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1517,7 +1497,7 @@ t1k_c4_pager(void *arg)
 }
 
 /* ------------------------------------------------------------------ */
-/* Checking (T1K_GC_VERIFY) */
+/* Checking (T1K_HEAP_VERIFY) */
 
 /* A reference into the heap must be into a block in use, in a region
  * that stays. */
@@ -1571,7 +1551,7 @@ t1k_c4_check(t1k_c4 *g, t1k_vm *vm)
 static void
 t1k_c4_set_limit(t1k_c4 *g)
 {
-	size_t l = g->host_limit && g->host_limit < g->base_limit ? g->host_limit : g->base_limit;
+	size_t l = g->base_limit;
 
 	g->limit = l < 4 * T1K_REGION ? 4 * T1K_REGION : l / T1K_REGION * T1K_REGION;
 	g->reserve = g->limit / 8 / T1K_REGION * T1K_REGION;
@@ -1594,6 +1574,9 @@ t1k_c4_publish(t1k_c4 *g)
 	s->pause_ns = g->pause_ns;
 	s->pause_max_ns = g->pause_max;
 	s->workers = (unsigned)g->nworkers;
+	s->memory = (size_t)g->memory;
+	s->cpus = g->ncpus;
+	s->reserve = (size_t)(g->hi - g->lo);
 }
 
 /* Marking starts: each region's top recorded, the roots marked. */
@@ -1844,7 +1827,7 @@ t1k_c4_pause(t1k_c4 *g)
 {
 	pthread_mutex_lock(&g->lock);
 	g->request = 1;
-	__atomic_store_n(&g->vm->safepoint, 1, __ATOMIC_RELAXED);
+	__atomic_fetch_or(&g->vm->signal, (unsigned)T1K_SIGNAL_SAFEPOINT, __ATOMIC_RELAXED);
 	while (g->mutator == T1K_M_RUNNING) {
 		pthread_cond_wait(&g->cond, &g->lock);
 	}
@@ -1864,7 +1847,7 @@ t1k_c4_resume(t1k_c4 *g)
 	pthread_mutex_lock(&g->lock);
 	t1k_c4_publish(g);
 	g->request = 0;
-	__atomic_store_n(&g->vm->safepoint, 0, __ATOMIC_RELAXED);
+	__atomic_fetch_and(&g->vm->signal, ~(unsigned)T1K_SIGNAL_SAFEPOINT, __ATOMIC_RELAXED);
 	pthread_cond_broadcast(&g->cond);
 	pthread_mutex_unlock(&g->lock);
 }
@@ -2092,7 +2075,7 @@ t1k_c4_cycle(t1k_c4 *g)
 	t1k_c4_flush(g);
 	t1k_c4_run_phase(g, T1K_P_MARK);
 	before = t1k_c4_used(g) - t1k_c4_evacuating(g);
-	if (t1k_c4_finish(g, vm, g->mode == 0)) {
+	if (t1k_c4_finish(g, vm, g->mode == T1K_HEAP_CONCURRENT)) {
 		t1k_c4_resume(g);
 		t1k_c4_release_dead(g);
 		t1k_c4_relocate(g, vm);
@@ -2538,29 +2521,35 @@ t1k_c4_uffd(t1k_c4 *g)
 }
 
 /*
- * Gives a program its heap, which its host chose (prefix_heap, before it
- * runs): a reservation of address space, eight times the memory the
- * process may use (64 GiB at least, 64 TiB at most, less if the system
- * refuses as much), of which the heap uses at most seven eighths of that
- * memory, or T1K_GC_LIMIT bytes, or the host's limit, if less; and the
- * collector's threads. 0 if the system gives too little.
+ * Gives a program its heap, which its host chose (t1k_init): a reservation
+ * of address space, c->reserve bytes, or eight times the memory the
+ * process may use (64 GiB at least, 64 TiB at most) and twice the limit at
+ * least, less if the system refuses as much; of which the heap uses at
+ * most c->limit bytes, or seven eighths of that memory, and half at most;
+ * and the collector's threads. 0 if the system gives too little.
  */
 static int
-t1k_c4_start(t1k_vm *vm, size_t limit)
+t1k_c4_start(t1k_vm *vm, const t1k_heap_config *c)
 {
-	uint64_t mem, want, cap = t1k_c4_env_size("T1K_GC_LIMIT");
+	uint64_t mem, want, limit;
 	size_t reserve, n;
 	unsigned char *p = 0;
 	unsigned cpus;
-	const char *e;
 	t1k_c4 *g;
 
 	t1k_c4_limits(&mem, &cpus);
-	want = mem * 8;
-	want = want < (uint64_t)64 << 30 ? (uint64_t)64 << 30 : want;
-	want = want > (uint64_t)64 << 40 ? (uint64_t)64 << 40 : want;
+	limit = c->limit ? (uint64_t)c->limit : mem / 8 * 7;
+	want = c->reserve;
+	if (!want) {
+		want = mem * 8;
+		want = want < (uint64_t)64 << 30 ? (uint64_t)64 << 30 : want;
+		want = want > (uint64_t)64 << 40 ? (uint64_t)64 << 40 : want;
+		want = limit < UINT64_MAX / 2 && want < limit * 2 ? limit * 2 : want;
+	}
 	want = want > SIZE_MAX / 4 ? SIZE_MAX / 4 : want;
-	for (reserve = (size_t)want; reserve >= ((size_t)64 << 20); reserve /= 2) {
+	want = want < 8 * T1K_REGION ? 8 * T1K_REGION : want;
+	for (reserve = (size_t)want / T1K_REGION * T1K_REGION; reserve >= 8 * T1K_REGION;
+	     reserve = reserve / 2 / T1K_REGION * T1K_REGION) {
 		p = (unsigned char *)t1k_c4_map(reserve + T1K_REGION);
 		if (p) {
 			break;
@@ -2588,44 +2577,35 @@ t1k_c4_start(t1k_vm *vm, size_t limit)
 	if (!g->r || !g->starts || !g->live || !g->freemap || !g->moving) {
 		return 0;
 	}
-	mem = mem / 8 * 7;
-	if (cap && cap < mem) {
-		mem = cap;
-	}
 	g->vm = vm;
-	g->base_limit = mem > reserve / 2 ? reserve / 2 : (size_t)mem;
-	g->host_limit = limit;
+	g->memory = mem;
+	g->base_limit = limit > reserve / 2 ? reserve / 2 : (size_t)limit;
 	t1k_c4_set_limit(g);
 	g->target = g->min_target;
 	g->alloc = T1K_NONE;
 	g->to_first = T1K_NONE;
 	g->page = (size_t)sysconf(_SC_PAGESIZE);
 	g->ncpus = cpus;
-	e = getenv("T1K_GC_VERIFY");
-	g->verify = e && *e && *e != '0';
-	e = getenv("T1K_GC_STRESS");
-	if (e && *e) {
-		long s = strtol(e, 0, 10);
-
-		g->stress = s > 0 ? (size_t)s : 1;
-		g->verify = 1;
-	}
-	e = getenv("T1K_GC_MODE");
-	g->mode = !e ? 0 : strcmp(e, "stopped") == 0 ? 2 : strcmp(e, "marking") == 0 ? 1 : 0;
+	g->verify = (c->flags & T1K_HEAP_VERIFY) != 0;
+	g->stress = c->stress;
+	g->mode = c->mode == T1K_HEAP_MARKING || c->mode == T1K_HEAP_STOPPED ? c->mode : T1K_HEAP_CONCURRENT;
 	g->trigger = g->target / 2;
 	g->mutator = T1K_M_OUTSIDE;
 	g->uffd = g->wakefd = -1;
 	if (pthread_mutex_init(&g->lock, 0) != 0 || pthread_cond_init(&g->cond, 0) != 0) {
 		return 0;
 	}
-	/* Workers: a quarter of the processors the process may use, as many
-	 * as 16; two at least for the tests' stress. Without a thread, the
-	 * program collects by itself; without userfaultfd, objects move in
-	 * the pause. */
-	n = cpus / 4;
-	n = n < 1 ? 1 : n > 16 ? 16 : n;
-	n = g->stress && n < 2 ? 2 : n;
-	n = g->mode == 2 ? 1 : n;
+	/* Workers: the host's number, or a quarter of the processors the
+	 * process may use, as many as 16, and two at least for the tests'
+	 * stress. Without a thread, the program collects by itself; without
+	 * userfaultfd, objects move in the pause. */
+	n = c->workers;
+	if (!n) {
+		n = cpus / 4;
+		n = n < 1 ? 1 : n > 16 ? 16 : n;
+		n = g->stress && n < 2 ? 2 : n;
+	}
+	n = g->mode == T1K_HEAP_STOPPED ? 1 : n;
 	g->workers = (t1k_c4_worker *)t1k_c4_map(n * sizeof *g->workers);
 	if (!g->workers) {
 		return 0;
@@ -2642,10 +2622,10 @@ t1k_c4_start(t1k_vm *vm, size_t limit)
 	if (!g->nworkers) {
 		return 0;
 	}
-	if (g->mode != 2 && pthread_create(&g->thread, 0, t1k_c4_main, g) == 0) {
+	if (g->mode != T1K_HEAP_STOPPED && pthread_create(&g->thread, 0, t1k_c4_main, g) == 0) {
 		g->threaded = 1;
 	}
-	if (g->threaded && g->mode == 0) {
+	if (g->threaded && g->mode == T1K_HEAP_CONCURRENT) {
 		t1k_c4_uffd(g);
 	}
 	t1k_c4_publish(g);
@@ -2654,7 +2634,7 @@ t1k_c4_start(t1k_vm *vm, size_t limit)
 }
 
 /*
- * The heap given back (prefix_stop): the threads end, if any, a cycle
+ * The heap given back (t1k_fini): the threads end, if any, a cycle
  * abandoned; every mapping is unmapped and the userfaultfd closed. The
  * program is done with: starting it again makes a new heap.
  */
@@ -2686,6 +2666,7 @@ t1k_c4_free(t1k_vm *vm)
 		munmap(g->prefixes, g->nregions * T1K_RWORDS * sizeof(uint32_t));
 		munmap(g->cand, g->nregions * sizeof *g->cand);
 		munmap(g->evlist, g->nregions * sizeof *g->evlist);
+		munmap(g->dead, g->nregions * sizeof *g->dead);
 		munmap(g->built, (g->nregions * (T1K_REGION / g->page) + 63) / 64 * sizeof(uint64_t));
 	}
 	if (g->queue) {
@@ -2712,9 +2693,9 @@ t1k_c4_free(t1k_vm *vm)
 	vm->c4 = 0;
 }
 
-/* What the heap has been through, for the host (prefix_heap_stats). */
+/* What the heap has been through, for the host (t1k_stats). */
 static void
-t1k_c4_stats(t1k_vm *vm, t1k_heap_stats *s)
+t1k_c4_stats(const t1k_vm *vm, t1k_heap_stats *s)
 {
 	t1k_c4 *g = vm->c4;
 

@@ -4,7 +4,8 @@
 # The collectors
 
 A compiled program that allocates has one of two collectors, which its
-host chooses with `prefix_heap` ([vm.md](vm.md), "The host interface"):
+host chooses when it initializes the program's context (`t1k_init` and
+its `t1k_heap_config`, [vm.md](vm.md), "The host interface"):
 
 - **The portable collector** (`rt/gc_portable.c`, "The portable
   collector" below), for a region of memory the host gives: generational,
@@ -69,9 +70,11 @@ region); then the heap.
 - **Automatic.** No options: it reads its cgroup (memory and CPU limits,
   and what its ancestors allow) and the machine, sizes the heap and its
   threads, and paces collections from what it measures, again every cycle.
-  t1k's `--heap` is gone (the user, 2026-10-31); the environment can only
-  lower the limit by hand (`T1K_GC_LIMIT`) and drive the tests
-  ("Testing").
+  t1k's `--heap` is gone (the user, 2026-10-31). A host may still choose
+  the limit, the reservation and the workers itself (`t1k_heap_config`,
+  each 0 for automatic, 2026-11-01); the collector reads no environment,
+  and the hosted `main`, a host like any other, maps `T1K_GC_LIMIT` and
+  the tests' variables ("Testing") into its configuration.
 - **Linux only**, on userfaultfd (the user's choice; no other platform is
   a goal).
 
@@ -219,9 +222,11 @@ has t1k's C `main` and allocates (`T1K_C4`, then `T1K_GC`):
   machine's and every `memory.max` and `memory.high` from its cgroup up;
   the processors, likewise from `cpu.max`. The heap reserves eight times
   that memory in address space (64 GiB to 64 TiB, halved until the system
-  grants it), and uses at most seven eighths of the memory, or
-  `T1K_GC_LIMIT` bytes (with `k`, `m` or `g`) if less, but four regions
-  at least. Of that limit an eighth (a region at least) is a reserve,
+  grants it, and twice the limit at least), and uses at most seven
+  eighths of the memory, or the host's limit (the hosted `main`'s
+  `T1K_GC_LIMIT`, with `k`, `m` or `g`), and half the reservation at
+  most, but four regions at least; the host may choose the reservation
+  too. Of that limit an eighth (a region at least) is a reserve,
   which collecting early keeps free for evacuation.
 - **Regions** of 2 MiB: free, allocating, full, huge (a run holding one
   block of 1 MiB or more, never moved, freed whole when dead) or
@@ -332,8 +337,9 @@ step 1:
   roots), and the end (a pass over the regions): with 115 MB live and
   some 900 MB of garbage made a second, 0.3 ms at most against step 2's
   20 ms.
-- `T1K_STATS` adds the pages built and the faults served;
-  `T1K_GC_MODE=marking` or `stopped`, for tests, moves objects in the
+- `T1K_STATS` adds the pages built and the faults served; the mode
+  `T1K_HEAP_MARKING` or `T1K_HEAP_STOPPED` (the hosted `main`'s
+  `T1K_GC_MODE=marking` or `stopped`), for tests, moves objects in the
   pause, or does without the thread.
 
 ## Step 4, as built
@@ -341,8 +347,9 @@ step 1:
 The collector's work is shared among workers, a quarter of the
 processors the process may use (those online, each `cpu.max` quota, and
 its affinity, which its cgroup's cpuset sets), one to 16 (two at least
-under `T1K_GC_STRESS`): the collector's thread, and helpers that do their
-part of each phase it runs, marking, building pages, healing.
+under the tests' stress), or as many as the host chooses: the
+collector's thread, and helpers that do their part of each phase it
+runs, marking, building pages, healing.
 
 - **Marking.** A worker claims a block by setting, in one atomic
   operation, the granules of it in its start's word of the live bitmap;
@@ -380,15 +387,19 @@ Embedded programs have the concurrent collector too, each context its
 own heap with its threads (the user, 2026-11-01); since the collectors'
 reorganization, the host chooses it explicitly:
 
-- **`prog_heap(ctx, &config)`**, with `T1K_HEAP_SYSTEM` and at most
-  `.limit` bytes (0: what the process may use), maps the heap and starts
-  the threads; `t1k_run` does the handshake (the program counts as
-  stopped outside it), for the hosted `main` and a host alike.
-- **`prog_stop`** ends the threads (abandoning a cycle), closes the
-  userfaultfd, and unmaps every mapping; the host may then give the
-  program another heap.
-- **`prog_heap_stats`** gives `t1k_heap_stats`, published under the lock
-  after each pause.
+- **`t1k_init`**, with `T1K_HEAP_SYSTEM` (and a limit, a reservation
+  and workers, or 0 for each), maps the heap and starts the threads;
+  `t1k_run` does the handshake (the program counts as stopped outside
+  it), for the hosted `main` and a host alike.
+- **`t1k_fini`** ends the threads (abandoning a cycle), closes the
+  userfaultfd, and unmaps every mapping; the host may then initialize the
+  context again, with another heap.
+- **`t1k_stats`** gives `t1k_heap_stats`, published under the lock
+  after each pause, with the memory and processors the collector found
+  and the address space it reserved.
+- The collector stops the program at its next step (a call or a
+  backward jump) through the same word as the host's interrupts
+  (`vm->signal`), which the program reads at each.
 
 ## Benchmarks
 
@@ -472,6 +483,9 @@ heap (20 ms).
 - `T1K_GC_STRESS=N` collects every N allocations (1: at each) and checks
   the heap after every collection, which `T1K_GC_VERIFY` alone also asks
   for: every reference is into a block in use, in a region that stays.
+  The hosted `main` maps them into its heap's configuration (`.stress`
+  and `T1K_HEAP_VERIFY`), which a host gives the same way
+  (tests/vm/gc-embed.t1, gc-host.t1).
   Every sanitized test that allocates runs with `T1K_GC_STRESS=1`; under
   AddressSanitizer, what evacuation leaves is poisoned.
 - `T1K_STATS` reports collections, bytes moved, bytes live and the limit

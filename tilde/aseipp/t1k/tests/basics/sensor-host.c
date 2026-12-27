@@ -3,7 +3,7 @@
 
 /*
  * A C application embedding a compiled T1K program,
- * tests/basics/sensor.t1: it provides the C functions the program declares
+ * tests/basics/sensor.t1: it gives the program the C functions it declares
  * with extern, feeds its input port two bytes at a time, and drains its
  * output port through an 8-byte buffer, resuming the program each time it
  * suspends.
@@ -18,7 +18,7 @@ struct board {
 	int reads;
 };
 
-int32_t
+static int32_t
 sensor_read(void *user, uint8_t channel)
 {
 	struct board *b = user;
@@ -27,7 +27,7 @@ sensor_read(void *user, uint8_t channel)
 	return 100 * channel + b->reads;
 }
 
-void
+static void
 led_set(void *user, uint8_t on)
 {
 	struct board *b = user;
@@ -40,18 +40,22 @@ main(void)
 {
 	static sensor_ctx ctx;
 	static const char script[] = "0+12x-3";
+	static const sensor_externs externs = { .sensor_read = sensor_read, .led_set = led_set };
 	struct board board = { 0, 0 };
+	t1k_config config = { .user = &board, .externs = &externs };
 	size_t fed = 0;
 	unsigned resumes = 0;
 	uint8_t out[8];
 
-	sensor_start_main(&ctx);
-	ctx.vm.user = &board;
+	if (t1k_init(&ctx.vm, &sensor_program, &config) != T1K_OK) {
+		return 1;
+	}
+	t1k_start(&ctx.vm, SENSOR_ENTRY_MAIN);
 	for (;;) {
 		int r;
 
 		t1k_output(&ctx.vm, out, sizeof out);
-		r = sensor_run(&ctx);
+		r = t1k_run(&ctx.vm);
 		fwrite(out, 1, t1k_output_len(&ctx.vm), stdout);
 		if (r == T1K_DONE) {
 			break;
@@ -76,5 +80,6 @@ main(void)
 	}
 	printf("host: %d readings, LED %s, %u resumptions\n",
 	    board.reads, board.led ? "on" : "off", resumes);
+	t1k_fini(&ctx.vm);
 	return 0;
 }

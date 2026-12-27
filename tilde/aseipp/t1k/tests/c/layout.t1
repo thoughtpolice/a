@@ -139,7 +139,7 @@ start main
 
 # Embedded instances to create: named's point, pair's two points (one
 # point apart), holder's array.
-# CHECK-LABEL: static const t1k_init t1k_inits[3] = {
+# CHECK-LABEL: static const t1k_inst t1k_inits[3] = {
 # P32-NEXT: { .off = 8, .type = &t1k_types[[[#POINT:]]], .count = 1 },
 # P32-NEXT: { .off = 4, .type = &t1k_types[[[#POINT]]], .count = 2, .stride = 12 },
 # P32-NEXT: { .off = 4, .type = &t1k_types[[[#U8ARRAY:]]], .count = 1 },

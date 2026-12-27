@@ -3,16 +3,25 @@
 
 /*
  * The VM loop of T1K's threaded VM (docs/vm.md), and the host interface
- * that needs the program: starting, running, the hosted main.
+ * that needs the program: initializing, starting, running, the hosted
+ * main.
  *
- * Not compiled on its own: t1k makes it part of every C file it writes,
- * after t1k.h, the collectors of a program that allocates (gc_portable.c,
- * and gc_c4.c where T1K_C4 says) and the program's tables (t1k_code,
- * t1k_fns, t1k_types and
- * what they point to, t1k_consts, and t1k_ops, the functions of the
- * instructions it uses by opcode), its configuration (T1K_INT_BITS,
- * T1K_STRING_TYPE, T1K_HOSTED) and a T1K_OP_name macro for every opcode
- * it uses: only those instructions are compiled.
+ * Not compiled on its own: t1k makes it part of every C file it writes
+ * (docs/vm.md, "The compiled code"), after
+ * - the configuration: T1K_RUNTIME, T1K_INT_BITS, T1K_STRING_TYPE, and
+ *   T1K_ALLOCATES, T1K_HOSTED and T1K_C4 where they apply;
+ * - t1k.h, and for a program that allocates the collectors (gc_portable.c,
+ *   and gc_c4.c where T1K_C4 says);
+ * - a T1K_OP_name macro for every opcode the program uses: only those
+ *   instructions are compiled;
+ * - the program's tables: t1k_code, t1k_notes (T1K_NOTES of them, if
+ *   any), t1k_fns, t1k_types and what they point to, t1k_consts,
+ *   t1k_entries (the functions of its T1K_ENTRIES entry points), and
+ *   t1k_ops, the functions of the instructions it uses, by opcode; and,
+ *   declared, t1k_extern_call, for a program with externs.
+ * After it, the program's file defines its context, t1k_extern_call, and
+ * its descriptor (prefix_program), which points to the functions of the
+ * host interface below.
  */
 #ifdef T1K_TRACE
 #include <stdio.h>
@@ -54,21 +63,15 @@ t1k_cards(t1k_vm *vm, unsigned char *p, size_t n)
 /*
  * The VM's side of the concurrent collector (gc_c4.c): while it marks, a
  * reference about to be overwritten in memory is logged first (frames are
- * roots, and need not be); and the program parks at calls and backward
- * jumps when the collector asks it to stop. A reference store is atomic,
- * since the collector's thread may read it.
+ * roots, and need not be); and the program parks at its next step when the
+ * collector asks it to stop (t1k_poll). A reference store is atomic, since
+ * the collector's thread may read it.
  */
 #define T1K_OVERWRITE(slot) \
 	do { \
 		T1K_CARD(slot); \
 		if (vm->marking) { \
 			t1k_c4_log(vm, (unsigned char *)(slot)); \
-		} \
-	} while (0)
-#define T1K_POLL() \
-	do { \
-		if (__builtin_expect(__atomic_load_n(&vm->safepoint, __ATOMIC_RELAXED), 0)) { \
-			t1k_c4_park(vm); \
 		} \
 	} while (0)
 #define T1K_STORE_REF(slot, v) __atomic_store_n((void **)(void *)(slot), (v), __ATOMIC_RELAXED)
@@ -121,7 +124,6 @@ t1k_move_refs(t1k_vm *vm, unsigned char *dst, const unsigned char *src, size_t n
 }
 #else
 #define T1K_OVERWRITE(slot) T1K_CARD(slot)
-#define T1K_POLL() ((void)0)
 #define T1K_STORE_REF(slot, v) \
 	do { \
 		void *v_ = (v); \
@@ -129,6 +131,31 @@ t1k_move_refs(t1k_vm *vm, unsigned char *dst, const unsigned char *src, size_t n
 	} while (0)
 #define T1K_DATA(a) ((unsigned char *)(a)->data)
 #endif
+
+/*
+ * Steps: at every call and backward jump, the program takes one of the
+ * steps its run may (vm->fuel), and looks for what other threads ask of it
+ * (vm->signal, t1k.h), which t1k_poll answers. The requests are atomic,
+ * and the program clears the host's.
+ */
+#if defined __GNUC__
+#define T1K_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define T1K_SIGNALS(vm) __atomic_load_n(&(vm)->signal, __ATOMIC_RELAXED)
+#define T1K_CLEAR_SIGNAL(vm, bit) __atomic_fetch_and(&(vm)->signal, ~(unsigned)(bit), __ATOMIC_RELAXED)
+#else
+#define T1K_UNLIKELY(x) (x)
+#define T1K_SIGNALS(vm) (*(volatile unsigned *)&(vm)->signal)
+#define T1K_CLEAR_SIGNAL(vm, bit) (*(volatile unsigned *)&(vm)->signal &= ~(unsigned)(bit))
+#endif
+#define T1K_POLL(at) \
+	do { \
+		if (T1K_UNLIKELY((--vm->fuel < 0) | (T1K_SIGNALS(vm) != 0))) { \
+			int r_ = t1k_poll(vm, (at)); \
+			if (r_ != T1K_RUNNING) { \
+				return r_; \
+			} \
+		} \
+	} while (0)
 
 /* The most cells a permutation takes, which the compiler respects. */
 #define T1K_PERM_MAX 32
@@ -300,23 +327,26 @@ t1k_unzigzag(uint64_t z)
 	return (z & 1) ? -(int64_t)(z >> 1) - 1 : (int64_t)(z >> 1);
 }
 
-/* Stops the program for good with a message of n bytes. */
+/* Stops the program for good, for the reason code (T1K_ERR_*) and with a
+ * message of n bytes, in the function running. */
 static inline int
-t1k_abort_bytes(t1k_vm *vm, const void *msg, size_t n)
+t1k_abort_bytes(t1k_vm *vm, int code, const void *msg, size_t n)
 {
 	if (n >= sizeof vm->error) {
 		n = sizeof vm->error - 1;
 	}
 	memcpy(vm->error, msg, n);
 	vm->error[n] = 0;
+	vm->error_code = code;
+	vm->error_fn = vm->fn;
 	vm->status = T1K_ERROR;
 	return T1K_ERROR;
 }
 
 static inline int
-t1k_abort(t1k_vm *vm, const char *msg)
+t1k_abort(t1k_vm *vm, int code, const char *msg)
 {
-	return t1k_abort_bytes(vm, msg, strlen(msg));
+	return t1k_abort_bytes(vm, code, msg, strlen(msg));
 }
 
 /* Slots in memory: a field, an element, a local. */
@@ -590,21 +620,21 @@ t1k_say_wide(t1k_msg *m, uint64_t hi, uint64_t lo)
 }
 
 static int
-t1k_abort_msg(t1k_vm *vm, const t1k_msg *m)
+t1k_abort_msg(t1k_vm *vm, int code, const t1k_msg *m)
 {
-	return t1k_abort_bytes(vm, m->text, m->n);
+	return t1k_abort_bytes(vm, code, m->text, m->n);
 }
 
 /* before, a value of class s, after. */
 static int
-t1k_abort_num(t1k_vm *vm, const char *before, unsigned s, int64_t v, const char *after)
+t1k_abort_num(t1k_vm *vm, int code, const char *before, unsigned s, int64_t v, const char *after)
 {
 	t1k_msg m = { { 0 }, 0 };
 
 	t1k_say(&m, before);
 	t1k_say_num(&m, s, v);
 	t1k_say(&m, after);
-	return t1k_abort_msg(vm, &m);
+	return t1k_abort_msg(vm, code, &m);
 }
 
 /* "array index 3 out of bounds (length 2)", or "index ..." for embedded
@@ -619,7 +649,7 @@ t1k_abort_index(t1k_vm *vm, const char *what, int64_t i, uint64_t len)
 	t1k_say(&m, " out of bounds (length ");
 	t1k_say_num(&m, T1K_U64, (int64_t)len);
 	t1k_say(&m, ")");
-	return t1k_abort_msg(vm, &m);
+	return t1k_abort_msg(vm, T1K_ERR_BOUNDS, &m);
 }
 
 /* A std::int result out of range, with its exact value. */
@@ -631,7 +661,7 @@ t1k_abort_overflow(t1k_vm *vm, uint64_t hi, uint64_t lo)
 	t1k_say(&m, "std::int overflow (");
 	t1k_say_wide(&m, hi, lo);
 	t1k_say(&m, ")");
-	return t1k_abort_msg(vm, &m);
+	return t1k_abort_msg(vm, T1K_ERR_ARITH, &m);
 }
 
 /* The exact sum and difference of two int64_t values, in 128 bits. */
@@ -682,7 +712,7 @@ t1k_abort_uninit(t1k_vm *vm, int indexed, int64_t i)
 		t1k_say(&m, " of ");
 	}
 	t1k_say(&m, what);
-	return t1k_abort_msg(vm, &m);
+	return t1k_abort_msg(vm, T1K_ERR_UNINIT, &m);
 }
 
 /*
@@ -696,7 +726,7 @@ t1k_init_obj(unsigned char *p, const t1k_type *d)
 
 	memcpy(p, &d, sizeof d);
 	for (i = 0; i < d->ninits; i++) {
-		const t1k_init *e = &d->inits[i];
+		const t1k_inst *e = &d->inits[i];
 
 		for (j = 0; j < e->count; j++) {
 			t1k_init_obj(p + e->off + (size_t)j * e->stride, e->type);
@@ -715,7 +745,7 @@ t1k_enter(t1k_vm *vm, uint32_t f)
 	vm->fsp += fn->frame;
 	memset(vm->fs + vm->fp, 0, fn->frame);
 	for (i = 0; i < fn->ninits; i++) {
-		const t1k_init *e = &fn->inits[i];
+		const t1k_inst *e = &fn->inits[i];
 
 		for (j = 0; j < e->count; j++) {
 			t1k_init_obj(vm->fs + vm->fp + e->off + (size_t)j * e->stride, e->type);
@@ -725,7 +755,7 @@ t1k_enter(t1k_vm *vm, uint32_t f)
 }
 
 /*
- * A new block of zeros from the heap the host chose (prefix_heap), or null
+ * A new block of zeros from the heap the host chose (t1k_config), or null
  * when that has no room even after collecting, or there is none. Either
  * collector may move objects: an instruction that allocates reads its
  * operands from the stacks again after.
@@ -755,8 +785,8 @@ t1k_alloc(t1k_vm *vm, const t1k_type *type, uint32_t count, size_t bytes, int st
 static int
 t1k_abort_alloc(t1k_vm *vm)
 {
-	return t1k_abort(vm, vm->heap_kind ? "out of memory"
-	    : "no heap: the host chose none for the program (prefix_heap)");
+	return vm->heap_kind ? t1k_abort(vm, T1K_ERR_MEMORY, "out of memory")
+	    : t1k_abort(vm, T1K_ERR_NO_HEAP, "no heap: the host gave the program none (t1k_config)");
 }
 
 /*
@@ -796,29 +826,43 @@ t1k_push_string(t1k_vm *vm, size_t len)
 	return data;
 }
 
-static inline void
-t1k_start(t1k_vm *vm, void **os, uint32_t *ws, t1k_ret *rs, void *fs, uint32_t entry)
+/* Suspends the program at the instruction at, which runs again when it
+ * resumes, for the reason why (T1K_WAIT_*). */
+static inline int
+t1k_suspend(t1k_vm *vm, const uint8_t *at, int why)
 {
-	vm->os = os;
-	vm->ws = ws;
-	vm->rs = rs;
-	vm->fs = (unsigned char *)fs;
-	vm->osp = vm->wsp = vm->rsp = vm->fp = vm->fsp = 0;
-	vm->fns = t1k_fns;
-	vm->in = 0;
-	vm->in_len = 0;
-	vm->in_end = 0;
-	vm->out = 0;
-	vm->out_cap = vm->out_len = 0;
-	vm->eout = 0;
-	vm->eout_cap = vm->eout_len = 0;
-	vm->exit = 0;
-	vm->user = 0;
-	vm->wait = T1K_WAIT_NONE;
-	vm->status = T1K_RUNNING;
-	vm->error[0] = 0;
-	vm->pend_len = vm->pend2_len = 0;
-	t1k_enter(vm, entry);
+	vm->pc = (uint32_t)(at - t1k_code);
+	vm->wait = why;
+	vm->status = T1K_YIELD;
+	return T1K_YIELD;
+}
+
+/*
+ * A step the program may not take at once (T1K_POLL), at the instruction
+ * at: it parks for the pause the collector asked for, then stops for the
+ * host's interrupt, or at the end of the steps its run may take;
+ * T1K_RUNNING if it goes on. A step it does not take is not counted.
+ */
+static int
+t1k_poll(t1k_vm *vm, const uint8_t *at)
+{
+	unsigned sig = T1K_SIGNALS(vm);
+
+#ifdef T1K_C4
+	if (sig & T1K_SIGNAL_SAFEPOINT) {
+		t1k_c4_park(vm);
+	}
+#endif
+	if (sig & T1K_SIGNAL_INTERRUPT) {
+		T1K_CLEAR_SIGNAL(vm, T1K_SIGNAL_INTERRUPT);
+		vm->fuel++;
+		return t1k_suspend(vm, at, T1K_WAIT_INTERRUPT);
+	}
+	if (vm->fuel < 0) {
+		vm->fuel = 0;
+		return t1k_suspend(vm, at, T1K_WAIT_BUDGET);
+	}
+	return T1K_RUNNING;
 }
 
 /* Writes pending print output; 0 while the output port is full. */
@@ -1296,7 +1340,7 @@ t1k_aelem(t1k_vm *vm, void **os, uint32_t *ws, const uint8_t *ip, const uint8_t 
 	(void)op;
 	q = T1K_DATA(arr);
 	if (!q) {
-		T1K_ABORT(t1k_abort(vm, "access to an uninitialized array"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_UNINIT, "access to an uninitialized array"));
 	}
 	if (!t1k_index_ok(x, arr->len)) {
 		T1K_ABORT(t1k_abort_index(vm, "array index ", x, arr->len));
@@ -1310,7 +1354,7 @@ t1k_aelem(t1k_vm *vm, void **os, uint32_t *ws, const uint8_t *ip, const uint8_t 
 	q += (size_t)x * t1k_size(s);
 #ifdef T1K_OP_AGET
 	if (op == T1K_OP_AGET && !t1k_get(vm, s, q)) {
-		T1K_ABORT(t1k_abort(vm, "reading uninitialized array element"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_UNINIT, "reading uninitialized array element"));
 	}
 #endif
 #ifdef T1K_OP_APUT
@@ -1378,7 +1422,7 @@ T1K_OPDEF(alen)
 	T1K_START;
 	arr = (t1k_array *)os[--vm->osp];
 	if (!T1K_DATA(arr)) {
-		T1K_ABORT(t1k_abort(vm, "access to an uninitialized array"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_UNINIT, "access to an uninitialized array"));
 	}
 	t1k_pushv(vm, T1K_INT, (int64_t)arr->len);
 	T1K_NEXT();
@@ -1406,7 +1450,7 @@ T1K_OPDEF(asub)
 	x = t1k_popv(vm, T1K_INT);
 	q = T1K_DATA(src);
 	if (!q) {
-		T1K_ABORT(t1k_abort(vm, "access to an uninitialized array"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_UNINIT, "access to an uninitialized array"));
 	}
 	if (x < 0 || y < 0 || (uint64_t)x > src->len
 	    || (uint64_t)y > src->len - (uint64_t)x) {
@@ -1418,7 +1462,7 @@ T1K_OPDEF(asub)
 		t1k_say_num(&m, T1K_I64, y);
 		t1k_say(&m, ") does not fit in length ");
 		t1k_say_num(&m, T1K_U64, (int64_t)src->len);
-		T1K_ABORT(t1k_abort_msg(vm, &m));
+		T1K_ABORT(t1k_abort_msg(vm, T1K_ERR_BOUNDS, &m));
 	}
 	T1K_OVERWRITE(&arr->data);
 	T1K_STORE_REF(&arr->data, q + (size_t)x * a);
@@ -1437,7 +1481,7 @@ T1K_OPDEF(acopy)
 	src = (t1k_array *)os[--vm->osp];
 	q = T1K_DATA(arr);
 	if (!T1K_DATA(src) || !q) {
-		T1K_ABORT(t1k_abort(vm, "access to an uninitialized array"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_UNINIT, "access to an uninitialized array"));
 	}
 #ifdef T1K_C4
 	if (arr->hdr->eflags & (T1K_ELEM_REFS | T1K_ELEM_INSTANCES)) {
@@ -1491,7 +1535,7 @@ T1K_OPDEF(amake)
 	d = arr->hdr;
 	x = t1k_popv(vm, T1K_INT);
 	if (x < 0) {
-		T1K_ABORT(t1k_abort_num(vm, "cannot make an array of negative length ", T1K_I64, x, ""));
+		T1K_ABORT(t1k_abort_num(vm, T1K_ERR_LENGTH, "cannot make an array of negative length ", T1K_I64, x, ""));
 	}
 	if ((uint64_t)x >= ((uint64_t)1 << 29) / (d->esize ? d->esize : 1)) {
 		T1K_ABORT(t1k_abort_alloc(vm));
@@ -1516,7 +1560,7 @@ T1K_OPDEF(amake)
 
 #if defined T1K_OP_NEWIN || defined T1K_OP_MAKEIN
 #define T1K_ARENA_FULL(ar) \
-	t1k_abort_num(vm, "arena of ", T1K_I64, \
+	t1k_abort_num(vm, T1K_ERR_ARENA, "arena of ", T1K_I64, \
 	    (int64_t)((*(const t1k_type *const *)(const void *)(ar))->size - T1K_ARENA_DATA), \
 	    " bytes exhausted")
 #endif
@@ -1553,7 +1597,7 @@ T1K_OPDEF(makein)
 	d = arr->hdr;
 	x = t1k_popv(vm, T1K_INT);
 	if (x < 0) {
-		T1K_ABORT(t1k_abort_num(vm, "cannot make an array of negative length ", T1K_I64, x, ""));
+		T1K_ABORT(t1k_abort_num(vm, T1K_ERR_LENGTH, "cannot make an array of negative length ", T1K_I64, x, ""));
 	}
 	if ((uint64_t)x > (uint64_t)UINT32_MAX / (d->esize ? d->esize : 1)) {
 		T1K_ABORT(T1K_ARENA_FULL(ar));
@@ -1581,7 +1625,7 @@ T1K_OPDEF(scat)
 	arr = (t1k_array *)os[vm->osp - 2];
 	src = (t1k_array *)os[vm->osp - 1];
 	if (!T1K_DATA(arr) || !T1K_DATA(src)) {
-		T1K_ABORT(t1k_abort(vm, "access to an uninitialized array"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_UNINIT, "access to an uninitialized array"));
 	}
 	q = t1k_push_string(vm, (size_t)arr->len + (size_t)src->len);
 	if (!q) {
@@ -1631,7 +1675,7 @@ T1K_OPDEF(tostr)
 T1K_OPDEF(trap)
 {
 	T1K_START;
-	T1K_ABORT(t1k_abort(vm, "unreachable code reached (a compiler bug)"));
+	T1K_ABORT(t1k_abort(vm, T1K_ERR_BUG, "unreachable code reached (a compiler bug)"));
 }
 #endif
 
@@ -1641,7 +1685,7 @@ T1K_OPDEF(fail)
 	T1K_START;
 	arr = (t1k_array *)os[--vm->osp];
 	q = T1K_DATA(arr);
-	T1K_ABORT(t1k_abort_bytes(vm, q, q ? arr->len : 0));
+	T1K_ABORT(t1k_abort_bytes(vm, T1K_ERR_FAIL, q, q ? arr->len : 0));
 }
 #endif
 
@@ -1674,7 +1718,7 @@ T1K_OPDEF(ibin)
 	case 3:
 	case 4:
 		if (y == 0) {
-			T1K_ABORT(t1k_abort(vm, "division by zero"));
+			T1K_ABORT(t1k_abort(vm, T1K_ERR_ARITH, "division by zero"));
 		}
 		if (y == -1) {
 			if (k == 3 && (x == INT64_MIN || !t1k_int_ok(-x))) {
@@ -1756,13 +1800,13 @@ T1K_OPDEF(ishift)
 	y = t1k_popv(vm, T1K_INT);
 	x = t1k_popv(vm, T1K_INT);
 	if (y < 0) {
-		T1K_ABORT(t1k_abort(vm, "negative shift count"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_ARITH, "negative shift count"));
 	}
 	if (k == 0) {
 		if (x == 0) {
 			z = 0;
 		} else if (y >= T1K_INT_BITS) {
-			T1K_ABORT(t1k_abort(vm, "std::int overflow (shift)"));
+			T1K_ABORT(t1k_abort(vm, T1K_ERR_ARITH, "std::int overflow (shift)"));
 		} else if (x > T1K_INT_MAX / (int64_t)(((uint64_t)1) << y)
 		    || x < T1K_INT_MIN / (int64_t)(((uint64_t)1) << y)) {
 			/* x times 2^y, in 128 bits; y is below 64. */
@@ -1787,7 +1831,7 @@ T1K_OPDEF(idivmod)
 	y = t1k_popv(vm, T1K_INT);
 	x = t1k_popv(vm, T1K_INT);
 	if (y == 0) {
-		T1K_ABORT(t1k_abort(vm, "division by zero"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_ARITH, "division by zero"));
 	}
 	if (y == -1) {
 		if (x == INT64_MIN || !t1k_int_ok(-x)) {
@@ -1829,7 +1873,7 @@ T1K_OPDEF(wbin)
 	case 3:
 	case 4:
 		if (b == 0) {
-			T1K_ABORT(t1k_abort(vm, "division by zero"));
+			T1K_ABORT(t1k_abort(vm, T1K_ERR_ARITH, "division by zero"));
 		}
 		if (!t1k_signed(s)) {
 			c = k == 3 ? a / b : a % b;
@@ -1917,7 +1961,7 @@ T1K_OPDEF(wshift)
 		}
 		c = r == 0 ? a : (a << r) | (a >> (w - r));
 	} else if (y < 0) {
-		T1K_ABORT(t1k_abort(vm, "negative shift count"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_ARITH, "negative shift count"));
 	} else if (k == 0) {
 		c = y >= (int64_t)w ? 0 : a << y;
 	} else if (t1k_signed(s)) {
@@ -1968,7 +2012,7 @@ T1K_OPDEF(wdivmod)
 	y = t1k_popv(vm, s);
 	x = t1k_popv(vm, s);
 	if (y == 0) {
-		T1K_ABORT(t1k_abort(vm, "division by zero"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_ARITH, "division by zero"));
 	}
 	if (!t1k_signed(s)) {
 		a = (uint64_t)x / (uint64_t)y;
@@ -2023,7 +2067,7 @@ T1K_OPDEF(conv)
 	k = (unsigned)t1k_var(&p);
 	x = t1k_popv(vm, s);
 	if (k == T1K_INT && ((s == T1K_U64 && x < 0) || !t1k_int_ok(x))) {
-		T1K_ABORT(t1k_abort_num(vm, "overflow in conversion of ", s, x, " to std::int"));
+		T1K_ABORT(t1k_abort_num(vm, T1K_ERR_ARITH, "overflow in conversion of ", s, x, " to std::int"));
 	}
 	t1k_pushv(vm, k, t1k_norm(k, (uint64_t)x));
 	T1K_NEXT();
@@ -2071,7 +2115,7 @@ T1K_OPDEF(jmp)
 	T1K_START;
 	x = t1k_unzigzag(t1k_var(&p));
 	if (x < 0) {
-		T1K_POLL();
+		T1K_POLL(ip);
 	}
 	p += x;
 	T1K_NEXT();
@@ -2084,7 +2128,7 @@ T1K_OPDEF(jz)
 	T1K_START;
 	x = t1k_unzigzag(t1k_var(&p));
 	if (x < 0) {
-		T1K_POLL();
+		T1K_POLL(ip);
 	}
 	if (!ws[--vm->wsp]) {
 		p += x;
@@ -2099,7 +2143,7 @@ T1K_OPDEF(jnz)
 	T1K_START;
 	x = t1k_unzigzag(t1k_var(&p));
 	if (x < 0) {
-		T1K_POLL();
+		T1K_POLL(ip);
 	}
 	if (ws[--vm->wsp]) {
 		p += x;
@@ -2111,11 +2155,12 @@ T1K_OPDEF(jnz)
 #ifdef T1K_OP_CALL
 T1K_OPDEF(call)
 {
+	const uint8_t *const ip = p - 1;
 	uint32_t f = (uint32_t)t1k_var(&p);
 
 	(void)os;
 	(void)ws;
-	T1K_POLL();
+	T1K_POLL(ip);
 	vm->rs[vm->rsp].pc = (uint32_t)(p - t1k_code);
 	vm->rs[vm->rsp].fp = vm->fp;
 	vm->rs[vm->rsp].fn = vm->fn;
@@ -2164,7 +2209,7 @@ T1K_OPDEF(tcase)
 		}
 	}
 	if (!found) {
-		T1K_ABORT(t1k_abort(vm, "no case for the type of an object"));
+		T1K_ABORT(t1k_abort(vm, T1K_ERR_CASE, "no case for the type of an object"));
 	}
 	p += x;
 	T1K_NEXT();
@@ -2258,7 +2303,7 @@ T1K_OPDEF(readb)
 	T1K_START;
 	if (!vm->in_len) {
 		if (vm->in_end) {
-			T1K_ABORT(t1k_abort(vm, "end of input"));
+			T1K_ABORT(t1k_abort(vm, T1K_ERR_INPUT, "end of input"));
 		}
 		vm->pc = (uint32_t)(ip - t1k_code);
 		vm->wait = T1K_WAIT_INPUT;
@@ -2324,7 +2369,7 @@ T1K_OPDEF(exit)
 	T1K_START;
 	x = t1k_popv(vm, T1K_INT);
 	if (x < 0 || x > 255)
-		T1K_ABORT(t1k_abort_num(vm, "exit status ", T1K_I64, x, " out of range (0 to 255)"));
+		T1K_ABORT(t1k_abort_num(vm, T1K_ERR_EXIT, "exit status ", T1K_I64, x, " out of range (0 to 255)"));
 	vm->exit = (int)x;
 	vm->status = T1K_DONE;
 	return T1K_DONE;
@@ -2335,7 +2380,9 @@ T1K_OPDEF(exit)
 T1K_OPDEF(extern)
 {
 	T1K_START;
-	t1k_extern_call(vm, (uint32_t)t1k_var(&p));
+	if (t1k_extern_call(vm, (uint32_t)t1k_var(&p)) != T1K_RUNNING) {
+		T1K_ABORT(T1K_ERROR);
+	}
 	T1K_NEXT();
 }
 #endif
@@ -2356,7 +2403,7 @@ T1K_OPDEF(yield)
  * pending, then runs the instruction at vm->pc, which runs the rest.
  */
 static int
-t1k_run_vm(t1k_vm *vm)
+t1k_vm_exec(t1k_vm *vm)
 {
 	const uint8_t *p;
 
@@ -2388,56 +2435,28 @@ t1k_run_vm(t1k_vm *vm)
 }
 
 /*
- * Runs the program until it ends, fails or suspends. Outside, it is
- * stopped as far as the collector of its heap is concerned (gc.c), which
- * may pause it only in here at a safepoint.
+ * The host interface (t1k.h), which the program's descriptor points to
+ * (prefix_program, after the program's context in its C file).
  */
+
+/* The heap the host chose, when it initializes the context: T1K_OK or why
+ * not. A program that never allocates takes any, and has none. */
 static int
-t1k_run(t1k_vm *vm)
+t1k_heap_open(t1k_vm *vm, const t1k_heap_config *c)
 {
-#ifdef T1K_C4
-	int r;
-
-	t1k_c4_enter(vm);
-	r = t1k_run_vm(vm);
-	t1k_c4_leave(vm);
-	return r;
-#else
-	return t1k_run_vm(vm);
-#endif
-}
-
-/*
- * The host interface of the heap (t1k.h): ending it, capping it, and
- * what it has been through.
- */
-static void
-t1k_stop(t1k_vm *vm)
-{
-#ifdef T1K_C4
-	t1k_c4_free(vm);
-#endif
-	memset(&vm->portable, 0, sizeof vm->portable);
-	vm->heap_kind = T1K_HEAP_NONE;
-}
-
-/* The heap the host chooses (prefix_heap, T1K_HEAP_OK or why not). A
- * program that never allocates takes any, and has none. */
-static int
-t1k_heap_choose(t1k_vm *vm, const t1k_heap_config *c)
-{
-	if (vm->heap_kind != T1K_HEAP_NONE) {
-		return T1K_HEAP_CHOSEN;
+	(void)vm;
+	if (c->kind == T1K_HEAP_NONE) {
+		return T1K_OK;
 	}
 	if (c->kind == T1K_HEAP_REGION) {
 #ifdef T1K_ALLOCATES
-		if (!t1k_portable_init(vm, c->buf, c->size, c->flags)) {
+		if (!t1k_portable_init(vm, c)) {
 			return T1K_HEAP_TOO_SMALL;
 		}
 #endif
 	} else if (c->kind == T1K_HEAP_SYSTEM) {
 #ifdef T1K_C4
-		if (!t1k_c4_start(vm, c->limit)) {
+		if (!t1k_c4_start(vm, c)) {
 			return T1K_HEAP_UNAVAILABLE;
 		}
 #elif defined T1K_ALLOCATES
@@ -2446,12 +2465,96 @@ t1k_heap_choose(t1k_vm *vm, const t1k_heap_config *c)
 	} else {
 		return T1K_HEAP_UNAVAILABLE;
 	}
+#ifdef T1K_ALLOCATES
 	vm->heap_kind = c->kind;
-	return T1K_HEAP_OK;
+#endif
+	return T1K_OK;
 }
 
+/*
+ * The context made the program's (t1k_init), whatever it held, with its
+ * stacks os, ws, rs and fs, and what the host chose (none if config is
+ * null). It runs nothing until it is started.
+ */
+static int
+t1k_vm_init(t1k_vm *vm, const t1k_program *program, const t1k_config *config,
+    void **os, uint32_t *ws, t1k_ret *rs, void *fs)
+{
+	t1k_config none;
+	int r;
+
+	if (!config) {
+		memset(&none, 0, sizeof none);
+		config = &none;
+	}
+	memset(vm, 0, sizeof *vm);
+	vm->program = program;
+	vm->user = config->user;
+	vm->externs = config->externs;
+	vm->os = os;
+	vm->ws = ws;
+	vm->rs = rs;
+	vm->fs = (unsigned char *)fs;
+	t1k_abort(vm, T1K_ERR_STATE, "not started (t1k_start)");
+	r = t1k_heap_open(vm, &config->heap);
+	if (r == T1K_OK) {
+		vm->fns = t1k_fns;
+	}
+	return r;
+}
+
+/* The program ready to run the entry point entry from the start
+ * (t1k_start): the machine reset, and nothing the host set. */
+static int
+t1k_vm_start(t1k_vm *vm, uint32_t entry)
+{
+	if (vm->fns != t1k_fns) {
+		return T1K_BAD_STATE;
+	}
+	if (entry >= T1K_ENTRIES) {
+		return T1K_BAD_ENTRY;
+	}
+	vm->osp = vm->wsp = vm->rsp = vm->fp = vm->fsp = 0;
+	vm->steps = 0;
+	vm->exit = 0;
+	vm->wait = T1K_WAIT_NONE;
+	vm->status = T1K_RUNNING;
+	vm->error_code = T1K_ERR_NONE;
+	vm->error_fn = 0;
+	vm->error[0] = 0;
+	vm->pend_len = vm->pend2_len = 0;
+	T1K_CLEAR_SIGNAL(vm, T1K_SIGNAL_INTERRUPT);
+	t1k_enter(vm, t1k_entries[entry]);
+	return T1K_OK;
+}
+
+/*
+ * Runs the program until it ends, fails or suspends (t1k_run), with the
+ * steps its budget allows, and counts those it takes. Outside, it is
+ * stopped as far as the concurrent collector is concerned (gc_c4.c), which
+ * may pause it only in here, at a step.
+ */
+static int
+t1k_vm_run(t1k_vm *vm)
+{
+	int64_t fuel = vm->budget && vm->budget < (uint64_t)INT64_MAX ? (int64_t)vm->budget : INT64_MAX;
+	int r;
+
+	vm->fuel = fuel;
+#ifdef T1K_C4
+	t1k_c4_enter(vm);
+#endif
+	r = t1k_vm_exec(vm);
+#ifdef T1K_C4
+	t1k_c4_leave(vm);
+#endif
+	vm->steps += (uint64_t)(fuel - vm->fuel);
+	return r;
+}
+
+/* What the heap has been through (t1k_stats). */
 static void
-t1k_heap_report(t1k_vm *vm, t1k_heap_stats *s)
+t1k_vm_stats(const t1k_vm *vm, t1k_heap_stats *s)
 {
 	memset(s, 0, sizeof *s);
 	(void)vm;
@@ -2467,13 +2570,27 @@ t1k_heap_report(t1k_vm *vm, t1k_heap_stats *s)
 #endif
 }
 
+/* The heap ended (t1k_fini): the concurrent collector's threads end and
+ * its memory goes back; the context may be initialized again. */
+static void
+t1k_vm_fini(t1k_vm *vm)
+{
+#ifdef T1K_C4
+	t1k_c4_free(vm);
+#endif
+	memset(&vm->portable, 0, sizeof vm->portable);
+	vm->heap_kind = T1K_HEAP_NONE;
+	vm->fns = 0;
+	t1k_abort(vm, T1K_ERR_STATE, "finished with (t1k_fini)");
+}
+
 #ifdef T1K_HOSTED
 #include <stdio.h>
 #include <stdlib.h>
 
 /* With T1K_STATS set, what the heap went through, on standard error. */
 static void
-t1k_stats(const t1k_vm *vm)
+t1k_hosted_report(const t1k_vm *vm)
 {
 	if (!getenv("T1K_STATS")) {
 		return;
@@ -2507,88 +2624,110 @@ t1k_stats(const t1k_vm *vm)
 	(void)vm;
 }
 
-#ifdef T1K_ALLOCATES
-/*
- * The heap of a program the hosted main runs: the system's, with the
- * concurrent collector, where there is one (Linux); else a region of the
- * C library's, of T1K_GC_LIMIT bytes or 256 MiB, with the portable one,
- * which tests also ask for with T1K_GC_MODE=portable, and stress and
- * check with T1K_GC_STRESS and T1K_GC_VERIFY.
- */
-static int
-t1k_hosted_heap(t1k_vm *vm)
+/* A size from the environment, with an optional k, m or g; 0 if unset. */
+static size_t
+t1k_hosted_size(const char *name)
 {
-	t1k_heap_config c;
-	const char *e = getenv("T1K_GC_MODE"), *l = getenv("T1K_GC_LIMIT"), *v;
+	const char *e = getenv(name);
+	char *end;
+	size_t n;
 
-	memset(&c, 0, sizeof c);
-#ifdef T1K_C4
-	if (!e || strcmp(e, "portable") != 0) {
-		c.kind = T1K_HEAP_SYSTEM;
-		return t1k_heap_choose(vm, &c);
+	if (!e || !*e) {
+		return 0;
 	}
-#endif
-	(void)e;
-	c.kind = T1K_HEAP_REGION;
-	c.size = l && *l ? (size_t)strtoull(l, 0, 10) : (size_t)256 << 20;
-	if (l && *l && strpbrk(l, "kK")) {
-		c.size <<= 10;
-	} else if (l && *l && strpbrk(l, "mM")) {
-		c.size <<= 20;
-	} else if (l && *l && strpbrk(l, "gG")) {
-		c.size <<= 30;
+	n = (size_t)strtoull(e, &end, 10);
+	switch (*end) {
+	case 'g': case 'G': n <<= 30; break;
+	case 'm': case 'M': n <<= 20; break;
+	case 'k': case 'K': n <<= 10; break;
+	default: break;
 	}
-	c.buf = calloc(1, c.size);
-	c.flags = T1K_HEAP_ZEROED;
-	v = getenv("T1K_GC_VERIFY");
-	c.flags |= v && *v && *v != '0' ? T1K_HEAP_VERIFY : 0;
-	v = getenv("T1K_GC_STRESS");
-	c.flags |= v && *v ? T1K_HEAP_STRESS : 0;
-	return t1k_heap_choose(vm, &c);
+	return n;
 }
-#endif
 
 /*
- * Runs a program with standard input and output as its ports, as the t1k
- * command does with --main.
+ * The heap of a program the hosted main runs, which it chooses as any host
+ * does, from its environment, for tests: the system's, with the concurrent
+ * collector, where there is one (Linux), of at most T1K_GC_LIMIT bytes,
+ * moving objects as T1K_GC_MODE says (marking, stopped); else, or with
+ * T1K_GC_MODE=portable, a region of the C library's, of T1K_GC_LIMIT bytes
+ * or 256 MiB, with the portable one. T1K_GC_STRESS=N collects every N
+ * allocations, and checks the heap after each collection, as
+ * T1K_GC_VERIFY does.
+ */
+static void
+t1k_hosted_heap(t1k_heap_config *c)
+{
+	const char *mode = getenv("T1K_GC_MODE"), *v = getenv("T1K_GC_VERIFY"), *st = getenv("T1K_GC_STRESS");
+
+	memset(c, 0, sizeof *c);
+	c->flags = v && *v && *v != '0' ? T1K_HEAP_VERIFY : 0;
+	if (st && *st) {
+		long n = strtol(st, 0, 10);
+
+		c->stress = n > 0 ? (unsigned)n : 1;
+		c->flags |= T1K_HEAP_VERIFY;
+	}
+#ifdef T1K_C4
+	if (!mode || strcmp(mode, "portable") != 0) {
+		c->kind = T1K_HEAP_SYSTEM;
+		c->limit = t1k_hosted_size("T1K_GC_LIMIT");
+		c->mode = !mode ? T1K_HEAP_CONCURRENT : strcmp(mode, "stopped") == 0 ? T1K_HEAP_STOPPED
+		    : strcmp(mode, "marking") == 0 ? T1K_HEAP_MARKING : T1K_HEAP_CONCURRENT;
+		return;
+	}
+#endif
+	(void)mode;
+	c->kind = T1K_HEAP_REGION;
+	c->size = t1k_hosted_size("T1K_GC_LIMIT");
+	c->size = c->size ? c->size : (size_t)256 << 20;
+	c->buf = calloc(1, c->size);
+	c->flags |= T1K_HEAP_ZEROED;
+}
+
+/*
+ * Runs the first entry point of a program with standard input and output
+ * as its ports, as the t1k command does with --main: a host like any other,
+ * through the host interface.
  */
 static int
-t1k_hosted(t1k_vm *vm)
+t1k_hosted(const t1k_program *program, t1k_vm *vm)
 {
 	static uint8_t in[256];
 	uint8_t out[256], eout[256];
+	t1k_config c;
+
+	memset(&c, 0, sizeof c);
 #ifdef T1K_ALLOCATES
-	if (t1k_hosted_heap(vm) != T1K_HEAP_OK) {
+	t1k_hosted_heap(&c.heap);
+#endif
+	if (t1k_init(vm, program, &c) != T1K_OK) {
 		fprintf(stderr, "error: the system gave the program no heap\n");
 		return 1;
 	}
-#endif
+	t1k_start(vm, 0);
 	for (;;) {
 		int r;
 
 		t1k_output(vm, out, sizeof out);
 		t1k_error_output(vm, eout, sizeof eout);
 		r = t1k_run(vm);
-#ifdef T1K_C4
-		if (r == T1K_DONE || r == T1K_ERROR) {
-			t1k_c4_stop(vm);
-		}
-#endif
 		fwrite(out, 1, t1k_output_len(vm), stdout);
 		if (t1k_error_output_len(vm)) {
 			fflush(stdout);
 			fwrite(eout, 1, t1k_error_output_len(vm), stderr);
 		}
-		if (r == T1K_DONE) {
+		if (r == T1K_DONE || r == T1K_ERROR) {
+			int status = r == T1K_DONE ? t1k_exit_status(vm) : 1;
+
 			fflush(stdout);
-			t1k_stats(vm);
-			return t1k_exit_status(vm);
-		}
-		if (r == T1K_ERROR) {
-			fflush(stdout);
-			fprintf(stderr, "error: %s\n", t1k_error(vm));
-			t1k_stats(vm);
-			return 1;
+			if (r == T1K_ERROR) {
+				fprintf(stderr, "error: %s\n", t1k_error(vm));
+			}
+			t1k_hosted_report(vm);
+			t1k_fini(vm);
+			free(c.heap.buf);
+			return status;
 		}
 		if (t1k_wait(vm) == T1K_WAIT_INPUT) {
 			size_t n;

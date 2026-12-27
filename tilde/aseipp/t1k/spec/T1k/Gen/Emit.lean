@@ -52,10 +52,14 @@ namespace T1k.Gen
 file states once rather than per file. -/
 structure Runtime where
   types : String
+  /-- `t1k.h` without its `T1K_RUNTIME` part, for a program's header. -/
+  iface : String
   portable : String
   c4 : String
   vm : String
   license : List String
+  /-- The version of the host interface, `T1K_ABI`. -/
+  abi : String
   deriving Inhabited
 
 /-- The runtime from the text of `t1k.h`, `gc_portable.c`, `gc_c4.c` and
@@ -65,8 +69,18 @@ def Runtime.ofFiles (header portable c4 vm : String) : Runtime :=
   let body (s : String) : String :=
     let lines := (s.splitOn "\n").filter (!spdx ·)
     "\n".intercalate (lines.dropWhile (·.trimAscii.isEmpty))
-  { types := body header, portable := body portable, c4 := body c4, vm := body vm,
-    license := ((header.splitOn "\n").filter spdx).map (·.drop 3 |>.toString) }
+  -- The lines from `#ifdef T1K_RUNTIME` to its `#endif`, dropped.
+  let (pub, _) := (header.splitOn "\n").foldl (init := (#[], false))
+    fun ((acc, inside) : Array String × Bool) l =>
+      if l == "#ifdef T1K_RUNTIME" then (acc, true)
+      else if l == "#endif /* T1K_RUNTIME */" then (acc, false)
+      else if inside then (acc, true) else (acc.push l, false)
+  let abi := ((header.splitOn "\n").findSome? fun l =>
+    if l.startsWith "#define T1K_ABI " then some (l.drop 16 |>.toString |>.trimAscii |>.toString)
+    else none).getD "0"
+  { types := body header, iface := body ("\n".intercalate pub.toList), portable := body portable,
+    c4 := body c4, vm := body vm,
+    license := ((header.splitOn "\n").filter spdx).map (·.drop 3 |>.toString), abi }
 
 /-- What the host interface is called, whether to add a C `main`, and what
 the banner says. -/
@@ -618,16 +632,17 @@ def codeListing (w : Writer) (num : Opc → Nat) :
 
 /-! ## Externs and the host interface -/
 
-/-- The C prototype of an extern: the host's user pointer, the parameters,
-then pointers for the results when there are several. -/
-def externProto (w : Writer) (e : Extern) : String :=
+/-- The pointer to an extern's C function, as a field of the program's
+`prefix_externs`: it takes the host's user pointer, the parameters, then
+pointers for the results when there are several. -/
+def externField (w : Writer) (e : Extern) : String :=
   let cty (t : TypeId) := cType w.tg (Sto.ofType t)
   let params := e.params.toList.zipIdx.map fun ((t, j) : TypeId × Nat) => s!"{cty t} a{j}"
   let (ret, outs) := match e.results.toList with
     | [] => ("void", [])
     | [r] => (cty r, [])
     | rs => ("void", rs.zipIdx.map fun ((r, j) : TypeId × Nat) => s!"{cty r} *r{j}")
-  s!"{ret} {e.cname}({", ".intercalate ("void *user" :: params ++ outs)})"
+  s!"{ret} (*{e.cname})({", ".intercalate ("void *user" :: params ++ outs)})"
 
 /-- The externs the program calls, by index. -/
 def usedExterns (w : Writer) : List (Nat × Extern) :=
@@ -639,8 +654,9 @@ def usedExterns (w : Writer) : List (Nat × Extern) :=
 
 /-- The function the VM's `EXTERN` calls: each extern's arguments popped
 into C variables, the call, the results pushed. -/
-def externCall (w : Writer) : String := Id.run do
-  let mut lines := #["static void", "t1k_extern_call(t1k_vm *vm, uint32_t e)", "{",
+def externCall (w : Writer) (pre : String) : String := Id.run do
+  let mut lines := #["static int", "t1k_extern_call(t1k_vm *vm, uint32_t e)", "{",
+    s!"\tconst {pre}_externs *x = (const {pre}_externs *)vm->externs;", "",
     "\tswitch (e) {"]
   for (i, e) in w.usedExterns do
     lines := lines.push s!"\tcase {i}: \{\t/* {cComment e.name} */"
@@ -649,6 +665,10 @@ def externCall (w : Writer) : String := Id.run do
     for j in [0:e.results.size] do
       lines := lines.push s!"\t\t{cType w.tg (Sto.ofType e.results[j]!)} r{j};"
     lines := lines.push ""
+    lines := lines.push s!"\t\tif (!x || !x->{e.cname}) \{"
+    lines := lines.push (s!"\t\t\treturn t1k_abort(vm, T1K_ERR_EXTERN, " ++
+      cString s!"{e.name}: the host gave no C function {e.cname}" ++ ");")
+    lines := lines.push "\t\t}"
     for j' in [0:e.params.size] do
       let j := e.params.size - 1 - j'
       let s := Sto.ofType e.params[j]!
@@ -656,14 +676,14 @@ def externCall (w : Writer) : String := Id.run do
       else lines := lines.push s!"\t\ta{j} = ({cType w.tg s})t1k_popv(vm, T1K_{(stoName s.code).toUpper});"
     let args := "vm->user" :: (List.range e.params.size).map (s!"a{·}")
     let outs := if e.results.size ≥ 2 then (List.range e.results.size).map (s!"&r{·}") else []
-    let call := s!"{e.cname}({", ".intercalate (args ++ outs)});"
+    let call := s!"x->{e.cname}({", ".intercalate (args ++ outs)});"
     lines := lines.push (if e.results.size == 1 then s!"\t\tr0 = {call}" else s!"\t\t{call}")
     for j in [0:e.results.size] do
       lines := lines.push
         s!"\t\tt1k_pushv(vm, T1K_{(stoName (Sto.ofType e.results[j]!).code).toUpper}, r{j});"
     lines := lines.push "\t\tbreak;"
     lines := lines.push "\t}"
-  lines := lines ++ #["\t}", "}"]
+  lines := lines ++ #["\t}", "\treturn T1K_RUNNING;", "}"]
   return "\n".intercalate lines.toList
 
 /-- The context type, with the bounds the analysis found. -/
@@ -681,14 +701,26 @@ typedef struct \{
 \tt1k_cell fs[{(b.fs + cell - 1) / cell + 1}];
 } {pre}_ctx;"
 
-/-- The prototypes of the host interface and of the externs. -/
-def protos (w : Writer) (pre : String) : List String :=
-  w.p.entries.toList.map (fun (name, _) => s!"void {pre}_start_{cIdent name}({pre}_ctx *ctx);") ++
-  [s!"int {pre}_run({pre}_ctx *ctx);",
-   s!"int {pre}_heap({pre}_ctx *ctx, const t1k_heap_config *config);",
-   s!"void {pre}_heap_stats({pre}_ctx *ctx, t1k_heap_stats *stats);",
-   s!"void {pre}_stop({pre}_ctx *ctx);"] ++
-  w.usedExterns.map fun (_, e) => s!"{w.externProto e};"
+/-- The rest of what a host sees of the program, after its context: the
+structure of its externs' functions, its entry points' indices, and its
+descriptor. -/
+def hostDecls (w : Writer) (pre : String) : Except String (List String) := do
+  let externs := w.usedExterns
+  let cnames := externs.map (·.2.cname)
+  if let some n := cnames.find? (fun n => (cnames.filter (· == n)).length > 1) then
+    throw s!"two externs name the C function {n}"
+  let up := (cIdent pre).toUpper
+  let ids := w.p.entries.toList.map fun (name, _) => s!"{up}_ENTRY_{(cIdent name).toUpper}"
+  if let some n := ids.find? (fun n => (ids.filter (· == n)).length > 1) then
+    throw s!"two entry points are both {n} in C"
+  let ext := if externs.isEmpty then [] else
+    [wrapComment s!"The C functions the program calls (extern), which its host gives in \
+      t1k_config: any left null fails the program when it calls it." ++ "\ntypedef struct {\n" ++
+      String.join (externs.map fun (_, e) => s!"\t{w.externField e};\n") ++ s!"} {pre}_externs;"]
+  let entries := "/* The entry points, by index, for t1k_start. */\nenum {\n" ++
+    String.join (ids.zipIdx.map fun (id, i) => s!"\t{id} = {i},\n") ++ "};"
+  return ext ++ [entries,
+    s!"/* The program, for t1k_init. */\nextern const t1k_program {pre}_program;"]
 
 end Writer
 
@@ -714,19 +746,19 @@ def entryList (p : Program) : String :=
 
 /-- The header of a compiled program, for a host in another C file:
 standalone, with the runtime's types. -/
-def emitHeader (p : Program) (opts : EmitOptions) (rt : Runtime) : String :=
+def emitHeader (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String String := do
   let w : Writer := { p, tg := p.m.target, L := p.L, ts := p.m.types }
   let pre := opts.cPrefix
   let guard := (cIdent pre).toUpper ++ "_H"
-  tidy <| "\n\n".intercalate [
+  return tidy <| "\n\n".intercalate ([
     s!"/*\n * The interface of {pre}, a program compiled by t1k from {entryList p}.\n * Do not edit.\n */",
     s!"#ifndef {guard}\n#define {guard}",
     runtimeNote rt "The T1K runtime's types and host interface (rt/t1k.h).",
-    rt.types,
+    rt.iface,
+    s!"#if T1K_ABI != {rt.abi}\n#error \"{pre}: compiled with another version of the T1K runtime\"\n#endif",
     heading "The program.",
-    w.ctxType pre,
-    "\n".intercalate (w.protos pre),
-    s!"#endif /* {guard} */"]
+    w.ctxType pre] ++ (← w.hostDecls pre) ++ [
+    s!"#endif /* {guard} */"])
 
 def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String String := do
   let tg := p.m.target
@@ -744,12 +776,13 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
       s!" * It has a main, which runs the program on standard input and output:\n" ++
       s!" *\n *     cc {file} -o {exe}\n"
     else
-      s!" * A C program drives it through {pre}_start_..., {pre}_run and {pre}_heap\n" ++
-      " * (docs/vm.md, \"The host interface\").\n"
+      s!" * A C program drives it through its descriptor, {pre}_program, with the\n" ++
+      " * calls of rt/t1k.h (docs/vm.md, \"The host interface\").\n"
   out := out.push s!"/*
  * {file}: compiled by t1k from {entryList p}. Do not edit.
  *
- * Standalone C11: the T1K runtime is part of this file, all of it static.
+ * Standalone C11: the T1K runtime is part of this file, all of it static
+ * but the program's descriptor.
 {use} *
  * Target: {tg.ptrBytes * 8}-bit pointers, a {tg.intBits}-bit std::int.
  */"
@@ -761,28 +794,32 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
   -- and on Linux the concurrent one (unless T1K_NO_C4, which tests the
   -- other alone), which needs the C library's system interface.
   let allocates := [Opc.new, .amake, .scat, .tostr].any p.used.contains
+  -- What the runtime needs to know of the program, all of it here.
+  let mut config := #[("T1K_RUNTIME", "1", "the runtime's own part of t1k.h"),
+    ("T1K_INT_BITS", toString tg.intBits, "the width of std::int"),
+    ("T1K_STRING_TYPE", toString (← w.typeIdx p.m.strType), "strings' type, in t1k_types")]
+  if allocates then
+    config := config.push ("T1K_ALLOCATES", "1", "it allocates: the collectors")
+  if opts.cMain then
+    config := config.push ("T1K_HOSTED", "1", "the hosted main")
+  let cw := config.foldl (fun n (k, _, _) => Nat.max n k.length) 0
+  let vw := config.foldl (fun n (_, v, _) => Nat.max n v.length) 0
+  out := out.push ("/* What the runtime needs to know of the program (rt/vm.c). */\n" ++
+    "\n".intercalate (config.toList.map fun (k, v, c) =>
+      s!"#define {padTo k cw} {padTo v vw} /* {c} */") ++
+    (if allocates then "\n/* The concurrent collector (rt/gc_c4.c), on Linux's interface, \
+      unless T1K_NO_C4. */\n\
+      #if defined __linux__ && !defined T1K_NO_C4\n\
+      #ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n#define T1K_C4 1\n#endif" else ""))
   out := out.push (runtimeNote rt (if allocates
     then "The T1K runtime (rt/t1k.h, rt/gc_portable.c, rt/gc_c4.c, rt/vm.c)."
     else "The T1K runtime (rt/t1k.h, rt/vm.c)."))
-  out := out.push ("/* The runtime's own part of t1k.h. */\n#define T1K_RUNTIME 1" ++
-    (if allocates then "\n/* The concurrent collector (rt/gc_c4.c), on Linux's interface. */\n\
-      #if defined __linux__ && !defined T1K_NO_C4\n\
-      #ifndef _GNU_SOURCE\n#define _GNU_SOURCE 1\n#endif\n#define T1K_C4 1\n#endif" else ""))
   out := out.push rt.types
   if allocates then
     out := out.push rt.portable
     out := out.push rt.c4
   -- The program.
   out := out.push (heading "The program.")
-  let mut config := #[("T1K_INT_BITS", toString tg.intBits),
-    ("T1K_STRING_TYPE", toString (← w.typeIdx p.m.strType))]
-  if opts.cMain then
-    config := config.push ("T1K_HOSTED", "1")
-  if allocates then
-    config := config.push ("T1K_ALLOCATES", "1")
-  let cw := config.foldl (fun n (k, _) => Nat.max n k.length) 0
-  out := out.push ("/* What the VM needs to know of the program. */\n" ++
-    "\n".intercalate (config.toList.map fun (k, v) => s!"#define {padTo k cw} {v}"))
   let opWidth := p.used.foldl (fun n o => Nat.max n o.name.length) 0
   out := out.push ("/* The opcodes the program uses, numbered for it (docs/vm.md). */\n" ++
     "\n".intercalate ((List.range p.used.size).map fun i =>
@@ -878,7 +915,7 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
   unless inits.isEmpty do
     out := out.push s!"static const t1k_type t1k_types[{p.types.size}];"
     out := out.push ("/* Instances to initialise: in frames, and embedded in others. */\n" ++
-      s!"static const t1k_init t1k_inits[{inits.size}] = \{\n" ++
+      s!"static const t1k_inst t1k_inits[{inits.size}] = \{\n" ++
       String.join (inits.toList.map ("\t" ++ · ++ ",\n")) ++ "};")
   unless spans.isEmpty do
     out := out.push ("/* Reference slots, which the collector follows: in frames, and in instances. */\n" ++
@@ -910,9 +947,14 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
       return (s!"{v},", cComment (w.constText i))
     out := out.push ("/* What CONST pushes. */\n" ++
       s!"static void *const t1k_consts[{p.consts.size}] = \{\n" ++ commented rows.toArray ++ "};")
+  let entryRows := p.entries.map fun (name, f) => (s!"{f},", cComment name)
+  out := out.push ("/* The functions of the entry points, by index (t1k_start). */\n" ++
+    s!"#define T1K_ENTRIES {p.entries.size}\n" ++
+    s!"static const uint32_t t1k_entries[{Nat.max 1 p.entries.size}] = \{\n" ++
+    commented entryRows ++ "};")
   let externs := w.usedExterns
   unless externs.isEmpty do
-    out := out.push "static void t1k_extern_call(t1k_vm *vm, uint32_t e);"
+    out := out.push "static int t1k_extern_call(t1k_vm *vm, uint32_t e);"
   -- The VM: a function per instruction the program uses, defined by the
   -- runtime, in a table by opcode, through which each calls the next.
   let opFn (o : Opc) : String := s!"t1k_op_{o.name.toLower}"
@@ -921,26 +963,40 @@ def emit (p : Program) (opts : EmitOptions) (rt : Runtime) : Except String Strin
     s!"static t1k_op *const t1k_ops[{p.used.size}] = \{\n" ++
     String.join (p.used.toList.map fun o => s!"\t{opFn o},\n") ++ "};")
   out := out.push rt.vm
-  -- The host interface.
+  -- The host interface: the context, the externs, the descriptor.
   out := out.push (heading "The host interface.")
   out := out.push (w.ctxType pre)
+  for d in ← w.hostDecls pre do
+    out := out.push d
   unless externs.isEmpty do
-    out := out.push ("/* The C functions the program calls (extern). */\n" ++
-      "\n".intercalate (externs.map fun (_, e) => s!"{w.externProto e};"))
-    out := out.push w.externCall
-  for (name, f) in p.entries do
-    out := out.push (s!"void\n{pre}_start_{cIdent name}({pre}_ctx *ctx)\n\{\n" ++
-      s!"\tt1k_start(&ctx->vm, ctx->os, ctx->ws, ctx->rs, ctx->fs, {f});\t/* {cComment name} */\n}")
-  out := out.push s!"int\n{pre}_run({pre}_ctx *ctx)\n\{\n\treturn t1k_run(&ctx->vm);\n}"
-  out := out.push s!"int\n{pre}_heap({pre}_ctx *ctx, const t1k_heap_config *config)\n\{\n\
-    \treturn t1k_heap_choose(&ctx->vm, config);\n}"
-  out := out.push s!"void\n{pre}_heap_stats({pre}_ctx *ctx, t1k_heap_stats *stats)\n\{\n\
-    \tt1k_heap_report(&ctx->vm, stats);\n}"
-  out := out.push s!"void\n{pre}_stop({pre}_ctx *ctx)\n\{\n\tt1k_stop(&ctx->vm);\n}"
+    out := out.push (w.externCall pre)
+  let names (title var : String) (xs : List String) : String :=
+    s!"/* {title} */\nstatic const char *const {var}[{Nat.max 1 xs.length}] = \{\n" ++
+    String.join (xs.map fun x => s!"\t{cString x},\n") ++ "};"
+  out := out.push (names "The names of the entry points, by index." "t1k_entry_names"
+    (p.entries.toList.map (·.1)))
+  unless externs.isEmpty do
+    out := out.push (names "The C names of the externs, in the order of the structure." "t1k_extern_names"
+      (externs.map (·.2.cname)))
+  out := out.push (names "The names of the functions, by index, for messages." "t1k_fn_names"
+    (p.fns.toList.map (·.name)))
+  out := out.push (s!"static int\nt1k_program_init(t1k_vm *vm, const t1k_config *config)\n\{\n" ++
+    s!"\t{pre}_ctx *ctx = ({pre}_ctx *)(void *)vm;\n\n" ++
+    s!"\treturn t1k_vm_init(vm, &{pre}_program, config, ctx->os, ctx->ws, ctx->rs, ctx->fs);\n}")
+  let fields : List (String × String) := [
+    ("abi", "T1K_ABI"), ("name", cString pre), ("ctx_size", s!"sizeof({pre}_ctx)"),
+    ("nentries", toString p.entries.size), ("entries", "t1k_entry_names"),
+    ("nexterns", toString externs.length),
+    ("externs", if externs.isEmpty then "NULL" else "t1k_extern_names"),
+    ("nfns", toString p.fns.size), ("fns", "t1k_fn_names"),
+    ("allocates", if allocates then "1" else "0"),
+    ("init", "t1k_program_init"), ("start", "t1k_vm_start"), ("run", "t1k_vm_run"),
+    ("stats", "t1k_vm_stats"), ("fini", "t1k_vm_fini")]
+  out := out.push (s!"const t1k_program {pre}_program = \{\n" ++
+    String.join (fields.map fun (k, v) => s!"\t.{k} = {v},\n") ++ "};")
   if opts.cMain then
-    let some (name, _) := p.entries[0]? | throw "no entry point"
     out := out.push s!"int\nmain(void)\n\{\n\tstatic {pre}_ctx ctx;\n\n\
-      \t{pre}_start_{cIdent name}(&ctx);\n\treturn t1k_hosted(&ctx.vm);\n}"
+      \treturn t1k_hosted(&{pre}_program, &ctx.vm);\n}"
   return tidy ("\n\n".intercalate out.toList)
 
 end T1k.Gen

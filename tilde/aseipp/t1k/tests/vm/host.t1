@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s
+# RUN: %t1k --cc '%{cc}' -c --prefix host --compile main --compile count --compile spin --compile fails -o %t.o --header %T/host.h %s >/dev/null
+# RUN: %t1k --cc '%{cc}' -c --prefix sensor -o %t-sensor.o --header %T/host-sensor.h %S/../basics/sensor.t1 >/dev/null
+# RUN: %{cc} -std=c11 -I%T %S/host.c %t.o %t-sensor.o -o %t
+# RUN: %t | FileCheck %s --match-full-lines
+# RUN: %t1k --cc '%{cc} -g -O1 -fsanitize=thread' -c --prefix host --compile main --compile count --compile spin --compile fails -o %t-tsan.o %s >/dev/null
+# RUN: %t1k --cc '%{cc} -g -O1 -fsanitize=thread' -c --prefix sensor -o %t-tsan-sensor.o %S/../basics/sensor.t1 >/dev/null
+# RUN: %{cc} -g -O1 -fsanitize=thread -std=c11 -I%T %S/host.c %t-tsan.o %t-tsan-sensor.o -o %t-tsan
+# RUN: %t-tsan | FileCheck %s --match-full-lines
+# REQUIRES: compile
+# CHECK: host: 4 entry points, count is 1, nothing is -1, the context's size: right
+# CHECK-NEXT: host: before starting: failed, T1K_ERR_STATE (not started (t1k_start))
+# CHECK-NEXT: host: entry point 99: T1K_BAD_ENTRY
+# CHECK-NEXT: host: count: 499500, 10 ticks
+# CHECK-NEXT: host: with a budget of 100 steps: yielded as often as the steps allow, the same steps, the same output
+# CHECK-NEXT: host: interrupted by its extern: 10 times, the same output
+# CHECK-NEXT: host: interrupted before starting: forgotten
+# CHECK-NEXT: host: interrupted before running: at its first step, then done
+# CHECK-NEXT: host: spinning: interrupted from another thread
+# CHECK-NEXT: host: failing: T1K_ERR_FAIL (the host asked for it in def::fails)
+# CHECK-NEXT: host: no externs: T1K_ERR_EXTERN (def::tick: the host gave no C function tick)
+# CHECK-NEXT: host: finished with: T1K_BAD_STATE, T1K_ERR_STATE (finished with (t1k_fini))
+# CHECK-NEXT: host: another program, sensor: T1K_ERR_EXTERN (def::sensor-read: the host gave no C function sensor_read)
+
+# The host interface (docs/vm.md), from a C host (tests/vm/host.c) that
+# links two compiled programs, this one and tests/basics/sensor.t1, and
+# drives both through the same calls (t1k.h) and their descriptors
+# (host_program, sensor_program): looking entry points up by name;
+# running a program before it is started, and after it is finished with;
+# a budget of steps, which changes where it stops but not what it does;
+# interrupts, from an extern, before a run, and from another thread, also
+# under ThreadSanitizer; failures and their codes, the program's own and
+# an extern the host did not give.
+
+extern tick ( int -- ) "tick"
+
+# Sums 0 to n - 1, telling the host every 100 (tick), and prints the sum.
+: count-to (int)
+    ->{ n } 0 ->{ s } 0 ->{ i }
+    begin i n < while
+        s i + ->s
+        i 100 % 0 = if i tick then
+        i 1 + ->i
+    repeat
+    s println ;
+
+: main () 10 count-to ;
+: count () 1000 count-to ;
+: spin () begin true while repeat ;
+: fails () "the host asked for it" fail ;

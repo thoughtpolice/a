@@ -145,7 +145,7 @@ load_ref(bench *b, unsigned char *slot)
 static inline void
 safepoint(bench *b)
 {
-	if (__builtin_expect(__atomic_load_n(&b->vm.safepoint, __ATOMIC_RELAXED), 0)) {
+	if (__builtin_expect(__atomic_load_n(&b->vm.signal, __ATOMIC_RELAXED) & T1K_SIGNAL_SAFEPOINT, 0)) {
 		t1k_c4_park(&b->vm);
 	}
 }
@@ -377,18 +377,23 @@ main(int argc, char **argv)
 		b[i].vm.os = b[i].os;
 		b[i].vm.fns = fns;
 		if (c4) {
-			if (!t1k_c4_start(&b[i].vm, heap)) {
+			t1k_heap_config c = { .kind = T1K_HEAP_SYSTEM, .limit = heap };
+
+			if (!t1k_c4_start(&b[i].vm, &c)) {
 				fprintf(stderr, "gcbench: no heap\n");
 				return 1;
 			}
 			b[i].vm.heap_kind = T1K_HEAP_SYSTEM;
 		} else {
+			t1k_heap_config c = { .kind = T1K_HEAP_REGION, .size = heap, .flags = T1K_HEAP_ZEROED };
+
 			b[i].region = calloc(1, heap);
+			c.buf = b[i].region;
 			/* Huge pages for it too, as the concurrent collector asks. */
 			if (b[i].region) {
 				madvise((void *)(((uintptr_t)b[i].region + 4095) & ~(uintptr_t)4095), heap - 4096, MADV_HUGEPAGE);
 			}
-			if (!b[i].region || !t1k_portable_init(&b[i].vm, b[i].region, heap, T1K_HEAP_ZEROED)) {
+			if (!b[i].region || !t1k_portable_init(&b[i].vm, &c)) {
 				fprintf(stderr, "gcbench: no region\n");
 				return 1;
 			}

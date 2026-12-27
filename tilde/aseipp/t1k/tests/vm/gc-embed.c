@@ -5,11 +5,13 @@
  * A C host that runs two contexts of tests/vm/gc.t1 at once, each with a
  * heap of the system's memory and its own collector's threads
  * (rt/gc_c4.c): it interleaves them through small output buffers, caps one
- * heap, reads what both went through (gc_heap_stats), ends them (gc_stop),
- * and starts one again, which needs a heap again.
+ * heap and gives it one worker, reads what both went through (t1k_stats),
+ * ends them (t1k_fini), and initializes one again, with a new heap. With
+ * an argument N, both collect every N allocations, checking their heaps.
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "gc-embed.h"
@@ -21,6 +23,8 @@ struct prog {
 	int done;
 };
 
+static unsigned stress;
+
 /* Runs a program until its output buffer is full or it ends. */
 static void
 step(struct prog *p)
@@ -29,7 +33,7 @@ step(struct prog *p)
 	int r;
 
 	t1k_output(&p->ctx.vm, buf, sizeof buf);
-	r = gc_run(&p->ctx);
+	r = t1k_run(&p->ctx.vm);
 	if (p->len + t1k_output_len(&p->ctx.vm) < sizeof p->out) {
 		memcpy(p->out + p->len, buf, t1k_output_len(&p->ctx.vm));
 		p->len += t1k_output_len(&p->ctx.vm);
@@ -42,29 +46,31 @@ step(struct prog *p)
 	}
 }
 
-/* Starts a program with a heap of the system's, of at most limit bytes
- * (0: as much as the process may use). */
+/* Starts a program with a heap of the system's, of at most limit bytes and
+ * with so many workers (0 for each: what the system allows). */
 static void
-start(struct prog *p, size_t limit)
+start(struct prog *p, size_t limit, unsigned workers)
 {
-	t1k_heap_config config = { T1K_HEAP_SYSTEM, 0, 0, limit, 0 };
+	t1k_config config = { .heap = { .kind = T1K_HEAP_SYSTEM, .limit = limit, .workers = workers,
+		.stress = stress, .flags = stress ? T1K_HEAP_VERIFY : 0 } };
 
-	gc_start_main(&p->ctx);
-	if (gc_heap(&p->ctx, &config) != T1K_HEAP_OK) {
+	if (t1k_init(&p->ctx.vm, &gc_program, &config) != T1K_OK) {
 		fprintf(stderr, "error: no heap\n");
 	}
+	t1k_start(&p->ctx.vm, GC_ENTRY_MAIN);
 	p->len = 0;
 	p->done = 0;
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
 	static struct prog a, b;
 	t1k_heap_stats sa, sb;
 
-	start(&a, (size_t)32 << 20);
-	start(&b, 0);
+	stress = argc > 1 ? (unsigned)atoi(argv[1]) : 0;
+	start(&a, (size_t)32 << 20, 1);
+	start(&b, 0, 0);
 	while (!a.done || !b.done) {
 		if (!a.done) {
 			step(&a);
@@ -75,17 +81,19 @@ main(void)
 	}
 	fwrite(a.out, 1, a.len, stdout);
 	printf("host: the same output: %s\n", a.len == b.len && memcmp(a.out, b.out, a.len) == 0 ? "yes" : "no");
-	gc_heap_stats(&a.ctx, &sa);
-	gc_heap_stats(&b.ctx, &sb);
+	t1k_stats(&a.ctx.vm, &sa);
+	t1k_stats(&b.ctx.vm, &sb);
 	printf("host: collected: %s, %s\n", sa.collections ? "yes" : "no", sb.collections ? "yes" : "no");
 	printf("host: limits: %zu MiB, %s\n", sa.limit >> 20, sb.limit > sa.limit ? "more" : "no more");
-	gc_stop(&a.ctx);
-	gc_stop(&b.ctx);
-	start(&a, 0);
+	printf("host: workers: %u, %s\n", sa.workers, sb.workers >= 1 ? "some" : "none");
+	printf("host: found memory and processors: %s\n", sb.memory && sb.cpus && sb.reserve >= 2 * sb.limit ? "yes" : "no");
+	t1k_fini(&a.ctx.vm);
+	t1k_fini(&b.ctx.vm);
+	start(&a, 0, 0);
 	while (!a.done) {
 		step(&a);
 	}
 	printf("host: started again: %s\n", a.len == b.len && memcmp(a.out, b.out, a.len) == 0 ? "the same" : "not the same");
-	gc_stop(&a.ctx);
+	t1k_fini(&a.ctx.vm);
 	return 0;
 }

@@ -5,14 +5,15 @@
  * The runtime of T1K's threaded VM (docs/vm.md, docs/design.md section 6).
  *
  * The runtime is four files, which t1k makes part of every C file it
- * writes: this header (the types and the host interface, which a program's
- * own header repeats for its host, and, in the C file only, T1K_RUNTIME,
- * what the collectors share: the blocks of the heap, arenas, walking what
- * objects refer to); for a program that allocates, its collectors,
- * gc_portable.c (in a block of memory the host gives, needing nothing of
- * the system) and gc_c4.c (concurrent, in memory it maps, on Linux,
- * docs/gc.md); then, after the program's tables, vm.c (the VM loop, with
- * only the opcodes the program uses). All of it is static in the program.
+ * writes: this header (the types and the host interface, which a
+ * program's own header repeats for its host, and, in the C file only,
+ * under T1K_RUNTIME, what the collectors share: the blocks of the heap,
+ * arenas, walking what objects refer to); for a program that allocates,
+ * its collectors, gc_portable.c (in a block of memory the host gives,
+ * needing nothing of the system) and gc_c4.c (concurrent, in memory it
+ * maps, on Linux, docs/gc.md); then, after the program's tables, vm.c (the
+ * VM loop, with only the opcodes the program uses). All of it is static: a
+ * program's file exports only its descriptor (prefix_program).
  *
  * The runtime with the portable collector needs nothing from the C
  * library but memcpy, memset and strlen, and never allocates: the host
@@ -26,11 +27,58 @@
 #include <stdint.h>
 #include <string.h>
 
+/*
+ * The version of this interface: a program's header and the runtime it
+ * was compiled with must agree, which the preprocessor checks for a host
+ * that includes the headers of several programs, and t1k_init for one
+ * that is given a program's descriptor.
+ */
+#define T1K_ABI 2
+
 /* What t1k_run returns. */
 enum { T1K_DONE = 0, T1K_YIELD = 1, T1K_ERROR = 2, T1K_RUNNING = 3 };
 
-/* Why a program yielded: what t1k_wait returns. */
-enum { T1K_WAIT_NONE = 0, T1K_WAIT_INPUT = 1, T1K_WAIT_OUTPUT = 2, T1K_WAIT_YIELD = 3 };
+/*
+ * Why a program yielded, what t1k_wait returns: it needs input; room for
+ * output, on either output port; it yielded of its own accord; the host
+ * interrupted it (t1k_interrupt); its run took the steps it was allowed
+ * (t1k_budget).
+ */
+enum {
+	T1K_WAIT_NONE = 0, T1K_WAIT_INPUT = 1, T1K_WAIT_OUTPUT = 2, T1K_WAIT_YIELD = 3,
+	T1K_WAIT_INTERRUPT = 4, T1K_WAIT_BUDGET = 5
+};
+
+/* Why a program failed, what t1k_error_code returns beside the message. */
+enum {
+	T1K_ERR_NONE = 0,
+	T1K_ERR_FAIL = 1,	/* the program failed (fail), with a message of its own */
+	T1K_ERR_BOUNDS = 2,	/* an index or a sub-array out of bounds */
+	T1K_ERR_UNINIT = 3,	/* reading an uninitialized reference */
+	T1K_ERR_ARITH = 4,	/* std::int overflow, division by zero, a negative shift */
+	T1K_ERR_LENGTH = 5,	/* an array of negative length */
+	T1K_ERR_CASE = 6,	/* no case for the type of an object */
+	T1K_ERR_ARENA = 7,	/* an arena exhausted */
+	T1K_ERR_MEMORY = 8,	/* the heap is full */
+	T1K_ERR_NO_HEAP = 9,	/* allocating with no heap */
+	T1K_ERR_INPUT = 10,	/* reading past the end of the input */
+	T1K_ERR_EXIT = 11,	/* an exit status out of range */
+	T1K_ERR_EXTERN = 12,	/* calling an extern the host gave no function for */
+	T1K_ERR_BUG = 13,	/* unreachable code reached: a compiler bug */
+	T1K_ERR_STATE = 14	/* running a program not started, or finished with */
+};
+
+/*
+ * What t1k_init and t1k_start return: done; or why not: the kind of heap
+ * is not in this program (the concurrent collector off Linux), or the
+ * system refused it; the region is too small; the program was compiled
+ * with another version of the runtime; there is no such entry point; the
+ * context was not initialized, or was finished with.
+ */
+enum {
+	T1K_OK = 0, T1K_HEAP_UNAVAILABLE = 1, T1K_HEAP_TOO_SMALL = 2, T1K_BAD_ABI = 3, T1K_BAD_ENTRY = 4,
+	T1K_BAD_STATE = 5
+};
 
 typedef struct t1k_type t1k_type;
 
@@ -40,7 +88,7 @@ typedef struct {
 	const t1k_type *type;
 	uint32_t count;
 	uint32_t stride;
-} t1k_init;
+} t1k_inst;
 
 /* References at offset off: count of them, stride bytes apart. */
 typedef struct {
@@ -76,7 +124,7 @@ struct t1k_type {
 	uint32_t kind;		/* T1K_KIND_STRUCT, T1K_KIND_ARRAY or T1K_KIND_OTHER */
 	uint32_t size;		/* of an instance */
 	uint32_t ninits;
-	const t1k_init *inits;
+	const t1k_inst *inits;
 	uint32_t nspans;
 	const t1k_span *spans;
 	uint32_t nsupers;
@@ -102,7 +150,7 @@ typedef struct {
 	uint32_t code;
 	uint32_t frame;
 	uint32_t ninits;
-	const t1k_init *inits;
+	const t1k_inst *inits;
 	uint32_t nspans;
 	const t1k_span *spans;
 } t1k_fn;
@@ -127,36 +175,53 @@ typedef union {
 } t1k_cell;
 
 /*
- * The heap of a program that allocates, which its host chooses before it
- * runs (prefix_heap): a region of memory it gives, which the portable
- * collector manages (gc_portable.c), needing nothing of the system; or
- * the system's memory, which the concurrent collector maps and manages
- * with threads of its own (gc_c4.c, Linux), at most limit bytes (0: as
- * much as the process may use, from its cgroup).
+ * The heap of a program that allocates, which its host chooses when it
+ * initializes the context (t1k_config): none; a region of memory it gives,
+ * which the portable collector manages (gc_portable.c), needing nothing of
+ * the system; or the system's memory, which the concurrent collector maps
+ * and manages with threads of its own (gc_c4.c, Linux).
  */
 enum { T1K_HEAP_NONE = 0, T1K_HEAP_REGION = 1, T1K_HEAP_SYSTEM = 2 };
 
-/* The region is zero already (from calloc, or fresh from the system), so
- * that the portable collector need not clear its tables in it, which
- * would touch some 5% of it at once. For tests: check the heap after
- * every collection; collect at every allocation (the portable collector;
- * the other reads T1K_GC_* from its environment). */
-enum { T1K_HEAP_ZEROED = 4, T1K_HEAP_VERIFY = 1, T1K_HEAP_STRESS = 2 };
+/*
+ * The heap's flags: for tests, check it after every collection; the region
+ * is zero already (from calloc, or fresh from the system), so that the
+ * portable collector need not clear its tables in it, which would touch
+ * some 5% of it at once.
+ */
+enum { T1K_HEAP_VERIFY = 1, T1K_HEAP_ZEROED = 2 };
+
+/*
+ * When the concurrent collector moves objects: while the program runs; or,
+ * for tests, in its pauses, after marking while the program runs; or
+ * everything in pauses, with no threads of its own.
+ */
+enum { T1K_HEAP_CONCURRENT = 0, T1K_HEAP_MARKING = 1, T1K_HEAP_STOPPED = 2 };
 
 typedef struct {
-	int kind;		/* T1K_HEAP_REGION or T1K_HEAP_SYSTEM */
-	void *buf;		/* the region, and its size */
+	int kind;		/* T1K_HEAP_NONE, T1K_HEAP_REGION or T1K_HEAP_SYSTEM */
+	/* T1K_HEAP_REGION: the region, which stays the heap's until t1k_fini. */
+	void *buf;
 	size_t size;
-	size_t limit;		/* the system's: the most the heap may hold */
-	unsigned flags;		/* T1K_HEAP_ZEROED, T1K_HEAP_VERIFY, T1K_HEAP_STRESS */
+	/*
+	 * T1K_HEAP_SYSTEM, each 0 for what the system allows: the most bytes
+	 * the heap may hold (seven eighths of the memory the process may use,
+	 * from its cgroup); the address space it reserves (eight times that
+	 * memory, 64 GiB to 64 TiB, and twice the limit at least); the
+	 * collector's threads (a quarter of the processors the process may
+	 * use, 1 to 16); and when it moves objects (T1K_HEAP_CONCURRENT).
+	 */
+	size_t limit;
+	size_t reserve;
+	unsigned workers;
+	int mode;
+	/* Both: T1K_HEAP_VERIFY and T1K_HEAP_ZEROED; and, for tests, a
+	 * collection every stress allocations (0: only when it is time). */
+	unsigned flags;
+	unsigned stress;
 } t1k_heap_config;
 
-/* What prefix_heap returns: the heap is chosen; the kind is not in this
- * program (the concurrent collector off Linux) or the system refused it;
- * the region is too small; the program has a heap already. */
-enum { T1K_HEAP_OK = 0, T1K_HEAP_UNAVAILABLE = 1, T1K_HEAP_TOO_SMALL = 2, T1K_HEAP_CHOSEN = 3 };
-
-/* What a program's heap has been through (prefix_heap_stats). */
+/* What a program's heap has been through (t1k_stats). */
 typedef struct {
 	size_t collections;	/* collections (cycles) started */
 	size_t minor;		/* of them, of the young generation alone */
@@ -170,6 +235,12 @@ typedef struct {
 	size_t stalls;		/* allocations that waited for a cycle */
 	uint64_t stall_ns;	/* for how long, in all */
 	unsigned workers;	/* the collector's threads */
+	/* What the concurrent collector found the system allows: the memory
+	 * and processors the process may use, and the address space it
+	 * reserved. */
+	size_t memory;
+	unsigned cpus;
+	size_t reserve;
 } t1k_heap_stats;
 
 /*
@@ -198,15 +269,72 @@ typedef struct {
 	int overflow;
 	unsigned char *cards, *card_base;
 	size_t card_len;
-	unsigned flags;
-	size_t ticks;
+	unsigned flags, stress;
+	size_t ticks, forced;
 	size_t collections, minor, moved, live, rescans;
 } t1k_portable;
 
 /* The concurrent collector's heap (gc_c4.c, docs/gc.md). */
 typedef struct t1k_c4 t1k_c4;
 
+typedef struct t1k_vm t1k_vm;
+
+/*
+ * What a host chooses for a program, once, when it initializes its
+ * context (t1k_init): a pointer of its own, which every extern function
+ * receives; the functions the program calls (extern), a structure of
+ * pointers to them laid out as the program's header says (prefix_externs),
+ * or null, as any of them may be, which fails the program when it calls
+ * one; and its heap.
+ */
 typedef struct {
+	void *user;
+	const void *externs;
+	t1k_heap_config heap;
+} t1k_config;
+
+/*
+ * A compiled program, as its C file describes it (prefix_program), so
+ * that one host can run any program through the same calls: the version
+ * of the runtime it was compiled with; its prefix; the size of its context
+ * (prefix_ctx, which starts with its t1k_vm); the names of its entry
+ * points, by index, which t1k_start takes; the C names of its externs, in
+ * the order of prefix_externs; the names of its functions, which
+ * t1k_error_function gives; whether it allocates, needing a heap; and the
+ * runtime's functions, which the calls below go through.
+ */
+typedef struct {
+	unsigned abi;
+	const char *name;
+	size_t ctx_size;
+	uint32_t nentries;
+	const char *const *entries;
+	uint32_t nexterns;
+	const char *const *externs;
+	uint32_t nfns;
+	const char *const *fns;
+	int allocates;
+	int (*init)(t1k_vm *vm, const t1k_config *config);
+	int (*start)(t1k_vm *vm, uint32_t entry);
+	int (*run)(t1k_vm *vm);
+	void (*stats)(const t1k_vm *vm, t1k_heap_stats *stats);
+	void (*fini)(t1k_vm *vm);
+} t1k_program;
+
+/* The requests the program answers at its next step (vm->signal): the
+ * concurrent collector's, to stop for a pause, and the host's. */
+enum { T1K_SIGNAL_SAFEPOINT = 1, T1K_SIGNAL_INTERRUPT = 2 };
+
+/*
+ * The machine, which starts a program's context: what follows is the
+ * runtime's, which the host reads and writes only through the calls below.
+ */
+struct t1k_vm {
+	/* The program, and what its host chose for it (t1k_config). */
+	const t1k_program *program;
+	void *user;
+	const void *externs;
+
 	/* The ports. */
 	const uint8_t *in;
 	size_t in_len;
@@ -227,21 +355,32 @@ typedef struct {
 
 	/*
 	 * The heap the host chose (T1K_HEAP_*): the portable collector's, or
-	 * the concurrent one's, with what its write and load barriers and
-	 * safepoints ask of the VM: whether it marks, so that the program logs
-	 * what it overwrites; whether objects move, so that it forwards old
-	 * addresses it reads; whether it wants the program to stop at its
-	 * next call or backward jump.
+	 * the concurrent one's, with what its write and load barriers ask of
+	 * the VM: whether it marks, so that the program logs what it
+	 * overwrites; whether objects move, so that it forwards old addresses
+	 * it reads.
 	 */
 	int heap_kind;
 	t1k_portable portable;
 	t1k_c4 *c4;
 	int marking;
 	int relocating;
-	int safepoint;
+
+	/*
+	 * Steps (calls and backward jumps): what other threads ask of the
+	 * program at its next one (T1K_SIGNAL_*), atomically; how many this
+	 * run may still take, and how many each may (0: no limit); how many
+	 * it has taken since it started.
+	 */
+	unsigned signal;
+	int64_t fuel;
+	uint64_t budget, steps;
 
 	int status;
 	int wait;
+	/* Why it failed (T1K_ERR_*), in which function, and the message. */
+	int error_code;
+	uint32_t error_fn;
 	char error[96];
 	/* The status exit gave, else 0. */
 	int exit;
@@ -259,10 +398,7 @@ typedef struct {
 	const uint8_t *pend2;
 	size_t pend2_len;
 	uint8_t pbuf[96];
-
-	/* For the host's own use. */
-	void *user;
-} t1k_vm;
+};
 
 /*
  * An instruction of the VM: a function that runs it, given the instruction
@@ -273,11 +409,106 @@ typedef struct {
 typedef int t1k_op(t1k_vm *vm, const uint8_t *p, void **os, uint32_t *ws);
 
 /*
- * The host interface. A context starts zeroed (static, or cleared). t1k_start
- * (in the implementation, called by the program's prefix_start_name) resets
- * the machine, ports and user pointer included; set them after it. The heap
- * is not reset: chosen once (prefix_heap), it lasts until prefix_stop.
+ * The host interface (docs/vm.md). The host gives the context: prefix_ctx,
+ * static or allocated, or program->ctx_size bytes aligned as a pointer.
  */
+
+/*
+ * Makes the context program's, with what the host chose (config; null for
+ * nothing: no user pointer, externs or heap), whatever it held: T1K_OK, or
+ * why not, and the context is then as it was. It has a heap until
+ * t1k_fini, and runs nothing until t1k_start.
+ */
+static inline int
+t1k_init(t1k_vm *vm, const t1k_program *program, const t1k_config *config)
+{
+	return program->abi != T1K_ABI ? T1K_BAD_ABI : program->init(vm, config);
+}
+
+/*
+ * Makes the program ready to run the entry point entry (an index in
+ * program->entries; the program's header names them PREFIX_ENTRY_NAME), from
+ * the start, as many times as the host likes: T1K_OK, or T1K_BAD_ENTRY. It
+ * resets the machine: stacks, status, exit status, error, and a pending
+ * interrupt; never what the host set: ports, budget, heap.
+ */
+static inline int
+t1k_start(t1k_vm *vm, uint32_t entry)
+{
+	return vm->program->start(vm, entry);
+}
+
+/* Runs until the program ends (T1K_DONE), fails (T1K_ERROR) or suspends
+ * (T1K_YIELD, and t1k_wait says why). */
+static inline int
+t1k_run(t1k_vm *vm)
+{
+	return vm->program->run(vm);
+}
+
+/* What the heap has been through, as of now. */
+static inline void
+t1k_stats(const t1k_vm *vm, t1k_heap_stats *stats)
+{
+	vm->program->stats(vm, stats);
+}
+
+/* Ends the heap: the concurrent collector's threads end and its memory
+ * goes back, and the host has its region back. The context may then be
+ * initialized again. */
+static inline void
+t1k_fini(t1k_vm *vm)
+{
+	vm->program->fini(vm);
+}
+
+/* The index of program's entry point name, for t1k_start, or -1. */
+static inline int
+t1k_entry(const t1k_program *program, const char *name)
+{
+	uint32_t i;
+
+	for (i = 0; i < program->nentries; i++) {
+		if (strcmp(program->entries[i], name) == 0) {
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
+/*
+ * The most steps (calls and backward jumps, of which every loop takes one
+ * per turn) each run takes before it yields with T1K_WAIT_BUDGET; 0, no
+ * limit. A program runs the same steps whatever its budget: only where it
+ * stops for the host changes.
+ */
+static inline void
+t1k_budget(t1k_vm *vm, uint64_t steps)
+{
+	vm->budget = steps;
+}
+
+/* The steps the program has taken since it started. */
+static inline uint64_t
+t1k_steps(const t1k_vm *vm)
+{
+	return vm->steps;
+}
+
+/*
+ * Asks the program to stop at its next step, where t1k_run returns
+ * T1K_YIELD with T1K_WAIT_INTERRUPT; if it is not running, at its next
+ * run's first step. From any thread, or a signal handler.
+ */
+static inline void
+t1k_interrupt(t1k_vm *vm)
+{
+#if defined __GNUC__
+	__atomic_fetch_or(&vm->signal, (unsigned)T1K_SIGNAL_INTERRUPT, __ATOMIC_RELAXED);
+#else
+	*(volatile unsigned *)&vm->signal |= T1K_SIGNAL_INTERRUPT;
+#endif
+}
 
 /* The bytes read-byte reads next; the buffer must stay until they are read. */
 static inline void
@@ -300,6 +531,7 @@ t1k_input_left(const t1k_vm *vm)
 	return vm->in_len;
 }
 
+/* Where write-byte and print write next, from the start of buf. */
 static inline void
 t1k_output(t1k_vm *vm, uint8_t *buf, size_t cap)
 {
@@ -330,11 +562,28 @@ t1k_error_output_len(const t1k_vm *vm)
 	return vm->eout_len;
 }
 
+/* After T1K_YIELD: why the program suspended (T1K_WAIT_*). */
+static inline int
+t1k_wait(const t1k_vm *vm)
+{
+	return vm->wait;
+}
+
 /* After T1K_DONE: the status the program gave exit, else 0. */
 static inline int
 t1k_exit_status(const t1k_vm *vm)
 {
 	return vm->exit;
+}
+
+/* After T1K_ERROR: why (T1K_ERR_*), the message, the same as the
+ * interpreter's for the same failure, and where: the function, and the
+ * offset in the bytecode of the instruction that failed (the C file's
+ * listing says which). */
+static inline int
+t1k_error_code(const t1k_vm *vm)
+{
+	return vm->error_code;
 }
 
 static inline const char *
@@ -343,12 +592,17 @@ t1k_error(const t1k_vm *vm)
 	return vm->error;
 }
 
-/* After T1K_YIELD: whether the program needs input, room for output (on
- * either output port), or yielded of its own accord. */
-static inline int
-t1k_wait(const t1k_vm *vm)
+static inline const char *
+t1k_error_function(const t1k_vm *vm)
 {
-	return vm->wait;
+	return vm->error_code && vm->error_code != T1K_ERR_STATE && vm->error_fn < vm->program->nfns
+	    ? vm->program->fns[vm->error_fn] : "";
+}
+
+static inline uint32_t
+t1k_error_offset(const t1k_vm *vm)
+{
+	return vm->pc;
 }
 
 #ifdef T1K_RUNTIME
@@ -535,7 +789,7 @@ t1k_refs_instance(void *cx, unsigned char *p, const t1k_type *d, t1k_visit *f)
 	}
 	t1k_refs_spans(cx, p, d->spans, d->nspans, f);
 	for (i = 0; i < d->ninits; i++) {
-		const t1k_init *e = &d->inits[i];
+		const t1k_inst *e = &d->inits[i];
 
 		for (j = 0; j < e->count; j++) {
 			t1k_refs_instance(cx, p + e->off + (size_t)j * e->stride, e->type, f);
@@ -601,7 +855,7 @@ t1k_refs_frame(void *cx, t1k_vm *vm, uint32_t fn, uint32_t fp, t1k_visit *f)
 
 	t1k_refs_spans(cx, base, e->spans, e->nspans, f);
 	for (i = 0; i < e->ninits; i++) {
-		const t1k_init *x = &e->inits[i];
+		const t1k_inst *x = &e->inits[i];
 
 		for (j = 0; j < x->count; j++) {
 			t1k_refs_instance(cx, base + x->off + (size_t)j * x->stride, x->type, f);
