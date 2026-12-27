@@ -1,0 +1,340 @@
+<!-- SPDX-FileCopyrightText: © 2026 Austin Seipp -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# T1K design
+
+T1K ("T1000") is an implementation of Thomas Pornin's T1 that keeps T1's
+model (interpret a script, then compile what it defined, with a
+whole-program analysis that proves the compiled part safe) and changes
+details where the specification is silent, wrong, or dated. Read
+[t1-review.md](t1-review.md) first for what T1 is.
+
+There are, and will stay, two implementations that agree exactly:
+
+1. **The Lean implementation** (this package), which is also the
+   language's formal semantics.
+2. **The self-hosted implementation**, written in T1K and compiled by
+   the first one ([selfhost.md](selfhost.md), planned).
+
+Both run the same kernel, [`kern.t1`](../kern.t1), and the same
+conformance suite. Whatever can be written in T1K belongs in the kernel,
+so that the native part each implementation must provide (the *kernel
+ABI*) stays small.
+
+## 1. Decisions
+
+These were settled with the user on 2026-10-30. Changing them needs a new
+discussion, not a quiet edit.
+
+| Question | Decision |
+| --- | --- |
+| Memory model | T1's allocation points become **inferred regions**, with arenas, a read-only capability and copyable plain-data structures, **plus a law of exclusivity** for borrows of places (section 4) |
+| Code generation | **Both** a token-threaded C VM and direct C, **the VM first**; both consume the same analysis |
+| `std::int` | **Target width, checked**: the width is a parameter of the semantics (default 32); every operation aborts on overflow; interpretation uses the target's width |
+| Proofs | **Executable specification plus key theorems**: the pure machine is the interpreter; a denotational semantics of the compiled core with an adequacy proof; dispatch, sub-typing, lattice and termination lemmas; analysis soundness proved incrementally |
+
+## 2. Architecture
+
+### 2.1 One transition system
+
+The whole interpreter, the meta level included, is one pure function
+
+```
+step : Machine → Step        -- Step = running Machine | halted Machine | failed Error
+```
+
+over a first-order `Machine`: the data stack, the frames, the heap, the
+type and function registries, the open function builders, the token
+streams and the name environment. Nothing in it is a closure or an `IO`
+action. The C# bootstrap ran each interpreter level as an opcode on its
+virtual CPU, with continuations as C# lambdas; T1K keeps the shape and
+*defunctionalises* the lambdas into constructors of `Prim`, so that a
+frame such as "after the parameter list, start the function body" is
+plain data.
+
+Consequences:
+
+- The interpreter *is* the operational semantics. There is no second
+  formal model to keep in sync with it, and determinism holds by
+  construction.
+- Every Lean definition is total and safe (no `partial`, no `unsafe`, no
+  `IO.Ref`) except the outermost driver loop, which iterates `step` in
+  `IO` and flushes output.
+- The heap is an explicit array of objects indexed by address, updated in
+  place thanks to Lean's reference counting. Interpretation never frees;
+  the scripts that run at compile time are small, and a pure collector
+  can be added later without changing the semantics.
+
+### 2.2 Layers
+
+| Module | Contents | Bootstrap counterpart |
+| --- | --- | --- |
+| `T1k.Name` | qualified names | `Names.cs` |
+| `T1k.Lexer` | byte-level tokens with positions | `Lexer.cs` |
+| `T1k.Literal` | numeric, character, boolean constants | `Interpreter.ParseConst`, `ZInt.cs` |
+| `T1k.Value` | values, integer kinds, target configuration | `XValue.cs` |
+| `T1k.Arith` | arithmetic of every integer kind, written once | 4,500 lines of `Kernel.cs` |
+| `T1k.Types` | type registry, structures, closing, extension paths, sub-typing | `XType.cs` |
+| `T1k.Heap` | instances, array views, chunks | `XObject*.cs`, `XArray.cs`, `XBuffer.cs` |
+| `T1k.Dispatch` | registrations, precision order, resolution | `Function.cs` |
+| `T1k.Code` | opcodes, function builders, control-flow stack | `Opcode.cs`, `FunctionBuilder.cs` |
+| `T1k.Machine` | machine state and opcode semantics | `CPU.cs` |
+| `T1k.Prim` | the kernel ABI: every native | `Kernel.cs`, `Interpreter.cs` |
+| `T1k.Interp` | the interpreter loop | `Interpreter.cs` |
+| `T1k.Analysis.*` | flow analysis, regions, exclusivity | `CC*.cs` |
+| `T1k.Gen.*` | layouts, static data, threaded code, C runtime, direct C | `G*.cs`, `CCValues.cs` |
+| `T1k.Semantics.*` | denotational semantics and theorems | (none) |
+
+### 2.3 The kernel and its ABI
+
+The bootstrap implemented `:`, `{`, `->`, `'`, `if`, `else`, `then`,
+`begin`, `again`, `while`, `repeat`, `namespace` and `import` natively,
+and only `case`, `(`, `struct` and `local` in T1. T1K moves everything
+above the builder into `kern.t1`. The natives that remain are
+the operations on interpreter state that T1 code cannot express:
+
+- tokens: `next-token`, `pushback-token`, `complete-name`;
+- builders: append a constant or a call, push and resolve origins and
+  destinations, roll and pick the control-flow stack, define locals and
+  look up local accessors, begin and end a function;
+- registries: open, extend and close structures, add sub-types, register
+  and export;
+- names: set the namespace, add an alias, import an export list;
+- a nested interpreter loop that returns what it left on its stack;
+- the run-time natives: stack shuffles, arithmetic, conversions,
+  accessors, arrays, output.
+
+`:` and `;` stay native, since the kernel itself is written with them, but
+they are thin wrappers over the builder operations. Function bodies are
+built on a *stack of builders* driven by the one interpreter loop (`:`
+pushes, `;` pops and registers), as in Forth, instead of the bootstrap's
+nested loop per body; only `( ... )` runs a nested loop, because it needs
+its own data stack.
+
+[`kernel-abi.md`](kernel-abi.md), written along with the natives, lists
+every native with its stack effect. It is the contract between the two implementations.
+
+## 3. Language changes from T1
+
+T1K is T1 with the following changes. Each one has a conformance test.
+
+### Lexical
+
+- Lexing is on bytes throughout: `"\xff"` is the single byte FF, and
+  literal strings may hold any byte sequence (bootstrap defects 1 to 4).
+- `\U` takes six hexadecimal digits; character constants are 0 to 126;
+  integer suffixes are lower case.
+
+### Integers
+
+- `std::int` has the target's width `w` (`--int-bits`, default 32): its
+  range is −2^(w−1) to 2^(w−1)−1, and every operation that leaves it
+  aborts. Interpretation uses the same `w`, so a constant computed at
+  compile time fits the target by construction.
+- Modular integers are bit vectors (`BitVec` in the semantics). Signed
+  `/` and `%` truncate toward zero and wrap: `MIN -1 /` is `MIN` and
+  `MIN -1 %` is 0. Division by zero aborts.
+- New words on every integer type: `<<`, `>>` (logical on unsigned,
+  arithmetic on signed), `rotl`, `rotr`, `popcount`, `clz`, `ctz`, `min`,
+  `max`. A shift count is an `int`; counts of at least the width give 0
+  (or the sign fill), and negative counts abort.
+- Bitwise words on `int` return `int` (bootstrap defect 11).
+
+### Names and syntax
+
+- An ambiguous alias aborts when used; redefining an explicit alias
+  identically is a no-op (defects 6, 7).
+- Sub-typing has syntax: `struct B <sub> A ... end` (as on the NorthSec
+  slides) and the word `subtype ( sub super -- )`.
+- The `x*` accessors (array view over an embedded array, or over a local
+  array) exist.
+- `case`/`of`/`endof`/`endcase` keep the bootstrap's semantics (including
+  the implicit `drop` in `endcase`), and the kernel adds `until`,
+  `ifnot`, `do`-style counted loops, `tuck`, `nip`, `2dup` and the like.
+
+### Semantics fixes
+
+All run-time defects of the bootstrap are fixed (review section 4): typed
+buffers start at zero, `Z->@` clears, `@?` honours view offsets,
+`run-interpreter` stops at its argument.
+
+## 4. Memory model: regions and exclusivity
+
+T1's analysis attaches an *allocation point* to every abstract value:
+static, heap, or slot k of call-tree node N. It forbids storing a
+reference to a local instance of N into anything that outlives N, and
+returning one from N. That is a region system with lifetimes inferred
+from the call tree, which is finite because there is no recursion. T1K
+makes it explicit, completes it, and adds exclusivity.
+
+### 4.1 Regions
+
+Every object lives in a region:
+
+| Region | Allocated by | Lives until |
+| --- | --- | --- |
+| `static` | anything created during interpretation and reachable from compiled code | forever (ROM) |
+| `heap` | `new`, `make` in compiled code | unreachable (GC); absent when the target has no heap |
+| `frame(N)` | local instances of call-tree node N | N returns |
+| `arena(N, k)` | `new-in`/`make-in` on arena k, itself a local instance of N | N returns |
+
+`R1` *outlives* `R2` if R1 is `static` or `heap`, or R1 is `frame(N)` /
+`arena(N, k)` and R2 is `frame(M)` / `arena(M, j)` with M equal to or a
+descendant of N. The rules:
+
+1. Storing a reference to an object of region Rv into an object of region
+   Ro requires Rv to outlive Ro.
+2. When node N returns, nothing it leaves on the stack is in `frame(N)` or
+   `arena(N, _)`.
+3. Objects in `static` are read-only (rule 5 of T1).
+
+These are Rust's outlives constraints with every lifetime inferred:
+each call site is analysed separately, so a function needs no lifetime
+parameters to accept borrows of different ages. Arenas give dynamic
+allocation without a GC, with the same guarantee: an arena is a local
+instance with a compile-time capacity, and everything allocated in it
+dies with its owner's frame. There is no reset; reuse an arena by calling
+the function that owns it again.
+
+The interpreter does not enforce region rules (T1's interpretation is
+dynamic), but it does enforce arena capacity, using the target's layout,
+so that what runs at compile time fails the same way it would on the
+target.
+
+### 4.2 Read-only references
+
+Abstract values also carry a capability, `rw` or `ro`. Static objects are
+`ro`. `readonly ( a -- a' )` returns a read-only view of an array, and
+`freeze` (below) makes an object permanently immutable. Writing through
+an `ro` reference is rejected by the analysis, and aborts in the
+interpreter (views carry the flag).
+
+### 4.3 Plain-data structures
+
+A structure whose elements are all booleans, modular integers and
+embedded plain-data structures is *plain data*. `copy ( src dst -- )`
+copies one plain-data instance over another of the same type, which gives
+embedded and local instances value-like assignment without making them
+values. (`copy` on other structures copies the references, shallowly.)
+
+### 4.4 The law of exclusivity
+
+A *place* is a frame or arena object, or an object embedded in one. A
+*borrow* of a place is any reference to it, wherever it is held: on the
+stack, in a local, or in a field of another place. The analysis already
+knows the region of every abstract value, and the abstract contents of
+every field per (type, region), which together form a points-to graph
+over places.
+
+The law: **at every call, if the callee may write a place P, then P is
+reachable from exactly one of the stack slots the callee consumes**
+(reachability following the points-to graph, and treating a place as
+overlapping the places embedded in it). Callers are suspended during a
+call, so borrows held further down the stack or in the caller's locals
+do not conflict. Heap and static objects are exempt: heap objects are
+shared as in Java, and static ones cannot be written at all.
+
+Every call is analysed with the stack it actually receives, so the
+callee's write set and consumed depth are known per call site and the
+law costs no annotations. It rejects exactly the aliasing hazards: `x x
+copy`, passing a buffer together with a view into it to a function that
+appends, or two paths to one object into a function that writes through
+one of them.
+
+What it buys:
+
+- **Value semantics for places.** The target theorem is a copy-in /
+  copy-out equivalence: for programs that satisfy the law, running a call
+  with references to places gives the same result as copying each written
+  place in before the call and back out after. Mutable value semantics
+  (Hylo, Swift `inout`) and T1's reference semantics then coincide on
+  places, and local reasoning about a function's mutable arguments is
+  sound.
+- **Safe `freeze`.** `freeze ( obj -- obj' )` requires the frozen object
+  to be reachable from the one consumed slot only; the result is `ro`,
+  and no `rw` borrow remains, so the object is immutable from then on.
+  Building a string in a buffer and freezing it gives a truly immutable
+  string at no run-time cost.
+- **Growable containers in arenas.** An append that reallocates may not
+  run while a view into the old storage is live, Rust's "no push while
+  iterating", which is what makes growable lists safe without a GC.
+
+### 4.5 Order of implementation
+
+The region and capability checks extend T1's analysis directly and come
+with the analysis port. The exclusivity check needs per-node write sets
+and comes right after it. Arenas, `readonly`, `freeze` and `copy` are
+kernel and runtime work alongside.
+
+## 5. Semantics and proofs
+
+Three layers, each built on the one before:
+
+1. **Operational** (`T1k.Machine`): the `step` function above. It covers
+   everything, including the meta level and reflection. Determinism is by
+   construction; multi-step execution is an inductive relation, and a
+   fuel-bounded runner is proved to agree with it.
+2. **Denotational** (`T1k.Semantics.Core`), for the *compiled core*:
+   closed programs (functions, a frozen type registry, dispatch tables,
+   static data), with no meta-level primitives. A function denotes a
+   partial map from (stack, heap) to (stack, heap) or an abort, defined
+   with `partial_fixpoint` in the option monad: loops and calls are least
+   fixed points. The adequacy theorem states that the denotation and the
+   machine agree, including on aborts and non-termination.
+3. **Static** (`T1k.Analysis`): the abstract domain (sets of (type,
+   region, capability) per stack slot, local and field) with its
+   concretisation, and the soundness theorem: a program the analysis
+   accepts never aborts with a dispatch failure, an uninitialized local
+   read, a basic-type merge, a write to a read-only object, a region
+   violation or an exclusivity violation. The aborts that remain possible
+   are the ones T1 checks at run time: bounds, uninitialized fields,
+   `int` overflow, division by zero, arena exhaustion, explicit `fail`.
+
+Proved early, because the rest depends on them:
+
+- sub-typing stays acyclic under `addSuper`, and `isSubtype` is a partial
+  order;
+- the precision order on registrations is a partial order, and dispatch
+  returns the unique most precise match when one exists;
+- type sets with the basic-type restriction form a join-semilattice, and
+  the abstract stack, locals and fields lift it pointwise;
+- the worklist terminates (finite height: finitely many types, regions
+  and nodes, with the call-tree depth bounded).
+
+## 6. Code generation
+
+Both back ends start from the analysed call tree, merged per function as
+in T1 (nodes merge when their storage classes and call targets agree).
+
+1. **Threaded VM** (first). Token-threaded bytecode with 7-bit varint
+   operands, as the bootstrap planned, plus a small C runtime: a VM loop
+   with the data and return stacks in one context struct, sized by the
+   analysis. The VM can stop at any instruction boundary, so a module is a
+   resumable coroutine: an input primitive with no data available saves
+   the context and returns to C. Static data is emitted as `const` C
+   initialisers with the layouts of T1 (header word, then elements in
+   order, with C alignment).
+2. **Direct C** (later). One C function per merged node, with stack slots
+   as C locals. Faster and larger; coroutines need a state-machine
+   transform, so this back end is for code that does not suspend.
+
+Target parameters (pointer size and alignment, `int` width, heap on or
+off, stack limits) are one `Target` record, shared by the analysis, the
+layout computation and the arena accounting in the interpreter.
+
+## 7. Roadmap
+
+Each step is a series of small commits with tests.
+
+1. Documents (this one, the review).
+2. Lean core: names, lexer, literals, values, arithmetic, types, heap,
+   dispatch, code, machine, natives, interpreter loop, driver.
+3. `kern.t1`: the bootstrap kernel, then the syntax moved out of the
+   natives, then the expanded library (control flow, locals, strings,
+   arrays, lists, maps, formatting), each word documented.
+4. Examples and a conformance suite run by Buck.
+5. Flow analysis with regions and capabilities, then exclusivity.
+6. Threaded VM back end and C runtime, then direct C.
+7. Semantics: denotation, adequacy, the lemmas of section 5, then
+   soundness.
+8. The self-hosted compiler ([selfhost.md](selfhost.md)).
