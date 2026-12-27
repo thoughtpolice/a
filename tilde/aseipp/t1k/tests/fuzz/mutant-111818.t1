@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: %t1k %s | FileCheck %s --match-full-lines
+# RUN: %{exe} %s && %t | FileCheck %s --match-full-lines
+# RUN: %t1k --target p32 -o %t.c %s
+# RUN: FileCheck %s --input-file %t.c --match-full-lines --check-prefix=CODE
+# REQUIRES: compile
+# CHECK: 7
+# CHECK-NEXT: true
+# CHECK-NEXT: s
+# CHECK-NEXT: 4
+
+# Found by the fuzzer (fuzz/fuzz.sh --mutate), mutants 111818 and 214177,
+# reduced: a local that holds values of different storage classes at
+# different points, which the analysis accepts and the compiler refused. A
+# local now has a slot in each window it needs: the word slot holds a u16,
+# then a bool, then an int, each in its canonical form; the object slot a
+# reference. Each read and write takes the slot of its value's class.
+
+: main ()
+    7u16 ->{ v }  v println
+    true ->{ v }  v println
+    "s" ->v  v println
+    3 ->v  v 1 + println ;
+start main
+
+# CODE-LABEL: /* def::main: 1 object and 2 word slots */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] KW w0 7 */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 1 u16 */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] KW w0 1 */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN w0 8 bool */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] KR r0 0 "s" */
+# CODE-NEXT:  0x{{[0-9a-f]+}}, /* [[#]] PRINTLN r0 10 ref */

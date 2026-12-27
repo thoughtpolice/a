@@ -958,12 +958,14 @@ def visit (n pc : Nat) : AM Unit := do
           fail s!"a {← tname a.ty} may be written into a local of type {← tname t}"
     propagate n (pc + 1) { stack := r, locals := st.locals.set! i v, uninit := st.uninit.set! i false }
   | .getLocalIdx a => do
-    let (_, r) ← pop st.stack
+    let (i, r) ← pop st.stack
+    expectOnly i TypeId.int
     let la := x.code.arrays[a]!
     let v ← readCell (.elems la.elem (.frame n (ne + a))) (n, pc)
     unless v.isEmpty do next (v :: r)
   | .putLocalIdx a t => do
-    let (_, r) ← pop st.stack; let (v, r) ← pop r
+    let (i, r) ← pop st.stack; let (v, r) ← pop r
+    expectOnly i TypeId.int
     if t != TypeId.object then
       for av in v.vals do
         unless (← types).isSubtype av.ty t do
@@ -974,7 +976,8 @@ def visit (n pc : Nat) : AM Unit := do
     next r
   | .refLocal i => next (.single { ty := x.code.embedTypes[i]!, region := .frame n i } :: st.stack)
   | .refLocalIdx a => do
-    let (_, r) ← pop st.stack
+    let (i, r) ← pop st.stack
+    expectOnly i TypeId.int
     next (.single { ty := x.code.arrays[a]!.elem, region := .frame n (ne + a) } :: r)
   | .viewLocal a aty => do
     let (d, r) ← pop st.stack

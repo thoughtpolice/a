@@ -1279,14 +1279,16 @@ end
         n pc 1 + r lo un fstate-new a propagate ret
     then
     c op-getlocalidx = if
-        stack a apop nip ->{ r }  a bad? if ret then
+        stack a apop ->{ ix r }  a bad? if ret then
+        ix t-int a expect-only  a bad? if ret then
         o oa x acode arrays @ ->{ la }
         c-elems la la-elem r-frame n ne o oa + 0 ckey-new n pc a read-cell ->{ got }
         got length 0 > if n pc 1 + st got r stk-cons with-stack a propagate then
         ret
     then
     c op-putlocalidx = if
-        stack a apop nip ->r  r a apop ->[ v r ]  a bad? if ret then
+        stack a apop ->[ ix r ]  r a apop ->[ v r ]  a bad? if ret then
+        ix t-int a expect-only  a bad? if ret then
         o ob t-object <> if
             v length 0 do i
                 i v @ aty o ob a ats subtype? ifnot
@@ -1303,7 +1305,8 @@ end
         n pc 1 + st sv stack stk-cons with-stack a propagate ret
     then
     c op-reflocalidx = if
-        stack a apop nip ->r  a bad? if ret then
+        stack a apop ->[ ix r ]  a bad? if ret then
+        ix t-int a expect-only  a bad? if ret then
         o oa x acode arrays @ la-elem r-frame n ne o oa + false aval-new as-single ->sv
         n pc 1 + st sv r stk-cons with-stack a propagate ret
     then

@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# REQUIRES: analyze
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s --check-prefix=INTERP
+# RUN: not %t1k --check %s 2>&1 | FileCheck %s
+# INTERP: {{.*}}expected a std::int, got a std::type
+# CHECK: error: analysis of def::main: in def::main, at opcode 1 (getlocalidx 0): expected a std::int, may get a std::type
+
+# Found by the fuzzer (fuzz/fuzz.sh --mutate), mutant 104729, reduced: a
+# local array read at an index that is a type. The interpreters stop
+# there; the analyses let it through, and compiling it then failed inside
+# the compiler. They check that a local array's index, read, written or
+# referred to, is an int, as they check a jump's condition.
+
+: main () int local xs 4 int end  xs@ println ;
+start main

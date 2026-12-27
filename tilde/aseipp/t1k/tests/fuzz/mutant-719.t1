@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s
+# RUN: %{exe} %s && not %t 2>&1 >/dev/null | FileCheck %s
+# CHECK: an arena is only a local instance (local NAME && (N arena) end)
+
+# Found by the fuzzer (fuzz/fuzz.sh --mutate), mutant 719, reduced: an arena
+# made by new, which the interpreters refuse, as an arena is only a local
+# instance. The analysis lets it through, and compiled code made one: NEW
+# refuses it now, with the interpreters' message (tests/memory/arena-new.t1
+# checked only the interpreters). The analysis refuses new-in of an arena.
+
+: main () (64 arena) new drop ;
+start main

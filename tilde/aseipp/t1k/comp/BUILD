@@ -40,6 +40,21 @@ depot.genrule(
           " ".join(["$SRCDIR/" + s for s in SRCS]) + " >/dev/null",
 )
 
+# t1kc for a C host, the fuzzer's (fuzz/fozzie): without a main, with the
+# header that declares its descriptor and context.
+depot.genrule(
+    name = "t1kc-lib",
+    srcs = SRCS,
+    outs = {
+        "c": ["t1kc.c"],
+        "h": ["t1kc.h"],
+    },
+    cmd = "$(exe //aseipp/t1k:t1k) --target p64 --int-bits 64 -c --prefix t1kc " +
+          "--header $OUT/t1kc.h -o $OUT/t1kc.c " +
+          " ".join(["$SRCDIR/" + s for s in SRCS]) + " >/dev/null",
+    visibility = ["PUBLIC"],
+)
+
 depot.cxx_binary(
     name = "t1kc",
     srcs = [":stage0-c"],

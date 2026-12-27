@@ -6,7 +6,9 @@
 # as spec's t1k would with the same command line: so far, --dump tokens,
 # code or analysis, --check, --analyze NAME, and --run, which interprets
 # the program; t1kc's own --progress reports on standard error what it
-# does.
+# does, and --fuzz serves a fuzzer (fuzz/README.md): after the kernel it
+# yields, and then reads one program, the rest of its input, which it
+# interprets and analyses as --check does.
 
 # ( sources -- ) The tokens of each source (docs/dumps.md); stops at the
 # first error, as spec does.
@@ -35,6 +37,8 @@ struct options
     # analysis has done, every so many visits, and each source read.
     ostats bool
     oprogress int
+    # --fuzz.
+    ofuzz bool
 end
 
 : bad-options (string) "t1kc: " swap + error-line  2 exit ;
@@ -96,12 +100,14 @@ end
             true o ->ostats  i 1 + ->i
         else w "--progress" = if
             20000 o ->oprogress  i 1 + ->i
+        else w "--fuzz" = if
+            true o ->ofuzz  i 1 + ->i
         else w "--analysis-limit" = if
             arg to-int ifnot "--analysis-limit needs a number of opcode visits, got " arg + bad-options then
             o ->olimit  i 2 + ->i
         else
             "unknown option " w + bad-options
-        then then then then then then then then then then then then
+        then then then then then then then then then then then then then
     repeat
     o ;
 
@@ -126,6 +132,12 @@ end
     head k = k length p @ 47u8 = and ;
 
 : t1-source? (string) ".t1" ends-with? ;
+
+# ( -- s ) The rest of the input.
+: read-rest ()
+    buffer new ->{ out }
+    begin eof? not while read-byte out push repeat
+    out to-string ;
 
 # ( n -- q ) A name qualified with def, unless it is.
 : qualify (string) ->{ n } n std::qualified? if n else "def::" n + then ;
@@ -152,7 +164,7 @@ end
     optline parse-options ->{ o }
     o odump "tokens" = if sources dump-all-tokens ret then
     # Interpreting to compile: to analyse, to dump, or to compile.
-    o odump length 0 > o ocheck or o ocompile length 0 > or ->{ to-compile }
+    o odump length 0 > o ocheck or o ocompile length 0 > or o ofuzz or ->{ to-compile }
     to-compile o orun or o oanalyze length 0 > or ifnot
         "nothing to do: give --run, --check or --dump" bad-options
     then
@@ -170,6 +182,21 @@ end
         then
     loop
     kernel-fns 0 < if w wfns length ->kernel-fns then
+    o ofuzz if
+        # The fuzzer's host starts each program here, in a copy of this
+        # world (fuzz/fozzie/t1kc_fuzz.c, which forks): the kernel is
+        # interpreted once for all of them.
+        yield
+        read-rest "fuzz.t1" w begin-source
+        w run
+        w entry-points length 0 > if w entry-points else
+            (string list) new ->{ m }
+            "def::main" w wreg noargs-of 0 >= if "main" m push then
+            m
+        then ->{ found }
+        found length 0 do i  w i found @ qualify o analyze-entry  loop
+        ret
+    then
     o odump "code" = if
         w close-all
         kernel-fns w dump-code print

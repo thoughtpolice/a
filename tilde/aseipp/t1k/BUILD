@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@root//buck/shims:shims.bzl", depot = "shims")
+load("@root//src/fozzie:defs.bzl", "cxx_fuzz_binary")
 
 # What is shared by T1K's implementations: the kernel, the C runtime, and
 # the tests. spec/ is the Lean implementation and comp/ the self-hosted
@@ -149,6 +150,64 @@ depot.command_alias(
     name = "fuzz",
     exe = ":fuzz-sh",
     args = ["$(exe :t1k)", "$(exe //aseipp/t1k/comp:t1k)", FUZZ_CC, "$(location :fuzz-gen)"],
+)
+
+# fuzz-mutate, for `buck2 run :fuzz-mutate -- FIRST COUNT`: the same
+# comparisons on mutants of T1K's own sources and of the generator's
+# programs, which fozzie's kermit makes (fuzz/README.md).
+depot.export_file(
+    name = "fuzz-dict",
+    src = "fuzz/t1k.dict",
+    visibility = ["PUBLIC"],
+)
+
+depot.command_alias(
+    name = "fuzz-mutate",
+    exe = ":fuzz-sh",
+    args = [
+        "--mutate",
+        "$(exe root//src/fozzie/kermit/cli:kermit)",
+        "$(location :fuzz-dict)",
+        "$(location :sources)",
+        "$(exe :t1k)",
+        "$(exe //aseipp/t1k/comp:t1k)",
+        FUZZ_CC,
+        "$(location :fuzz-gen)",
+    ],
+)
+
+# t1kc-fuzz: coverage-guided fuzzing of t1kc with fozzie (fuzz/README.md):
+# t1kc compiled to C with the VM's coverage hooks, under ASan and UBSan,
+# on T1K programs from the shared tests. `buck2 run :t1kc-fuzz -- --workdir
+# DIR` runs a campaign; `buck2 test :t1kc-fuzz` a short one.
+depot.genrule(
+    name = "fuzz-kernel-bundle",
+    srcs = glob(["kernel/*.t1"]),
+    out = "kernel.bundle",
+    cmd = "cd $SRCDIR && { echo '--fuzz --kernel kernel'; " +
+          "for f in kernel/*.t1; do echo \"@ `wc -c <$f` $f\"; cat $f; done; echo '@@'; } >$OUT",
+)
+
+cxx_fuzz_binary(
+    name = "t1kc-fuzz",
+    srcs = [
+        "fuzz/fozzie/t1kc_fuzz.c",
+        "//aseipp/t1k/comp:t1kc-lib[c]",
+    ],
+    headers = {"t1kc.h": "//aseipp/t1k/comp:t1kc-lib[h]"},
+    header_namespace = "",
+    compiler_flags = ["-std=c11", "-O1", "-DT1K_COVERAGE"],
+    corpus = [":sources"],
+    dictionaries = [":fuzz-dict"],
+    resources = {"kernel": ":fuzz-kernel-bundle"},
+    # A program may take a while: t1kc interprets it and analyses it, all
+    # sanitized. Its comparisons are many, and feed the dictionary. The
+    # test runs a fixed number of inputs, so that it is the same each time.
+    timeout_ms = 10000,
+    cmp_capacity = 65536,
+    duration_seconds = 0,
+    runs = 500,
+    jobs = 1,
 )
 
 depot.command_test(

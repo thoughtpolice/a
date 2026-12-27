@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# REQUIRES: analyze
+# RUN: not %t1k %s 2>&1 >/dev/null | FileCheck %s --check-prefix=INTERP
+# RUN: not %t1k --check %s 2>&1 | FileCheck %s
+# INTERP: {{.*}}expected a std::int, got a std::type
+# CHECK: error: analysis of def::main: in def::main, at opcode 2 (putlocalidx 0 std::int): expected a std::int, may get a std::type
+
+# mutant-104729.t1's case for a write: a local array written at an index
+# that is a type, which the analyses refuse too.
+
+: main () local a 4 int end  7 int ->a@ ;
+start main

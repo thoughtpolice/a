@@ -45,7 +45,11 @@ its result to the canonical slot of the position it leaves it at.
   canonical slots of the stack's positions, then scratch slots for moves
   that go round in a circle. The parameters arrive in the first slots,
   which the locals share, so that binding them (`->{ a b }`) moves
-  nothing.
+  nothing. A local has a slot in each window whose values it holds at
+  some point: one word slot for whatever restricted types, as each holds
+  a canonical 64-bit word, and one object slot for references; the
+  analysis never lets it hold both at one point, so each read and write
+  takes the slot of its value's class.
 - Where paths meet (a label a jump reaches, a jump), every entry is moved
   to its canonical slot first, so that all paths into a point agree. A
   path that would reach a label or a return in another shape than the
@@ -356,6 +360,15 @@ points `t1k_entries`, and `t1k_ops`); `vm.c`; then what the host sees:
 the context, the externs and the function that calls them
 (`t1k_extern_call`), the names of its entry points, externs and
 functions, and its descriptor.
+
+Defining `T1K_COVERAGE` when compiling the file makes the program report
+its coverage to a fuzzer ([fuzz/](../fuzz/README.md)), through variables
+the host defines: each conditional jump's outcome, each case of a type
+case and each call bumps a counter of `t1k_cov_edges` by the offset of its
+code, as SanitizerCoverage's 8-bit counters do for C, and each
+compare-and-branch and equality of words records what it compares in
+`t1k_cov_cmps`, for the fuzzer's dictionary (`rt/vm.c` says the layout).
+Without it the instructions are as they were.
 
 ## The heap
 

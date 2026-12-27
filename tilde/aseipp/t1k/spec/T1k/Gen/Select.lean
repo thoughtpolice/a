@@ -82,11 +82,24 @@ structure CFn where
   spans : Array Span
   deriving DecidableEq, Hashable, Repr, Inhabited
 
-/-- Where a node keeps its locals: the class and slot of each local
-variable (`none` if it is never written), its locals of each kind, and
-the offsets of its local instances and arrays in its frame of bytes. -/
+/-- The slots of a local variable: one of the object window if it ever
+holds references, one of the word window if it ever holds a value of a
+restricted type, whichever: a word slot holds any of them as a canonical
+64-bit word, so a local may hold a u16 at one point and a bool at another
+in the one slot. The analysis never lets a local hold references and words
+at one point (it forbids merging a restricted type with anything else), so
+every read and write knows which of its slots it means, by the class of
+the value. -/
+structure LocalSlots where
+  r : Option Nat := none
+  w : Option Nat := none
+  deriving Inhabited
+
+/-- Where a node keeps its locals: the slots of each local variable (none
+if it is never written), its locals of each window, and the offsets of its
+local instances and arrays in its frame of bytes. -/
 structure Frame where
-  locals : Array (Option (Sto × Nat))
+  locals : Array LocalSlots
   nlr : Nat
   nlw : Nat
   embeds : Array Nat
@@ -420,10 +433,12 @@ structure NodeCtx where
   /-- The compiled function of each node compiled so far. -/
   nodeFn : Array (Option Nat)
 
-def localSlot (ctx : NodeCtx) (i : Nat) : GenM (Sto × Nat) :=
-  match ctx.frame.locals[i]?.getD none with
-  | some r => pure r
-  | none => throw s!"local {i} has no slot"
+/-- The slot of local `i` that holds a value of class `cls`. -/
+def localSlot (ctx : NodeCtx) (i : Nat) (cls : Sto) : GenM Nat := do
+  let ls := ctx.frame.locals[i]?.getD {}
+  match (if cls == .ref then ls.r else ls.w) with
+  | some n => pure n
+  | none => throw s!"local {i} has no slot for {if cls == .ref then "references" else "words"}"
 
 /-- Every combination of the types of the top slots that a call by name
 may see, top first, with the function it resolves to. -/
@@ -495,8 +510,12 @@ def selOp (ctx : NodeCtx) (pc : Nat) (st : State) (op : Op) : GenM (Array Instr)
     | v => match valueNum v, v.basicType? with
       | some n, some t => return #[lit tg (Sto.ofType t) n]
       | _, _ => throw "unexpected constant"
-  | .getLocal i => let (s, off) ← localSlot ctx i; return #[.op .lget [s.code, off]]
-  | .putLocal i _ => let (s, off) ← localSlot ctx i; return #[.op .lput [s.code, off]]
+  | .getLocal i =>
+    let s := classOf (st.locals[i]?.getD {})
+    return #[.op .lget [s.code, ← localSlot ctx i s]]
+  | .putLocal i _ =>
+    let s := classOf (st.stack[0]?.getD {})
+    return #[.op .lput [s.code, ← localSlot ctx i s]]
   | .refLocal i => return #[.op .lref [ctx.frame.embeds[i]!]]
   | .getLocalIdx a | .putLocalIdx a _ | .refLocalIdx a | .viewLocal a _ => do
     let la := ctx.x.code.arrays[a]!
@@ -520,33 +539,34 @@ def selOp (ctx : NodeCtx) (pc : Nat) (st : State) (op : Op) : GenM (Array Instr)
   | .prim p => selPrim p st.stack
   | .call _ | .callFn _ => selCall ctx pc op st.stack
 
-/-- The frame of a node. A local's class is that of every value it holds,
-over all the states of the node; locals of different classes at different
-times would need two slots, and are refused. -/
+/-- The frame of a node. A local has a slot in each window whose class
+some value it holds, at some point of the node, has (`LocalSlots`). -/
 def frameOf (x : Node) : GenM Frame := do
   let tg ← target
   let c := x.code
-  let mut cls : Array (Option Sto) := Array.replicate c.localTypes.size none
+  let n := c.localTypes.size
+  let mut refs : Array Bool := Array.replicate n false
+  let mut words : Array Bool := Array.replicate n false
   for st? in x.states do
     if let some st := st? then
-      for i in [0:Nat.min st.locals.size cls.size] do
+      for i in [0:Nat.min st.locals.size n] do
         let s := st.locals[i]!
         unless s.isEmpty do
-          let k := classOf s
-          match cls[i]! with
-          | none => cls := cls.set! i (some k)
-          | some k' =>
-            if k != k' then throw s!"local {i} of {c.name} holds values of different storage classes"
+          if classOf s == .ref then refs := refs.set! i true else words := words.set! i true
   let L := (← get).L
-  -- Locals: the slots of their class, in order.
+  -- Locals: the slots of each window, in order.
   let mut nlr := 0
   let mut nlw := 0
-  let mut locals : Array (Option (Sto × Nat)) := #[]
-  for k? in cls do
-    match k? with
-    | some .ref => locals := locals.push (some (.ref, nlr)); nlr := nlr + 1
-    | some k => locals := locals.push (some (k, nlw)); nlw := nlw + 1
-    | none => locals := locals.push none
+  let mut locals : Array LocalSlots := #[]
+  for i in [0:n] do
+    let mut ls : LocalSlots := {}
+    if refs[i]! then
+      ls := { ls with r := some nlr }
+      nlr := nlr + 1
+    if words[i]! then
+      ls := { ls with w := some nlw }
+      nlw := nlw + 1
+    locals := locals.push ls
   let mut items : Array (Nat × Nat) := #[]
   for t in c.embedTypes do
     items := items.push (← liftE (L.instanceSize t))
@@ -710,13 +730,13 @@ def genTree (nodes : Array Node) (order : Array NodeId) : GenM (Nat × Bounds) :
     let assigned := definitelyAssigned x.code.ops frame.locals.size
     let mut zeroing : Array Instr := #[]
     for i in [0:frame.locals.size] do
-      if let some (sto, slot) := frame.locals[i]! then
-        if sto != .ref then
-          let readsUnwritten := (List.range x.code.ops.size).any fun pc =>
-            match x.code.ops[pc]!, assigned[pc]? with
-            | .getLocal j, some (some set) => j == i && !(set[i]?.getD false)
-            | _, _ => false
-          if readsUnwritten then zeroing := zeroing ++ #[.op .lit [0], .op .lput [sto.code, slot]]
+      if let some slot := frame.locals[i]!.w then
+        let readsUnwritten := (List.range x.code.ops.size).any fun pc =>
+          match x.code.ops[pc]!, assigned[pc]? with
+          | .getLocal j, some (some set) => j == i && !(set[i]?.getD false)
+          | _, _ => false
+        -- Zero is zero in any restricted type's canonical form.
+        if readsUnwritten then zeroing := zeroing ++ #[.op .lit [0], .op .lput [Sto.int.code, slot]]
     -- Its parameters are the stack it starts with; its results, what the
     -- lowering finds at its returns.
     let entry := ((x.states[0]?.getD none).map (·.stack)).getD x.key

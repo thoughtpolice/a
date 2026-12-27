@@ -841,6 +841,44 @@ t1k_render_ref(t1k_vm *vm, const void *o)
 	} while (0)
 
 /*
+ * Coverage of the program's own code, for a fuzzer (fuzz/README.md), in a
+ * build that defines T1K_COVERAGE; nothing otherwise. The host defines
+ * three variables:
+ * - t1k_cov_edges, T1K_COV_EDGES counters, which the instructions bump as
+ *   SanitizerCoverage's 8-bit counters are for C code (the host registers
+ *   them with the fuzzer as such): each conditional jump, by its offset in
+ *   the code and whether it jumps; each case of a type case taken; each
+ *   call, by the call's offset;
+ * - t1k_cov_cmps, room for T1K_COV_CMPS comparisons, three words each:
+ *   the two words a compare-and-branch or an equality compares, and 1 if
+ *   the second is a constant of the code, else 0; and t1k_cov_ncmps, how
+ *   many it holds, which the host resets. The comparisons feed the
+ *   fuzzer's dictionary, as SanitizerCoverage's trace-cmp does.
+ */
+#ifdef T1K_COVERAGE
+#define T1K_COV_EDGES ((uint32_t)1 << 20)
+#define T1K_COV_CMPS 16384
+extern unsigned char *t1k_cov_edges;
+extern uint64_t *t1k_cov_cmps;
+extern uint32_t *t1k_cov_ncmps;
+#define T1K_COV(at, k) \
+	(t1k_cov_edges[((uint32_t)((at) - t1k_code) * 4u + (uint32_t)(k)) & (T1K_COV_EDGES - 1)]++)
+#define T1K_COV_CMP(x, y, c) \
+	do { \
+		uint32_t n_ = *t1k_cov_ncmps; \
+		if (n_ < T1K_COV_CMPS) { \
+			t1k_cov_cmps[3 * n_] = (uint64_t)(x); \
+			t1k_cov_cmps[3 * n_ + 1] = (uint64_t)(y); \
+			t1k_cov_cmps[3 * n_ + 2] = (c); \
+			*t1k_cov_ncmps = n_ + 1; \
+		} \
+	} while (0)
+#else
+#define T1K_COV(at, k) ((void)0)
+#define T1K_COV_CMP(x, y, c) ((void)0)
+#endif
+
+/*
  * A conditional jump: n words on if cond fails, n + d if it holds, with a
  * dispatch for each, so that the next instruction is fetched where branch
  * prediction says, rather than once the condition's slot is loaded and
@@ -850,8 +888,10 @@ t1k_render_ref(t1k_vm *vm, const void *o)
 #define T1K_BRANCH(cond, n, d) \
 	do { \
 		if (cond) { \
+			T1K_COV(pc, 1); \
 			T1K_NEXT((n) + (d)); \
 		} \
+		T1K_COV(pc, 0); \
 		T1K_NEXT(n); \
 	} while (0)
 
@@ -1811,12 +1851,20 @@ T1K_OPDEF(acopy)
 /* Allocation: the registers saved first, as a collector may look */
 
 #if defined T1K_OP_NEW || defined T1K_OP_NEWK
+/* What new says of an arena, which only a local instance is; the
+ * analysis refuses new-in of one. */
+#define T1K_ARENA_LOCAL "an arena is only a local instance (local NAME && (N arena) end)"
+
 /* A new instance of type d into slot a, or the program stops. */
 static int
 t1k_new_instance(t1k_vm *vm, void **R, unsigned a, const t1k_type *d)
 {
-	unsigned char *q = (unsigned char *)t1k_alloc(vm, d, 1, d->size, 0);
+	unsigned char *q;
 
+	if (d->kind == T1K_KIND_ARENA) {
+		return t1k_abort(vm, T1K_ERR_ARENA, T1K_ARENA_LOCAL);
+	}
+	q = (unsigned char *)t1k_alloc(vm, d, 1, d->size, 0);
 	if (!q) {
 		return t1k_abort_alloc(vm);
 	}
@@ -2710,6 +2758,7 @@ T1K_OPDEF(eqw)
 {
 	uint32_t i = ins;
 
+	T1K_COV_CMP(W[T1K_B(i)], W[T1K_C(i)], 0);
 	W[T1K_A(i)] = W[T1K_B(i)] == W[T1K_C(i)];
 	T1K_NEXT(1);
 }
@@ -2720,6 +2769,7 @@ T1K_OPDEF(eqwi)
 {
 	uint32_t i = ins;
 
+	T1K_COV_CMP(W[T1K_B(i)], T1K_SC(i), 1);
 	W[T1K_A(i)] = W[T1K_B(i)] == (uint64_t)T1K_SC(i);
 	T1K_NEXT(1);
 }
@@ -2848,6 +2898,7 @@ T1K_OPDEF(jnzl)
 		if (d < 0) { \
 			T1K_POLL(); \
 		} \
+		T1K_COV_CMP(W[T1K_A(i)], W[T1K_B(i)], 0); \
 		T1K_BRANCH(T1K_JC_##c(W[T1K_A(i)], W[T1K_B(i)]), 2, d); \
 	}
 
@@ -2859,6 +2910,7 @@ T1K_OPDEF(jnzl)
 		if (d < 0) { \
 			T1K_POLL(); \
 		} \
+		T1K_COV_CMP(W[T1K_A(i)], T1K_SD(i), 1); \
 		T1K_BRANCH(T1K_JC_##c(W[T1K_A(i)], (uint64_t)T1K_SD(i)), 2, d); \
 	}
 
@@ -2901,6 +2953,7 @@ T1K_OPDEF(tcase)
 		if (pc[1 + 2 * k] == d->index) {
 			int64_t x = (int32_t)pc[2 + 2 * k];
 
+			T1K_COV(&pc[1 + 2 * k], 3);
 			if (x < 0) {
 				T1K_POLL();
 			}
@@ -2925,6 +2978,7 @@ T1K_OPDEF(call)
 	uint32_t i = ins, f = pc[1];
 
 	T1K_POLL();
+	T1K_COV(pc, 2);
 	RS->pc = pc + 2;
 	RS->R = R;
 	RS->W = W;
@@ -2945,6 +2999,7 @@ T1K_OPDEF(callf)
 	uint32_t i = ins, f = pc[1];
 
 	T1K_POLL();
+	T1K_COV(pc, 2);
 	RS->pc = pc + 2;
 	RS->R = R;
 	RS->W = W;
