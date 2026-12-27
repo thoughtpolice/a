@@ -401,92 +401,92 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "aead-0.5.2.crate",
-    sha256 = "d122413f284cf2d62fb1b7db97e02edb8cda96d769b16e443a4f6195e35662b0",
-    strip_prefix = "aead-0.5.2",
-    urls = ["https://static.crates.io/crates/aead/0.5.2/download"],
+    name = "aead-0.6.1.crate",
+    sha256 = "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99",
+    strip_prefix = "aead-0.6.1",
+    urls = ["https://static.crates.io/crates/aead/0.6.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "aead-0.5",
-    srcs = [":aead-0.5.2.crate"],
+    name = "aead-0.6",
+    srcs = [":aead-0.6.1.crate"],
     crate = "aead",
-    crate_root = "aead-0.5.2.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "aead-0.6.1.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "aead",
-            "version": "0.5.2",
+            "version": "0.6.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
+    named_deps = {
+        "common": ":crypto-common-0.2",
+    },
     visibility = [],
-    deps = [
-        ":crypto-common-0.1",
-        ":generic-array-0.14",
-    ],
+    deps = [":inout-0.2"],
 )
 
 shims.http_archive(
-    name = "aes-0.8.4.crate",
-    sha256 = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0",
-    strip_prefix = "aes-0.8.4",
-    urls = ["https://static.crates.io/crates/aes/0.8.4/download"],
+    name = "aes-0.9.4.crate",
+    sha256 = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1",
+    strip_prefix = "aes-0.9.4",
+    urls = ["https://static.crates.io/crates/aes/0.9.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "aes-0.8",
-    srcs = [":aes-0.8.4.crate"],
+    name = "aes-0.9",
+    srcs = [":aes-0.9.4.crate"],
     crate = "aes",
-    crate_root = "aes-0.8.4.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "aes-0.9.4.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "aes",
-            "version": "0.8.4",
+            "version": "0.9.4",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
-        ":cfg-if-1",
-        ":cipher-0.4",
-        ":cpufeatures-0.2",
+        ":cipher-0.5",
+        ":cpubits-0.1",
+        ":cpufeatures-0.3",
     ],
 )
 
 shims.http_archive(
-    name = "aes-gcm-0.10.3.crate",
-    sha256 = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1",
-    strip_prefix = "aes-gcm-0.10.3",
-    urls = ["https://static.crates.io/crates/aes-gcm/0.10.3/download"],
+    name = "aes-gcm-0.11.1.crate",
+    sha256 = "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f",
+    strip_prefix = "aes-gcm-0.11.1",
+    urls = ["https://static.crates.io/crates/aes-gcm/0.11.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "aes-gcm-0.10",
-    srcs = [":aes-gcm-0.10.3.crate"],
+    name = "aes-gcm-0.11",
+    srcs = [":aes-gcm-0.11.1.crate"],
     crate = "aes_gcm",
-    crate_root = "aes-gcm-0.10.3.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "aes-gcm-0.11.1.crate/src/lib.rs",
+    edition = "2024",
     features = ["aes"],
     metadata = {
         "third-party.metadata": {
             "name": "aes-gcm",
-            "version": "0.10.3",
+            "version": "0.11.1",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
     deps = [
-        ":aead-0.5",
-        ":aes-0.8",
-        ":cipher-0.4",
-        ":ctr-0.9",
-        ":ghash-0.5",
-        ":subtle-2",
+        ":aead-0.6",
+        ":aes-0.9",
+        ":cipher-0.5",
+        ":ctr-0.10",
+        ":ctutils-0.4",
+        ":ghash-0.6",
     ],
 )
 
@@ -2153,53 +2153,6 @@ third_party_rust.rust_library(
         ":atspi-common-0.13",
         ":serde-1",
         ":zbus-5",
-    ],
-)
-
-shims.http_archive(
-    name = "attohttpc-0.30.1.crate",
-    sha256 = "16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9",
-    strip_prefix = "attohttpc-0.30.1",
-    urls = ["https://static.crates.io/crates/attohttpc/0.30.1/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "attohttpc-0.30",
-    srcs = [":attohttpc-0.30.1.crate"],
-    crate = "attohttpc",
-    crate_root = "attohttpc-0.30.1.crate/src/lib.rs",
-    edition = "2021",
-    env = {
-        "CARGO_BIN_NAME": "attohttpc",
-        "CARGO_CRATE_NAME": "attohttpc",
-        "CARGO_MANIFEST_DIR": "attohttpc-0.30.1.crate",
-        "CARGO_PKG_AUTHORS": "Simon Bernier St-Pierre <git.sbstp.ca@gmail.com>",
-        "CARGO_PKG_DESCRIPTION": "Small and lightweight HTTP client",
-        "CARGO_PKG_HOMEPAGE": "https://github.com/sbstp/attohttpc",
-        "CARGO_PKG_NAME": "attohttpc",
-        "CARGO_PKG_README": "README.md",
-        "CARGO_PKG_REPOSITORY": "https://github.com/sbstp/attohttpc",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.30.1",
-        "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "30",
-        "CARGO_PKG_VERSION_PATCH": "1",
-        "CARGO_PKG_VERSION_PRE": "",
-    },
-    metadata = {
-        "third-party.metadata": {
-            "name": "attohttpc",
-            "version": "0.30.1",
-            "licenses": ["MPL-2.0"],
-        },
-    },
-    visibility = [],
-    deps = [
-        ":base64-0.22",
-        ":http-1",
-        ":log-0.4",
-        ":url-2",
     ],
 )
 
@@ -4623,30 +4576,37 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "cipher-0.4.4.crate",
-    sha256 = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad",
-    strip_prefix = "cipher-0.4.4",
-    urls = ["https://static.crates.io/crates/cipher/0.4.4/download"],
+    name = "cipher-0.5.3.crate",
+    sha256 = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5",
+    strip_prefix = "cipher-0.5.3",
+    urls = ["https://static.crates.io/crates/cipher/0.5.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "cipher-0.4",
-    srcs = [":cipher-0.4.4.crate"],
+    name = "cipher-0.5",
+    srcs = [":cipher-0.5.3.crate"],
     crate = "cipher",
-    crate_root = "cipher-0.4.4.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "cipher-0.5.3.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "block-buffer",
+        "stream-wrapper",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "cipher",
-            "version": "0.4.4",
+            "version": "0.5.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
+    named_deps = {
+        "common": ":crypto-common-0.2",
+    },
     visibility = [],
     deps = [
-        ":crypto-common-0.1",
-        ":inout-0.1",
+        ":block-buffer-0.12",
+        ":inout-0.2",
     ],
 )
 
@@ -5795,6 +5755,30 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "cpubits-0.1.1.crate",
+    sha256 = "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae",
+    strip_prefix = "cpubits-0.1.1",
+    urls = ["https://static.crates.io/crates/cpubits/0.1.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "cpubits-0.1",
+    srcs = [":cpubits-0.1.1.crate"],
+    crate = "cpubits",
+    crate_root = "cpubits-0.1.1.crate/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "cpubits",
+            "version": "0.1.1",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "cpufeatures-0.2.17.crate",
     sha256 = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280",
     strip_prefix = "cpufeatures-0.2.17",
@@ -6710,28 +6694,28 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ctr-0.9.2.crate",
-    sha256 = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835",
-    strip_prefix = "ctr-0.9.2",
-    urls = ["https://static.crates.io/crates/ctr/0.9.2/download"],
+    name = "ctr-0.10.1.crate",
+    sha256 = "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21",
+    strip_prefix = "ctr-0.10.1",
+    urls = ["https://static.crates.io/crates/ctr/0.10.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "ctr-0.9",
-    srcs = [":ctr-0.9.2.crate"],
+    name = "ctr-0.10",
+    srcs = [":ctr-0.10.1.crate"],
     crate = "ctr",
-    crate_root = "ctr-0.9.2.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "ctr-0.10.1.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "ctr",
-            "version": "0.9.2",
+            "version": "0.10.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
-    deps = [":cipher-0.4"],
+    deps = [":cipher-0.5"],
 )
 
 shims.http_archive(
@@ -12524,31 +12508,28 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ghash-0.5.1.crate",
-    sha256 = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1",
-    strip_prefix = "ghash-0.5.1",
-    urls = ["https://static.crates.io/crates/ghash/0.5.1/download"],
+    name = "ghash-0.6.0.crate",
+    sha256 = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5",
+    strip_prefix = "ghash-0.6.0",
+    urls = ["https://static.crates.io/crates/ghash/0.6.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "ghash-0.5",
-    srcs = [":ghash-0.5.1.crate"],
+    name = "ghash-0.6",
+    srcs = [":ghash-0.6.0.crate"],
     crate = "ghash",
-    crate_root = "ghash-0.5.1.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "ghash-0.6.0.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "ghash",
-            "version": "0.5.1",
+            "version": "0.6.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
-    deps = [
-        ":opaque-debug-0.3",
-        ":polyval-0.6",
-    ],
+    deps = [":polyval-0.7"],
 )
 
 shims.http_archive(
@@ -16656,23 +16637,22 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "igd-next-0.17.1.crate",
-    sha256 = "de7238d487a9aff61f81b5ab41c0a841532a115a398b5fa92a2fadd0885e2581",
-    strip_prefix = "igd-next-0.17.1",
-    urls = ["https://static.crates.io/crates/igd-next/0.17.1/download"],
+    name = "igd-next-0.18.0.crate",
+    sha256 = "c71312255fdc5364bff7eec0adf68146bc4e72aba85075261af40d234c11be99",
+    strip_prefix = "igd-next-0.18.0",
+    urls = ["https://static.crates.io/crates/igd-next/0.18.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "igd-next-0.17",
-    srcs = [":igd-next-0.17.1.crate"],
+    name = "igd-next-0.18",
+    srcs = [":igd-next-0.18.0.crate"],
     crate = "igd_next",
-    crate_root = "igd-next-0.17.1.crate/src/lib.rs",
+    crate_root = "igd-next-0.18.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "aio_tokio",
         "bytes",
-        "default",
         "futures",
         "http",
         "http-body-util",
@@ -16683,13 +16663,12 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "igd-next",
-            "version": "0.17.1",
+            "version": "0.18.0",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
     deps = [
-        ":attohttpc-0.30",
         ":bytes-1",
         ":futures-0.3",
         ":http-1",
@@ -16698,8 +16677,10 @@ third_party_rust.rust_library(
         ":hyper-util-0.1",
         ":log-0.4",
         ":rand-0.10",
+        ":thiserror-2",
         ":tokio-1",
         ":url-2",
+        ":xml-rs-0.8",
         ":xmltree-0.10",
     ],
 )
@@ -16982,28 +16963,28 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "inout-0.1.4.crate",
-    sha256 = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01",
-    strip_prefix = "inout-0.1.4",
-    urls = ["https://static.crates.io/crates/inout/0.1.4/download"],
+    name = "inout-0.2.6.crate",
+    sha256 = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9",
+    strip_prefix = "inout-0.2.6",
+    urls = ["https://static.crates.io/crates/inout/0.2.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "inout-0.1",
-    srcs = [":inout-0.1.4.crate"],
+    name = "inout-0.2",
+    srcs = [":inout-0.2.6.crate"],
     crate = "inout",
-    crate_root = "inout-0.1.4.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "inout-0.2.6.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "inout",
-            "version": "0.1.4",
+            "version": "0.2.6",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
-    deps = [":generic-array-0.14"],
+    deps = [":hybrid-array-0.4"],
 )
 
 shims.http_archive(
@@ -17494,24 +17475,24 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "iroh-1.4.1.crate",
-    sha256 = "e3689cab508af9bcef7816c1201b403595ec6aa20e7d15e1f9683bb4be4a5b17",
-    strip_prefix = "iroh-1.4.1",
-    urls = ["https://static.crates.io/crates/iroh/1.4.1/download"],
+    name = "iroh-1.7.0.crate",
+    sha256 = "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
+    strip_prefix = "iroh-1.7.0",
+    urls = ["https://static.crates.io/crates/iroh/1.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "iroh-1",
-    srcs = [":iroh-1.4.1.crate"],
+    srcs = [":iroh-1.7.0.crate"],
     crate = "iroh",
-    crate_root = "iroh-1.4.1.crate/src/lib.rs",
+    crate_root = "iroh-1.7.0.crate/src/lib.rs",
     dlopen_enable = True,
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "iroh",
         "CARGO_CRATE_NAME": "iroh",
-        "CARGO_MANIFEST_DIR": "iroh-1.4.1.crate",
+        "CARGO_MANIFEST_DIR": "iroh-1.7.0.crate",
         "CARGO_PKG_AUTHORS": "dignifiedquire <me@dignifiedquire.com>:n0 team",
         "CARGO_PKG_DESCRIPTION": "p2p quic connections dialed by public key",
         "CARGO_PKG_HOMEPAGE": "",
@@ -17519,10 +17500,10 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/n0-computer/iroh",
         "CARGO_PKG_RUST_VERSION": "1.91",
-        "CARGO_PKG_VERSION": "1.4.1",
+        "CARGO_PKG_VERSION": "1.7.0",
         "CARGO_PKG_VERSION_MAJOR": "1",
-        "CARGO_PKG_VERSION_MINOR": "4",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "7",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
         "OUT_DIR": "$(location :iroh-1-build-script-run[out_dir])",
     },
@@ -17534,7 +17515,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "iroh",
-            "version": "1.4.1",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17561,14 +17542,14 @@ third_party_rust.rust_library(
         ":n0-error-1",
         ":n0-future-0.3",
         ":n0-watcher-1",
-        ":netwatch-0.19",
+        ":netwatch-0.20",
         ":noq-1",
         ":noq-proto-1",
         ":noq-udp-1",
         ":papaya-0.2",
         ":pin-project-1",
         ":portable-atomic-1",
-        ":portmapper-0.19",
+        ":portmapper-0.20",
         ":rand-0.10",
         ":reqwest-0.13",
         ":rustc-hash-2",
@@ -17586,14 +17567,14 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "iroh-1-build-script-build",
-    srcs = [":iroh-1.4.1.crate"],
+    srcs = [":iroh-1.7.0.crate"],
     crate = "build_script_build",
-    crate_root = "iroh-1.4.1.crate/build.rs",
+    crate_root = "iroh-1.7.0.crate/build.rs",
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "build-script-build",
         "CARGO_CRATE_NAME": "build_script_build",
-        "CARGO_MANIFEST_DIR": "iroh-1.4.1.crate",
+        "CARGO_MANIFEST_DIR": "iroh-1.7.0.crate",
         "CARGO_PKG_AUTHORS": "dignifiedquire <me@dignifiedquire.com>:n0 team",
         "CARGO_PKG_DESCRIPTION": "p2p quic connections dialed by public key",
         "CARGO_PKG_HOMEPAGE": "",
@@ -17601,10 +17582,10 @@ third_party_rust.rust_binary(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/n0-computer/iroh",
         "CARGO_PKG_RUST_VERSION": "1.91",
-        "CARGO_PKG_VERSION": "1.4.1",
+        "CARGO_PKG_VERSION": "1.7.0",
         "CARGO_PKG_VERSION_MAJOR": "1",
-        "CARGO_PKG_VERSION_MINOR": "4",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "7",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -17614,7 +17595,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "iroh",
-            "version": "1.4.1",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17634,30 +17615,30 @@ third_party_rust.buildscript_run(
         "CARGO_PKG_REPOSITORY": "https://github.com/n0-computer/iroh",
         "CARGO_PKG_RUST_VERSION": "1.91",
         "CARGO_PKG_VERSION_MAJOR": "1",
-        "CARGO_PKG_VERSION_MINOR": "4",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "7",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
         "metrics",
         "portmapper",
     ],
-    version = "1.4.1",
+    version = "1.7.0",
 )
 
 shims.http_archive(
-    name = "iroh-base-1.4.1.crate",
-    sha256 = "43b72366b16001af3a51574233df88ca6d62da0215807549a769e7de887da803",
-    strip_prefix = "iroh-base-1.4.1",
-    urls = ["https://static.crates.io/crates/iroh-base/1.4.1/download"],
+    name = "iroh-base-1.7.0.crate",
+    sha256 = "ab0fb09314c5b9f360363d7442fd8c0369e77f47bd47e8db9351e2cfd81a079e",
+    strip_prefix = "iroh-base-1.7.0",
+    urls = ["https://static.crates.io/crates/iroh-base/1.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "iroh-base-1",
-    srcs = [":iroh-base-1.4.1.crate"],
+    srcs = [":iroh-base-1.7.0.crate"],
     crate = "iroh_base",
-    crate_root = "iroh-base-1.4.1.crate/src/lib.rs",
+    crate_root = "iroh-base-1.7.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -17667,7 +17648,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "iroh-base",
-            "version": "1.4.1",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17681,6 +17662,7 @@ third_party_rust.rust_library(
         ":n0-error-1",
         ":rand-0.10",
         ":serde-1",
+        ":tracing-0.1",
         ":url-2",
         ":zeroize-1",
     ],
@@ -17688,26 +17670,26 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "iroh-blobs",
-    actual = ":iroh-blobs-0.104",
+    actual = ":iroh-blobs-0.105",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "iroh-blobs-0.104.1.crate",
-    sha256 = "4f0c0f527363afa91564f82080fc5d31dd463e1831df0b546ff9594bbfa3cb60",
-    strip_prefix = "iroh-blobs-0.104.1",
-    urls = ["https://static.crates.io/crates/iroh-blobs/0.104.1/download"],
+    name = "iroh-blobs-0.105.0.crate",
+    sha256 = "b9ef502f80b48a0d87bc6b4212a9140ecc2915e2683cb3f2606b9241fec4349a",
+    strip_prefix = "iroh-blobs-0.105.0",
+    urls = ["https://static.crates.io/crates/iroh-blobs/0.105.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "iroh-blobs-0.104",
-    srcs = [":iroh-blobs-0.104.1.crate"],
+    name = "iroh-blobs-0.105",
+    srcs = [":iroh-blobs-0.105.0.crate"],
     crate = "iroh_blobs",
-    crate_root = "iroh-blobs-0.104.1.crate/src/lib.rs",
+    crate_root = "iroh-blobs-0.105.0.crate/src/lib.rs",
     edition = "2021",
     env = {
-        "OUT_DIR": "$(location :iroh-blobs-0.104-build-script-run[out_dir])",
+        "OUT_DIR": "$(location :iroh-blobs-0.105-build-script-run[out_dir])",
     },
     features = [
         "fs-store",
@@ -17716,11 +17698,34 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "iroh-blobs",
-            "version": "0.104.1",
+            "version": "0.105.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
-    rustc_flags = ["@$(location :iroh-blobs-0.104-build-script-run[rustc_flags])"],
+    platform = {
+        "linux-arm64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "linux-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "macos-arm64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "windows-gnu": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+        "windows-msvc": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+    },
+    rustc_flags = ["@$(location :iroh-blobs-0.105-build-script-run[rustc_flags])"],
     visibility = [],
     deps = [
         ":bao-tree-0.17",
@@ -17737,7 +17742,7 @@ third_party_rust.rust_library(
         ":iroh-metrics-1",
         ":iroh-tickets-1",
         ":iroh-util-0.7",
-        ":irpc-0.17",
+        ":irpc-1",
         ":n0-error-1",
         ":n0-future-0.3",
         ":nested_enum_utils-0.2",
@@ -17756,10 +17761,10 @@ third_party_rust.rust_library(
 )
 
 third_party_rust.rust_binary(
-    name = "iroh-blobs-0.104-build-script-build",
-    srcs = [":iroh-blobs-0.104.1.crate"],
+    name = "iroh-blobs-0.105-build-script-build",
+    srcs = [":iroh-blobs-0.105.0.crate"],
     crate = "build_script_build",
-    crate_root = "iroh-blobs-0.104.1.crate/build.rs",
+    crate_root = "iroh-blobs-0.105.0.crate/build.rs",
     edition = "2021",
     features = [
         "fs-store",
@@ -17768,7 +17773,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "iroh-blobs",
-            "version": "0.104.1",
+            "version": "0.105.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17777,29 +17782,29 @@ third_party_rust.rust_binary(
 )
 
 third_party_rust.buildscript_run(
-    name = "iroh-blobs-0.104-build-script-run",
+    name = "iroh-blobs-0.105-build-script-run",
     package_name = "iroh-blobs",
-    buildscript_rule = ":iroh-blobs-0.104-build-script-build",
+    buildscript_rule = ":iroh-blobs-0.105-build-script-build",
     features = [
         "fs-store",
         "metrics",
     ],
-    version = "0.104.1",
+    version = "0.105.0",
 )
 
 shims.http_archive(
-    name = "iroh-dns-1.4.1.crate",
-    sha256 = "7481d0792dde1035a2b06ec06ed3cf6d01fcb1a494e6931b489e32073382048d",
-    strip_prefix = "iroh-dns-1.4.1",
-    urls = ["https://static.crates.io/crates/iroh-dns/1.4.1/download"],
+    name = "iroh-dns-1.7.0.crate",
+    sha256 = "1659d8230cca099eab268c83c681249f7c7d982574c4c8dbc8745ef02c9f858a",
+    strip_prefix = "iroh-dns-1.7.0",
+    urls = ["https://static.crates.io/crates/iroh-dns/1.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "iroh-dns-1",
-    srcs = [":iroh-dns-1.4.1.crate"],
+    srcs = [":iroh-dns-1.7.0.crate"],
     crate = "iroh_dns",
-    crate_root = "iroh-dns-1.4.1.crate/src/lib.rs",
+    crate_root = "iroh-dns-1.7.0.crate/src/lib.rs",
     edition = "2024",
     env = {
         "OUT_DIR": "$(location :iroh-dns-1-build-script-run[out_dir])",
@@ -17808,7 +17813,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "iroh-dns",
-            "version": "1.4.1",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17824,7 +17829,7 @@ third_party_rust.rust_library(
         ":portable-atomic-1",
         ":rand-0.10",
         ":rustls-0.23",
-        ":simple-dns-0.12",
+        ":simple-dns-0.13",
         ":strum-0.28",
         ":tokio-1",
         ":tracing-0.1",
@@ -17834,15 +17839,15 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "iroh-dns-1-build-script-build",
-    srcs = [":iroh-dns-1.4.1.crate"],
+    srcs = [":iroh-dns-1.7.0.crate"],
     crate = "build_script_build",
-    crate_root = "iroh-dns-1.4.1.crate/build.rs",
+    crate_root = "iroh-dns-1.7.0.crate/build.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "iroh-dns",
-            "version": "1.4.1",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17855,28 +17860,28 @@ third_party_rust.buildscript_run(
     package_name = "iroh-dns",
     buildscript_rule = ":iroh-dns-1-build-script-build",
     features = ["default"],
-    version = "1.4.1",
+    version = "1.7.0",
 )
 
 shims.alias(
     name = "iroh-gossip",
-    actual = ":iroh-gossip-0.102",
+    actual = ":iroh-gossip-0.103",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "iroh-gossip-0.102.0.crate",
-    sha256 = "f78267c0d936a3f51b8aa24419a7a267e42d1800ac99315f48045f2540c57922",
-    strip_prefix = "iroh-gossip-0.102.0",
-    urls = ["https://static.crates.io/crates/iroh-gossip/0.102.0/download"],
+    name = "iroh-gossip-0.103.0.crate",
+    sha256 = "74c4170847b5603f489c4d7771f1e7b263fa63a2521dbbb747601931987aa777",
+    strip_prefix = "iroh-gossip-0.103.0",
+    urls = ["https://static.crates.io/crates/iroh-gossip/0.103.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "iroh-gossip-0.102",
-    srcs = [":iroh-gossip-0.102.0.crate"],
+    name = "iroh-gossip-0.103",
+    srcs = [":iroh-gossip-0.103.0.crate"],
     crate = "iroh_gossip",
-    crate_root = "iroh-gossip-0.102.0.crate/src/lib.rs",
+    crate_root = "iroh-gossip-0.103.0.crate/src/lib.rs",
     dlopen_enable = True,
     edition = "2021",
     features = [
@@ -17888,7 +17893,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "iroh-gossip",
-            "version": "0.102.0",
+            "version": "0.103.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17903,7 +17908,6 @@ third_party_rust.rust_library(
         ":iroh-1",
         ":iroh-base-1",
         ":iroh-metrics-1",
-        ":irpc-0.17",
         ":n0-error-1",
         ":n0-future-0.3",
         ":postcard-1",
@@ -18108,24 +18112,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "iroh-relay-1.4.1.crate",
-    sha256 = "7e5589e7c1475700686603a970275687f760df853bc6525c7eb1347aa31d7230",
-    strip_prefix = "iroh-relay-1.4.1",
-    urls = ["https://static.crates.io/crates/iroh-relay/1.4.1/download"],
+    name = "iroh-relay-1.7.0.crate",
+    sha256 = "36c6094088fb626a7019c419a4fff6ee53d99aeab06146d3df173ec2c5e962aa",
+    strip_prefix = "iroh-relay-1.7.0",
+    urls = ["https://static.crates.io/crates/iroh-relay/1.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "iroh-relay-1",
-    srcs = [":iroh-relay-1.4.1.crate"],
+    srcs = [":iroh-relay-1.7.0.crate"],
     crate = "iroh_relay",
-    crate_root = "iroh-relay-1.4.1.crate/src/lib.rs",
+    crate_root = "iroh-relay-1.7.0.crate/src/lib.rs",
     dlopen_enable = True,
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "iroh_relay",
         "CARGO_CRATE_NAME": "iroh_relay",
-        "CARGO_MANIFEST_DIR": "iroh-relay-1.4.1.crate",
+        "CARGO_MANIFEST_DIR": "iroh-relay-1.7.0.crate",
         "CARGO_PKG_AUTHORS": "n0 team",
         "CARGO_PKG_DESCRIPTION": "Iroh's relay server and client",
         "CARGO_PKG_HOMEPAGE": "",
@@ -18133,10 +18137,10 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/n0-computer/iroh",
         "CARGO_PKG_RUST_VERSION": "1.91",
-        "CARGO_PKG_VERSION": "1.4.1",
+        "CARGO_PKG_VERSION": "1.7.0",
         "CARGO_PKG_VERSION_MAJOR": "1",
-        "CARGO_PKG_VERSION_MINOR": "4",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "7",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
         "OUT_DIR": "$(location :iroh-relay-1-build-script-run[out_dir])",
     },
@@ -18144,7 +18148,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "iroh-relay",
-            "version": "1.4.1",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -18164,8 +18168,7 @@ third_party_rust.rust_library(
         ":hyper-util-0.1",
         ":iroh-base-1",
         ":iroh-dns-1",
-        ":iroh-metrics-1",
-        ":lru-0.18",
+        ":lru-0.19",
         ":n0-error-1",
         ":n0-future-0.3",
         ":noq-1",
@@ -18192,14 +18195,14 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "iroh-relay-1-build-script-build",
-    srcs = [":iroh-relay-1.4.1.crate"],
+    srcs = [":iroh-relay-1.7.0.crate"],
     crate = "build_script_build",
-    crate_root = "iroh-relay-1.4.1.crate/build.rs",
+    crate_root = "iroh-relay-1.7.0.crate/build.rs",
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "build-script-build",
         "CARGO_CRATE_NAME": "build_script_build",
-        "CARGO_MANIFEST_DIR": "iroh-relay-1.4.1.crate",
+        "CARGO_MANIFEST_DIR": "iroh-relay-1.7.0.crate",
         "CARGO_PKG_AUTHORS": "n0 team",
         "CARGO_PKG_DESCRIPTION": "Iroh's relay server and client",
         "CARGO_PKG_HOMEPAGE": "",
@@ -18207,17 +18210,17 @@ third_party_rust.rust_binary(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/n0-computer/iroh",
         "CARGO_PKG_RUST_VERSION": "1.91",
-        "CARGO_PKG_VERSION": "1.4.1",
+        "CARGO_PKG_VERSION": "1.7.0",
         "CARGO_PKG_VERSION_MAJOR": "1",
-        "CARGO_PKG_VERSION_MINOR": "4",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "7",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = ["metrics"],
     metadata = {
         "third-party.metadata": {
             "name": "iroh-relay",
-            "version": "1.4.1",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -18237,12 +18240,12 @@ third_party_rust.buildscript_run(
         "CARGO_PKG_REPOSITORY": "https://github.com/n0-computer/iroh",
         "CARGO_PKG_RUST_VERSION": "1.91",
         "CARGO_PKG_VERSION_MAJOR": "1",
-        "CARGO_PKG_VERSION_MINOR": "4",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "7",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = ["metrics"],
-    version = "1.4.1",
+    version = "1.7.0",
 )
 
 shims.alias(
@@ -18316,37 +18319,36 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "irpc-0.17.0.crate",
-    sha256 = "3623d6ff582b415904b29bbe6ebcb4a4f9a262ccdee05a45fdd003ef0950c386",
-    strip_prefix = "irpc-0.17.0",
-    urls = ["https://static.crates.io/crates/irpc/0.17.0/download"],
+    name = "irpc-1.0.0.crate",
+    sha256 = "fecfcc2a6db86a2a0c1d8138fd58cd83e882e9923cb9e4faf5962ffa2b5a6f7e",
+    strip_prefix = "irpc-1.0.0",
+    urls = ["https://static.crates.io/crates/irpc/1.0.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "irpc-0.17",
-    srcs = [":irpc-0.17.0.crate"],
+    name = "irpc-1",
+    srcs = [":irpc-1.0.0.crate"],
     crate = "irpc",
-    crate_root = "irpc-0.17.0.crate/src/lib.rs",
+    crate_root = "irpc-1.0.0.crate/src/lib.rs",
     dlopen_enable = True,
     edition = "2024",
     features = [
         "derive",
-        "spans",
         "stream",
         "varint-util",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "irpc",
-            "version": "0.17.0",
+            "version": "1.0.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
     deps = [
         ":futures-util-0.3",
-        ":irpc-derive-0.17",
+        ":irpc-derive-1",
         ":n0-error-1",
         ":n0-future-0.3",
         ":postcard-1",
@@ -18359,23 +18361,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "irpc-derive-0.17.0.crate",
-    sha256 = "35c254013736de16472140d26904e6ac98e8f3887284dcf4af40f88c77411b56",
-    strip_prefix = "irpc-derive-0.17.0",
-    urls = ["https://static.crates.io/crates/irpc-derive/0.17.0/download"],
+    name = "irpc-derive-1.0.0.crate",
+    sha256 = "9c29e19b1a86c662125cdaa33860723dc966c4f50cad207d21ea64b4a14b51aa",
+    strip_prefix = "irpc-derive-1.0.0",
+    urls = ["https://static.crates.io/crates/irpc-derive/1.0.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "irpc-derive-0.17",
-    srcs = [":irpc-derive-0.17.0.crate"],
+    name = "irpc-derive-1",
+    srcs = [":irpc-derive-1.0.0.crate"],
     crate = "irpc_derive",
-    crate_root = "irpc-derive-0.17.0.crate/src/lib.rs",
+    crate_root = "irpc-derive-1.0.0.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "irpc-derive",
-            "version": "0.17.0",
+            "version": "1.0.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -18384,7 +18386,7 @@ third_party_rust.rust_library(
     deps = [
         ":proc-macro2-1",
         ":quote-1",
-        ":syn-2",
+        ":syn-3",
     ],
 )
 
@@ -20386,6 +20388,35 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "lru-0.19.2.crate",
+    sha256 = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba",
+    strip_prefix = "lru-0.19.2",
+    urls = ["https://static.crates.io/crates/lru/0.19.2/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "lru-0.19",
+    srcs = [":lru-0.19.2.crate"],
+    crate = "lru",
+    crate_root = "lru-0.19.2.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "hashbrown",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "lru",
+            "version": "0.19.2",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":hashbrown-0.17"],
+)
+
+shims.http_archive(
     name = "lru-slab-0.1.3.crate",
     sha256 = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f",
     strip_prefix = "lru-slab-0.1.3",
@@ -22001,18 +22032,18 @@ third_party_rust.buildscript_run(
 )
 
 shims.http_archive(
-    name = "n0-error-1.0.1.crate",
-    sha256 = "26c59ea174675ce6bc196878851e5049e11b8b1f9af3ba87e4d6df8d828bb001",
-    strip_prefix = "n0-error-1.0.1",
-    urls = ["https://static.crates.io/crates/n0-error/1.0.1/download"],
+    name = "n0-error-1.0.3.crate",
+    sha256 = "96c2215d16de3a55894583a539e6b151fb45236c3a6da45a18a40af73dc00636",
+    strip_prefix = "n0-error-1.0.3",
+    urls = ["https://static.crates.io/crates/n0-error/1.0.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "n0-error-1",
-    srcs = [":n0-error-1.0.1.crate"],
+    srcs = [":n0-error-1.0.3.crate"],
     crate = "n0_error",
-    crate_root = "n0-error-1.0.1.crate/src/lib.rs",
+    crate_root = "n0-error-1.0.3.crate/src/lib.rs",
     edition = "2024",
     features = [
         "anyhow",
@@ -22021,7 +22052,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "n0-error",
-            "version": "1.0.1",
+            "version": "1.0.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -22034,23 +22065,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "n0-error-macros-1.0.1.crate",
-    sha256 = "4412346410d6616f3668c40e53c298e5320c7b856f7a960e5914e442601be79f",
-    strip_prefix = "n0-error-macros-1.0.1",
-    urls = ["https://static.crates.io/crates/n0-error-macros/1.0.1/download"],
+    name = "n0-error-macros-1.0.3.crate",
+    sha256 = "6217fd5f567ce1e53f324744c14fab04899861e397539c5f3cc08bd7c1dcd2de",
+    strip_prefix = "n0-error-macros-1.0.3",
+    urls = ["https://static.crates.io/crates/n0-error-macros/1.0.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "n0-error-macros-1",
-    srcs = [":n0-error-macros-1.0.1.crate"],
+    srcs = [":n0-error-macros-1.0.3.crate"],
     crate = "n0_error_macros",
-    crate_root = "n0-error-macros-1.0.1.crate/src/lib.rs",
+    crate_root = "n0-error-macros-1.0.3.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "n0-error-macros",
-            "version": "1.0.1",
+            "version": "1.0.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -22131,24 +22162,24 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "n0-mainline-0.7.1.crate",
-    sha256 = "b739fb0145326fa2287f704a5a3bceb5d21c5b6f1b09436403b504f85c2e6ded",
-    strip_prefix = "n0-mainline-0.7.1",
-    urls = ["https://static.crates.io/crates/n0-mainline/0.7.1/download"],
+    name = "n0-mainline-0.7.2.crate",
+    sha256 = "b46bd27a3729d0e94ca0ce610f72d0d71e5955d66e4f3d37241c56693fe41587",
+    strip_prefix = "n0-mainline-0.7.2",
+    urls = ["https://static.crates.io/crates/n0-mainline/0.7.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "n0-mainline-0.7",
-    srcs = [":n0-mainline-0.7.1.crate"],
+    srcs = [":n0-mainline-0.7.2.crate"],
     crate = "n0_mainline",
-    crate_root = "n0-mainline-0.7.1.crate/src/lib.rs",
+    crate_root = "n0-mainline-0.7.2.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "n0-mainline",
-            "version": "0.7.1",
+            "version": "0.7.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -22158,7 +22189,7 @@ third_party_rust.rust_library(
         ":dyn-clone-1",
         ":ed25519-dalek-3",
         ":futures-core-0.3",
-        ":lru-0.18",
+        ":lru-0.19",
         ":n0-error-1",
         ":noq-udp-1",
         ":rand-0.10",
@@ -22304,21 +22335,21 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "netdev-0.45.1.crate",
-    sha256 = "096c44b66a9b09b99b4dd36b1c295ff3a492039ccecaf55466bd6ddcdba59968",
-    strip_prefix = "netdev-0.45.1",
-    urls = ["https://static.crates.io/crates/netdev/0.45.1/download"],
+    name = "netdev-0.48.1.crate",
+    sha256 = "f5d2d03a8549713c9017d647eeb25c7e472c3fdb5ee35da3c2060c1b604b8ae8",
+    strip_prefix = "netdev-0.48.1",
+    urls = ["https://static.crates.io/crates/netdev/0.48.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "netdev-0.45",
-    srcs = [":netdev-0.45.1.crate"],
+    name = "netdev-0.48",
+    srcs = [":netdev-0.48.1.crate"],
     crate = "netdev",
-    crate_root = "netdev-0.45.1.crate/src/lib.rs",
+    crate_root = "netdev-0.48.1.crate/src/lib.rs",
     edition = "2024",
     env = {
-        "OUT_DIR": "$(location :netdev-0.45-build-script-run[out_dir])",
+        "OUT_DIR": "$(location :netdev-0.48-build-script-run[out_dir])",
     },
     features = [
         "android-extra",
@@ -22329,88 +22360,14 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "netdev",
-            "version": "0.45.1",
-            "licenses": ["MIT"],
-        },
-    },
-    rustc_flags = ["@$(location :netdev-0.45-build-script-run[rustc_flags])"],
-    visibility = [],
-    deps = [
-        ":ipnet-2",
-        ":mac-addr-0.3",
-        ":windows-sys-0.61",
-    ],
-)
-
-third_party_rust.rust_binary(
-    name = "netdev-0.45-build-script-build",
-    srcs = [":netdev-0.45.1.crate"],
-    crate = "build_script_build",
-    crate_root = "netdev-0.45.1.crate/build.rs",
-    edition = "2024",
-    features = [
-        "android-extra",
-        "apple-system-configuration-extra",
-        "default",
-        "gateway",
-    ],
-    metadata = {
-        "third-party.metadata": {
-            "name": "netdev",
-            "version": "0.45.1",
-            "licenses": ["MIT"],
-        },
-    },
-    visibility = [],
-)
-
-third_party_rust.buildscript_run(
-    name = "netdev-0.45-build-script-run",
-    package_name = "netdev",
-    buildscript_rule = ":netdev-0.45-build-script-build",
-    features = [
-        "android-extra",
-        "apple-system-configuration-extra",
-        "default",
-        "gateway",
-    ],
-    rustc_link_lib = True,
-    version = "0.45.1",
-)
-
-shims.http_archive(
-    name = "netdev-0.46.3.crate",
-    sha256 = "c3c52c2584961c68f5a6e3356797344061f818c93b8acc9cd6d7e284795e563e",
-    strip_prefix = "netdev-0.46.3",
-    urls = ["https://static.crates.io/crates/netdev/0.46.3/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "netdev-0.46",
-    srcs = [":netdev-0.46.3.crate"],
-    crate = "netdev",
-    crate_root = "netdev-0.46.3.crate/src/lib.rs",
-    edition = "2024",
-    env = {
-        "OUT_DIR": "$(location :netdev-0.46-build-script-run[out_dir])",
-    },
-    features = [
-        "android-extra",
-        "apple-system-configuration-extra",
-        "default",
-        "gateway",
-    ],
-    metadata = {
-        "third-party.metadata": {
-            "name": "netdev",
-            "version": "0.46.3",
+            "version": "0.48.1",
             "licenses": ["MIT"],
         },
     },
     platform = {
         "linux-arm64": dict(
             deps = [
+                ":libc-0.2",
                 ":netlink-packet-core-0.9",
                 ":netlink-packet-route-0.33",
                 ":netlink-sys-0.9",
@@ -22418,6 +22375,7 @@ third_party_rust.rust_library(
         ),
         "linux-x86_64": dict(
             deps = [
+                ":libc-0.2",
                 ":netlink-packet-core-0.9",
                 ":netlink-packet-route-0.33",
                 ":netlink-sys-0.9",
@@ -22425,6 +22383,7 @@ third_party_rust.rust_library(
         ),
         "macos-arm64": dict(
             deps = [
+                ":libc-0.2",
                 ":objc2-core-foundation-0.3",
                 ":objc2-system-configuration-0.3",
                 ":plist-1",
@@ -22432,26 +22391,35 @@ third_party_rust.rust_library(
         ),
         "macos-x86_64": dict(
             deps = [
+                ":libc-0.2",
                 ":objc2-core-foundation-0.3",
                 ":objc2-system-configuration-0.3",
                 ":plist-1",
             ],
         ),
+        "windows-gnu": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+        "windows-msvc": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [":windows-sys-0.61"],
+        ),
     },
-    rustc_flags = ["@$(location :netdev-0.46-build-script-run[rustc_flags])"],
+    rustc_flags = ["@$(location :netdev-0.48-build-script-run[rustc_flags])"],
     visibility = [],
     deps = [
         ":ipnet-2",
-        ":libc-0.2",
         ":mac-addr-0.3",
     ],
 )
 
 third_party_rust.rust_binary(
-    name = "netdev-0.46-build-script-build",
-    srcs = [":netdev-0.46.3.crate"],
+    name = "netdev-0.48-build-script-build",
+    srcs = [":netdev-0.48.1.crate"],
     crate = "build_script_build",
-    crate_root = "netdev-0.46.3.crate/build.rs",
+    crate_root = "netdev-0.48.1.crate/build.rs",
     edition = "2024",
     features = [
         "android-extra",
@@ -22462,7 +22430,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "netdev",
-            "version": "0.46.3",
+            "version": "0.48.1",
             "licenses": ["MIT"],
         },
     },
@@ -22470,9 +22438,9 @@ third_party_rust.rust_binary(
 )
 
 third_party_rust.buildscript_run(
-    name = "netdev-0.46-build-script-run",
+    name = "netdev-0.48-build-script-run",
     package_name = "netdev",
-    buildscript_rule = ":netdev-0.46-build-script-build",
+    buildscript_rule = ":netdev-0.48-build-script-build",
     features = [
         "android-extra",
         "apple-system-configuration-extra",
@@ -22480,32 +22448,7 @@ third_party_rust.buildscript_run(
         "gateway",
     ],
     rustc_link_lib = True,
-    version = "0.46.3",
-)
-
-shims.http_archive(
-    name = "netlink-packet-core-0.8.2.crate",
-    sha256 = "b897d7bd4f0af82e68d40d0344cf37e97f9c97ddf74a098de3e4da05e96ca395",
-    strip_prefix = "netlink-packet-core-0.8.2",
-    urls = ["https://static.crates.io/crates/netlink-packet-core/0.8.2/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "netlink-packet-core-0.8",
-    srcs = [":netlink-packet-core-0.8.2.crate"],
-    crate = "netlink_packet_core",
-    crate_root = "netlink-packet-core-0.8.2.crate/src/lib.rs",
-    edition = "2021",
-    metadata = {
-        "third-party.metadata": {
-            "name": "netlink-packet-core",
-            "version": "0.8.2",
-            "licenses": ["MIT"],
-        },
-    },
-    visibility = [],
-    deps = [":paste-1"],
+    version = "0.48.1",
 )
 
 shims.http_archive(
@@ -22530,36 +22473,6 @@ third_party_rust.rust_library(
         },
     },
     visibility = [],
-)
-
-shims.http_archive(
-    name = "netlink-packet-route-0.31.0.crate",
-    sha256 = "e2288fcb784eb3defd5fb16f4c4160d5f477de192eac730f43e1d11c24d9a007",
-    strip_prefix = "netlink-packet-route-0.31.0",
-    urls = ["https://static.crates.io/crates/netlink-packet-route/0.31.0/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "netlink-packet-route-0.31",
-    srcs = [":netlink-packet-route-0.31.0.crate"],
-    crate = "netlink_packet_route",
-    crate_root = "netlink-packet-route-0.31.0.crate/src/lib.rs",
-    edition = "2021",
-    metadata = {
-        "third-party.metadata": {
-            "name": "netlink-packet-route",
-            "version": "0.31.0",
-            "licenses": ["MIT"],
-        },
-    },
-    visibility = [],
-    deps = [
-        ":bitflags-2",
-        ":libc-0.2",
-        ":log-0.4",
-        ":netlink-packet-core-0.8",
-    ],
 )
 
 shims.http_archive(
@@ -22594,18 +22507,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "netlink-proto-0.12.2.crate",
-    sha256 = "93af8261786086024cd5e96e0a991dd65ced07bbf7c233a487bbc96b971d5539",
-    strip_prefix = "netlink-proto-0.12.2",
-    urls = ["https://static.crates.io/crates/netlink-proto/0.12.2/download"],
+    name = "netlink-proto-0.13.0.crate",
+    sha256 = "97e03ae6247c6cdb499e8f14e98c72b83954d85822b687056e3a21150b438f2b",
+    strip_prefix = "netlink-proto-0.13.0",
+    urls = ["https://static.crates.io/crates/netlink-proto/0.13.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "netlink-proto-0.12",
-    srcs = [":netlink-proto-0.12.2.crate"],
+    name = "netlink-proto-0.13",
+    srcs = [":netlink-proto-0.13.0.crate"],
     crate = "netlink_proto",
-    crate_root = "netlink-proto-0.12.2.crate/src/lib.rs",
+    crate_root = "netlink-proto-0.13.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -22614,7 +22527,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "netlink-proto",
-            "version": "0.12.2",
+            "version": "0.13.0",
             "licenses": ["MIT"],
         },
     },
@@ -22624,46 +22537,9 @@ third_party_rust.rust_library(
         ":futures-channel-0.3",
         ":futures-util-0.3",
         ":log-0.4",
-        ":netlink-packet-core-0.8",
-        ":netlink-sys-0.8",
+        ":netlink-packet-core-0.9",
+        ":netlink-sys-0.9",
         ":thiserror-2",
-    ],
-)
-
-shims.http_archive(
-    name = "netlink-sys-0.8.8.crate",
-    sha256 = "cd6c30ed10fa69cc491d491b85cc971f6bdeb8e7367b7cde2ee6cc878d583fae",
-    strip_prefix = "netlink-sys-0.8.8",
-    urls = ["https://static.crates.io/crates/netlink-sys/0.8.8/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "netlink-sys-0.8",
-    srcs = [":netlink-sys-0.8.8.crate"],
-    crate = "netlink_sys",
-    crate_root = "netlink-sys-0.8.8.crate/src/lib.rs",
-    edition = "2021",
-    features = [
-        "default",
-        "futures-util",
-        "tokio",
-        "tokio_socket",
-    ],
-    metadata = {
-        "third-party.metadata": {
-            "name": "netlink-sys",
-            "version": "0.8.8",
-            "licenses": ["MIT"],
-        },
-    },
-    visibility = [],
-    deps = [
-        ":bytes-1",
-        ":futures-util-0.3",
-        ":libc-0.2",
-        ":log-0.4",
-        ":tokio-1",
     ],
 )
 
@@ -22681,7 +22557,12 @@ third_party_rust.rust_library(
     crate = "netlink_sys",
     crate_root = "netlink-sys-0.9.0.crate/src/lib.rs",
     edition = "2021",
-    features = ["default"],
+    features = [
+        "default",
+        "futures-util",
+        "tokio",
+        "tokio_socket",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "netlink-sys",
@@ -22692,71 +22573,57 @@ third_party_rust.rust_library(
     visibility = [],
     deps = [
         ":bytes-1",
+        ":futures-util-0.3",
         ":libc-0.2",
         ":log-0.4",
+        ":tokio-1",
     ],
 )
 
 shims.http_archive(
-    name = "netwatch-0.19.3.crate",
-    sha256 = "39da9cad5f23aa43401f09497d3b280e51b5feba115d9ffbf38ca35d6ff95e96",
-    strip_prefix = "netwatch-0.19.3",
-    urls = ["https://static.crates.io/crates/netwatch/0.19.3/download"],
+    name = "netwatch-0.20.3.crate",
+    sha256 = "e3e277344dc7e07c1e91ed254bf5cbc944feb2ab523caa9a7067de21ac6a0c18",
+    strip_prefix = "netwatch-0.20.3",
+    urls = ["https://static.crates.io/crates/netwatch/0.20.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "netwatch-0.19",
-    srcs = [":netwatch-0.19.3.crate"],
+    name = "netwatch-0.20",
+    srcs = [":netwatch-0.20.3.crate"],
     crate = "netwatch",
-    crate_root = "netwatch-0.19.3.crate/src/lib.rs",
+    crate_root = "netwatch-0.20.3.crate/src/lib.rs",
     edition = "2024",
     env = {
-        "OUT_DIR": "$(location :netwatch-0.19-build-script-run[out_dir])",
+        "OUT_DIR": "$(location :netwatch-0.20-build-script-run[out_dir])",
     },
     metadata = {
         "third-party.metadata": {
             "name": "netwatch",
-            "version": "0.19.3",
+            "version": "0.20.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     platform = {
         "linux-arm64": dict(
             deps = [
-                ":netdev-0.46",
-                ":netlink-packet-core-0.8",
-                ":netlink-packet-route-0.31",
-                ":netlink-proto-0.12",
-                ":netlink-sys-0.8",
+                ":netlink-packet-core-0.9",
+                ":netlink-packet-route-0.33",
+                ":netlink-proto-0.13",
+                ":netlink-sys-0.9",
             ],
         ),
         "linux-x86_64": dict(
             deps = [
-                ":netdev-0.46",
-                ":netlink-packet-core-0.8",
-                ":netlink-packet-route-0.31",
-                ":netlink-proto-0.12",
-                ":netlink-sys-0.8",
-            ],
-        ),
-        "macos-arm64": dict(
-            deps = [
-                ":netdev-0.46",
-                ":objc2-core-foundation-0.3",
-                ":objc2-system-configuration-0.3",
-            ],
-        ),
-        "macos-x86_64": dict(
-            deps = [
-                ":netdev-0.46",
-                ":objc2-core-foundation-0.3",
-                ":objc2-system-configuration-0.3",
+                ":netlink-packet-core-0.9",
+                ":netlink-packet-route-0.33",
+                ":netlink-proto-0.13",
+                ":netlink-sys-0.9",
             ],
         ),
         "windows-gnu": dict(
             deps = [
-                ":netdev-0.45",
+                ":chrono-0.4",
                 ":serde-1",
                 ":windows-0.62",
                 ":windows-result-0.4",
@@ -22765,7 +22632,7 @@ third_party_rust.rust_library(
         ),
         "windows-msvc": dict(
             deps = [
-                ":netdev-0.45",
+                ":chrono-0.4",
                 ":serde-1",
                 ":windows-0.62",
                 ":windows-result-0.4",
@@ -22774,7 +22641,7 @@ third_party_rust.rust_library(
         ),
         "windows-msvc-arm64": dict(
             deps = [
-                ":netdev-0.45",
+                ":chrono-0.4",
                 ":serde-1",
                 ":windows-0.62",
                 ":windows-result-0.4",
@@ -22782,7 +22649,7 @@ third_party_rust.rust_library(
             ],
         ),
     },
-    rustc_flags = ["@$(location :netwatch-0.19-build-script-run[rustc_flags])"],
+    rustc_flags = ["@$(location :netwatch-0.20-build-script-run[rustc_flags])"],
     visibility = [],
     deps = [
         ":atomic-waker-1",
@@ -22793,10 +22660,10 @@ third_party_rust.rust_library(
         ":n0-error-1",
         ":n0-future-0.3",
         ":n0-watcher-1",
+        ":netdev-0.48",
         ":noq-udp-1",
         ":pin-project-lite-0.2",
         ":socket2-0.6",
-        ":time-0.3",
         ":tokio-1",
         ":tokio-util-0.7",
         ":tracing-0.1",
@@ -22804,15 +22671,15 @@ third_party_rust.rust_library(
 )
 
 third_party_rust.rust_binary(
-    name = "netwatch-0.19-build-script-build",
-    srcs = [":netwatch-0.19.3.crate"],
+    name = "netwatch-0.20-build-script-build",
+    srcs = [":netwatch-0.20.3.crate"],
     crate = "build_script_build",
-    crate_root = "netwatch-0.19.3.crate/build.rs",
+    crate_root = "netwatch-0.20.3.crate/build.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "netwatch",
-            "version": "0.19.3",
+            "version": "0.20.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -22821,10 +22688,10 @@ third_party_rust.rust_binary(
 )
 
 third_party_rust.buildscript_run(
-    name = "netwatch-0.19-build-script-run",
+    name = "netwatch-0.20-build-script-run",
     package_name = "netwatch",
-    buildscript_rule = ":netwatch-0.19-build-script-build",
-    version = "0.19.3",
+    buildscript_rule = ":netwatch-0.20-build-script-build",
+    version = "0.20.3",
 )
 
 shims.http_archive(
@@ -23229,18 +23096,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "noq-1.4.0.crate",
-    sha256 = "6249a065adc1edbc1704a95436f38dd60476064dbc3b7c47cf279e02d1590eb5",
-    strip_prefix = "noq-1.4.0",
-    urls = ["https://static.crates.io/crates/noq/1.4.0/download"],
+    name = "noq-1.7.0.crate",
+    sha256 = "89e91d0e85b20fd0d66cada5764e57c072812060005b731d4aa9513a11027753",
+    strip_prefix = "noq-1.7.0",
+    urls = ["https://static.crates.io/crates/noq/1.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "noq-1",
-    srcs = [":noq-1.4.0.crate"],
+    srcs = [":noq-1.7.0.crate"],
     crate = "noq",
-    crate_root = "noq-1.4.0.crate/src/lib.rs",
+    crate_root = "noq-1.7.0.crate/src/lib.rs",
     edition = "2024",
     env = {
         "OUT_DIR": "$(location :noq-1-build-script-run[out_dir])",
@@ -23252,7 +23119,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "noq",
-            "version": "1.4.0",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -23278,9 +23145,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "noq-1-build-script-build",
-    srcs = [":noq-1.4.0.crate"],
+    srcs = [":noq-1.7.0.crate"],
     crate = "build_script_build",
-    crate_root = "noq-1.4.0.crate/build.rs",
+    crate_root = "noq-1.7.0.crate/build.rs",
     edition = "2024",
     features = [
         "runtime-tokio",
@@ -23289,7 +23156,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "noq",
-            "version": "1.4.0",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -23305,34 +23172,34 @@ third_party_rust.buildscript_run(
         "runtime-tokio",
         "rustls",
     ],
-    version = "1.4.0",
+    version = "1.7.0",
 )
 
 shims.http_archive(
-    name = "noq-proto-1.4.0.crate",
-    sha256 = "c01a35be3ed37558c8db69554419f24eff8a63599b54f711bbe3863ec727c47d",
-    strip_prefix = "noq-proto-1.4.0",
-    urls = ["https://static.crates.io/crates/noq-proto/1.4.0/download"],
+    name = "noq-proto-1.7.0.crate",
+    sha256 = "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872",
+    strip_prefix = "noq-proto-1.7.0",
+    urls = ["https://static.crates.io/crates/noq-proto/1.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "noq-proto-1",
-    srcs = [":noq-proto-1.4.0.crate"],
+    srcs = [":noq-proto-1.7.0.crate"],
     crate = "noq_proto",
-    crate_root = "noq-proto-1.4.0.crate/src/lib.rs",
+    crate_root = "noq-proto-1.7.0.crate/src/lib.rs",
     edition = "2024",
     features = ["rustls"],
     metadata = {
         "third-party.metadata": {
             "name": "noq-proto",
-            "version": "1.4.0",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
-        ":aes-gcm-0.10",
+        ":aes-gcm-0.11",
         ":bytes-1",
         ":derive_more-2",
         ":enum-assoc-1",
@@ -23343,7 +23210,6 @@ third_party_rust.rust_library(
         ":rustc-hash-2",
         ":rustls-0.23",
         ":slab-0.4",
-        ":sorted-index-buffer-0.2",
         ":thiserror-2",
         ":tinyvec-1",
         ":tracing-0.1",
@@ -23351,18 +23217,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "noq-udp-1.4.0.crate",
-    sha256 = "8d0160422832eea1cc11c34be04ee6d5a046452b0b46cfb14695d55a1f24c954",
-    strip_prefix = "noq-udp-1.4.0",
-    urls = ["https://static.crates.io/crates/noq-udp/1.4.0/download"],
+    name = "noq-udp-1.7.0.crate",
+    sha256 = "644078bb3d5ba45fcc5319a86bef2edcfbfd513affa0ac0a4d81a0d7a9079684",
+    strip_prefix = "noq-udp-1.7.0",
+    urls = ["https://static.crates.io/crates/noq-udp/1.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "noq-udp-1",
-    srcs = [":noq-udp-1.4.0.crate"],
+    srcs = [":noq-udp-1.7.0.crate"],
     crate = "noq_udp",
-    crate_root = "noq-udp-1.4.0.crate/src/lib.rs",
+    crate_root = "noq-udp-1.7.0.crate/src/lib.rs",
     edition = "2024",
     env = {
         "OUT_DIR": "$(location :noq-udp-1-build-script-run[out_dir])",
@@ -23375,7 +23241,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "noq-udp",
-            "version": "1.4.0",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -23401,9 +23267,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "noq-udp-1-build-script-build",
-    srcs = [":noq-udp-1.4.0.crate"],
+    srcs = [":noq-udp-1.7.0.crate"],
     crate = "build_script_build",
-    crate_root = "noq-udp-1.4.0.crate/build.rs",
+    crate_root = "noq-udp-1.7.0.crate/build.rs",
     edition = "2024",
     features = [
         "default",
@@ -23413,7 +23279,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "noq-udp",
-            "version": "1.4.0",
+            "version": "1.7.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -23430,7 +23296,7 @@ third_party_rust.buildscript_run(
         "tracing",
         "tracing-log",
     ],
-    version = "1.4.0",
+    version = "1.7.0",
 )
 
 shims.http_archive(
@@ -25001,40 +24867,6 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "objc2-security-0.3.2.crate",
-    sha256 = "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a",
-    strip_prefix = "objc2-security-0.3.2",
-    urls = ["https://static.crates.io/crates/objc2-security/0.3.2/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "objc2-security-0.3",
-    srcs = [":objc2-security-0.3.2.crate"],
-    crate = "objc2_security",
-    crate_root = "objc2-security-0.3.2.crate/src/lib.rs",
-    edition = "2021",
-    features = [
-        "Authorization",
-        "bitflags",
-        "objc2",
-    ],
-    metadata = {
-        "third-party.metadata": {
-            "name": "objc2-security",
-            "version": "0.3.2",
-            "licenses": ["Zlib OR Apache-2.0 OR MIT"],
-        },
-    },
-    visibility = [],
-    deps = [
-        ":bitflags-2",
-        ":objc2-0.6",
-        ":objc2-core-foundation-0.3",
-    ],
-)
-
-shims.http_archive(
     name = "objc2-system-configuration-0.3.2.crate",
     sha256 = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396",
     strip_prefix = "objc2-system-configuration-0.3.2",
@@ -25049,28 +24881,13 @@ third_party_rust.rust_library(
     crate_root = "objc2-system-configuration-0.3.2.crate/src/lib.rs",
     edition = "2021",
     features = [
-        "CaptiveNetwork",
-        "DHCPClientPreferences",
         "SCDynamicStore",
-        "SCDynamicStoreCopyDHCPInfo",
         "SCDynamicStoreCopySpecific",
         "SCDynamicStoreKey",
-        "SCNetwork",
         "SCNetworkConfiguration",
-        "SCNetworkConnection",
-        "SCNetworkReachability",
         "SCPreferences",
-        "SCPreferencesPath",
-        "SCPreferencesSetSpecific",
         "SCSchemaDefinitions",
-        "alloc",
         "bitflags",
-        "default",
-        "dispatch2",
-        "libc",
-        "objc2",
-        "objc2-security",
-        "std",
     ],
     metadata = {
         "third-party.metadata": {
@@ -25082,11 +24899,7 @@ third_party_rust.rust_library(
     visibility = [],
     deps = [
         ":bitflags-2",
-        ":dispatch2-0.3",
-        ":libc-0.2",
-        ":objc2-0.6",
         ":objc2-core-foundation-0.3",
-        ":objc2-security-0.3",
     ],
 )
 
@@ -25416,30 +25229,6 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "once_cell_polyfill",
             "version": "1.70.2",
-            "licenses": ["MIT OR Apache-2.0"],
-        },
-    },
-    visibility = [],
-)
-
-shims.http_archive(
-    name = "opaque-debug-0.3.1.crate",
-    sha256 = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381",
-    strip_prefix = "opaque-debug-0.3.1",
-    urls = ["https://static.crates.io/crates/opaque-debug/0.3.1/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "opaque-debug-0.3",
-    srcs = [":opaque-debug-0.3.1.crate"],
-    crate = "opaque_debug",
-    crate_root = "opaque-debug-0.3.1.crate/src/lib.rs",
-    edition = "2018",
-    metadata = {
-        "third-party.metadata": {
-            "name": "opaque-debug",
-            "version": "0.3.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -27556,32 +27345,32 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "polyval-0.6.2.crate",
-    sha256 = "9d1fe60d06143b2430aa532c94cfe9e29783047f06c0d7fd359a9a51b729fa25",
-    strip_prefix = "polyval-0.6.2",
-    urls = ["https://static.crates.io/crates/polyval/0.6.2/download"],
+    name = "polyval-0.7.3.crate",
+    sha256 = "f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd",
+    strip_prefix = "polyval-0.7.3",
+    urls = ["https://static.crates.io/crates/polyval/0.7.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "polyval-0.6",
-    srcs = [":polyval-0.6.2.crate"],
+    name = "polyval-0.7",
+    srcs = [":polyval-0.7.3.crate"],
     crate = "polyval",
-    crate_root = "polyval-0.6.2.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "polyval-0.7.3.crate/src/lib.rs",
+    edition = "2024",
+    features = ["hazmat"],
     metadata = {
         "third-party.metadata": {
             "name": "polyval",
-            "version": "0.6.2",
+            "version": "0.7.3",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
     deps = [
-        ":cfg-if-1",
-        ":cpufeatures-0.2",
-        ":opaque-debug-0.3",
-        ":universal-hash-0.5",
+        ":cpubits-0.1",
+        ":cpufeatures-0.3",
+        ":universal-hash-0.6",
     ],
 )
 
@@ -27700,47 +27489,44 @@ third_party_rust.buildscript_run(
 )
 
 shims.http_archive(
-    name = "portmapper-0.19.3.crate",
-    sha256 = "ca97242f016e090a25330613bc2382aab65eb22f9149dbe84d8f8e711d49a530",
-    strip_prefix = "portmapper-0.19.3",
-    urls = ["https://static.crates.io/crates/portmapper/0.19.3/download"],
+    name = "portmapper-0.20.3.crate",
+    sha256 = "22ed50a148a024a1a11b0e3162ac9ddb5fd540fa43f6cc67ec21fb698dbb154a",
+    strip_prefix = "portmapper-0.20.3",
+    urls = ["https://static.crates.io/crates/portmapper/0.20.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "portmapper-0.19",
-    srcs = [":portmapper-0.19.3.crate"],
+    name = "portmapper-0.20",
+    srcs = [":portmapper-0.20.3.crate"],
     crate = "portmapper",
-    crate_root = "portmapper-0.19.3.crate/src/lib.rs",
+    crate_root = "portmapper-0.20.3.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "portmapper",
-            "version": "0.19.3",
+            "version": "0.20.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
-        ":base64-0.22",
         ":bytes-1",
         ":derive_more-2",
         ":hyper-util-0.1",
-        ":igd-next-0.17",
+        ":igd-next-0.18",
         ":iroh-metrics-1",
         ":libc-0.2",
         ":n0-error-1",
         ":n0-future-0.3",
-        ":netwatch-0.19",
+        ":netwatch-0.20",
         ":num_enum-0.7",
         ":rand-0.10",
         ":serde-1",
         ":smallvec-1",
         ":socket2-0.6",
-        ":time-0.3",
         ":tokio-1",
         ":tokio-util-0.7",
-        ":tower-layer-0.3",
         ":tracing-0.1",
         ":url-2",
     ],
@@ -33422,6 +33208,35 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "simple-dns-0.13.1.crate",
+    sha256 = "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7",
+    strip_prefix = "simple-dns-0.13.1",
+    urls = ["https://static.crates.io/crates/simple-dns/0.13.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "simple-dns-0.13",
+    srcs = [":simple-dns-0.13.1.crate"],
+    crate = "simple_dns",
+    crate_root = "simple-dns-0.13.1.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "simple-dns",
+            "version": "0.13.1",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":bitflags-2"],
+)
+
+shims.http_archive(
     name = "siphasher-1.0.4.crate",
     sha256 = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256",
     strip_prefix = "siphasher-1.0.4",
@@ -34092,30 +33907,6 @@ third_party_rust.rust_library(
         "windows-msvc-arm64": dict(
             deps = [":windows-sys-0.61"],
         ),
-    },
-    visibility = [],
-)
-
-shims.http_archive(
-    name = "sorted-index-buffer-0.2.1.crate",
-    sha256 = "ea06cc588e43c632923a55450401b8f25e628131571d4e1baea1bdfdb2b5ed06",
-    strip_prefix = "sorted-index-buffer-0.2.1",
-    urls = ["https://static.crates.io/crates/sorted-index-buffer/0.2.1/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "sorted-index-buffer-0.2",
-    srcs = [":sorted-index-buffer-0.2.1.crate"],
-    crate = "sorted_index_buffer",
-    crate_root = "sorted-index-buffer-0.2.1.crate/src/lib.rs",
-    edition = "2021",
-    metadata = {
-        "third-party.metadata": {
-            "name": "sorted-index-buffer",
-            "version": "0.2.1",
-            "licenses": ["MIT OR Apache-2.0"],
-        },
     },
     visibility = [],
 )
@@ -38683,31 +38474,31 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "universal-hash-0.5.1.crate",
-    sha256 = "fc1de2c688dc15305988b563c3854064043356019f97a4b46276fe734c4f07ea",
-    strip_prefix = "universal-hash-0.5.1",
-    urls = ["https://static.crates.io/crates/universal-hash/0.5.1/download"],
+    name = "universal-hash-0.6.1.crate",
+    sha256 = "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96",
+    strip_prefix = "universal-hash-0.6.1",
+    urls = ["https://static.crates.io/crates/universal-hash/0.6.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "universal-hash-0.5",
-    srcs = [":universal-hash-0.5.1.crate"],
+    name = "universal-hash-0.6",
+    srcs = [":universal-hash-0.6.1.crate"],
     crate = "universal_hash",
-    crate_root = "universal-hash-0.5.1.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "universal-hash-0.6.1.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "universal-hash",
-            "version": "0.5.1",
+            "version": "0.6.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
+    named_deps = {
+        "common": ":crypto-common-0.2",
+    },
     visibility = [],
-    deps = [
-        ":crypto-common-0.1",
-        ":subtle-2",
-    ],
+    deps = [":ctutils-0.4"],
 )
 
 shims.http_archive(

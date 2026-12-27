@@ -16,8 +16,7 @@ use std::time::Duration;
 
 use futures::stream::{BoxStream, StreamExt};
 use iroh::EndpointId;
-use iroh_gossip::api::{ApiError, GossipReceiver, GossipSender, GossipTopic};
-use iroh_gossip::{Gossip, TopicId};
+use iroh_gossip::{Gossip, GossipReceiver, GossipSender, GossipTopic, TopicId};
 
 use crate::{ANNOUNCE_INTERVAL, Announcer, Rendezvous, Topic};
 
@@ -41,7 +40,11 @@ impl Rendezvous {
     /// has finished; await [`Swarm::joined`] to wait for a first neighbor.
     /// The first member of a topic has nobody to join, so that wait lasts
     /// until someone else arrives.
-    pub async fn join_gossip(&self, gossip: &Gossip, topic: Topic) -> Result<Swarm, ApiError> {
+    pub async fn join_gossip(
+        &self,
+        gossip: &Gossip,
+        topic: Topic,
+    ) -> Result<Swarm, iroh_gossip::Error> {
         let announcer = self.spawn_announcer(topic.clone());
         let (sender, receiver) = gossip.subscribe(topic.gossip_id(), vec![]).await?.split();
         // The finder's own subscription, so it can watch neighbors come and
@@ -144,7 +147,7 @@ impl Swarm {
     }
 
     /// Waits for a first neighbor.
-    pub async fn joined(&mut self) -> Result<(), ApiError> {
+    pub async fn joined(&mut self) -> Result<(), iroh_gossip::Error> {
         self.receiver.joined().await
     }
 

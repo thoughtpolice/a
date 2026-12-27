@@ -230,7 +230,7 @@ async fn next_message(swarm: &mut Swarm) -> Vec<u8> {
     use futures::StreamExt;
     loop {
         match swarm.receiver().next().await {
-            Some(Ok(iroh_gossip::api::Event::Received(msg))) => return msg.content.to_vec(),
+            Some(Ok(iroh_gossip::Event::Received(msg))) => return msg.content.to_vec(),
             Some(Ok(_)) => continue,
             other => panic!("the swarm ended: {other:?}"),
         }
