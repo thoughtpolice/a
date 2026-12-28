@@ -20,6 +20,24 @@ taken by something else). The store defaults to `gonzo/store` under `$XDG_CACHE_
 
 [gha-action]: https://github.com/DeterminateSystems/magic-nix-cache/tree/main/gha-cache
 
+### The `node:` store
+
+`--store node:PATH` keeps the store another way, meant for machines that
+execute actions. Blobs are whole files under `PATH`, written once: the
+daemon's own worker lays out inputs from them by reflink, and its outputs
+are renamed into them, so `PATH` should be on a filesystem with reflinks
+(btrfs, XFS). Files that have been there for ten minutes
+(`--pack-after-secs`) are packed together into `PATH/cold`, and dropped
+once there are more than 100 GiB of them (`--hot-gib`). Packs are not
+deleted yet, whatever is in them has expired or not, so `PATH` only grows.
+
+It shares nothing with the other kind of store, and one of each can be
+served at once, on different ports:
+
+```bash
+buck2 run //src/gonzo -- serve --store node:$HOME/.cache/gonzo/node --address 127.0.0.1:8981
+```
+
 ## Execute actions
 
 The daemon also executes actions: it runs a worker for its own machine (one

@@ -21,12 +21,12 @@ use protos::google::bytestream::{WriteRequest, byte_stream_client::ByteStreamCli
 use sha2::{Digest as _, Sha256};
 use tonic::transport::{Channel, Endpoint};
 
-use crate::store::{CacheStore, CacheStoreSettings, StoreBackend};
+use crate::store::{CacheStore, CacheStoreSettings, Store, StoreBackend};
 
 /// A server on a free loopback port, stopped when this is dropped.
 struct Server {
     addr: SocketAddr,
-    store: Arc<CacheStore>,
+    store: Arc<dyn Store>,
     frontend: crate::reapi_grpc::Frontend,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
@@ -34,16 +34,18 @@ struct Server {
 
 impl Server {
     async fn start() -> Self {
+        let store = CacheStore::open(StoreBackend::Memory, CacheStoreSettings::default())
+            .await
+            .expect("open store");
+        Self::start_on(Arc::new(store)).await
+    }
+
+    async fn start_on(store: Arc<dyn Store>) -> Self {
         let _ = telemetry::init_metrics(&telemetry::OtelConfig::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind a free port");
         let addr = listener.local_addr().expect("local addr");
-        let store = Arc::new(
-            CacheStore::open(StoreBackend::Memory, CacheStoreSettings::default())
-                .await
-                .expect("open store"),
-        );
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let frontend = crate::reapi_grpc::Frontend {
             store: store.clone(),
@@ -212,7 +214,7 @@ async fn early_answers_do_not_cost_the_connection() {
     // Larger than a stream's flow-control window (8 MiB), so the client
     // cannot finish sending before the answer arrives.
     let data = Bytes::from(vec![0x5a; 32 << 20]);
-    gonzo_testing::put(&server.store, data.clone()).await;
+    gonzo_testing::put(&*server.store, data.clone()).await;
 
     let client = ByteStreamClient::new(server.channel().await);
     let messages = write_messages(&data, 1 << 20);
@@ -275,7 +277,7 @@ async fn get_tree_answers_over_grpc() {
     let root = Directory {
         directories: vec![DirectoryNode {
             name: "bin".into(),
-            digest: Some(gonzo_testing::put(&server.store, leaf.encode_to_vec()).await),
+            digest: Some(gonzo_testing::put(&*server.store, leaf.encode_to_vec()).await),
         }],
         ..Default::default()
     };
@@ -284,7 +286,7 @@ async fn get_tree_answers_over_grpc() {
     prost::encoding::encode_key(99, prost::encoding::WireType::Varint, &mut stored);
     prost::encoding::encode_varint(7, &mut stored);
     let request = GetTreeRequest {
-        root_digest: Some(gonzo_testing::put(&server.store, stored.clone()).await),
+        root_digest: Some(gonzo_testing::put(&*server.store, stored.clone()).await),
         ..Default::default()
     };
 
@@ -324,12 +326,31 @@ async fn get_tree_answers_over_grpc() {
 /// output comes back through the CAS.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn executes_actions_on_the_local_worker() {
+    execute_on_the_local_worker(Server::start().await, None).await;
+}
+
+/// The same, with a store whose files the worker shares.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn executes_actions_beside_a_node() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let mut options = node::Options::new(1 << 30);
+    options.index.database.disk_reserve_bytes = Some(0);
+    let node = node::Node::open(dir.path(), options).await.expect("open");
+    let server = Server::start_on(node.clone()).await;
+    execute_on_the_local_worker(server, Some(node.clone())).await;
+    // The input and the output are the node's own files, and the worker
+    // made no cache of its own.
+    assert_eq!(node.files().usage().dirty_files, 2);
+    node.close().await.expect("close");
+}
+
+async fn execute_on_the_local_worker(server: Server, node: Option<Arc<node::Node>>) {
     use protos::build::bazel::remote::execution::v2::{
-        Action, Command, Directory, GetCapabilitiesRequest, Platform,
+        Action, Command, Directory, FileNode, GetCapabilitiesRequest, Platform,
         capabilities_client::CapabilitiesClient, command::EnvironmentVariable,
     };
 
-    let server = Server::start().await;
+    let shares_files = node.is_some();
     let scratch = tempfile::tempdir().expect("scratch");
     let (handover_tx, handover) = accept::Handover::new();
     let (stop_serving, serving_stopped) = tokio::sync::oneshot::channel::<()>();
@@ -351,6 +372,7 @@ async fn executes_actions_on_the_local_worker() {
             cache_bytes: u64::MAX,
             default_timeout: std::time::Duration::from_secs(60),
             max_timeout: std::time::Duration::from_secs(60),
+            node,
         },
         handover_tx,
         async move {
@@ -367,8 +389,21 @@ async fn executes_actions_on_the_local_worker() {
         .into_inner();
     assert!(caps.execution_capabilities.expect("execution").exec_enabled);
 
+    let input = Bytes::from(vec![b'x'; 10_000]);
+    let root = Directory {
+        files: vec![FileNode {
+            name: "in.txt".into(),
+            digest: Some(gonzo_testing::put(&*server.store, input.clone()).await),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
     let command = Command {
-        arguments: vec!["sh".into(), "-c".into(), "echo hi > out.txt".into()],
+        arguments: vec![
+            "sh".into(),
+            "-c".into(),
+            "cat in.txt in.txt > out.txt".into(),
+        ],
         environment_variables: vec![EnvironmentVariable {
             name: "PATH".into(),
             value: "/usr/bin:/bin".into(),
@@ -377,22 +412,25 @@ async fn executes_actions_on_the_local_worker() {
         ..Default::default()
     };
     let action = Action {
-        command_digest: Some(gonzo_testing::put(&server.store, command.encode_to_vec()).await),
-        input_root_digest: Some(
-            gonzo_testing::put(&server.store, Directory::default().encode_to_vec()).await,
-        ),
+        command_digest: Some(gonzo_testing::put(&*server.store, command.encode_to_vec()).await),
+        input_root_digest: Some(gonzo_testing::put(&*server.store, root.encode_to_vec()).await),
         platform: Some(Platform {
             properties: worker::host_properties(),
         }),
         ..Default::default()
     };
-    let action_digest = gonzo_testing::put(&server.store, action.encode_to_vec()).await;
+    let action_digest = gonzo_testing::put(&*server.store, action.encode_to_vec()).await;
     let mut stream = gonzo_testing::execute(&channel, &action_digest).await;
     let (_, response) = gonzo_testing::completion(&mut stream).await;
     let result = response.result.expect("a result");
     assert_eq!(result.exit_code, 0);
     let out = result.output_files[0].digest.as_ref().expect("a digest");
-    assert_eq!(out.hash, hex::encode(Sha256::digest(b"hi\n")));
+    assert_eq!(
+        out.hash,
+        hex::encode(Sha256::digest([input.clone(), input].concat()))
+    );
+    let own_cache = scratch.path().join("worker/files");
+    assert_eq!(own_cache.exists(), !shares_files);
 
     let _ = stop_worker.send(());
     worker.await.expect("the worker stops");

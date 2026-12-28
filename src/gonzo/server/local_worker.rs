@@ -27,6 +27,8 @@ pub struct Settings {
     pub cache_bytes: u64,
     pub default_timeout: Duration,
     pub max_timeout: Duration,
+    /// The store, if it is one whose files the worker can share.
+    pub node: Option<Arc<node::Node>>,
 }
 
 /// A channel to the daemon whose worker routes are served on the other
@@ -54,7 +56,7 @@ pub fn spawn(
     handover: tokio::sync::mpsc::Sender<DuplexStream>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    let worker = worker::Worker::new(worker::Config {
+    let config = worker::Config {
         name: worker::host_name().unwrap_or_else(|| "local".to_string()),
         properties: worker::host_properties(),
         images: worker::host_images(),
@@ -63,7 +65,11 @@ pub fn spawn(
         cache_bytes: settings.cache_bytes,
         default_timeout: settings.default_timeout,
         max_timeout: settings.max_timeout,
-    })
+    };
+    let worker = match settings.node {
+        Some(node) => worker::Worker::beside(config, node.files().clone(), node),
+        None => worker::Worker::new(config),
+    }
     .with_context(|| {
         format!(
             "failed to start the local worker in {}",

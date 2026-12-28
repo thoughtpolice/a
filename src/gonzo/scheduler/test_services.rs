@@ -153,7 +153,7 @@ async fn an_action_runs_on_a_worker_and_its_result_is_cached() {
     assert_eq!(assign.action_digest.as_ref(), Some(&digest));
     assert_eq!(assign.command.unwrap().arguments, ["echo", "hi"]);
     // The worker uploads its outputs before reporting.
-    let stdout = put(&server.store, "hi\n").await;
+    let stdout = put(&*server.store, "hi\n").await;
     worker
         .finish(&assign.operation, exited(0, Some(stdout.clone())))
         .await;

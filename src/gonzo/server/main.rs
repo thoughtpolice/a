@@ -34,7 +34,9 @@ static GLOBAL_ALLOCATOR: Dial9Allocator<mimalloc::MiMalloc> =
 )]
 struct Cli {
     /// Storage backend: "memory", "file:///path/to/dir", a bare path, or
-    /// "s3://bucket[/prefix]" (configured via AWS_* environment variables).
+    /// "s3://bucket[/prefix]" (configured via AWS_* environment variables);
+    /// or "node:PATH", a store of whole files and packs in the directory
+    /// PATH, whose files the worker for this machine shares.
     /// Defaults to `gonzo/store` under $XDG_CACHE_HOME (or ~/.cache), which
     /// every checkout on the machine shares.
     #[arg(long, env = "GONZO_STORE", global = true)]
@@ -313,6 +315,18 @@ struct ServeArgs {
     #[arg(long, default_value_t = 20, env = "GONZO_WORKER_CACHE_GIB")]
     worker_cache_gib: u64,
 
+    /// `node:` stores only: most GiB of whole files to keep, which the
+    /// worker for this machine reads its inputs from (and so
+    /// --worker-cache-gib does not apply). A quarter of it may be waiting
+    /// to be packed.
+    #[arg(long, default_value_t = 100, env = "GONZO_HOT_GIB", value_parser = clap::value_parser!(u64).range(1..))]
+    hot_gib: u64,
+
+    /// `node:` stores only: how many seconds a file is kept only as a file
+    /// before it is packed.
+    #[arg(long, default_value_t = 600, env = "GONZO_PACK_AFTER_SECS")]
+    pack_after_secs: u64,
+
     /// How workers on other machines join, over iroh: by the six-word join
     /// code `gonzo code` prints, or the ticket `gonzo ticket` does. The
     /// daemon becomes reachable through iroh's relays and address lookup
@@ -521,6 +535,11 @@ impl Cli {
     }
 }
 
+/// The directory of a `node:PATH` store.
+fn node_dir(store: &str) -> Option<PathBuf> {
+    store.strip_prefix("node:").map(PathBuf::from)
+}
+
 /// Where the store lives when `--store` is not given: `gonzo/store` under
 /// the XDG cache directory, so that Buck in every checkout and workspace
 /// on the machine, and every agent, shares one store and one daemon.
@@ -634,8 +653,12 @@ enum Credential {
 /// Print the join ticket or code of the daemon serving the store, from its
 /// `daemon.json`.
 fn print_credential(cli: &Cli, which: Credential) -> Result<()> {
-    let store::StoreBackend::LocalFs(dir) = parse_backend(cli.store())? else {
-        anyhow::bail!("only a store on local disk records its daemon's ticket and code");
+    let dir = match node_dir(cli.store()) {
+        Some(dir) => dir,
+        None => match parse_backend(cli.store())? {
+            store::StoreBackend::LocalFs(dir) => dir,
+            _ => anyhow::bail!("only a store on local disk records its daemon's ticket and code"),
+        },
     };
     let info = daemon::running(&dir)
         .with_context(|| format!("no daemon is serving the store at {}", dir.display()))?;
@@ -718,6 +741,8 @@ mod parse_backend_tests {
             store::StoreBackend::LocalFs(path) if path.as_os_str() == "./relative",
         ));
         parse_backend("garbage").unwrap_err();
+        assert_eq!(node_dir("node:/var/cache"), Some("/var/cache".into()));
+        assert_eq!(node_dir("/var/cache"), None);
     }
 
     #[test]
@@ -945,6 +970,10 @@ async fn run_compactor(cli: &Cli) -> Result<()> {
     let otel_config = telemetry::OtelConfig::from_env_or(telemetry::SERVICE_NAME);
     telemetry::init_metrics(&otel_config)?;
 
+    anyhow::ensure!(
+        node_dir(cli.store()).is_none(),
+        "a node: store is compacted by the daemon that serves it"
+    );
     let backend = parse_backend(cli.store())?;
     let object_store =
         store::create_object_store(&backend).context("failed to create object store")?;
@@ -1049,13 +1078,19 @@ async fn run_server(
         "--max-concurrent-requests must be at least 1"
     );
 
-    let backend = parse_backend(cli.store())?;
-    let store_dir = backend.local_dir().map(PathBuf::from);
+    let node_dir = node_dir(cli.store());
+    let backend = match node_dir {
+        Some(_) => None,
+        None => Some(parse_backend(cli.store())?),
+    };
+    let store_dir = node_dir
+        .clone()
+        .or_else(|| backend.as_ref()?.local_dir().map(PathBuf::from));
     // Held until the server has stopped and the store is closed.
     // A throwaway store has no other writer, and an S3 store is fenced by
     // SlateDB alone.
-    let claim = backend
-        .local_dir()
+    let claim = store_dir
+        .as_deref()
         .map(daemon::StoreClaim::take)
         .transpose()?;
     let oci_credentials = match &args.oci_auth_file {
@@ -1095,10 +1130,23 @@ async fn run_server(
         manifest_cache_bytes: Some(args.manifest_cache_mib * MIB),
     };
 
-    let cache_store = store::CacheStore::open(backend, store_settings)
-        .await
-        .with_context(|| format!("failed to open cache store (backend: {:?})", cli.store()))?;
-    let cache_store = Arc::new(cache_store);
+    let (cache_store, node): (Arc<dyn store::Store>, _) = match (backend, &node_dir) {
+        (Some(backend), _) => {
+            let opened = store::CacheStore::open(backend, store_settings)
+                .await
+                .with_context(|| {
+                    format!("failed to open cache store (backend: {:?})", cli.store())
+                })?;
+            (Arc::new(opened), None)
+        }
+        (None, dir) => {
+            let dir = dir.as_ref().expect("a store is a backend or a node");
+            let node = node::Node::open(dir, node_options(cli, args, store_settings))
+                .await
+                .with_context(|| format!("failed to open the node in {}", dir.display()))?;
+            (node.clone(), Some(node))
+        }
+    };
 
     let address: std::net::SocketAddr = args.address.parse().with_context(|| {
         format!(
@@ -1263,6 +1311,7 @@ async fn run_server(
                 cache_bytes: args.worker_cache_gib * 1024 * MIB,
                 default_timeout: std::time::Duration::from_secs(args.action_timeout),
                 max_timeout: std::time::Duration::from_secs(args.max_action_timeout),
+                node,
             },
             handover_tx,
             stopped(),
@@ -1378,6 +1427,32 @@ async fn run_server(
     telemetry::shutdown_otel();
 
     result.map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// How to open a `node:` store. `store` is how the flags say to open the
+/// other kind, whose settings for its database suit the node's index too.
+fn node_options(cli: &Cli, args: &ServeArgs, store: store::CacheStoreSettings) -> node::Options {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let days = match cli.default_ttl_days {
+        // The index has no way to keep things forever; a century will do.
+        0 => 36_500,
+        days => u64::from(days),
+    };
+    let mut options = node::Options::new(args.hot_gib * GIB);
+    options.cool = std::time::Duration::from_secs(args.pack_after_secs);
+    options.name = worker::host_name().unwrap_or(options.name);
+    options.index.retention = std::time::Duration::from_secs(days * 24 * 60 * 60);
+    options.index.database = slatedb_utils::OpenOptions {
+        env_prefix: Some(store::SLATEDB_ENV_PREFIX.to_string()),
+        block_cache_bytes: store.block_cache_bytes,
+        meta_cache_bytes: store.meta_cache_bytes,
+        write_buffer_bytes: store.write_buffer_bytes,
+        metrics_recorder: store.metrics_recorder,
+        disk_reserve_bytes: store.disk_reserve_bytes,
+        max_write_wait: store.max_write_wait,
+        ..Default::default()
+    };
+    options
 }
 
 /// Write `address` to `path` by renaming a finished file into place, so a

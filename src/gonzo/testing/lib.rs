@@ -20,7 +20,7 @@ use protos::build::bazel::remote::execution::v2::{
 };
 use protos::google::bytestream::byte_stream_server::ByteStreamServer;
 use protos::google::longrunning::{Operation, operation};
-use storage::{CacheStore, CacheStoreSettings, Compression, ContentDigest, DigestFn, StoreBackend};
+use storage::{CacheStore, CacheStoreSettings, ContentDigest, DigestFn, Store, StoreBackend};
 
 /// Long enough for anything a test waits on to happen.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -77,7 +77,7 @@ impl Daemon {
 
     /// Store `data`, returning its SHA-256 digest.
     pub async fn put(&self, data: impl Into<Bytes>) -> Digest {
-        put(&self.store, data).await
+        put(&*self.store, data).await
     }
 
     pub async fn put_dir(&self, dir: &Directory) -> Digest {
@@ -108,7 +108,7 @@ impl Daemon {
 }
 
 /// Store `data` in `store`, returning its SHA-256 digest.
-pub async fn put(store: &CacheStore, data: impl Into<Bytes>) -> Digest {
+pub async fn put(store: &dyn Store, data: impl Into<Bytes>) -> Digest {
     let data = data.into();
     let cd = ContentDigest::compute(DigestFn::Sha256, &data);
     let digest = Digest {
@@ -116,7 +116,7 @@ pub async fn put(store: &CacheStore, data: impl Into<Bytes>) -> Digest {
         size_bytes: data.len() as i64,
     };
     store
-        .cas_put_blob(&cd, data, Compression::Identity)
+        .cas_put_verified_blobs(vec![(cd, data)])
         .await
         .expect("put");
     digest
