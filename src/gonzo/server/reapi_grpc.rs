@@ -16,7 +16,7 @@ use dial9::Dial9TokioHandle;
 use rustls_transport::TlsAccept;
 use tower::Layer;
 
-use crate::store::CacheStore;
+use crate::store::Store;
 
 use gonzo_protos::worker::v1::scheduler_server::SchedulerServer;
 use protos::google::bytestream::byte_stream_server::ByteStreamServer;
@@ -35,7 +35,7 @@ use protos::google::longrunning::operations_server::OperationsServer;
 /// The daemon's services, and the route table each kind of peer gets.
 #[derive(Clone)]
 pub struct Frontend {
-    pub store: Arc<CacheStore>,
+    pub store: Arc<dyn Store>,
     pub scheduler: scheduler::Scheduler,
     pub fetch_config: api::FetchConfig,
     pub handle: Dial9TokioHandle,
@@ -44,7 +44,8 @@ pub struct Frontend {
 impl Frontend {
     /// What clients and workers both use: the store's blobs.
     fn store_routes(&self) -> tonic::service::Routes {
-        tonic::service::Routes::new(CapabilitiesServer::new(api::CapabilitiesService::new(true)))
+        let capabilities = api::CapabilitiesService::new(true, self.store.chunked().is_some());
+        tonic::service::Routes::new(CapabilitiesServer::new(capabilities))
             .add_service(api::CasServer::new(
                 api::ContentAddressableStorageService::new(self.store.clone(), self.handle.clone()),
             ))

@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::future::Future;
-use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
 use tonic::Status;
 
-use storage::{CacheStore, ContentDigest, Digest, DigestFn, StoreError};
+use storage::{ContentDigest, Digest, DigestFn, Store, StoreError};
 
 /// Maximum total size for batch requests (4 MB).
 pub const MAX_BATCH_TOTAL_SIZE: i64 = 4_000_000;
@@ -29,9 +28,7 @@ pub fn store_error_to_status(e: StoreError) -> tonic::Status {
         StoreError::DiskFull { .. } | StoreError::Behind { .. } => {
             tonic::Status::resource_exhausted(e.to_string())
         }
-        StoreError::Database(_) if e.is_retryable() || e.is_closed() => {
-            tonic::Status::unavailable(e.to_string())
-        }
+        _ if e.is_retryable() || e.is_closed() => tonic::Status::unavailable(e.to_string()),
         _ => tonic::Status::internal(format!("storage error: {e}")),
     }
 }
@@ -249,12 +246,9 @@ where
 
 /// Fetch and reassemble a blob from its manifest and chunks.
 ///
-/// Thin wrapper around [`CacheStore::cas_get_blob`] that maps
+/// Thin wrapper around [`Store::cas_get_blob`] that maps
 /// [`StoreError`] to [`tonic::Status`].
-pub async fn get_blob(
-    store: &Arc<CacheStore>,
-    digest: &ContentDigest,
-) -> Result<Option<Bytes>, Status> {
+pub async fn get_blob(store: &dyn Store, digest: &ContentDigest) -> Result<Option<Bytes>, Status> {
     store
         .cas_get_blob(digest)
         .await

@@ -16,9 +16,7 @@ use protos::build::bazel::remote::asset::v1::{
 };
 use protos::build::bazel::remote::execution::v2::Digest;
 
-use storage::{
-    AssetEntry, CacheStore, Compression, ContentDigest, DigestFn, IncrementalHasher, unix_now_secs,
-};
+use storage::{AssetEntry, ContentDigest, DigestFn, IncrementalHasher, Store, unix_now_secs};
 
 use super::helpers::{
     http_fetch_status, instrumented_rpc, parse_and_validate_digest, qualifier, request_timeout,
@@ -140,7 +138,7 @@ fn secs_to_timestamp(secs: u64) -> Option<prost_types::Timestamp> {
 /// and directories from git repositories and OCI registries.
 #[derive(Clone)]
 pub struct FetchService {
-    store: Arc<CacheStore>,
+    store: Arc<dyn Store>,
     ssl_connector: SslConnector,
     handle: Dial9TokioHandle,
     config: Arc<FetchConfig>,
@@ -270,7 +268,7 @@ impl std::fmt::Debug for FetchService {
 }
 
 impl FetchService {
-    pub fn new(store: Arc<CacheStore>, handle: Dial9TokioHandle, config: FetchConfig) -> Self {
+    pub fn new(store: Arc<dyn Store>, handle: Dial9TokioHandle, config: FetchConfig) -> Self {
         Self {
             store,
             ssl_connector: fetch_http::build_ssl_connector(),
@@ -441,11 +439,7 @@ impl FetchService {
             };
             let (hash, size) = (hasher.finalize(), data.len() as i64);
             self.store
-                .cas_put_blob_prehashed(
-                    &ContentDigest::new(digest_fn, hash),
-                    data,
-                    Compression::Identity,
-                )
+                .cas_put_verified_blobs(vec![(ContentDigest::new(digest_fn, hash), data)])
                 .await
                 .map_err(store_error_to_status)?;
             Ok(Ok((hash, size)))
@@ -476,7 +470,7 @@ impl FetchService {
             let clone_options = self.config.git_clone_options();
             let clone = git_clone::fetch_git_directory(
                 &self.ssl_connector,
-                &self.store,
+                &*self.store,
                 uri,
                 qualifiers,
                 digest_fn,
@@ -522,8 +516,13 @@ impl FetchService {
                 &reference,
                 platform.cloned(),
             );
-            let fetched =
-                oci_image::fetch_image(&self.store, digest_fn, &repository, &reference.digest, uri);
+            let fetched = oci_image::fetch_image(
+                &*self.store,
+                digest_fn,
+                &repository,
+                &reference.digest,
+                uri,
+            );
             let stored = match fetched.await? {
                 Ok(stored) => stored,
                 Err(e) => return Ok(Err(e)),
@@ -572,7 +571,7 @@ impl FetchService {
                 self.registries
                     .open(&self.ssl_connector, &self.handle, &reference, None);
             let fetched = oci_image::fetch_blob(
-                &self.store,
+                &*self.store,
                 digest_fn,
                 &repository,
                 &reference,
@@ -908,11 +907,11 @@ impl fetch_server::Fetch for FetchService {
 
 #[derive(Debug, Clone)]
 pub struct PushService {
-    store: Arc<CacheStore>,
+    store: Arc<dyn Store>,
 }
 
 impl PushService {
-    pub fn new(store: Arc<CacheStore>) -> Self {
+    pub fn new(store: Arc<dyn Store>) -> Self {
         Self { store }
     }
 }

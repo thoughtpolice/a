@@ -8,7 +8,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use futures::{Stream, StreamExt as _};
-use prost::Message as _;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 
@@ -17,7 +16,7 @@ use gonzo_protos::worker::v1::{
 };
 use protos::build::bazel::remote::execution::v2::ExecuteResponse;
 use protos::google::rpc::Code;
-use storage::CacheStore;
+use storage::Store;
 
 use crate::scheduler::{Job, Scheduler, failure};
 
@@ -25,11 +24,11 @@ use crate::scheduler::{Job, Scheduler, failure};
 #[derive(Clone, Debug)]
 pub struct WorkerSessions {
     scheduler: Scheduler,
-    store: Arc<CacheStore>,
+    store: Arc<dyn Store>,
 }
 
 impl WorkerSessions {
-    pub fn new(scheduler: Scheduler, store: Arc<CacheStore>) -> Self {
+    pub fn new(scheduler: Scheduler, store: Arc<dyn Store>) -> Self {
         Self { scheduler, store }
     }
 }
@@ -68,7 +67,7 @@ impl scheduler_server::Scheduler for WorkerSessions {
                             failure(Code::Internal, "the worker reported no response")
                         });
                         if let Some(job) = scheduler.assigned(id, &finished.operation) {
-                            record(&store, &job, &response).await;
+                            record(&*store, &job, &response).await;
                         }
                         scheduler.finished(id, &finished.operation, response);
                     }
@@ -98,7 +97,7 @@ impl scheduler_server::Scheduler for WorkerSessions {
 ///
 /// Only the scheduler writes results that workers report, and only for the
 /// actions it gave them.
-async fn record(store: &CacheStore, job: &Job, response: &ExecuteResponse) {
+async fn record(store: &dyn Store, job: &Job, response: &ExecuteResponse) {
     let Some(result) = &response.result else {
         return;
     };
@@ -113,17 +112,11 @@ async fn record(store: &CacheStore, job: &Job, response: &ExecuteResponse) {
         return;
     };
     let hash = &job.action_digest.hash;
-    match api::outputs_stored(store, digest_fn, result).await {
-        Ok(true) => {
-            if let Err(e) = store.ac_put(&action, result.encode_to_vec().into()).await {
-                tracing::warn!(action = %hash, "failed to record the action's result: {e}");
-            }
-        }
+    match store.put_action_result(&action, result).await {
+        Ok(true) => {}
         Ok(false) => {
             tracing::warn!(action = %hash, "not caching a result whose outputs are not all stored");
         }
-        Err(status) => {
-            tracing::warn!(action = %hash, "failed to check the result's outputs: {status}");
-        }
+        Err(e) => tracing::warn!(action = %hash, "failed to record the action's result: {e}"),
     }
 }

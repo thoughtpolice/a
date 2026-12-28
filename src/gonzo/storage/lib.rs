@@ -4,11 +4,13 @@
 //! Content-addressable chunk storage backed by SlateDB with FastCDC chunking.
 
 mod action_results;
+mod chunk_reader;
 mod error;
 mod manifest;
 mod manifest_cache;
 mod presence;
 mod small_blobs;
+mod store;
 mod writer;
 
 // Re-export public API so the external interface is unchanged.
@@ -19,6 +21,7 @@ pub use manifest_cache::DEFAULT_MANIFEST_CACHE_BYTES;
 pub use reapi_cas::{Compression, StreamingDecompressor};
 pub use reapi_cas::{ContentDigest, Digest, DigestFn, IncrementalHasher, parse_digest_hash};
 pub use small_blobs::DEFAULT_SMALL_BLOB_CACHE_BYTES;
+pub use store::{BlobStream, BlobWriter, Store, named_blobs};
 pub use write_admission::DEFAULT_MAX_WRITE_WAIT;
 pub use write_admission::{default_reserve, filesystem_space};
 pub use writer::CasBlobWriter;
@@ -253,6 +256,8 @@ pub struct CacheStore {
     /// Blob manifests recently read, so reading the blob again skips the
     /// manifest's lookup.
     manifests: Option<manifest_cache::ManifestCache>,
+    /// The read-ahead budget every read of a blob's chunks shares, in KiB.
+    read_ahead: Arc<tokio::sync::Semaphore>,
 }
 
 /// A blob's manifest, as read, and what keeping the blob once its data is
@@ -434,6 +439,9 @@ impl CacheStore {
                     .manifest_cache_bytes
                     .unwrap_or(DEFAULT_MANIFEST_CACHE_BYTES),
             ),
+            read_ahead: Arc::new(tokio::sync::Semaphore::new(
+                chunk_reader::READ_AHEAD_BUDGET_KIB,
+            )),
         })
     }
 
@@ -1807,7 +1815,7 @@ impl AssetEntry {
 /// Canonical form: `"{uri}\0{q1_name}={q1_value}\0..."` with qualifiers sorted
 /// lexicographically by name. SHA-256 hashed into a fixed 32-byte key, then
 /// prefixed with `PREFIX_ASSET` and the digest function discriminator.
-fn asset_key(digest_fn: DigestFn, uri: &str, qualifiers: &[(String, String)]) -> [u8; 34] {
+pub fn asset_key(digest_fn: DigestFn, uri: &str, qualifiers: &[(String, String)]) -> [u8; 34] {
     let mut canonical = uri.to_string();
     let mut sorted_quals: Vec<(&String, &String)> =
         qualifiers.iter().map(|(n, v)| (n, v)).collect();

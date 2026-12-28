@@ -19,7 +19,7 @@ use protos::google::longrunning::{
     CancelOperationRequest, DeleteOperationRequest, GetOperationRequest, ListOperationsRequest,
     ListOperationsResponse, Operation, WaitOperationRequest, operation, operations_server,
 };
-use storage::{CacheStore, ContentDigest, DigestFn};
+use storage::{ContentDigest, DigestFn, Store};
 
 use crate::scheduler::{Job, Scheduler, Stage, Subscription};
 use reapi_exec::platform::Requirements;
@@ -34,11 +34,11 @@ type OperationStream = Pin<Box<dyn Stream<Item = Result<Operation, Status>> + Se
 #[derive(Clone, Debug)]
 pub struct ExecutionService {
     scheduler: Scheduler,
-    store: Arc<CacheStore>,
+    store: Arc<dyn Store>,
 }
 
 impl ExecutionService {
-    pub fn new(scheduler: Scheduler, store: Arc<CacheStore>) -> Self {
+    pub fn new(scheduler: Scheduler, store: Arc<dyn Store>) -> Self {
         Self { scheduler, store }
     }
 }
@@ -60,7 +60,7 @@ impl execution_server::Execution for ExecutionService {
             let action_digest = request.action_digest.expect("validated above");
 
             if !request.skip_cache_lookup
-                && let Some(result) = cached(&store, digest_fn, &action_cd).await?
+                && let Some(result) = cached(&*store, &action_cd).await?
             {
                 let name = format!("operations/{}", uuid::Uuid::new_v4());
                 let response = ExecuteResponse {
@@ -75,12 +75,12 @@ impl execution_server::Execution for ExecutionService {
                 return Ok(Response::new(stream));
             }
 
-            let action: Action = read(&store, digest_fn, &action_digest, "action").await?;
+            let action: Action = read(&*store, digest_fn, &action_digest, "action").await?;
             let command_digest = action
                 .command_digest
                 .clone()
                 .ok_or_else(|| Status::invalid_argument("the action names no command"))?;
-            let command: Command = read(&store, digest_fn, &command_digest, "command").await?;
+            let command: Command = read(&*store, digest_fn, &command_digest, "command").await?;
             let input_root = action
                 .input_root_digest
                 .as_ref()
@@ -129,29 +129,17 @@ impl execution_server::Execution for ExecutionService {
 
 /// The action's cached result, if it has one whose outputs are all still
 /// stored.
-async fn cached(
-    store: &CacheStore,
-    digest_fn: DigestFn,
-    action: &ContentDigest,
-) -> Result<Option<ActionResult>, Status> {
-    let Some(data) = store
-        .ac_get(action)
+async fn cached(store: &dyn Store, action: &ContentDigest) -> Result<Option<ActionResult>, Status> {
+    let data = store
+        .action_result(action)
         .await
-        .map_err(api::store_error_to_status)?
-    else {
-        return Ok(None);
-    };
-    let Ok(result) = ActionResult::decode(data.as_ref()) else {
-        return Ok(None);
-    };
-    Ok(api::outputs_stored(store, digest_fn, &result)
-        .await?
-        .then_some(result))
+        .map_err(api::store_error_to_status)?;
+    Ok(data.and_then(|data| ActionResult::decode(data).ok()))
 }
 
 /// Read and decode the `what` a digest names.
 async fn read<M: prost::Message + Default>(
-    store: &CacheStore,
+    store: &dyn Store,
     digest_fn: DigestFn,
     digest: &Digest,
     what: &str,

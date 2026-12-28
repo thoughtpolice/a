@@ -50,6 +50,15 @@ pub enum StoreError {
         waited.as_millis()
     )]
     Behind { waited: std::time::Duration },
+
+    /// Something went wrong that may not the next time, or on another
+    /// store.
+    #[error("{0}")]
+    Unavailable(String),
+
+    /// Something went wrong that will again.
+    #[error("{0}")]
+    Internal(String),
 }
 
 impl StoreError {
@@ -64,6 +73,7 @@ impl StoreError {
             StoreError::Database(e) => {
                 matches!(e.kind(), ErrorKind::Unavailable | ErrorKind::Transaction,)
             }
+            StoreError::Unavailable(_) => true,
             _ => false,
         }
     }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use dial9::Dial9TokioHandle;
-use futures::{StreamExt as _, TryStreamExt as _};
+use futures::StreamExt as _;
 use prost::Message;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::codegen::http;
@@ -19,8 +19,8 @@ use protos::build::bazel::remote::execution::v2::{
 };
 
 use storage::{
-    CPU_INLINE_BYTES, CacheStore, Compression, ContentDigest, DigestFn, MAX_BLOB_REASSEMBLE_SIZE,
-    MAX_MANIFEST_CHUNK_COUNT,
+    CPU_INLINE_BYTES, Compression, ContentDigest, DigestFn, MAX_BLOB_REASSEMBLE_SIZE,
+    MAX_MANIFEST_CHUNK_COUNT, Store,
 };
 
 use super::helpers::{
@@ -52,7 +52,7 @@ const MAX_REQUEST_SIZE: usize = {
 
 #[derive(Clone)]
 pub struct ContentAddressableStorageService {
-    store: Arc<CacheStore>,
+    store: Arc<dyn Store>,
     handle: Dial9TokioHandle,
 }
 
@@ -65,7 +65,7 @@ impl std::fmt::Debug for ContentAddressableStorageService {
 }
 
 impl ContentAddressableStorageService {
-    pub fn new(store: Arc<CacheStore>, handle: Dial9TokioHandle) -> Self {
+    pub fn new(store: Arc<dyn Store>, handle: Dial9TokioHandle) -> Self {
         Self { store, handle }
     }
 
@@ -98,7 +98,7 @@ impl ContentAddressableStorageService {
             // them all in memory first.
             let (tx, rx) = tokio::sync::mpsc::channel(8);
             handle.spawn(async move {
-                let result = stream_tree(&store, root_cd, digest_fn, &tx).await;
+                let result = stream_tree(&*store, root_cd, digest_fn, &tx).await;
                 if let Err(status) = result {
                     let _ = tx.send(Err(status)).await;
                 }
@@ -145,21 +145,17 @@ impl content_addressable_storage_server::ContentAddressableStorage
                 })
                 .collect::<Result<Vec<_>, tonic::Status>>()?;
 
-            let missing: Vec<_> = futures::stream::iter(parsed)
-                .map(move |(cd, proto_digest)| {
-                    let store = store.clone();
-                    async move {
-                        match store.cas_blob_fresh(&cd).await {
-                            Ok(false) => Ok(Some(proto_digest)),
-                            Ok(true) => Ok(None),
-                            Err(e) => Err(store_error_to_status(e)),
-                        }
-                    }
-                })
-                .buffered(64)
-                .try_filter_map(|opt| async { Ok(opt) })
-                .try_collect()
-                .await?;
+            let digests: Vec<_> = parsed.iter().map(|(cd, _)| *cd).collect();
+            let fresh = store
+                .cas_blobs_fresh(&digests)
+                .await
+                .map_err(store_error_to_status)?;
+            let missing: Vec<_> = parsed
+                .into_iter()
+                .zip(fresh)
+                .filter(|(_, fresh)| !fresh)
+                .map(|((_, proto_digest), _)| proto_digest)
+                .collect();
 
             let missing_count = missing.len() as i64;
             let hit_count = blob_count - missing_count;
@@ -369,7 +365,7 @@ impl content_addressable_storage_server::ContentAddressableStorage
                                 }
                             };
 
-                        match get_blob(&store, &cd).await {
+                        match get_blob(&*store, &cd).await {
                             Ok(Some(data)) => {
                                 let data_len = data.len() as u64;
                                 m.cache_hits.add(1, &[svc_attr.clone()]);
@@ -475,6 +471,8 @@ impl content_addressable_storage_server::ContentAddressableStorage
             // Each chunk is stored as a blob before it is named, so the
             // client can fetch the ones it lacks.
             let manifest = store
+                .chunked()
+                .ok_or_else(no_chunks)?
                 .cas_split_blob(&blob_cd)
                 .await
                 .map_err(store_error_to_status)?
@@ -509,6 +507,7 @@ impl content_addressable_storage_server::ContentAddressableStorage
             let inner = req.into_inner();
             let digest_fn = resolve_digest_function(inner.digest_function)?;
             let blob_cd = parse_and_validate_digest(&inner.blob_digest, digest_fn)?;
+            let chunked = store.chunked().ok_or_else(no_chunks)?;
             let chunk_digests = inner.chunk_digests;
             let blob_digest_proto = inner.blob_digest;
 
@@ -569,18 +568,15 @@ impl content_addressable_storage_server::ContentAddressableStorage
 
             // Fetch all chunks concurrently (up to 32 in-flight)
             let chunk_pairs: Vec<(ContentDigest, Bytes)> = futures::stream::iter(parsed)
-                .map(|(chunk_cd, hash_str)| {
-                    let store = store.clone();
-                    async move {
-                        let chunk_data = store
-                            .cas_get_chunk(&chunk_cd)
-                            .await
-                            .map_err(store_error_to_status)?
-                            .ok_or_else(|| {
-                                tonic::Status::not_found(format!("chunk not found: {}", hash_str))
-                            })?;
-                        Ok::<_, tonic::Status>((chunk_cd, chunk_data))
-                    }
+                .map(|(chunk_cd, hash_str)| async move {
+                    let chunk_data = chunked
+                        .cas_get_chunk(&chunk_cd)
+                        .await
+                        .map_err(store_error_to_status)?
+                        .ok_or_else(|| {
+                            tonic::Status::not_found(format!("chunk not found: {}", hash_str))
+                        })?;
+                    Ok::<_, tonic::Status>((chunk_cd, chunk_data))
                 })
                 .buffered(32)
                 .collect::<Vec<_>>()
@@ -603,7 +599,7 @@ impl content_addressable_storage_server::ContentAddressableStorage
             }
 
             // Splice via the storage layer (atomic verification + write)
-            store
+            chunked
                 .cas_splice_blob(&blob_cd, chunk_pairs, Compression::Identity)
                 .await
                 .map_err(store_error_to_status)?;
@@ -621,6 +617,12 @@ impl content_addressable_storage_server::ContentAddressableStorage
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+
+/// What a store that does not keep blobs in chunks answers SplitBlob and
+/// SpliceBlob, which its capabilities do not offer.
+fn no_chunks() -> tonic::Status {
+    tonic::Status::unimplemented("this store does not keep blobs in chunks")
+}
 
 /// Decompress one BatchUpdateBlobs upload and check it against its digest.
 /// Returns the digest as sent, for the response, and the blob or why it was
@@ -683,7 +685,7 @@ const TREE_PAGE_BYTES: usize = 1024 * 1024;
 /// its subdirectories' digests ([`DirectoryLinks`]), and neither decodes its
 /// files nor encodes it again.
 async fn stream_tree(
-    store: &Arc<CacheStore>,
+    store: &dyn Store,
     root: ContentDigest,
     digest_fn: DigestFn,
     tx: &tokio::sync::mpsc::Sender<Result<RawGetTreeResponse, tonic::Status>>,

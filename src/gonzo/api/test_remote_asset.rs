@@ -1438,7 +1438,7 @@ async fn fetching_an_oci_image_again_downloads_only_what_is_new() {
         let repository = registries.open(&ssl, &handle, &reference, None);
         let before = registry.requests();
         let stored = super::oci_image::fetch_image(
-            &store,
+            &*store,
             DigestFn::Sha256,
             &repository,
             &reference.digest,

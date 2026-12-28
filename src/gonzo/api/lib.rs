@@ -10,7 +10,7 @@ pub use helpers::{
 };
 
 mod action_cache;
-pub use action_cache::{ActionCacheService, outputs_stored};
+pub use action_cache::ActionCacheService;
 
 mod bytestream;
 pub use bytestream::ByteStreamService;

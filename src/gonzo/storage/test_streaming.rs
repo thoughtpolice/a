@@ -589,3 +589,47 @@ async fn a_written_ahead_blob_that_fails_verification_never_appears() {
     assert!(!store.cas_blob_exists(&claimed).await.unwrap());
     assert!(!store.cas_blob_exists(&actual).await.unwrap());
 }
+
+/// Reads share a read-ahead budget, but a stalled read cannot hold up
+/// another: each always has its next chunk in flight. Dropping a read gives
+/// its share back.
+#[tokio::test]
+async fn a_stalled_read_cannot_starve_another() {
+    use super::chunk_reader::ChunkReader;
+
+    let store = Arc::new(open_memory_store().await);
+    let data = Bytes::from(make_data(24 * 1024 * 1024));
+    let cd = ContentDigest::new(DigestFn::Sha256, sha256(&data));
+    store
+        .cas_put_blob(&cd, data.clone(), Compression::Identity)
+        .await
+        .unwrap();
+    let blob = Arc::new(store.cas_blob_chunks(&cd).await.unwrap().unwrap());
+    let chunks = blob.chunks().to_vec();
+    assert!(chunks.len() > 4, "{} chunks", chunks.len());
+
+    // Room for about two chunks ahead, server-wide.
+    let budget_kib = 4096;
+    let budget = Arc::new(tokio::sync::Semaphore::new(budget_kib));
+    let mut stalled = ChunkReader::new(store.clone(), blob.clone(), chunks.clone(), budget.clone());
+    let (first, _, first_share) = stalled.next().await.expect("a chunk");
+    first.unwrap();
+    assert!(
+        budget.available_permits() < budget_kib,
+        "the stalled read reads ahead"
+    );
+
+    let mut other = ChunkReader::new(store.clone(), blob, chunks, budget.clone());
+    let mut got = Vec::new();
+    while let Some((chunk, _, _share)) = other.next().await {
+        got.extend_from_slice(&chunk.unwrap());
+    }
+    assert_eq!(
+        got, data,
+        "the other read completes while the first is stalled"
+    );
+
+    drop(first_share);
+    drop(stalled);
+    assert_eq!(budget.available_permits(), budget_kib);
+}

@@ -22,12 +22,17 @@ use protos::build::bazel::semver::SemVer;
 #[derive(Debug, Default)]
 pub struct CapabilitiesService {
     exec_enabled: bool,
+    chunked: bool,
 }
 
 impl CapabilitiesService {
-    /// A server that executes actions too, when `exec_enabled`.
-    pub fn new(exec_enabled: bool) -> Self {
-        Self { exec_enabled }
+    /// A server that executes actions too, when `exec_enabled`, and can
+    /// split and splice blobs, when its store is `chunked`.
+    pub fn new(exec_enabled: bool, chunked: bool) -> Self {
+        Self {
+            exec_enabled,
+            chunked,
+        }
     }
 }
 
@@ -58,9 +63,9 @@ impl capabilities_server::Capabilities for CapabilitiesService {
             supported_batch_update_compressors: vec![Zstd.into()],
             supported_compressors: vec![Zstd.into()],
             max_cas_blob_size_bytes: storage::MAX_BLOB_REASSEMBLE_SIZE as i64,
-            split_blob_support: true,
-            splice_blob_support: true,
-            fast_cdc_2020_params: Some(FastCdc2020Params {
+            split_blob_support: self.chunked,
+            splice_blob_support: self.chunked,
+            fast_cdc_2020_params: self.chunked.then_some(FastCdc2020Params {
                 avg_chunk_size_bytes: 524288,
                 seed: 0,
             }),

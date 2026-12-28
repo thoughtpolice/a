@@ -12,9 +12,7 @@ use protos::google::bytestream::{
     WriteResponse, byte_stream_server,
 };
 
-use storage::{
-    BlobChunks, CacheStore, ChunkInfo, Compression, ContentDigest, MAX_BLOB_REASSEMBLE_SIZE,
-};
+use storage::{Compression, MAX_BLOB_REASSEMBLE_SIZE, Store};
 
 use super::helpers::{
     instrumented_rpc, parse_read_resource_name, parse_write_resource_name, store_error_to_status,
@@ -23,91 +21,17 @@ use super::helpers::{
 const READ_CHUNK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB
 
 /// Response messages a Read queues ahead of the client. Each can hold a
-/// different chunk in memory, so for a client that stops reading this (plus
-/// the chunks read ahead) is what it pins; reading ahead, not this queue,
-/// is what hides the store's latency.
+/// different piece in memory, so for a client that stops reading this (plus
+/// what the store reads ahead) is what it pins; reading ahead, not this
+/// queue, is what hides the store's latency.
 const READ_QUEUE_MESSAGES: usize = 4;
-
-/// Chunks a Read keeps in flight ahead of its client, at most.
-const READ_AHEAD_CHUNKS: usize = 8;
-
-/// Chunk data all Reads together may hold ahead of their clients (KiB).
-const READ_AHEAD_BUDGET_KIB: usize = 1 << 20;
-
-/// A chunk read, its size, and the share of the budget it holds until
-/// dropped.
-type ChunkRead = (
-    storage::Result<bytes::Bytes>,
-    u64,
-    Option<tokio::sync::OwnedSemaphorePermit>,
-);
-
-/// The chunks of one Read, in order, read ahead of the client.
-///
-/// Each Read always has its next chunk in flight; it reads further ahead
-/// (up to [`READ_AHEAD_CHUNKS`]) only with room in a budget all Reads
-/// share, returned once a chunk is handed on. Clients that stop reading
-/// cannot pin more than the budget between them (256 stalled readers of
-/// 64 MiB blobs held 10 GiB without it), and cannot hold up anyone else's
-/// Read either: at worst it reads one chunk at a time.
-pub(crate) struct ChunkReader {
-    store: Arc<CacheStore>,
-    blob: Arc<BlobChunks>,
-    chunks: std::iter::Peekable<std::vec::IntoIter<ChunkInfo>>,
-    in_flight: futures::stream::FuturesOrdered<futures::future::BoxFuture<'static, ChunkRead>>,
-    budget: Arc<tokio::sync::Semaphore>,
-}
-
-impl ChunkReader {
-    /// A reader of `chunks`, some of `blob`'s.
-    pub(crate) fn new(
-        store: Arc<CacheStore>,
-        blob: Arc<BlobChunks>,
-        chunks: Vec<ChunkInfo>,
-        budget: Arc<tokio::sync::Semaphore>,
-    ) -> Self {
-        Self {
-            store,
-            blob,
-            chunks: chunks.into_iter().peekable(),
-            in_flight: futures::stream::FuturesOrdered::new(),
-            budget,
-        }
-    }
-
-    pub(crate) async fn next(&mut self) -> Option<ChunkRead> {
-        while self.in_flight.len() < READ_AHEAD_CHUNKS {
-            let Some(&chunk) = self.chunks.peek() else {
-                break;
-            };
-            let size = chunk.size;
-            let share = if self.in_flight.is_empty() {
-                None
-            } else {
-                let kib = u32::try_from(size.div_ceil(1024)).unwrap_or(u32::MAX);
-                match self.budget.clone().try_acquire_many_owned(kib) {
-                    Ok(share) => Some(share),
-                    Err(_) => break,
-                }
-            };
-            self.chunks.next();
-            let (store, blob) = (self.store.clone(), self.blob.clone());
-            self.in_flight.push_back(Box::pin(async move {
-                (store.cas_read_chunk(&blob, chunk).await, size, share)
-            }));
-        }
-        self.in_flight.next().await
-    }
-}
 
 // ---------------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone)]
 pub struct ByteStreamService {
-    store: Arc<CacheStore>,
+    store: Arc<dyn Store>,
     handle: Dial9TokioHandle,
-    /// The read-ahead budget every Read shares, in KiB.
-    read_ahead: Arc<tokio::sync::Semaphore>,
 }
 
 impl std::fmt::Debug for ByteStreamService {
@@ -119,12 +43,8 @@ impl std::fmt::Debug for ByteStreamService {
 }
 
 impl ByteStreamService {
-    pub fn new(store: Arc<CacheStore>, handle: Dial9TokioHandle) -> Self {
-        Self {
-            store,
-            handle,
-            read_ahead: Arc::new(tokio::sync::Semaphore::new(READ_AHEAD_BUDGET_KIB)),
-        }
+    pub fn new(store: Arc<dyn Store>, handle: Dial9TokioHandle) -> Self {
+        Self { store, handle }
     }
 
     /// Process a sequence of write messages and store the resulting blob.
@@ -219,9 +139,7 @@ impl ByteStreamService {
             None
         };
 
-        let mut writer = self
-            .store
-            .cas_blob_writer(parsed.digest_fn, Compression::Identity);
+        let mut writer = self.store.cas_writer(parsed.digest_fn);
 
         wire_bytes = wire_bytes
             .checked_add(first.data.len() as i64)
@@ -301,7 +219,7 @@ impl ByteStreamService {
         }
 
         writer
-            .finalize_verified(&expected_cd)
+            .finish(Some(&expected_cd))
             .await
             .map_err(store_error_to_status)?;
 
@@ -351,7 +269,6 @@ impl byte_stream_server::ByteStream for ByteStreamService {
     ) -> Result<tonic::Response<Self::ReadStream>, tonic::Status> {
         let store = self.store.clone();
         let handle = self.handle.clone();
-        let read_ahead = self.read_ahead.clone();
         instrumented_rpc("bytestream.read", async move {
             let inner = req.into_inner();
             let parsed = parse_read_resource_name(&inner.resource_name)?;
@@ -396,150 +313,67 @@ impl byte_stream_server::ByteStream for ByteStreamService {
                 .map_err(|e| tonic::Status::invalid_argument(e.to_string()))?
                 .content(parsed.digest_fn);
 
-            let blob = store
-                .cas_blob_chunks(&cd)
+            let offset = inner.read_offset as u64;
+            let (size, mut pieces) = store
+                .cas_read_blob(&cd, offset)
                 .await
                 .map_err(store_error_to_status)?
                 .ok_or_else(|| tonic::Status::not_found("blob not found"))?;
-
-            let total_blob_size: u64 = blob.chunks().iter().map(|ci| ci.size).sum();
-            if inner.read_offset as u64 > total_blob_size {
+            if offset > size {
                 return Err(tonic::Status::out_of_range(format!(
-                    "read_offset {} exceeds blob size {total_blob_size}",
-                    inner.read_offset,
+                    "read_offset {offset} exceeds blob size {size}",
                 )));
             }
-
-            let offset = inner.read_offset as usize;
-            let limit = if inner.read_limit > 0 {
+            let mut remaining = if inner.read_limit > 0 {
                 inner.read_limit as usize
             } else {
                 usize::MAX
             };
 
-            let chunks = blob.chunks().to_vec();
-            let blob = Arc::new(blob);
             let compressor = parsed.compressor;
             let (tx, rx) = tokio::sync::mpsc::channel(READ_QUEUE_MESSAGES);
-            let read_ahead = read_ahead.clone();
 
             handle.spawn(async move {
-                let m = telemetry::metrics();
-                let svc_attr = telemetry::KeyValue::new("service", "bytestream");
+                let mut total_read: u64 = 0;
+                while remaining > 0
+                    && let Some(piece) = pieces.next().await
+                {
+                    let mut piece = match piece {
+                        Ok(piece) => piece,
+                        Err(e) => {
+                            let _ = tx.send(Err(store_error_to_status(e))).await;
+                            return;
+                        }
+                    };
+                    piece.truncate(remaining);
+                    remaining -= piece.len();
+                    total_read += piece.len() as u64;
 
-                if compressor != Compression::Identity {
-                    // Stream compressed reads per-chunk: compress each chunk
-                    // independently and send compressed frames. Zstd frames are
-                    // concatenable so the client decoder handles multi-frame
-                    // streams transparently. Peak memory is O(prefetch * max_chunk)
-                    // instead of O(blob).
-                    let mut total_read: u64 = 0;
-                    let mut chunks = ChunkReader::new(store, blob, chunks, read_ahead);
-
-                    while let Some((result, _chunk_size, _ahead)) = chunks.next().await {
-                        let chunk_data = match result {
-                            Ok(d) => d,
+                    // Each piece is a zstd frame of its own. Frames may be
+                    // concatenated, so clients read them as one stream, and
+                    // no more than a few pieces are in memory at once.
+                    if compressor != Compression::Identity {
+                        piece = match compressor.compress_async(piece).await {
+                            Ok(compressed) => compressed,
                             Err(e) => {
-                                let _ = tx.send(Err(store_error_to_status(e))).await;
+                                let status =
+                                    tonic::Status::internal(format!("compression error: {e}"));
+                                let _ = tx.send(Err(status)).await;
                                 return;
                             }
                         };
-                        total_read += chunk_data.len() as u64;
-
-                        let compressed = match compressor.compress_async(chunk_data).await {
-                            Ok(c) => c,
-                            Err(e) => {
-                                let _ = tx
-                                    .send(Err(tonic::Status::internal(format!(
-                                        "compression error: {e}"
-                                    ))))
-                                    .await;
-                                return;
-                            }
-                        };
-
-                        let mut pos = 0;
-                        while pos < compressed.len() {
-                            let end = (pos + READ_CHUNK_SIZE).min(compressed.len());
-                            let chunk = compressed.slice(pos..end);
-                            if tx.send(Ok(ReadResponse { data: chunk })).await.is_err() {
-                                return;
-                            }
-                            pos = end;
+                    }
+                    while !piece.is_empty() {
+                        let data = piece.split_to(piece.len().min(READ_CHUNK_SIZE));
+                        if tx.send(Ok(ReadResponse { data })).await.is_err() {
+                            return;
                         }
                     }
-
-                    m.bytes_read.add(total_read, &[svc_attr]);
-                } else {
-                    // Skip chunks entirely before read_offset to avoid
-                    // unnecessary fetches, then read the rest ahead.
-                    let mut pre_skip_pos: usize = 0;
-                    let relevant_chunks: Vec<_> = chunks
-                        .into_iter()
-                        .filter(|chunk| {
-                            if let Some(end) = pre_skip_pos.checked_add(chunk.size as usize) {
-                                if end <= offset {
-                                    pre_skip_pos = end;
-                                    return false;
-                                }
-                            }
-                            true
-                        })
-                        .collect();
-                    let mut global_pos = pre_skip_pos;
-                    let mut bytes_remaining = limit;
-                    let mut total_sent: u64 = 0;
-
-                    let mut chunks = ChunkReader::new(store, blob, relevant_chunks, read_ahead);
-
-                    while let Some((result, chunk_size, _ahead)) = chunks.next().await {
-                        let chunk_end = match global_pos.checked_add(chunk_size as usize) {
-                            Some(v) => v,
-                            None => {
-                                let _ = tx
-                                    .send(Err(tonic::Status::internal("chunk offset overflow")))
-                                    .await;
-                                return;
-                            }
-                        };
-
-                        let chunk_data = match result {
-                            Ok(d) => d,
-                            Err(e) => {
-                                let _ = tx.send(Err(store_error_to_status(e))).await;
-                                return;
-                            }
-                        };
-
-                        let skip = if global_pos < offset {
-                            (offset - global_pos).min(chunk_data.len())
-                        } else {
-                            0
-                        };
-                        let usable = chunk_data.len().saturating_sub(skip).min(bytes_remaining);
-                        let usable_end = skip + usable;
-                        let to_send = usable;
-
-                        let mut pos = skip;
-                        while pos < usable_end {
-                            let end = (pos + READ_CHUNK_SIZE).min(usable_end);
-                            let sub = chunk_data.slice(pos..end);
-                            if tx.send(Ok(ReadResponse { data: sub })).await.is_err() {
-                                return;
-                            }
-                            pos = end;
-                        }
-
-                        total_sent += to_send as u64;
-                        bytes_remaining -= to_send;
-                        if bytes_remaining == 0 {
-                            break;
-                        }
-                        global_pos = chunk_end;
-                    }
-
-                    m.bytes_read.add(total_sent, &[svc_attr]);
                 }
+                telemetry::metrics().bytes_read.add(
+                    total_read,
+                    &[telemetry::KeyValue::new("service", "bytestream")],
+                );
             });
 
             Ok(tonic::Response::new(ReceiverStream::new(rx)))

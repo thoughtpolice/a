@@ -1369,7 +1369,7 @@ async fn capabilities_reports_blob_size_limit() {
     use protos::build::bazel::remote::execution::v2::capabilities_server::Capabilities;
 
     ensure_telemetry();
-    let caps_svc = super::capabilities::CapabilitiesService::default();
+    let caps_svc = super::capabilities::CapabilitiesService::new(false, true);
     let resp = caps_svc
         .get_capabilities(tonic::Request::new(
             protos::build::bazel::remote::execution::v2::GetCapabilitiesRequest {

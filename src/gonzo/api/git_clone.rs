@@ -50,7 +50,7 @@ use fetch_git::tree::GitTreeEntry;
 use fetch_git::{CloneOptions, GitFetchError};
 use futures::stream::TryStreamExt as _;
 
-use storage::{CacheStore, ContentDigest, DigestFn};
+use storage::{ContentDigest, DigestFn, Store};
 
 use super::helpers::{http_status_code, qualifier, rpc_status};
 
@@ -448,7 +448,7 @@ struct UploadCounts {
 /// Store every batch `rx` delivers, `uploads` at a time, until every sender
 /// is gone.
 async fn upload_batches(
-    store: &CacheStore,
+    store: &dyn Store,
     mut rx: tokio::sync::mpsc::Receiver<Batch>,
     uploads: usize,
     counts: &UploadCounts,
@@ -476,7 +476,7 @@ async fn upload_batches(
 /// Store `writes` in one batch, leaving out those already stored with
 /// enough TTL left, and record the digest of every git blob among them.
 async fn upload(
-    store: &CacheStore,
+    store: &dyn Store,
     writes: Vec<CasWrite>,
     counts: &UploadCounts,
 ) -> storage::Result<()> {
@@ -494,7 +494,7 @@ async fn upload(
 /// The digests of those `files` that earlier ingests recorded as stored,
 /// with enough TTL left that they need no decoding, hashing, or writing.
 async fn known_blobs(
-    store: &CacheStore,
+    store: &dyn Store,
     digest_fn: DigestFn,
     files: &[[u8; 20]],
 ) -> Result<HashMap<[u8; 20], ([u8; 32], i64)>, GitCloneError> {
@@ -549,7 +549,7 @@ struct ConvertStats {
 /// stored.
 async fn convert_tree(
     pack: Arc<GitPack>,
-    store: &CacheStore,
+    store: &dyn Store,
     tree_sha: [u8; 20],
     digest_fn: DigestFn,
     settings: ConvertSettings,
@@ -848,7 +848,7 @@ fn store_directories(
 /// where the pack spools and how many threads indexing and conversion use.
 pub(super) async fn fetch_git_directory(
     ssl_connector: &SslConnector,
-    store: &Arc<CacheStore>,
+    store: &dyn Store,
     uri: &str,
     qualifiers: &[(String, String)],
     digest_fn: DigestFn,
@@ -926,7 +926,7 @@ pub(super) async fn fetch_git_directory(
 mod tests {
     use super::*;
     use crate::test_helpers::make_store;
-    use storage::Compression;
+    use storage::{CacheStore, Compression};
 
     // --- is_git_uri ---
 
@@ -1064,7 +1064,7 @@ mod tests {
     /// Convert `tree_sha` with the default settings on four threads.
     async fn convert(
         pack: Arc<GitPack>,
-        store: &Arc<CacheStore>,
+        store: &CacheStore,
         tree_sha: [u8; 20],
     ) -> Result<([u8; 32], i64), GitCloneError> {
         convert_tree(
@@ -1574,7 +1574,7 @@ mod tests {
         };
         let ((root_hash, _), _) = tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            convert_tree(pack, &store, tree_sha, digest_fn, settings),
+            convert_tree(pack, &*store, tree_sha, digest_fn, settings),
         )
         .await
         .expect("conversion finished")
@@ -1795,7 +1795,7 @@ mod tests {
             batch_bytes: 64,
             ..ConvertSettings::new(4)
         };
-        let ((root_hash, _), _) = convert_tree(pack, &store, root_sha, digest_fn, settings)
+        let ((root_hash, _), _) = convert_tree(pack, &*store, root_sha, digest_fn, settings)
             .await
             .unwrap();
 

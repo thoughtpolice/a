@@ -40,9 +40,7 @@ use prost::Message as _;
 
 use protos::build::bazel::remote::execution::v2::{Digest, Directory, DirectoryNode, FileNode};
 
-use storage::{
-    CPU_INLINE_BYTES, CacheStore, Compression, ContentDigest, DigestFn, parse_digest_hash,
-};
+use storage::{CPU_INLINE_BYTES, ContentDigest, DigestFn, Store, parse_digest_hash};
 
 use super::helpers::{http_fetch_status, rpc_status, store_error_to_status};
 
@@ -149,7 +147,7 @@ fn split<T>(result: Result<T, Failure>) -> Result<Result<T, OciFetchError>, toni
 /// under an `index.json` that names it `ref_name`. The inner error is the
 /// registry's; the outer one, the store's.
 pub(super) async fn fetch_image(
-    store: &CacheStore,
+    store: &dyn Store,
     digest_fn: DigestFn,
     repository: &Repository<'_>,
     digest: &str,
@@ -159,7 +157,7 @@ pub(super) async fn fetch_image(
 }
 
 async fn fetch_and_store(
-    store: &CacheStore,
+    store: &dyn Store,
     digest_fn: DigestFn,
     repository: &Repository<'_>,
     digest: &str,
@@ -221,7 +219,7 @@ async fn fetch_and_store(
 /// Store one layer, downloading it unless it is already stored with enough
 /// TTL left. Returns its CAS digest, and whether it was downloaded.
 async fn store_layer(
-    store: &CacheStore,
+    store: &dyn Store,
     digest_fn: DigestFn,
     repository: &Repository<'_>,
     layer: &Descriptor,
@@ -246,7 +244,7 @@ async fn store_layer(
 /// checksums. Returns the CAS digest and size. The inner error is the
 /// registry's; the outer one, the store's.
 pub(super) async fn fetch_blob(
-    store: &CacheStore,
+    store: &dyn Store,
     digest_fn: DigestFn,
     repository: &Repository<'_>,
     reference: &OciReference,
@@ -265,24 +263,23 @@ pub(super) async fn fetch_blob(
 /// once its OCI digest, `sri`, and `expected` (its CAS digest, when that is
 /// known beforehand) all check out. Returns its CAS digest and size.
 async fn write_blob(
-    store: &CacheStore,
+    store: &dyn Store,
     digest_fn: DigestFn,
     mut blob: BlobReader,
     expected: Option<ContentDigest>,
     mut sri: SriVerifier<'_>,
 ) -> Result<(ContentDigest, u64), Failure> {
-    let mut writer = store.cas_blob_writer(digest_fn, Compression::Identity);
+    let mut writer = store.cas_writer(digest_fn);
     while let Some(piece) = blob.next().await? {
         sri.update(&piece);
         writer.write(&piece).await.map_err(store_error_to_status)?;
     }
     sri.finish()
         .map_err(|e| OciFetchError::Http(HttpFetchError::IntegrityMismatch(e)))?;
-    let (digest, size) = match expected {
-        Some(expected) => writer.finalize_verified(&expected).await,
-        None => writer.finalize().await,
-    }
-    .map_err(store_error_to_status)?;
+    let (digest, size) = writer
+        .finish(expected.as_ref())
+        .await
+        .map_err(store_error_to_status)?;
     Ok((digest, size as u64))
 }
 
