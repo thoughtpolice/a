@@ -18,7 +18,9 @@ use protos::build::bazel::remote::execution::v2::{
 };
 use reapi_cas::{Digest, DigestFn};
 
-use reapi_client::{Blob, Cas};
+use reapi_client::Blob;
+
+use crate::Blobs;
 
 /// What an action produced, as an `ActionResult` names it.
 #[derive(Debug, Default)]
@@ -77,7 +79,7 @@ pub fn prepare(command: &Command, working_directory: &Path) -> Result<()> {
 /// as an output directory; likewise a file found where a directory was
 /// expected is reported as a file.
 pub async fn upload<const N: usize>(
-    cas: &Cas,
+    cas: &dyn Blobs,
     function: DigestFn,
     outputs: Vec<String>,
     working_directory: &Path,
@@ -263,7 +265,7 @@ impl Uploads {
     }
 
     /// Upload whichever of these the CAS does not have yet.
-    async fn send(self, cas: &Cas, function: DigestFn) -> Result<()> {
+    async fn send(self, cas: &dyn Blobs, function: DigestFn) -> Result<()> {
         let mut all = HashSet::new();
         let digests: Vec<Digest> = self
             .0
@@ -281,6 +283,6 @@ impl Uploads {
             .into_iter()
             .filter(|(digest, _)| missing.remove(digest))
             .collect();
-        Ok(cas.write_blobs(function, blobs).await?)
+        cas.write_blobs(function, blobs).await
     }
 }

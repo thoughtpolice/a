@@ -21,7 +21,7 @@ use reapi_cas::{Digest, DigestFn};
 
 use reflink_cache::FileCache;
 
-use reapi_client::Cas;
+use crate::Blobs;
 
 /// Directories kept in memory.
 const DIRECTORY_CACHE_ENTRIES: usize = 100_000;
@@ -46,7 +46,7 @@ impl Inputs {
     /// Lay out the tree rooted at `root` in `dest`, an empty directory.
     pub async fn materialize(
         &self,
-        cas: &Cas,
+        cas: &dyn Blobs,
         function: DigestFn,
         root: &Digest,
         dest: &Path,
@@ -69,7 +69,7 @@ impl Inputs {
     }
 
     /// Every directory of the tree rooted at `root`.
-    async fn tree(&self, cas: &Cas, function: DigestFn, root: &Digest) -> Result<Tree> {
+    async fn tree(&self, cas: &dyn Blobs, function: DigestFn, root: &Digest) -> Result<Tree> {
         let mut tree = Tree::new();
         let mut level = vec![*root];
         while !level.is_empty() {
@@ -143,7 +143,7 @@ fn lay_out(
 }
 
 /// The CAS, as the [`FileCache`] fetches from it.
-struct FromCas<'a>(&'a Cas);
+struct FromCas<'a>(&'a dyn Blobs);
 
 impl reflink_cache::Fetch for FromCas<'_> {
     async fn fetch_to_files(
@@ -151,7 +151,7 @@ impl reflink_cache::Fetch for FromCas<'_> {
         function: DigestFn,
         blobs: Vec<(Digest, PathBuf)>,
     ) -> Result<()> {
-        Ok(self.0.read_to_files(function, blobs).await?)
+        self.0.read_to_files(function, blobs).await
     }
 }
 

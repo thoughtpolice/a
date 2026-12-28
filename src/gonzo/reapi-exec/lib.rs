@@ -11,14 +11,17 @@
 //! - [`outputs`]: preparing for an action's outputs, then collecting and
 //!   uploading what it produced.
 //!
-//! The CAS is `reapi_client`'s [`Cas`], which moves many blobs at once,
-//! batched or streamed by size. Digests are [`reapi_cas::Digest`]s,
+//! The CAS is any [`Blobs`]: `reapi_client`'s [`Cas`], which moves many
+//! blobs at once, batched or streamed by size, or a store on the worker's
+//! own machine. Digests are [`reapi_cas::Digest`]s,
 //! converted to and from the protos at the edges.
 
+mod blobs;
 pub mod inputs;
 pub mod outputs;
 pub mod platform;
 
+pub use blobs::Blobs;
 pub use reapi_client::{Blob, Cas};
 
 /// The blobs an operation found missing from the CAS, if that is why it

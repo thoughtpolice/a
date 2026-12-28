@@ -10,6 +10,7 @@ DEPS = [
     "//src/crates/reapi-protos:protos",
     "//src/gonzo/reflink-cache",
     "third-party//rust:anyhow",
+    "third-party//rust:async-trait",
     "third-party//rust:bytes",
     "third-party//rust:prost",
     "third-party//rust:quick_cache",

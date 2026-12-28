@@ -27,7 +27,7 @@ use protos::google::rpc::{Code, Status};
 use hermetic_run::{self as runner, Cgroups, EmptyRoot, Outcome, SpawnError};
 
 use reapi_cas::{Digest, DigestFn};
-use reapi_exec::{Cas, Inputs, outputs};
+use reapi_exec::{Blobs, Cas, Inputs, outputs};
 use reflink_cache::FileCache;
 
 /// How a worker presents itself and runs actions.
@@ -157,6 +157,8 @@ pub fn host_properties() -> Vec<Property> {
 pub struct Worker {
     config: Config,
     inputs: Inputs,
+    /// Where blobs are, if not in the scheduler's CAS.
+    blobs: Option<Arc<dyn Blobs>>,
     builds: PathBuf,
     next_build: AtomicU64,
     /// Where actions' cgroups go, if the worker can make them.
@@ -169,6 +171,18 @@ impl Worker {
     /// A worker as `config` says. Claims `config.dir`, clearing out
     /// anything an earlier worker left mid-action.
     pub fn new(config: Config) -> Result<Self> {
+        Self::open(config, None)
+    }
+
+    /// A worker on the same machine as the store its blobs are in: it lays
+    /// out inputs from the store's own `files` rather than from a cache of
+    /// its own, and gives `blobs` its outputs. `config.dir` should be on
+    /// the filesystem `files` is, so that neither copies.
+    pub fn beside(config: Config, files: Arc<FileCache>, blobs: Arc<dyn Blobs>) -> Result<Self> {
+        Self::open(config, Some((files, blobs)))
+    }
+
+    fn open(config: Config, store: Option<(Arc<FileCache>, Arc<dyn Blobs>)>) -> Result<Self> {
         std::fs::create_dir_all(&config.dir)
             .with_context(|| format!("creating {}", config.dir.display()))?;
         let lock = std::fs::File::options()
@@ -188,10 +202,13 @@ impl Worker {
             remove_tree(&builds).with_context(|| format!("clearing {}", builds.display()))?;
         }
         std::fs::create_dir_all(&builds)?;
-        let files = Arc::new(FileCache::open(
-            &config.dir.join("files"),
-            config.cache_bytes,
-        )?);
+        let (files, blobs) = match store {
+            Some((files, blobs)) => (files, Some(blobs)),
+            None => {
+                let files = FileCache::open(&config.dir.join("files"), config.cache_bytes)?;
+                (Arc::new(files), None)
+            }
+        };
         let cgroups = Cgroups::new("gonzo-actions");
         match &cgroups {
             Some(cgroups) => tracing::info!(
@@ -204,6 +221,7 @@ impl Worker {
         }
         Ok(Self {
             inputs: Inputs::new(files),
+            blobs,
             builds,
             next_build: AtomicU64::new(0),
             cgroups,
@@ -221,7 +239,10 @@ impl Worker {
         channel: Channel,
         shutdown: impl Future<Output = ()>,
     ) -> Result<()> {
-        let cas = Cas::new(channel.clone());
+        let cas = match &self.blobs {
+            Some(blobs) => blobs.clone(),
+            None => Arc::new(Cas::new(channel.clone())),
+        };
         let (to_scheduler, rx) = mpsc::channel(64);
         to_scheduler
             .send(message(worker_message::Message::Hello(Hello {
@@ -251,7 +272,7 @@ impl Worker {
                         let (worker, cas) = (self.clone(), cas.clone());
                         tasks.spawn(async move {
                             let operation = assign.operation.clone();
-                            let response = worker.execute(&cas, assign, async { let _ = cancelled.await; }).await;
+                            let response = worker.execute(&*cas, assign, async { let _ = cancelled.await; }).await;
                             (operation, response)
                         });
                     }
@@ -290,7 +311,7 @@ impl Worker {
     /// Run one action, and say how it went.
     async fn execute(
         &self,
-        cas: &Cas,
+        cas: &dyn Blobs,
         assign: Assign,
         cancelled: impl Future<Output = ()>,
     ) -> ExecuteResponse {
@@ -322,7 +343,7 @@ impl Worker {
 
     async fn try_execute(
         &self,
-        cas: &Cas,
+        cas: &dyn Blobs,
         assign: &Assign,
         build: &Path,
         number: &str,
