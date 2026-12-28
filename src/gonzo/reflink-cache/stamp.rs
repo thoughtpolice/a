@@ -79,6 +79,19 @@ impl<F: Fs> FileCache<F> {
         self.inner.stamp_if_vouched().await
     }
 
+    /// Take back the vouching for the clean files with `digests`, once the
+    /// store turns out not to keep their blobs. They are plain cache from
+    /// now on, so taking such a blob in again makes it dirty.
+    ///
+    /// This is not recorded: opened again, the cache vouches for them once
+    /// more, so whoever takes a blob in checks with the store first.
+    pub fn unvouch(&self, function: DigestFn, digests: &[Digest]) {
+        let mut index = self.inner.lock();
+        for digest in digests {
+            index.unvouch(&(function, *digest));
+        }
+    }
+
     /// The clean files not vouched for in the store last joined.
     pub fn unvouched(&self) -> Vec<(DigestFn, Digest)> {
         self.inner.lock().unvouched().collect()

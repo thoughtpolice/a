@@ -262,3 +262,52 @@ fn without_durability_ingests_sync_nothing() {
     let cache = open(&fs, options).unwrap();
     assert_eq!(cache.has(SHA256, &digest), None);
 }
+
+#[test]
+fn a_blob_its_store_lost_is_taken_in_again_as_dirty() {
+    let (fs, cache) = setup(1000);
+    let (digest, path) = output(&fs, "one", b"an output");
+    ingest(&cache, &digest, &path).unwrap();
+    mark_clean(&cache, &[digest]);
+    let (_, path) = output(&fs, "two", b"an output");
+    let again = ingest(&cache, &digest, &path).unwrap();
+    assert_eq!(again, Ingested::Already(Held::Clean));
+
+    cache.unvouch(SHA256, &[digest]);
+    let (_, path) = output(&fs, "three", b"an output");
+    assert_eq!(ingest(&cache, &digest, &path).unwrap(), Ingested::Added);
+    assert_eq!(cache.has(SHA256, &digest), Some(Held::Dirty));
+    assert_eq!(cache.usage().clean_files, 0);
+}
+
+#[test]
+fn a_discarded_file_is_gone_and_can_come_back() {
+    let (fs, cache) = setup(1000);
+    let (digest, path) = output(&fs, "one", b"an output");
+    ingest(&cache, &digest, &path).unwrap();
+    let discard = || runtime().block_on(cache.discard(SHA256, &digest)).unwrap();
+
+    let source = SimBlobs::new(&fs);
+    let pinned = runtime()
+        .block_on(cache.fetch(&source, SHA256, &[digest]))
+        .unwrap();
+    assert!(!discard(), "it is in use");
+    drop(pinned);
+
+    assert!(discard());
+    assert!(discard(), "gone already");
+    assert_eq!(cache.has(SHA256, &digest), None);
+    assert_eq!(cache.usage().dirty_bytes, 0);
+    let (_, path) = output(&fs, "two", b"an output");
+    assert_eq!(ingest(&cache, &digest, &path).unwrap(), Ingested::Added);
+    mark_clean(&cache, &[digest]);
+    assert!(discard());
+    assert_eq!(
+        cache.usage(),
+        Usage {
+            dirty_cap: 250,
+            ..Usage::default()
+        }
+    );
+    assert!(copy_out(&cache, &fs, SHA256, &digest).is_err());
+}

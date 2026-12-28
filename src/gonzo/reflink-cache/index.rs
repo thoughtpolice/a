@@ -274,6 +274,46 @@ impl Index {
         }
     }
 
+    /// Take back the vouching for the clean file `name`, if the cache
+    /// holds it.
+    pub(crate) fn unvouch(&mut self, name: &Name) {
+        if let Some(Entry {
+            state: State::Clean {
+                vouched: vouched @ true,
+            },
+            ..
+        }) = self.entries.get_mut(name)
+        {
+            *vouched = false;
+            self.unvouched += 1;
+        }
+    }
+
+    /// Forget `name`, clean or dirty, returning how it was held, unless it
+    /// is pinned or being moved.
+    pub(crate) fn forget(&mut self, name: &Name) -> Option<State> {
+        let entry = self.entries.get(name)?;
+        let (state, size, used) = (entry.state, entry.size, entry.used);
+        if entry.pins > 0 {
+            return None;
+        }
+        match state {
+            State::Dirty { cleaning: true, .. } => return None,
+            State::Dirty { seq, .. } => {
+                self.dirty.remove(&seq);
+                self.dirty_bytes -= size;
+                self.dirty_watch.send_replace(self.dirty_bytes);
+            }
+            State::Clean { vouched } => {
+                self.by_use.remove(&used);
+                self.clean_bytes -= size;
+                self.unvouched -= usize::from(!vouched);
+            }
+        }
+        self.entries.remove(name);
+        Some(state)
+    }
+
     /// The clean files not vouched for.
     pub(crate) fn unvouched(&self) -> impl Iterator<Item = Name> + '_ {
         self.entries

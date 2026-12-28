@@ -93,6 +93,33 @@ impl<F: Fs> FileCache<F> {
     }
 }
 
+impl<F: Fs> FileCache<F> {
+    /// Remove the file with `digest`, clean or dirty, found not to be its
+    /// blob. Returns whether it is gone: one in use is left, to be
+    /// discarded later.
+    pub async fn discard(&self, function: DigestFn, digest: &Digest) -> io::Result<bool> {
+        let inner = self.inner.clone();
+        let writing = inner.writing().await?;
+        let name = (function, *digest);
+        self.inner
+            .fs
+            .blocking(move || {
+                let _writing = writing;
+                // Under the lock, so that the blob cannot be taken in again
+                // before its old file is gone.
+                let mut index = inner.lock();
+                let path = match index.forget(&name) {
+                    Some(State::Dirty { seq, .. }) => inner.layout.dirty(&name, seq),
+                    Some(State::Clean { .. }) => inner.layout.clean(&name),
+                    None => return Ok(index.state(&name).is_none()),
+                };
+                inner.fs.remove_file(&path)?;
+                Ok(true)
+            })
+            .await
+    }
+}
+
 /// What [`Inner::enter_dirty`] did.
 pub(crate) struct Entered {
     name: Name,
