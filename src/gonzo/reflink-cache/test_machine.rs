@@ -617,7 +617,7 @@ impl Machine {
     fn served(&mut self, digest: &Digest) {
         self.next_file += 1;
         let dest = Path::new(OUT).join(self.next_file.to_string());
-        match self.cache().copy_to(FUNCTION, digest, false, &dest, || ()) {
+        match self.cache().copy_to(FUNCTION, digest, false, &dest) {
             Ok(()) => assert_eq!(self.fs.read(&dest).unwrap(), self.data(digest)),
             Err(e) => {
                 if !self.fs.crashed() {

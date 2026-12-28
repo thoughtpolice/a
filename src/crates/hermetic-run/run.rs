@@ -14,7 +14,6 @@ use std::future::Future;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -101,7 +100,7 @@ pub async fn run(spec: &Spec<'_>, cancelled: impl Future<Output = ()>) -> Result
             command.pre_exec(move || root.enter());
         }
     }
-    let mut child = spawn(&mut command).map_err(|source| SpawnError {
+    let mut child = command.spawn().map_err(|source| SpawnError {
         program: program.clone(),
         source,
     })?;
@@ -127,29 +126,6 @@ pub async fn run(spec: &Spec<'_>, cancelled: impl Future<Output = ()>) -> Result
     }
     let _ = child.wait().await;
     Ok(outcome)
-}
-
-/// Held to read while the process has open for writing a file a command
-/// may execute, and to write while a command is spawned.
-///
-/// A child forked from a multithreaded process holds every descriptor the
-/// process had open until it execs, after joining its cgroup and entering
-/// its empty root. An exec of a file still open for writing fails with
-/// ETXTBSY ("text file busy"), and not only this process's exec: one in
-/// another command, such as a compiler driver's of its compiler proper,
-/// fails the command. Spawning returns once the child has exec'd, or failed
-/// to, so no child is between fork and exec while an input is written.
-static SPAWNING: RwLock<()> = RwLock::new(());
-
-/// Hold while writing a file that a command may execute; see [`SPAWNING`].
-pub fn writing_input() -> RwLockReadGuard<'static, ()> {
-    SPAWNING.read().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Spawn `command` while no input is open for writing; see [`SPAWNING`].
-pub fn spawn(command: &mut tokio::process::Command) -> std::io::Result<tokio::process::Child> {
-    let _spawning = SPAWNING.write().unwrap_or_else(PoisonError::into_inner);
-    command.spawn()
 }
 
 /// A process group, killed when this is dropped.

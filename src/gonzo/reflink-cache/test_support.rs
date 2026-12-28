@@ -92,7 +92,7 @@ pub fn copy_out(
 ) -> std::io::Result<Vec<u8>> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dest = Path::new(OUT).join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
-    cache.copy_to(function, digest, false, &dest, || ())?;
+    cache.copy_to(function, digest, false, &dest)?;
     fs.read(&dest)
 }
 

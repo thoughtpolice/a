@@ -12,16 +12,18 @@
 //!   everything a command starts can be killed with it.
 //! - [`EmptyRoot`]: user, mount, network, IPC and UTS namespaces, and a
 //!   `pivot_root` into a directory, prepared before the fork.
-//! - [`writing_input`] and [`spawn`]: the lock that keeps a command's exec
-//!   from failing with `ETXTBSY` while this process writes an executable.
+//! - [`write_apart`]: write files that commands execute where no command
+//!   being started can hold them open, which would fail with `ETXTBSY`.
 
+mod apart;
 pub mod cgroup;
 pub mod empty_root;
 mod run;
 
+pub use apart::write_apart;
 pub use cgroup::{Cgroup, Cgroups};
 pub use empty_root::EmptyRoot;
-pub use run::{Outcome, SpawnError, Spec, run, spawn, writing_input};
+pub use run::{Outcome, SpawnError, Spec, run};
 
 #[cfg(test)]
 mod test_empty_root;

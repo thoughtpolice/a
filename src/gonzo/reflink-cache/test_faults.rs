@@ -139,7 +139,7 @@ fn workload(env: &Env, cache: &Cache) -> Acked {
     acked.took(b"output f", ingest("f", b"output f"));
     for (digest, data) in &acked.dirty {
         let copy = env.builds.join(format!("copy-{}", digest.hex()));
-        match cache.copy_to(SHA256, digest, false, &copy, || ()) {
+        match cache.copy_to(SHA256, digest, false, &copy) {
             Ok(()) => assert_eq!(std::fs::read(&copy).unwrap(), *data),
             Err(_) => acked.failures += 1,
         }
@@ -163,7 +163,7 @@ fn audit(env: &Env, acked: &Acked, context: &str) {
         }
         let copy = env.builds.join(format!("audit-{}", digest.hex()));
         let _ = std::fs::remove_file(&copy);
-        cache.copy_to(SHA256, digest, false, &copy, || ()).unwrap();
+        cache.copy_to(SHA256, digest, false, &copy).unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), *data, "{context}");
     }
     assert_eq!(cache.recovery().dropped, [], "{context}");

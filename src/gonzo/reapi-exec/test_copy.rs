@@ -8,12 +8,12 @@ use reflink_cache::FileCache;
 
 const SHA256: DigestFn = DigestFn::Sha256;
 
-/// A command forked while a copy is open for writing holds it open
-/// until it execs, and an action's exec of the copy meanwhile fails
-/// with ETXTBSY. Here the copy waits on a FIFO and the command waits to
-/// exec, so that, were they not kept apart, they would overlap.
+/// A command forked while a copy is open for writing could hold it open
+/// until it execs, and an action's exec of the copy meanwhile would fail
+/// with ETXTBSY. Here the copy waits on a FIFO while the command forks, and
+/// the command waits to exec while the copy is run, so they overlap.
 #[tokio::test(flavor = "multi_thread")]
-async fn no_command_forks_while_a_copy_is_open_for_writing() {
+async fn a_command_forked_during_a_copy_does_not_hold_it_open() {
     use std::io::Write as _;
     use std::os::unix::ffi::OsStrExt as _;
     use std::time::Duration;
@@ -39,9 +39,11 @@ async fn no_command_forks_while_a_copy_is_open_for_writing() {
         .unwrap();
 
     let tool = scratch.path().join("tool");
-    let copying = tokio::task::spawn_blocking({
+    let copying = tokio::spawn({
         let (cache, tool) = (cache.clone(), tool.clone());
-        move || crate::inputs::copy_input(&cache, SHA256, &digest, true, &tool)
+        hermetic_run::write_apart(move || {
+            crate::inputs::copy_input(&cache, SHA256, &digest, true, &tool)
+        })
     });
     while !tool.exists() {
         tokio::time::sleep(Duration::from_millis(1)).await;
@@ -51,32 +53,43 @@ async fn no_command_forks_while_a_copy_is_open_for_writing() {
     // SAFETY: pipe(2) fills the two descriptors.
     assert_eq!(unsafe { libc::pipe(release.as_mut_ptr()) }, 0);
     let [held, unblock] = release;
+    let mut forked = [0; 2];
+    // SAFETY: as above.
+    assert_eq!(unsafe { libc::pipe(forked.as_mut_ptr()) }, 0);
+    let [has_forked, tell_forked] = forked;
     let mut command = tokio::process::Command::new("/bin/sh");
     command.args(["-c", ":"]);
-    // SAFETY: read(2) is async-signal-safe.
+    // SAFETY: write(2) and read(2) are async-signal-safe.
     unsafe {
         command.pre_exec(move || {
             let mut byte = 0u8;
+            libc::write(tell_forked, b"\n".as_ptr().cast(), 1);
             libc::read(held, (&raw mut byte).cast(), 1);
             Ok(())
         });
     }
-    let spawning = tokio::task::spawn_blocking(move || hermetic_run::spawn(&mut command).unwrap());
-    // Time for the command to fork, if it may while the copy is open.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let spawning = tokio::task::spawn_blocking(move || command.spawn().unwrap());
+    let mut byte = 0u8;
+    // SAFETY: read(2) fills the one byte given.
+    assert_eq!(
+        unsafe { libc::read(has_forked, (&raw mut byte).cast(), 1) },
+        1
+    );
 
     writer.stdin.take().unwrap().write_all(b"\n").unwrap();
     assert!(writer.wait().unwrap().success());
-    copying.await.unwrap().unwrap();
+    copying.await.unwrap().unwrap().unwrap();
     let ran = std::process::Command::new(&tool).status();
 
     // SAFETY: write(2) reads the one byte given.
     assert_eq!(unsafe { libc::write(unblock, b"\n".as_ptr().cast(), 1) }, 1);
     assert!(spawning.await.unwrap().wait().await.unwrap().success());
-    // SAFETY: both descriptors are this test's own.
+    // SAFETY: the descriptors are this test's own.
     unsafe {
         libc::close(held);
         libc::close(unblock);
+        libc::close(has_forked);
+        libc::close(tell_forked);
     }
     assert!(ran.unwrap().success());
 }

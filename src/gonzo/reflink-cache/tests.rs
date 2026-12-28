@@ -145,28 +145,24 @@ async fn a_failed_fetch_passes_its_error_on_and_keeps_nothing() {
 }
 
 #[tokio::test]
-async fn copies_are_read_only_and_made_under_the_guard() {
+async fn copies_are_read_only() {
     let blobs = Blobs::default();
     let a = blobs.put("#!/bin/sh\n");
     let scratch = tempfile::tempdir().unwrap();
     let cache = FileCache::open(&scratch.path().join("files"), 100).unwrap();
     let _pinned = cache.fetch(&blobs, SHA256, &[a]).await.unwrap();
 
-    let guarded = std::cell::Cell::new(0);
     let copy = scratch.path().join("tool");
-    cache
-        .copy_to(SHA256, &a, true, &copy, || guarded.set(guarded.get() + 1))
-        .unwrap();
-    assert_eq!(guarded.get(), 1);
+    cache.copy_to(SHA256, &a, true, &copy).unwrap();
     assert_eq!(std::fs::read(&copy).unwrap(), b"#!/bin/sh\n");
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&copy), 0o555);
 
     let data = scratch.path().join("data");
-    cache.copy_to(SHA256, &a, false, &data, || ()).unwrap();
+    cache.copy_to(SHA256, &a, false, &data).unwrap();
     assert_eq!(mode(&data), 0o444);
     // The destination must be new.
-    assert!(cache.copy_to(SHA256, &a, false, &data, || ()).is_err());
+    assert!(cache.copy_to(SHA256, &a, false, &data).is_err());
 }
 
 #[test]

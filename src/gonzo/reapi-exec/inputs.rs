@@ -6,8 +6,8 @@
 //! The tree's directories are read a level at a time, a batch per level,
 //! and kept in memory, since the same toolchain directories appear under
 //! action after action. Its files come from a [`FileCache`], and are
-//! copied out of it under [`hermetic_run::writing_input`], so that a
-//! command spawned meanwhile cannot hold one open for writing.
+//! copied out of it by [`hermetic_run::write_apart`], so that a command
+//! started meanwhile cannot hold one open for writing.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -62,7 +62,7 @@ impl Inputs {
         let files = self.files.clone();
         let (root, dest) = (*root, dest.to_path_buf());
         let laid_out =
-            tokio::task::spawn_blocking(move || lay_out(&files, function, &tree, &root, &dest))
+            hermetic_run::write_apart(move || lay_out(&files, function, &tree, &root, &dest))
                 .await?;
         drop(pinned);
         laid_out
@@ -156,7 +156,7 @@ impl reflink_cache::Fetch for FromCas<'_> {
 }
 
 /// Copy the cached file with `digest` to `dest`, where a command may run
-/// it.
+/// it, so in [`hermetic_run::write_apart`].
 pub(crate) fn copy_input(
     files: &FileCache,
     function: DigestFn,
@@ -164,13 +164,7 @@ pub(crate) fn copy_input(
     executable: bool,
     dest: &Path,
 ) -> std::io::Result<()> {
-    files.copy_to(
-        function,
-        digest,
-        executable,
-        dest,
-        hermetic_run::writing_input,
-    )
+    files.copy_to(function, digest, executable, dest)
 }
 
 /// The digest of the input `kind` (a file or directory) called `name`.

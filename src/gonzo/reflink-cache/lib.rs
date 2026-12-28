@@ -80,8 +80,8 @@
 //! The cache does not run commands, but its users often do: a command
 //! forked while a copy is open for writing inherits the descriptor, and
 //! executing the copy then fails with `ETXTBSY` until the command execs.
-//! [`FileCache::copy_to`] takes a `guard` to hold over the write for that
-//! (see `hermetic_run::writing_input`).
+//! So call [`FileCache::copy_to`] on a thread whose descriptors no command
+//! inherits (see `hermetic_run::write_apart`).
 //!
 //! Every filesystem call goes through [`Fs`], which is the operating
 //! system's ([`RealFs`]) but for tests, which can use a simulated one
@@ -375,18 +375,16 @@ impl<F: Fs> FileCache<F> {
     }
 
     /// Make a read-only copy of the file with `digest` at `dest`, which must
-    /// not exist, holding what `guard` returns until the copy is closed.
-    pub fn copy_to<G>(
+    /// not exist. If a command may run it, see the module documentation.
+    pub fn copy_to(
         &self,
         function: DigestFn,
         digest: &Digest,
         executable: bool,
         dest: &Path,
-        guard: impl FnOnce() -> G,
     ) -> io::Result<()> {
         let fs = &self.inner.fs;
         let mut from = self.inner.open_held(&(function, *digest))?;
-        let _writing = guard();
         let mut to = fs.create_new(dest)?;
         if !fs.reflink(&from, &to) {
             io::copy(&mut from, &mut to)?;

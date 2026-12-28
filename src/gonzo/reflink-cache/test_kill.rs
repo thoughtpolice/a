@@ -149,7 +149,7 @@ fn a_killed_process_leaves_everything_it_acknowledged() {
                 assert_eq!(held, Some(Held::Dirty), "round {round}: {n} is not dirty");
             }
             let copy = scratch.path().join(format!("copy-{round}-{n}"));
-            cache.copy_to(SHA256, &digest, false, &copy, || ()).unwrap();
+            cache.copy_to(SHA256, &digest, false, &copy).unwrap();
             assert_eq!(
                 std::fs::read(&copy).unwrap(),
                 data(*n),
