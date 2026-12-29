@@ -372,3 +372,52 @@ fn proofs_and_code_salts_keep_their_wire_format() {
         "another protocol's proofs differ"
     );
 }
+
+/// Each protocol's members reach that protocol's source alone, with that
+/// protocol's keys, which may change.
+#[tokio::test]
+async fn an_endpoint_hosts_several_protocols() {
+    use accept::Accept as _;
+
+    const OTHER: Protocol = Protocol {
+        alpn: b"iroh-mesh/other/1",
+        ..PROTOCOL
+    };
+    let host = bind_hosts(
+        &[PROTOCOL, OTHER],
+        SecretKey::generate(),
+        iroh_dial::Global::none(),
+        &Transport::default(),
+    )
+    .await
+    .expect("bind");
+    let member = endpoint(false).await;
+    let (key, other_key) = (JoinKey::generate(), JoinKey::generate());
+    let keys = tokio::sync::watch::Sender::new(vec![key.clone()]);
+    let other_keys = tokio::sync::watch::Sender::new(Vec::new());
+    let mut sources = serve_hosts(
+        host.clone(),
+        vec![
+            (PROTOCOL, keys.subscribe()),
+            (OTHER, other_keys.subscribe()),
+        ],
+    );
+
+    let enter = async |protocol: Protocol, key: &JoinKey| {
+        let conn = member
+            .connect(iroh_utils::dialable_addr(&host), protocol.alpn)
+            .await
+            .expect("connect");
+        protocol.join(&conn, member.id(), key).await.map(|()| conn)
+    };
+    assert!(enter(OTHER, &other_key).await.is_err());
+    other_keys.send_replace(vec![other_key.clone()]);
+    assert!(enter(OTHER, &key).await.is_err());
+    for (at, protocol, key) in [(0, PROTOCOL, &key), (1, OTHER, &other_key)] {
+        let conn = enter(protocol, key).await.expect("joined");
+        let (mut send, _recv) = conn.open_bi().await.expect("a stream");
+        send.write_all(b"hello").await.expect("write");
+        let stream = sources[at].accept().await.expect("accept").expect("open");
+        assert_eq!(stream.connection().alpn(), protocol.alpn);
+    }
+}

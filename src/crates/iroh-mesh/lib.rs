@@ -31,7 +31,7 @@ pub use code::{JoinCode, ParseCodeError};
 pub use iroh_rendezvous::{Announcer, Rendezvous, n0_mainline::Dht};
 pub use join::{CLOSE_REFUSED, HANDSHAKE_TIMEOUT, JoinError};
 pub use keys::{JoinKey, load_or_create_identity};
-pub use streams::{Stream, Transport};
+pub use streams::{Stream, Transport, bind_hosts, serve_hosts};
 pub use ticket::{JoinTicket, ParseTicketError};
 
 pub use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};

@@ -30,6 +30,15 @@ impl JoinKey {
         Self(SecretKey::generate().to_bytes())
     }
 
+    /// The key itself, to give to someone else who may join.
+    pub fn to_bytes(&self) -> [u8; 32] {
+        self.0
+    }
+
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// The key at `path`, or a new one written there.
     pub fn load_or_create(path: &Path) -> io::Result<Self> {
         Ok(Self(load_or_create(path, || Self::generate().0)?))

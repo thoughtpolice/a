@@ -13,6 +13,7 @@ use std::time::Duration;
 use iroh::endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, SecretKey};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::watch;
 
 use crate::Protocol;
 use crate::keys::JoinKey;
@@ -119,13 +120,7 @@ impl Protocol {
         preset: iroh_dial::Global,
         transport: &Transport,
     ) -> Result<Endpoint, iroh::endpoint::BindError> {
-        iroh_boring::builder()
-            .secret_key(secret_key)
-            .preset(preset)
-            .transport_config(transport.config(transport.max_member_streams))
-            .alpns(vec![self.alpn.to_vec()])
-            .bind()
-            .await
+        bind_hosts(&[*self], secret_key, preset, transport).await
     }
 
     /// A member's endpoint, with identity `secret_key`, found and reached
@@ -148,46 +143,88 @@ impl Protocol {
     /// every stream they open afterwards, to serve whatever the application
     /// speaks on. Ends when the endpoint closes or the source is dropped.
     pub fn serve(&self, endpoint: Endpoint, keys: Vec<JoinKey>) -> accept::Handover<Stream> {
-        let (streams, handover) = accept::Handover::new();
-        let protocol = *self;
-        tokio::spawn(async move {
-            let keys = std::sync::Arc::new(keys);
-            while let Some(incoming) = endpoint.accept().await {
-                let (streams, keys, me) = (streams.clone(), keys.clone(), endpoint.id());
-                tokio::spawn(async move {
-                    let conn = match incoming.await {
-                        Ok(conn) => conn,
-                        Err(e) => {
-                            tracing::debug!("a member's connection failed: {e}");
-                            return;
-                        }
-                    };
-                    let member = conn.remote_id();
-                    if let Err(e) = protocol.admit(&conn, me, &keys).await {
-                        // Anyone can reach this, so it is not worth more
-                        // than a debug line.
-                        tracing::debug!(%member, role = protocol.member, "refused a member: {e}");
+        let keys = watch::Sender::new(keys).subscribe();
+        serve_hosts(endpoint, vec![(*self, keys)])
+            .pop()
+            .expect("one source for one protocol")
+    }
+}
+
+/// An endpoint that is a host of each of `protocols`, and may dial the
+/// hosts of any; see [`Protocol::bind_host`].
+pub async fn bind_hosts(
+    protocols: &[Protocol],
+    secret_key: SecretKey,
+    preset: iroh_dial::Global,
+    transport: &Transport,
+) -> Result<Endpoint, iroh::endpoint::BindError> {
+    iroh_boring::builder()
+        .secret_key(secret_key)
+        .preset(preset)
+        .transport_config(transport.config(transport.max_member_streams))
+        .alpns(protocols.iter().map(|p| p.alpn.to_vec()).collect())
+        .bind()
+        .await
+}
+
+/// Do as [`Protocol::serve`] does for several protocols on one endpoint,
+/// each with the keys it accepts at the time. The sources are in the order
+/// of `protocols`.
+pub fn serve_hosts(
+    endpoint: Endpoint,
+    protocols: Vec<(Protocol, watch::Receiver<Vec<JoinKey>>)>,
+) -> Vec<accept::Handover<Stream>> {
+    let (hosts, handovers): (Vec<_>, Vec<_>) = protocols
+        .into_iter()
+        .map(|(protocol, keys)| {
+            let (streams, handover) = accept::Handover::new();
+            ((protocol, keys, streams), handover)
+        })
+        .unzip();
+    tokio::spawn(async move {
+        let hosts = std::sync::Arc::new(hosts);
+        while let Some(incoming) = endpoint.accept().await {
+            let (hosts, me) = (hosts.clone(), endpoint.id());
+            tokio::spawn(async move {
+                let conn = match incoming.await {
+                    Ok(conn) => conn,
+                    Err(e) => {
+                        tracing::debug!("a member's connection failed: {e}");
                         return;
                     }
-                    tracing::info!(%member, role = protocol.member, "a member joined");
-                    let reason = loop {
-                        let (send, recv) = match conn.accept_bi().await {
-                            Ok(stream) => stream,
-                            Err(reason) => break reason,
-                        };
-                        let stream = Stream {
-                            io: tokio::io::join(recv, send),
-                            connection: conn.clone(),
-                        };
-                        if streams.send(stream).await.is_err() {
-                            conn.close(VarInt::from_u32(0), b"the host is stopping");
-                            return;
-                        }
+                };
+                // The endpoint accepts no other ALPN.
+                let Some((protocol, keys, streams)) =
+                    hosts.iter().find(|(p, ..)| p.alpn == conn.alpn())
+                else {
+                    return;
+                };
+                let member = conn.remote_id();
+                let keys = keys.borrow().clone();
+                if let Err(e) = protocol.admit(&conn, me, &keys).await {
+                    // Anyone can reach this, so it is not worth more
+                    // than a debug line.
+                    tracing::debug!(%member, role = protocol.member, "refused a member: {e}");
+                    return;
+                }
+                tracing::info!(%member, role = protocol.member, "a member joined");
+                let reason = loop {
+                    let (send, recv) = match conn.accept_bi().await {
+                        Ok(stream) => stream,
+                        Err(reason) => break reason,
                     };
-                    tracing::info!(%member, role = protocol.member, "a member left: {reason}");
-                });
-            }
-        });
-        handover
-    }
+                    let stream = Stream {
+                        io: tokio::io::join(recv, send),
+                        connection: conn.clone(),
+                    };
+                    if streams.send(stream).await.is_err() {
+                        conn.close(VarInt::from_u32(0), b"the host is stopping");
+                        return;
+                    }
+                };
+                tracing::info!(%member, role = protocol.member, "a member left: {reason}");
+            });
+        }
+    });
+    handovers
 }
