@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context as _, Result, bail};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Channel;
 
@@ -122,6 +122,10 @@ pub fn host_images() -> Vec<Image> {
     images
 }
 
+/// How many actions' directories are removed at once. On btrfs, 32 at once
+/// remove fewer than half as many files a second as 4 do.
+pub(crate) const REMOVALS: usize = 4;
+
 /// This machine's host name, if the kernel says.
 pub fn host_name() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
@@ -161,6 +165,11 @@ pub struct Worker {
     blobs: Option<Arc<dyn Blobs>>,
     builds: PathBuf,
     next_build: AtomicU64,
+    /// One for each directory of a finished action that may be waiting to be
+    /// removed, as many as there are slots.
+    leftovers: Arc<Semaphore>,
+    /// One for each of [`REMOVALS`].
+    pub(crate) removals: Arc<Semaphore>,
     /// Where actions' cgroups go, if the worker can make them.
     cgroups: Option<Cgroups>,
     /// Held for the worker's life, so two workers never share a directory.
@@ -224,6 +233,8 @@ impl Worker {
             blobs,
             builds,
             next_build: AtomicU64::new(0),
+            leftovers: Arc::new(Semaphore::new(config.slots.max(1))),
+            removals: Arc::new(Semaphore::new(REMOVALS)),
             cgroups,
             config,
             _lock: lock,
@@ -305,6 +316,8 @@ impl Worker {
         };
         drop(running);
         while tasks.join_next().await.is_some() {}
+        // Until nothing is left to remove.
+        let _ = self.leftovers.acquire_many(self.config.slots as u32).await;
         ended
     }
 
@@ -337,8 +350,21 @@ impl Worker {
                 }
             }
         };
-        let _ = tokio::task::spawn_blocking(move || remove_tree(&build)).await;
+        self.remove_later(build).await;
         response
+    }
+
+    /// Have an action's directory removed, without waiting for it: it can
+    /// have thousands of files, and others wait for the action's result and
+    /// its slot. Waits only if too many are left already.
+    async fn remove_later(&self, build: PathBuf) {
+        let left = self.leftovers.clone().acquire_owned().await;
+        let removals = self.removals.clone();
+        tokio::spawn(async move {
+            let _left = left;
+            let _turn = removals.acquire_owned().await;
+            let _ = tokio::task::spawn_blocking(move || remove_tree(&build)).await;
+        });
     }
 
     async fn try_execute(

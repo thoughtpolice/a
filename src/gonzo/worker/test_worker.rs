@@ -19,6 +19,7 @@ use protos::google::rpc::Code;
 use gonzo_testing::completion;
 
 use crate::test_support::Daemon;
+use crate::worker::REMOVALS;
 use crate::{Config, Image, Worker, host_properties};
 use reapi_cas::DigestFn;
 
@@ -347,49 +348,96 @@ async fn an_action_runs_in_the_image_it_asks_for() {
     assert!(!stdout.contains("FROM_THE_IMAGE"), "{stdout}");
 }
 
+/// A worker that runs one action at a time, keeping everything in `scratch`.
+fn one_slot(name: &str, scratch: &std::path::Path) -> Arc<Worker> {
+    let config = Config {
+        name: name.into(),
+        properties: host_properties(),
+        images: vec![Image {
+            name: "host".into(),
+            empty_root: false,
+            environment: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        }],
+        slots: 1,
+        dir: scratch.join("worker"),
+        cache_bytes: u64::MAX,
+        default_timeout: Duration::from_secs(60),
+        max_timeout: Duration::from_secs(60),
+    };
+    Arc::new(Worker::new(config).expect("worker"))
+}
+
+/// Have `worker` serve `daemon` until told to stop.
+fn serve(
+    worker: &Arc<Worker>,
+    daemon: &Daemon,
+) -> (
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+) {
+    let (stop, stopped) = oneshot::channel();
+    let (worker, channel) = (worker.clone(), daemon.channel.clone());
+    let serving = tokio::spawn(async move {
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        worker.serve(channel, stopped).await
+    });
+    (stop, serving)
+}
+
 /// A worker serves one session after another, as it does when it
 /// reconnects, keeping what it has cached.
 #[tokio::test]
 async fn a_worker_serves_session_after_session() {
     let daemon = Daemon::start().await;
     let scratch = tempfile::tempdir().unwrap();
-    let worker = Arc::new(
-        Worker::new(Config {
-            name: "reconnecting".into(),
-            properties: host_properties(),
-            images: vec![Image {
-                name: "host".into(),
-                empty_root: false,
-                environment: vec![("PATH".into(), "/usr/bin:/bin".into())],
-            }],
-            slots: 1,
-            dir: scratch.path().join("worker"),
-            cache_bytes: u64::MAX,
-            default_timeout: Duration::from_secs(60),
-            max_timeout: Duration::from_secs(60),
-        })
-        .expect("worker"),
-    );
+    let worker = one_slot("reconnecting", scratch.path());
     // A session that ends at once.
     worker
         .serve(daemon.channel.clone(), async {})
         .await
         .expect("the first session");
 
-    let (stop, stopped) = oneshot::channel::<()>();
-    let serving = tokio::spawn({
-        let (worker, channel) = (worker.clone(), daemon.channel.clone());
-        async move {
-            worker
-                .serve(channel, async {
-                    let _ = stopped.await;
-                })
-                .await
-        }
-    });
+    let (stop, serving) = serve(&worker, &daemon);
     let digest = action(&daemon, "echo again", &[], &Directory::default(), None).await;
     let response = completion(&mut daemon.execute(&digest).await).await.1;
     assert_eq!(response.result.expect("a result").exit_code, 0);
     let _ = stop.send(());
     serving.await.unwrap().expect("the second session");
+}
+
+/// A result does not wait for the action's directory to be removed, unless
+/// as many are left as the worker has slots; a session's end waits for all.
+#[tokio::test]
+async fn results_do_not_wait_for_what_is_left_to_remove() {
+    let daemon = Daemon::start().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let worker = one_slot("untidy", scratch.path());
+    let left = || {
+        std::fs::read_dir(scratch.path().join("worker/builds"))
+            .unwrap()
+            .count()
+    };
+    let removals = worker.removals.clone();
+    let stuck = removals.acquire_many(REMOVALS as u32).await.unwrap();
+
+    let (stop, serving) = serve(&worker, &daemon);
+    let first = action(&daemon, "echo first", &[], &Directory::default(), None).await;
+    let response = completion(&mut daemon.execute(&first).await).await.1;
+    assert_eq!(response.result.expect("a result").exit_code, 0);
+    assert_eq!(left(), 1);
+
+    let second = action(&daemon, "echo second", &[], &Directory::default(), None).await;
+    let mut updates = daemon.execute(&second).await;
+    let mut second = std::pin::pin!(completion(&mut updates));
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut second).await;
+    assert!(early.is_err(), "it went on without room for what it leaves");
+    drop(stuck);
+    let response = second.await.1;
+    assert_eq!(response.result.expect("a result").exit_code, 0);
+
+    let _ = stop.send(());
+    serving.await.unwrap().expect("the session");
+    assert_eq!(left(), 0);
 }
