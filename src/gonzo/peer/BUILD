@@ -14,6 +14,7 @@ DEPS = [
     "third-party//rust:iroh",
     "third-party//rust:tokio",
     "third-party//rust:tracing",
+    "third-party//rust:zstd",
 ]
 
 depot.rust_library(
@@ -34,6 +35,7 @@ depot.rust_test(
     crate_root = "lib.rs",
     deps = DEPS + [
         "third-party//rust:bytes",
+        "third-party//rust:hegeltest",
         "third-party//rust:tempfile",
         "//src/crates/iroh-dial",
         "//src/crates/iroh-utils",

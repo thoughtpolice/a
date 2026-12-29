@@ -89,13 +89,56 @@ impl Pair {
 #[tokio::test(flavor = "multi_thread")]
 async fn blobs_of_every_size_arrive_whole() {
     let pair = Pair::new().await;
-    for len in [0, 1, 4097, BUFFER, BUFFER + 1, 5 * BUFFER + 3] {
-        let data: Bytes = (0..len).map(|i| (i / 7) as u8).collect();
+    let lens = [0, 1, 4097, PIECE, PIECE + 1, 5 * PIECE + 3];
+    for (len, shrinks) in lens.into_iter().flat_map(|len| [(len, true), (len, false)]) {
+        let data: Bytes = if shrinks {
+            (0..len).map(|i| (i / 7) as u8).collect()
+        } else {
+            noise(len).into()
+        };
         let digest = F.digest(&data);
         let pieces = data.chunks(300_000).map(|p| Ok(data.slice_ref(p)));
         pair.shelf.put(digest, pieces.collect());
-        let read = pair.read(&digest, &len.to_string()).await.unwrap();
-        assert!(read.as_deref() == Some(&data[..]), "{len} bytes");
+        let name = format!("{len}-{shrinks}");
+        let read = pair.read(&digest, &name).await.unwrap();
+        assert!(read.as_deref() == Some(&data[..]), "{name}");
+    }
+}
+
+/// Bytes that do not compress.
+fn noise(len: usize) -> Vec<u8> {
+    let blocks = (0..len.div_ceil(32)).flat_map(|n| F.digest(&n.to_le_bytes()).hash);
+    blocks.take(len).collect()
+}
+
+#[test]
+fn only_what_shrinks_is_compressed() {
+    let text = b"the same few words, ".repeat(1000);
+    assert!(shrink(text.clone()).unwrap().len() < text.len() / 20);
+    let noise = noise(PIECE);
+    assert!(shrink(noise.clone()).unwrap() == noise);
+}
+
+#[hegel::test(database = None)]
+fn a_piece_arrives_as_it_was_or_not_at_all(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+
+    let words = tc.draw(gs::vecs(gs::binary().max_size(40)).min_size(1).max_size(20));
+    let times = tc.draw(gs::integers::<usize>().min_value(1).max_value(200));
+    let piece = words.concat().repeat(times);
+    let sent = shrink(piece.clone()).unwrap();
+    assert!(sent.len() <= piece.len());
+    assert_eq!(expand(sent.clone(), piece.len()).unwrap(), piece);
+
+    // However it is damaged, it does not become larger than it should be.
+    let mut damaged = sent;
+    if !damaged.is_empty() {
+        let at = tc.draw(gs::integers::<usize>().max_value(damaged.len() - 1));
+        damaged[at] ^= tc.draw(gs::integers::<u8>().min_value(1));
+        damaged.truncate(tc.draw(gs::integers::<usize>().max_value(damaged.len())));
+    }
+    if let Ok(got) = expand(damaged, piece.len()) {
+        assert_eq!(got.len(), piece.len());
     }
 }
 
@@ -113,6 +156,10 @@ async fn a_blob_that_is_not_right_is_not_taken() {
 
     pair.shelf.put(digest, vec![Ok(data.slice(..5)), Err(())]);
     pair.read(&digest, "cut").await.unwrap_err();
+
+    let short = Bytes::from_static(b"what was");
+    pair.shelf.put(digest, vec![Ok(short)]);
+    pair.read(&digest, "short").await.unwrap_err();
 
     // None of which costs the connection.
     pair.shelf.put(digest, vec![Ok(data.clone())]);

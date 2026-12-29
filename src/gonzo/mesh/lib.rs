@@ -26,8 +26,12 @@ pub const PROTOCOL: Protocol = Protocol {
 /// store speak: gRPC, as with workers. Named as [`PROTOCOL`] is, so that
 /// one join code serves both; what each end calls itself keeps their proofs
 /// apart.
+///
+/// Nodes also read each other's blobs, so a new version of [`PEERS`] makes
+/// this a new one too: a machine left behind is then refused when it joins,
+/// and not when an action needs its files.
 pub const NODES: Protocol = Protocol {
-    alpn: b"gonzo/node/1",
+    alpn: b"gonzo/node/2",
     name: "gonzo",
     host: "leader",
     member: "node",
@@ -36,7 +40,7 @@ pub const NODES: Protocol = Protocol {
 /// What machines read each other's blobs over (see the `peer` crate). The
 /// key is one the leader gives its nodes.
 pub const PEERS: Protocol = Protocol {
-    alpn: b"gonzo/peer/1",
+    alpn: b"gonzo/peer/2",
     name: "gonzo",
     host: "holder",
     member: "reader",

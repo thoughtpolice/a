@@ -7,7 +7,7 @@
 // A node dials the leader and calls Join, then makes the index agree with
 // the files it has (ListPending, Locate, Register, Disown), and then holds
 // Attend open for as long as it is there. Blobs it makes stay on its disk:
-// it only registers them, and others read them from it over gonzo/peer/1.
+// it only registers them, and others read them from it over gonzo/peer/2.
 // In time it packs them and sends the packs to the leader (AllocatePack,
 // StorePack). Actions come over gonzo.worker.v1.Scheduler, which the leader
 // serves on the same connection.
@@ -68,7 +68,7 @@ message JoinResponse {
   bytes leader = 2;
   string address = 3;
 
-  // The join key of gonzo/peer/1.
+  // The join key of gonzo/peer/2.
   bytes peer_key = 4;
 
   string version = 5;

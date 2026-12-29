@@ -13,9 +13,14 @@
 //! | 8 | size, big-endian |
 //!
 //! and the holder answers with one byte, 0 if the blob follows and 1 if it
-//! does not have it, and then the blob. A stream that ends early is a
-//! failure of the holder's. All of this is wire format, and changing it
-//! means a new ALPN.
+//! does not have it. The blob is sent in pieces of a MiB, the last of what
+//! is left, each after its length as sent, in 4 bytes, big-endian. A piece
+//! sent in fewer bytes than it has is one zstd frame; one that would not
+//! shrink is sent as it is. A stream that ends early is a failure of the
+//! holder's. All of this is wire format, and changing it means a new ALPN.
+//!
+//! Pieces are compressed each on its own so that a stream holds no more
+//! than one of them, however slowly it is read.
 //!
 //! [`serve`] answers readers from a [`Holder`], and [`Reader`] reads, over
 //! one connection to each holder. What is read is checked against its
@@ -53,8 +58,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// gone is noticed by its connection, sooner; this is for one that hangs.
 const SILENCE: Duration = Duration::from_secs(60);
 
-/// How much of a blob is read before it is written out.
-const BUFFER: usize = 1 << 20;
+/// The length of a piece of a blob. Wire format.
+const PIECE: usize = 1 << 20;
+
+/// On build outputs, a quarter of the bytes at over 500 MB/s, which more
+/// than keeps up with a gigabit network.
+const LEVEL: i32 = 3;
 
 /// Whoever has the blobs that readers ask for.
 #[async_trait]
@@ -89,11 +98,55 @@ async fn answer(mut stream: mesh::Stream, holder: &dyn Holder) -> Result<()> {
         return Ok(());
     };
     stream.write_all(&[FOLLOWS]).await?;
-    while let Some(piece) = data.try_next().await? {
-        stream.write_all(&piece).await?;
+    let mut left = digest.size;
+    let mut piece = Vec::new();
+    while let Some(read) = data.try_next().await? {
+        let mut read = &read[..];
+        while !read.is_empty() {
+            let want = left.min(PIECE as u64) as usize;
+            if want == 0 {
+                bail!("{digest} is longer than it should be");
+            }
+            let (now, later) = read.split_at(read.len().min(want - piece.len()));
+            piece.extend_from_slice(now);
+            read = later;
+            if piece.len() == want {
+                left -= want as u64;
+                let sent = tokio::task::spawn_blocking(move || shrink(piece)).await??;
+                stream.write_all(&(sent.len() as u32).to_be_bytes()).await?;
+                stream.write_all(&sent).await?;
+                piece = Vec::new();
+            }
+        }
+    }
+    if left > 0 {
+        bail!("{digest} is shorter than it should be");
     }
     stream.shutdown().await?;
     Ok(())
+}
+
+/// A piece as it is sent.
+fn shrink(piece: Vec<u8>) -> std::io::Result<Vec<u8>> {
+    let packed = zstd::bulk::compress(&piece, LEVEL)?;
+    Ok(if packed.len() < piece.len() {
+        packed
+    } else {
+        piece
+    })
+}
+
+/// The piece of `len` bytes that was sent as `sent`.
+fn expand(sent: Vec<u8>, len: usize) -> Result<Vec<u8>> {
+    if sent.len() == len {
+        return Ok(sent);
+    }
+    // Which fails rather than give more than `len`.
+    let piece = zstd::bulk::decompress(&sent, len).context("a damaged piece")?;
+    if piece.len() != len {
+        bail!("a piece of {} bytes, not {len}", piece.len());
+    }
+    Ok(piece)
 }
 
 fn request(function: DigestFn, digest: &Digest) -> Result<[u8; REQUEST]> {
@@ -188,42 +241,45 @@ async fn receive(
     path: &Path,
 ) -> Result<()> {
     let path = path.to_path_buf();
+    let mut file = tokio::task::spawn_blocking(|| std::fs::File::create_new(path)).await??;
+    let mut hasher = function.hasher();
     let mut left = digest.size;
-    let mut state = None;
-    let mut buffer = Vec::new();
-    loop {
-        let want = left.min(BUFFER as u64) as usize;
-        buffer.resize(want, 0);
-        let mut filled = 0;
-        while filled < want {
-            let read = tokio::time::timeout(SILENCE, from.read(&mut buffer[filled..]))
-                .await
-                .context("the holder went silent")??;
-            match read {
-                Some(n) => filled += n,
-                None => bail!("the blob ended {} bytes early", left - filled as u64),
-            }
+    while left > 0 {
+        let len = left.min(PIECE as u64) as usize;
+        let mut sent = [0; 4];
+        fill(from, &mut sent).await?;
+        let sent = u32::from_be_bytes(sent) as usize;
+        if sent > len {
+            bail!("a piece of {len} bytes in {sent}");
         }
-        left -= want as u64;
-        let path = path.clone();
-        (state, buffer) = tokio::task::spawn_blocking(move || {
-            let (mut file, mut hasher) = match state {
-                Some(state) => state,
-                None => (std::fs::File::create_new(&path)?, function.hasher()),
-            };
-            hasher.update(&buffer);
-            file.write_all(&buffer)?;
-            std::io::Result::Ok((Some((file, hasher)), buffer))
+        let mut sent = vec![0; sent];
+        fill(from, &mut sent).await?;
+        (file, hasher) = tokio::task::spawn_blocking(move || {
+            let piece = expand(sent, len)?;
+            hasher.update(&piece);
+            file.write_all(&piece)?;
+            anyhow::Ok((file, hasher))
         })
         .await??;
-        if left == 0 {
-            break;
-        }
+        left -= len as u64;
     }
-    let (_, hasher) = state.expect("made on the first turn");
     let found = hasher.finish();
     if found != *digest {
         bail!("it sent {found}");
+    }
+    Ok(())
+}
+
+/// Read as many bytes as `buffer` holds, however slowly they come.
+async fn fill(from: &mut iroh::endpoint::RecvStream, mut buffer: &mut [u8]) -> Result<()> {
+    while !buffer.is_empty() {
+        let read = tokio::time::timeout(SILENCE, from.read(buffer))
+            .await
+            .context("the holder went silent")??;
+        let Some(n) = read else {
+            bail!("the blob ended early");
+        };
+        buffer = &mut buffer[n..];
     }
     Ok(())
 }

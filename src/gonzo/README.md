@@ -49,7 +49,8 @@ The code is the daemon's (`gonzo --store node:PATH code`), or its ticket, as
 for workers below. A machine that joins keeps what its actions make under
 `~/.cache/gonzo/node` (`--dir`), on a filesystem with reflinks if it can,
 and tells the daemon only that it has it; the daemon and the other machines
-read it from there. What has been there for a minute (`--pack-after-secs`)
+read it from there, compressed on the way. All of them have to run the same
+version of gonzo. What has been there for a minute (`--pack-after-secs`)
 is packed and sent to the daemon, and so is everything else as the machine
 stops. If it disappears instead, results whose files only it had are run
 again. The daemon has the only index and all the packs, so nothing works

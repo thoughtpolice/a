@@ -193,7 +193,7 @@ pub async fn join(
         Ok(conn) => conn,
         Err(e) if speaks_something_else(&e) => {
             let needs = if protocol == crate::NODES {
-                "; machines can join only a `gonzo serve --store node:PATH` at least as new as they are"
+                "; machines can join only a `gonzo serve --store node:PATH` of their own version"
             } else {
                 ""
             };
