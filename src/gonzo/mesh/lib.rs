@@ -6,8 +6,10 @@
 //! [`PROTOCOL`], and gRPC over the streams workers open ([`channel`]). See
 //! `src/gonzo/notes/execution.md`.
 
+mod find;
 mod grpc;
 
+pub use find::{Daemon, Invitation, join};
 pub use grpc::channel;
 pub use iroh_mesh::*;
 
@@ -19,6 +21,37 @@ pub const PROTOCOL: Protocol = Protocol {
     host: "daemon",
     member: "worker",
 };
+
+/// What nodes, which have stores of their own, and the leader of their
+/// store speak: gRPC, as with workers. Named as [`PROTOCOL`] is, so that
+/// one join code serves both; what each end calls itself keeps their proofs
+/// apart.
+pub const NODES: Protocol = Protocol {
+    alpn: b"gonzo/node/1",
+    name: "gonzo",
+    host: "leader",
+    member: "node",
+};
+
+/// What machines read each other's blobs over (see the `peer` crate). The
+/// key is one the leader gives its nodes.
+pub const PEERS: Protocol = Protocol {
+    alpn: b"gonzo/peer/1",
+    name: "gonzo",
+    host: "holder",
+    member: "reader",
+};
+
+/// How a node's endpoint uses QUIC. Others are sent to a node for blobs until
+/// its connection to the leader is known to be lost, so that takes less time
+/// than for a worker.
+pub fn node_transport() -> Transport {
+    Transport {
+        keep_alive: std::time::Duration::from_secs(4),
+        idle_timeout: std::time::Duration::from_secs(15),
+        ..Transport::default()
+    }
+}
 
 /// The ALPN workers dial daemons on.
 pub const ALPN: &[u8] = PROTOCOL.alpn;

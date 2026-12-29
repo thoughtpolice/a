@@ -4,11 +4,14 @@
 load("@root//buck/shims:shims.bzl", depot = "shims")
 
 DEPS = [
+    "third-party//rust:anyhow",
     "third-party//rust:hyper-util",
     "third-party//rust:iroh",
     "third-party//rust:tokio",
     "third-party//rust:tonic",
     "third-party//rust:tower",
+    "third-party//rust:tracing",
+    "//src/crates/iroh-dial",
     "//src/crates/iroh-mesh",
 ]
 
@@ -29,7 +32,6 @@ depot.rust_test(
         "third-party//rust:dial9",
         "third-party//rust:tonic-health",
         "//src/crates/dial9-tonic",
-        "//src/crates/iroh-dial",
         "//src/crates/iroh-utils",
     ],
 )

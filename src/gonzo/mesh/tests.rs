@@ -88,3 +88,15 @@ async fn a_worker_that_has_not_joined_gets_no_services() {
         .expect("an answer in time");
     assert!(checked.is_err(), "{checked:?}");
 }
+
+/// What a node says to someone whose daemon is older, or has a store that
+/// is not for sharing.
+#[tokio::test]
+async fn a_node_is_told_that_the_daemon_takes_only_workers() {
+    let (daemon, node) = (endpoint(true).await, endpoint(false).await);
+    let _stop = serve_health(&daemon, vec![JoinKey::generate()]);
+    let address = iroh_utils::dialable_addr(&daemon);
+    let joined = join(&node, NODES, address, &JoinKey::generate()).await;
+    let e = format!("{:#}", joined.expect_err("no such protocol"));
+    assert!(e.contains("does not speak gonzo/node/1; machines"), "{e}");
+}
