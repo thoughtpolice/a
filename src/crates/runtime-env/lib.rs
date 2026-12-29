@@ -255,6 +255,15 @@ fn affinity_cpus() -> Option<usize> {
     None
 }
 
+/// How long a tokio runtime should keep an idle blocking thread
+/// (`tokio::runtime::Builder::thread_keep_alive`; its default is 10 s).
+///
+/// Memory that one thread allocates and another frees goes back to the
+/// first, which only looks when it next allocates. A blocking thread that
+/// read a file into a buffer and then sleeps holds on to it, times the
+/// hundreds of threads a burst starts. A thread that exits gives it up.
+pub const IDLE_THREAD: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Detect cgroup limits and configure the runtime accordingly.
 ///
 /// Call once at startup, before building tokio runtimes.

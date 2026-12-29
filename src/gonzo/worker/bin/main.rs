@@ -132,6 +132,7 @@ fn main() -> Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .worker_threads(runtime_info.effective_cpus)
+        .thread_keep_alive(runtime_env::IDLE_THREAD)
         .build()
         .context("failed to start the tokio runtime")?
         .block_on(serve(args, runtime_info))

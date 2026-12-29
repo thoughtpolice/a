@@ -572,6 +572,7 @@ fn main() -> Result<()> {
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.enable_all();
     builder.worker_threads(rt_info.effective_cpus);
+    builder.thread_keep_alive(runtime_env::IDLE_THREAD);
 
     let command = match cli.command {
         Some(Command::Compact) => "compact",

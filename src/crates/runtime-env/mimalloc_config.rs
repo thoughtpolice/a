@@ -1,22 +1,29 @@
 // SPDX-FileCopyrightText: © 2026 Austin Seipp
 // SPDX-License-Identifier: Apache-2.0
 
-//! Configure mimalloc arena reserves based on detected cgroup memory
-//! limits.
+//! Configure mimalloc: how soon it returns freed memory, and its arena
+//! reserves based on detected cgroup memory limits.
+//!
+//! By default freed memory stays with the process for a second or more
+//! (`purge_delay`, times a multiplier for arenas). A server that moves many
+//! gigabytes through short-lived buffers then holds several it does not use.
+//! Returning it at once made no measurable difference to gonzo's speed.
 //!
 //! Mimalloc's default arena reserve can be 1 GiB+ on 64-bit systems.
 //! In a 512 MiB container this causes unnecessary virtual memory
 //! overhead and can confuse OOM killers that inspect commit charge.
 
-/// Tune mimalloc arena settings for the given memory limit.
+/// Have freed memory returned at once, and tune mimalloc arena settings
+/// for the given memory limit.
 ///
 /// If `memory_limit` is `Some`, sets the arena reserve to
 /// `min(limit / 4, 256 MiB)` so that mimalloc does not pre-reserve
 /// more virtual address space than the container can back.
 ///
-/// If `memory_limit` is `None`, mimalloc's compiled-in defaults are
-/// left untouched.
+/// If `memory_limit` is `None`, the arena reserve is mimalloc's own.
 pub(crate) fn configure(memory_limit: Option<u64>) {
+    // Whoever runs the program can still set MIMALLOC_PURGE_DELAY.
+    mimalloc::option_set_default(mimalloc::MiOption::PurgeDelay, 0);
     let Some(limit) = memory_limit else {
         return;
     };
@@ -34,11 +41,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_limit_leaves_defaults() {
+    fn no_limit_leaves_the_arena_reserve() {
         let before = mimalloc::option_get(mimalloc::MiOption::ArenaReserve);
         configure(None);
         let after = mimalloc::option_get(mimalloc::MiOption::ArenaReserve);
         assert_eq!(before, after);
+        assert_eq!(mimalloc::option_get(mimalloc::MiOption::PurgeDelay), 0);
     }
 
     #[test]
