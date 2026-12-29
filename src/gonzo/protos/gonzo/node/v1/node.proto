@@ -1,0 +1,189 @@
+// SPDX-FileCopyrightText: © 2026 Austin Seipp
+// SPDX-License-Identifier: Apache-2.0
+
+// How machines with a hot store of their own ("nodes") share one store with
+// the machine that keeps its index and its packs (the "leader").
+//
+// A node dials the leader and calls Join, then makes the index agree with
+// the files it has (ListPending, Locate, Register, Disown), and then holds
+// Attend open for as long as it is there. Blobs it makes stay on its disk:
+// it only registers them, and others read them from it over gonzo/peer/1.
+// In time it packs them and sends the packs to the leader (AllocatePack,
+// StorePack). Actions come over gonzo.worker.v1.Scheduler, which the leader
+// serves on the same connection.
+
+syntax = "proto3";
+
+package gonzo.node.v1;
+
+service Leader {
+  rpc Join(JoinRequest) returns (JoinResponse);
+
+  // The node counts as being there, so that others may be sent to it for
+  // the blobs it has, from the response's first message until the call ends.
+  rpc Attend(AttendRequest) returns (stream AttendResponse);
+
+  // Where blobs are, which extends their lives.
+  rpc Locate(LocateRequest) returns (LocateResponse);
+
+  // Record blobs the node has, which must be durable on it already.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+
+  // Record that the node does not have these blobs after all.
+  rpc Disown(DisownRequest) returns (DisownResponse);
+
+  // Every blob that only the node is thought to have.
+  rpc ListPending(ListPendingRequest) returns (stream ListPendingResponse);
+
+  // Which blobs are durable without any node's copy.
+  rpc Settled(SettledRequest) returns (SettledResponse);
+
+  // An ID for a pack the node is about to write.
+  rpc AllocatePack(AllocatePackRequest) returns (AllocatePackResponse);
+
+  // Store a pack and record what is in it. Durable once answered, so that
+  // the node's copies are no longer needed.
+  rpc StorePack(stream StorePackRequest) returns (StorePackResponse);
+}
+
+message Blob {
+  // A DigestFunction.Value of REAPI.
+  uint32 function = 1;
+  bytes hash = 2;
+  uint64 size = 3;
+}
+
+message JoinRequest {
+  // The node's iroh endpoint ID.
+  bytes node = 1;
+  string version = 2;
+}
+
+message JoinResponse {
+  // Which store this is. A node's files that are copies of what is in
+  // another's packs are of no use to it.
+  string store = 1;
+
+  // The leader as a node, and where to dial it: an iroh endpoint ticket.
+  bytes leader = 2;
+  string address = 3;
+
+  // The join key of gonzo/peer/1.
+  bytes peer_key = 4;
+
+  string version = 5;
+}
+
+message AttendRequest {
+  bytes node = 1;
+  // For logs and for people.
+  string name = 2;
+  // Where others can dial it: an iroh endpoint ticket.
+  string address = 3;
+}
+
+message AttendResponse {}
+
+message LocateRequest {
+  repeated Blob blobs = 1;
+}
+
+message LocateResponse {
+  // One for each blob, in order.
+  repeated Place places = 1;
+  // The nodes named in the places that are there now, with where to dial
+  // them.
+  repeated Node nodes = 2;
+}
+
+message Node {
+  bytes node = 1;
+  string address = 2;
+}
+
+// Nothing is set if the blob is unknown.
+message Place {
+  oneof place {
+    // The blob itself.
+    bytes inline = 1;
+    // The node with the only copy.
+    bytes pending = 2;
+    // In a pack, which the leader reads for others.
+    Cold cold = 3;
+  }
+}
+
+message Cold {
+  bytes pack = 1;
+  bytes location = 2;
+}
+
+message RegisterRequest {
+  bytes node = 1;
+  repeated NewBlob blobs = 2;
+}
+
+message NewBlob {
+  Blob blob = 1;
+  // The blob itself, if it is small enough for the index; otherwise the
+  // node keeps it.
+  optional bytes inline = 2;
+}
+
+message RegisterResponse {}
+
+message DisownRequest {
+  bytes node = 1;
+  repeated Blob blobs = 2;
+}
+
+message DisownResponse {}
+
+message ListPendingRequest {
+  bytes node = 1;
+}
+
+message ListPendingResponse {
+  repeated Blob blobs = 1;
+}
+
+message SettledRequest {
+  repeated Blob blobs = 1;
+}
+
+message SettledResponse {
+  // One for each blob, in order.
+  repeated bool settled = 1;
+}
+
+message AllocatePackRequest {
+  bytes node = 1;
+}
+
+message AllocatePackResponse {
+  bytes pack = 1;
+}
+
+// First `begin`, then the pack's bytes in pieces of any size, then `end`.
+// A stream that ends without it stores nothing.
+message StorePackRequest {
+  oneof step {
+    Begin begin = 1;
+    bytes data = 2;
+    End end = 3;
+  }
+
+  message Begin {
+    bytes pack = 1;
+  }
+
+  // What the node says it sent, which the leader checks against what it
+  // stored.
+  message End {
+    uint64 len = 1;
+    uint64 footer_len = 2;
+    fixed32 footer_crc32c = 3;
+  }
+}
+
+message StorePackResponse {}

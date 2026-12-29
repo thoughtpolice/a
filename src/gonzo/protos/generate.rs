@@ -26,7 +26,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .out_dir(&out_dir)
         .file_descriptor_set_path(out_dir.join("gonzo_descriptor.bin"))
         .compile_protos(
-            &[srcdir.join("gonzo/worker/v1/worker.proto")],
+            &[
+                srcdir.join("gonzo/worker/v1/worker.proto"),
+                srcdir.join("gonzo/node/v1/node.proto"),
+            ],
             &[srcdir, reapi],
         )?;
 
