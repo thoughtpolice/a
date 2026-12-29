@@ -38,6 +38,27 @@ served at once, on different ports:
 buck2 run //src/gonzo -- serve --store node:$HOME/.cache/gonzo/node --address 127.0.0.1:8981
 ```
 
+Other machines can share such a store, and execute its actions, with a
+store of their own files:
+
+```bash
+buck2 run //src/gonzo -- join acid-bunny-crown-dwarf-ivory-swamp
+```
+
+The code is the daemon's (`gonzo --store node:PATH code`), or its ticket, as
+for workers below. A machine that joins keeps what its actions make under
+`~/.cache/gonzo/node` (`--dir`), on a filesystem with reflinks if it can,
+and tells the daemon only that it has it; the daemon and the other machines
+read it from there. What has been there for a minute (`--pack-after-secs`)
+is packed and sent to the daemon, and so is everything else as the machine
+stops. If it disappears instead, results whose files only it had are run
+again. The daemon has the only index and all the packs, so nothing works
+without it, and the other machines wait for it to return.
+
+A machine that has joined does not serve Buck itself: point Buck at the
+daemon. `gonzo-worker` can join either kind of store, but sends the daemon
+all that it makes at once.
+
 ## Execute actions
 
 The daemon also executes actions: it runs a worker for its own machine (one

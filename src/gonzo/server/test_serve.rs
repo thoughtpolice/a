@@ -346,8 +346,7 @@ async fn executes_actions_beside_a_node() {
 
 async fn execute_on_the_local_worker(server: Server, node: Option<Arc<node::Node>>) {
     use protos::build::bazel::remote::execution::v2::{
-        Action, Command, Directory, FileNode, GetCapabilitiesRequest, Platform,
-        capabilities_client::CapabilitiesClient, command::EnvironmentVariable,
+        GetCapabilitiesRequest, capabilities_client::CapabilitiesClient,
     };
 
     let shares_files = node.is_some();
@@ -389,7 +388,25 @@ async fn execute_on_the_local_worker(server: Server, node: Option<Arc<node::Node
         .into_inner();
     assert!(caps.execution_capabilities.expect("execution").exec_enabled);
 
-    let input = Bytes::from(vec![b'x'; 10_000]);
+    execute_an_action(&server, b'x').await;
+    let own_cache = scratch.path().join("worker/files");
+    assert_eq!(own_cache.exists(), !shares_files);
+
+    let _ = stop_worker.send(());
+    worker.await.expect("the worker stops");
+    let _ = stop_serving.send(());
+    serving.await.expect("serving stops");
+}
+
+/// Execute an action that doubles a file full of `byte`, and return what it
+/// made.
+async fn execute_an_action(server: &Server, byte: u8) -> Digest {
+    use protos::build::bazel::remote::execution::v2::{
+        Action, Command, Directory, FileNode, Platform, command::EnvironmentVariable,
+    };
+
+    let channel = server.channel().await;
+    let input = Bytes::from(vec![byte; 10_000]);
     let root = Directory {
         files: vec![FileNode {
             name: "in.txt".into(),
@@ -424,18 +441,115 @@ async fn execute_on_the_local_worker(server: Server, node: Option<Arc<node::Node
     let (_, response) = gonzo_testing::completion(&mut stream).await;
     let result = response.result.expect("a result");
     assert_eq!(result.exit_code, 0);
-    let out = result.output_files[0].digest.as_ref().expect("a digest");
+    let out = result.output_files[0].digest.clone().expect("a digest");
     assert_eq!(
         out.hash,
         hex::encode(Sha256::digest([input.clone(), input].concat()))
     );
-    let own_cache = scratch.path().join("worker/files");
-    assert_eq!(own_cache.exists(), !shares_files);
+    out
+}
 
-    let _ = stop_worker.send(());
-    worker.await.expect("the worker stops");
-    let _ = stop_serving.send(());
-    serving.await.expect("serving stops");
+/// A machine that joins the store runs its actions and keeps what they
+/// make, which clients read through the daemon; and as either of the two
+/// stops, whatever only the machine had reaches the daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn machines_that_join_run_actions_and_keep_their_outputs() {
+    use clap::Parser as _;
+
+    let leader_dir = tempfile::tempdir().expect("scratch");
+    let machine_dir = tempfile::tempdir().expect("scratch");
+    let mut options = node::Options::new(1 << 30);
+    options.index.database.disk_reserve_bytes = Some(0);
+    let node = node::Node::open(leader_dir.path(), options)
+        .await
+        .expect("open");
+    let server = Server::start_on(node.clone()).await;
+    let start = async || {
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let listening = crate::remote_workers::start(
+            &server.frontend,
+            Some(node.clone()),
+            Some(&leader_dir.path().join("mesh")),
+            iroh_dial::Global::none(),
+            None,
+            None,
+            async move {
+                let _ = stopped.await;
+            },
+        )
+        .await
+        .expect("accept nodes");
+        (stop, listening)
+    };
+    let join = |listening: &crate::remote_workers::Listening| {
+        let ticket = mesh::JoinTicket {
+            host: iroh_utils::dialable_addr(&listening.endpoint),
+            key: listening.ticket.key.clone(),
+        };
+        let cli = crate::Cli::try_parse_from([
+            "gonzo",
+            "join",
+            &ticket.to_string(),
+            "--slots=2",
+            "--pack-after-secs=86400",
+        ]);
+        let Some(crate::Command::Join(args)) = cli.expect("arguments").command else {
+            panic!("not a join");
+        };
+        let (stop, stopping) = tokio::sync::watch::channel(false);
+        let dir = machine_dir.path().to_path_buf();
+        let machine = tokio::spawn(async move {
+            let (_hurry, hurried) = tokio::sync::watch::channel(false);
+            let preset = iroh_dial::Global::none();
+            crate::join::run_in(&args, dir, 1, preset, stopping, hurried).await
+        });
+        (stop, machine)
+    };
+    let (stop_leading, listening) = start().await;
+    let (stop, machine) = join(&listening);
+
+    let made = execute_an_action(&server, b'x').await;
+    // Not a file of the daemon's, which reads it from the machine.
+    let store = reapi_digest(&made);
+    assert_eq!(node.files().has(store.0, &store.1), None);
+    let digests = [store.1.content(store.0)];
+    assert_eq!(node.cas_blobs_fresh(&digests).await.expect("asked"), [true]);
+    let read = node.cas_get_blob(&digests[0]).await.expect("read");
+    assert_eq!(read.expect("there")[..], [b'x'; 20_000]);
+
+    // The daemon goes away, and what it had from the machine with it.
+    let _ = stop_leading.send(());
+    listening.endpoint.closed().await;
+    assert_eq!(
+        node.cas_blobs_fresh(&digests).await.expect("asked"),
+        [false]
+    );
+    // It is back, elsewhere. The machine only knows its old address, which
+    // is a matter for address lookup; here it joins anew.
+    stop.send_replace(true);
+    machine.await.expect("no panic").expect("the machine stops");
+    let (stop_leading, listening) = start().await;
+    let (stop, machine) = join(&listening);
+    let more = execute_an_action(&server, b'y').await;
+
+    // Leaving, the machine hands over all it has.
+    stop.send_replace(true);
+    machine.await.expect("no panic").expect("the machine stops");
+    for (digest, byte) in [(made, b'x'), (more, b'y')] {
+        let (function, digest) = reapi_digest(&digest);
+        let read = node.cas_get_blob(&digest.content(function)).await;
+        assert_eq!(read.expect("read").expect("there")[..], [byte; 20_000]);
+    }
+    let _ = stop_leading.send(());
+    listening.endpoint.closed().await;
+    node.close().await.expect("close");
+}
+
+fn reapi_digest(digest: &Digest) -> (reapi_cas::DigestFn, reapi_cas::Digest) {
+    let mut hash = [0; 32];
+    hex::decode_to_slice(&digest.hash, &mut hash).expect("a hash");
+    let digest = reapi_cas::Digest::new(hash, digest.size_bytes as u64);
+    (reapi_cas::DigestFn::Sha256, digest)
 }
 
 /// A worker on another machine, joining over iroh with the daemon's
@@ -451,6 +565,7 @@ async fn workers_join_over_iroh_with_the_ticket() {
     let (_stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let listening = crate::remote_workers::start(
         &server.frontend,
+        None,
         Some(&scratch.path().join("mesh")),
         iroh_dial::Global::none(),
         None,

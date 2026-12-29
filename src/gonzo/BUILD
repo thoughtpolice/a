@@ -20,6 +20,7 @@ BUILD_DEPS = [
     "//src/crates/slatedb-utils:slatedb-utils",
     "//src/gonzo/mesh:mesh",
     "//src/gonzo/node:node",
+    "//src/gonzo/peer:peer",
     "//src/gonzo/protos:gonzo-protos",
     "//src/crates/runtime-env:runtime-env",
     "//src/gonzo/scheduler:scheduler",
@@ -71,6 +72,7 @@ ALL_TEST_RESOURCES = {
 
 TEST_DEPS = BUILD_DEPS + [
     "//src/crates/iroh-utils:iroh-utils",
+    "//src/crates/reapi-cas:reapi-cas",
     "//src/gonzo/testing:gonzo-testing",
     "third-party//rust:buck-resources",
     "third-party//rust:bytes",

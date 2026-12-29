@@ -87,11 +87,14 @@ impl Frontend {
     /// What a worker needs: its inputs, somewhere to put its outputs, and
     /// a session with the scheduler.
     fn worker_routes(&self) -> tonic::service::Routes {
-        self.store_routes()
-            .add_service(SchedulerServer::new(scheduler::WorkerSessions::new(
-                self.scheduler.clone(),
-                self.store.clone(),
-            )))
+        self.store_routes().add_service(self.sessions())
+    }
+
+    fn sessions(&self) -> SchedulerServer<scheduler::WorkerSessions> {
+        SchedulerServer::new(scheduler::WorkerSessions::new(
+            self.scheduler.clone(),
+            self.store.clone(),
+        ))
     }
 }
 
@@ -193,11 +196,31 @@ pub async fn serve_workers<A: Accept>(
     frontend: &Frontend,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let timeouts = grpc_guards::RequestTimeouts::new(None);
+    serve_sessions(acceptor, frontend.worker_routes(), frontend, shutdown).await
+}
+
+/// Serve machines that joined `leader`'s store, over iroh: what it has for
+/// them, and sessions with the scheduler.
+pub async fn serve_nodes<A: Accept>(
+    acceptor: A,
+    frontend: &Frontend,
+    leader: node::LeaderService,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let routes = tonic::service::Routes::new(leader.server()).add_service(frontend.sessions());
+    serve_sessions(acceptor, routes, frontend, shutdown).await
+}
+
+async fn serve_sessions<A: Accept>(
+    acceptor: A,
+    routes: tonic::service::Routes,
+    frontend: &Frontend,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     serve_stack(
         acceptor,
-        frontend.worker_routes().prepare(),
-        timeouts,
+        routes.prepare(),
+        grpc_guards::RequestTimeouts::new(None),
         8192,
         None,
         frontend.handle.clone(),

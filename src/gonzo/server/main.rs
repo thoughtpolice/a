@@ -114,6 +114,10 @@ enum Command {
     /// Run standalone SlateDB compaction (database must already exist)
     Compact,
 
+    /// Run actions for a daemon on another machine, which must be serving a
+    /// `node:` store, keeping their files on this one
+    Join(join::JoinArgs),
+
     /// Print the ticket that lets a worker join the daemon serving the
     /// store: `gonzo-worker --join TICKET`
     Ticket,
@@ -544,15 +548,23 @@ fn node_dir(store: &str) -> Option<PathBuf> {
 /// the XDG cache directory, so that Buck in every checkout and workspace
 /// on the machine, and every agent, shares one store and one daemon.
 fn default_store() -> Result<String> {
+    Ok(cache_home()?
+        .join("gonzo")
+        .join("store")
+        .display()
+        .to_string())
+}
+
+/// The XDG cache directory.
+fn cache_home() -> Result<PathBuf> {
     let absolute = |var: &str| {
         std::env::var_os(var)
             .map(PathBuf::from)
             .filter(|dir| dir.is_absolute())
     };
-    let cache = absolute("XDG_CACHE_HOME")
+    absolute("XDG_CACHE_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
-        .context("no --store given, and neither XDG_CACHE_HOME nor HOME names a directory to keep the default store in")?;
-    Ok(cache.join("gonzo").join("store").display().to_string())
+        .context("neither XDG_CACHE_HOME nor HOME names a directory to keep things in by default")
 }
 
 fn main() -> Result<()> {
@@ -577,6 +589,7 @@ fn main() -> Result<()> {
     let command = match cli.command {
         Some(Command::Compact) => "compact",
         Some(Command::Serve(_)) | None => "serve",
+        Some(Command::Join(_)) => "join",
         Some(Command::Ticket | Command::Code) => unreachable!("handled above"),
     };
     let claimed = if cli.disable_dial9 {
@@ -886,6 +899,7 @@ async fn async_main(
 ) -> Result<()> {
     match cli.command {
         Some(Command::Compact) => run_compactor(&cli).await,
+        Some(Command::Join(ref args)) => run_join(&cli, args, &rt_info).await,
         Some(Command::Ticket | Command::Code) => unreachable!("handled in main"),
         Some(Command::Serve(ref args)) => {
             run_server(
@@ -1020,6 +1034,27 @@ async fn run_compactor(cli: &Cli) -> Result<()> {
     tracing::info!("compactor stopped cleanly");
     telemetry::shutdown_otel();
     Ok(())
+}
+
+async fn run_join(
+    cli: &Cli,
+    args: &join::JoinArgs,
+    rt_info: &runtime_env::RuntimeInfo,
+) -> Result<()> {
+    let storm_guard = telemetry::LogStormGuard::new(LOG_STATEMENT_RATE);
+    let cli_console_layer =
+        tracing_subscriber::fmt::layer().with_filter(console_filter(cli)?.and(storm_guard.clone()));
+    tracing_subscriber::registry()
+        .with(cli_console_layer)
+        .init();
+    spawn_suppression_report(vec![storm_guard]);
+    // As for the compactor, the environment alone enables metrics export.
+    telemetry::init_metrics(&telemetry::OtelConfig::from_env_or(telemetry::SERVICE_NAME))?;
+    rt_info.emit_diagnostics();
+    spawn_recording_toggle()?;
+    let joined = join::run(args, rt_info.effective_cpus).await;
+    telemetry::shutdown_otel();
+    joined
 }
 
 async fn run_server(
@@ -1312,7 +1347,7 @@ async fn run_server(
                 cache_bytes: args.worker_cache_gib * 1024 * MIB,
                 default_timeout: std::time::Duration::from_secs(args.action_timeout),
                 max_timeout: std::time::Duration::from_secs(args.max_action_timeout),
-                node,
+                node: node.clone(),
             },
             handover_tx,
             stopped(),
@@ -1341,6 +1376,7 @@ async fn run_server(
         Some(
             remote_workers::start(
                 &frontend,
+                node,
                 dir.as_deref(),
                 iroh_dial::Global::default(),
                 code,
@@ -1469,6 +1505,7 @@ fn write_address_file(path: &std::path::Path, address: std::net::SocketAddr) -> 
 // ---------------------------------------------------------------------------------------------------------------------
 
 mod daemon;
+mod join;
 mod local_worker;
 pub mod reapi_grpc;
 mod remote_workers;
