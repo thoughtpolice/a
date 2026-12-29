@@ -202,3 +202,19 @@ async fn nothing_is_found_on_a_path() {
         .expect_err("no shell");
     assert!(err.downcast_ref::<SpawnError>().is_some(), "{err:#}");
 }
+
+/// The child enters its namespaces while it shares this process's memory,
+/// whose "dumpable" flag losing privileges would clear: then this process's
+/// /proc files would be root's, and it could not be debugged.
+#[tokio::test]
+async fn this_process_stays_dumpable() {
+    if !can_test() {
+        return;
+    }
+    // SAFETY: only asks for the flag.
+    let dumpable = || unsafe { libc::prctl(libc::PR_GET_DUMPABLE) };
+    let before = dumpable();
+    let scratch = Scratch::new();
+    scratch.run(&["/probe", "/"], "", true).await.unwrap();
+    assert_eq!(dumpable(), before);
+}

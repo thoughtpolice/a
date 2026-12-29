@@ -22,9 +22,11 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path};
 use std::sync::OnceLock;
 
-/// What a command needs to enter its empty root, prepared before it forks:
-/// between fork and exec a child of a multithreaded process may make
-/// system calls, but not allocate.
+use crate::spawn::Prepared;
+
+/// What a command needs to enter its empty root, prepared before it
+/// starts: until it execs, the child may make system calls, but not
+/// allocate.
 #[derive(Clone, Debug)]
 pub struct EmptyRoot {
     /// The root, as this process sees it.
@@ -63,7 +65,7 @@ impl EmptyRoot {
         })
     }
 
-    /// Enter the empty root. Runs in the child between fork and exec, so it
+    /// Enter the empty root. Runs in the child before it execs, so it
     /// makes system calls and nothing else.
     pub fn enter(&self) -> io::Result<()> {
         // SAFETY: each call takes NUL-terminated strings and buffers this
@@ -153,21 +155,21 @@ pub fn supported() -> bool {
 }
 
 fn probe() -> io::Result<()> {
-    use std::os::unix::process::CommandExt as _;
     let scratch = tempfile::tempdir()?;
     let root = EmptyRoot::new(scratch.path(), Path::new(""))?;
-    let mut command = std::process::Command::new("/hermetic-run-probe-of-an-empty-root");
-    // SAFETY: entering makes system calls only.
-    unsafe {
-        command.pre_exec(move || root.enter());
-    }
-    match command.spawn() {
+    let null = std::fs::File::options().write(true).open("/dev/null")?;
+    let command = Prepared::new(
+        Path::new("/hermetic-run-probe-of-an-empty-root"),
+        &[],
+        &[],
+        scratch.path(),
+        [null.try_clone()?, null],
+        None,
+        Some(root),
+    )?;
+    match command.start() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
-        Ok(mut child) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(io::Error::other("a program that cannot exist ran"))
-        }
+        Ok(_) => Err(io::Error::other("a program that cannot exist ran")),
     }
 }

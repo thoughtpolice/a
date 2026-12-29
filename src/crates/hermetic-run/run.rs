@@ -13,13 +13,13 @@
 use std::future::Future;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 
 use crate::cgroup::Cgroup;
 use crate::empty_root::EmptyRoot;
+use crate::spawn::{Prepared, Running};
 
 /// What to run.
 #[derive(Debug)]
@@ -75,39 +75,30 @@ pub async fn run(spec: &Spec<'_>, cancelled: impl Future<Output = ()>) -> Result
     let stderr = std::fs::File::create_new(spec.stderr)
         .with_context(|| format!("creating {}", spec.stderr.display()))?;
 
-    let mut command = tokio::process::Command::new(&program);
-    command
-        .args(arguments)
-        .env_clear()
-        .envs(spec.environment.iter().map(|(k, v)| (k, v)))
-        .current_dir(spec.working_directory)
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(stderr)
-        .process_group(0)
-        .kill_on_drop(true);
-    if let Some(cgroup) = spec.cgroup {
-        let procs = cgroup.procs_fd();
-        // SAFETY: joining makes one async-signal-safe write(2).
-        unsafe {
-            command.pre_exec(move || crate::cgroup::join(procs));
-        }
-    }
-    if let Some(root) = spec.empty_root.cloned() {
-        // SAFETY: entering makes system calls only. It runs after the
-        // cgroup join, which needs this process's view of /sys/fs/cgroup.
-        unsafe {
-            command.pre_exec(move || root.enter());
-        }
-    }
-    let mut child = command.spawn().map_err(|source| SpawnError {
+    let could_not = |source| SpawnError {
         program: program.clone(),
         source,
-    })?;
-    let group = Group(child.id().expect("a running child has an id"));
+    };
+    let prepared = Prepared::new(
+        &program,
+        arguments,
+        spec.environment,
+        spec.working_directory,
+        [stdout, stderr],
+        spec.cgroup.map(Cgroup::procs).transpose()?,
+        spec.empty_root.cloned(),
+    )
+    .map_err(could_not)?;
+    // Starting blocks its thread until the command execs. If this is
+    // dropped meanwhile, so is the command, which kills it.
+    let process = tokio::task::spawn_blocking(move || prepared.start())
+        .await
+        .context("starting the command")?
+        .map_err(could_not)?;
+    let command = Running::new(process).context("watching the command")?;
 
     let outcome = tokio::select! {
-        status = child.wait() => {
+        status = command.ended() => {
             let status = status.context("waiting for the command")?;
             match (status.code(), status.signal()) {
                 (Some(code), _) => Outcome::Exited(code),
@@ -119,26 +110,13 @@ pub async fn run(spec: &Spec<'_>, cancelled: impl Future<Output = ()>) -> Result
         () = cancelled => Outcome::Cancelled,
     };
     // Whatever the command left behind goes with it. The group is killed
-    // before the child is reaped, so its id cannot have been reused.
-    drop(group);
+    // before the command is reaped, so its ID cannot have been reused.
+    command.kill_group();
     if let Some(cgroup) = spec.cgroup {
         cgroup.kill().await;
     }
-    let _ = child.wait().await;
+    let _ = command.reap().await;
     Ok(outcome)
-}
-
-/// A process group, killed when this is dropped.
-struct Group(u32);
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        // SAFETY: kill(2) with a negative pid signals the group; it touches
-        // no memory.
-        unsafe {
-            libc::kill(-(self.0 as libc::pid_t), libc::SIGKILL);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -247,6 +225,104 @@ mod tests {
             scratch.stdout(),
             format!("hello from {}\n", scratch.root().display())
         );
+    }
+
+    /// Make an executable file of `text` at `path`, under the scratch root.
+    fn tool(scratch: &Scratch, path: &str, text: &str, mode: u32) {
+        let path = scratch.root().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(mode))
+            .unwrap();
+    }
+
+    /// Run `argv` in the scratch root with `PATH` as given.
+    async fn run_with_path(scratch: &Scratch, path: &str, argv: &[&str]) -> Result<Outcome> {
+        let arguments: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+        run(
+            &Spec {
+                arguments: &arguments,
+                environment: &[("PATH".to_string(), path.to_string())],
+                working_directory: &scratch.root(),
+                stdout: &scratch.dir.path().join("stdout"),
+                stderr: &scratch.dir.path().join("stderr"),
+                timeout: LONG,
+                cgroup: None,
+                empty_root: None,
+            },
+            std::future::pending(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_path_is_searched_past_what_cannot_run() {
+        let scratch = Scratch::new();
+        tool(&scratch, "a/tool", "#!/bin/sh\necho a\n", 0o644);
+        tool(&scratch, "b/tool", "#!/bin/sh\necho b $1\n", 0o755);
+        let outcome = run_with_path(&scratch, "none:a:b", &["tool", "x"]).await;
+        assert_eq!(outcome.unwrap(), Outcome::Exited(0));
+        assert_eq!(scratch.stdout(), "b x\n");
+    }
+
+    #[tokio::test]
+    async fn a_program_found_but_not_executable_is_denied() {
+        let scratch = Scratch::new();
+        tool(&scratch, "a/tool", "", 0o644);
+        let err = run_with_path(&scratch, "a:none", &["tool"]).await;
+        let err = err.unwrap_err().downcast::<SpawnError>().unwrap();
+        assert_eq!(err.source.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[tokio::test]
+    async fn a_script_without_an_interpreter_line_runs_in_the_shell() {
+        let scratch = Scratch::new();
+        tool(&scratch, "bin/tool", "echo plain $1\n", 0o755);
+        for name in ["tool", "bin/tool"] {
+            let _ = std::fs::remove_file(scratch.dir.path().join("stdout"));
+            let _ = std::fs::remove_file(scratch.dir.path().join("stderr"));
+            let outcome = run_with_path(&scratch, "bin", &[name, "x"]).await;
+            assert_eq!(outcome.unwrap(), Outcome::Exited(0));
+            assert_eq!(scratch.stdout(), "plain x\n");
+        }
+    }
+
+    /// Rust programs ignore SIGPIPE, and tokio handles others: a command
+    /// has them all as the system does, and none blocked.
+    #[tokio::test]
+    async fn signals_are_as_the_system_has_them() {
+        let _handled = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup());
+        let scratch = Scratch::new();
+        scratch
+            .run(&["cat", "/proc/self/status"], LONG, std::future::pending())
+            .await
+            .unwrap();
+        let status = scratch.stdout();
+        for set in ["SigBlk", "SigIgn", "SigCgt"] {
+            assert!(
+                status.contains(&format!("{set}:\t0000000000000000\n")),
+                "{set} is not empty: {status}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_dropped_is_killed_and_reaped() {
+        let scratch = Scratch::new();
+        let script = "echo $$ > ../pid; exec sleep 100";
+        let argv = ["sh", "-c", script];
+        let running = scratch.run(&argv, LONG, std::future::pending());
+        let dropped = tokio::time::timeout(Duration::from_millis(500), running).await;
+        assert!(dropped.is_err());
+        let pid = std::fs::read_to_string(scratch.dir.path().join("pid")).unwrap();
+        let process = PathBuf::from(format!("/proc/{}", pid.trim()));
+        for _ in 0..100 {
+            if !process.exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{} is still there", process.display());
     }
 
     #[tokio::test]

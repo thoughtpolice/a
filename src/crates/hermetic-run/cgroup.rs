@@ -17,7 +17,7 @@
 
 use std::fs::File;
 use std::io::{self, Write as _};
-use std::os::fd::{AsRawFd as _, RawFd};
+use std::os::fd::{OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -86,9 +86,9 @@ pub struct Cgroup {
 }
 
 impl Cgroup {
-    /// The descriptor a child writes `0` to, to join.
-    pub fn procs_fd(&self) -> RawFd {
-        self.procs.as_raw_fd()
+    /// A descriptor for a child to [`join`] by.
+    pub(crate) fn procs(&self) -> io::Result<OwnedFd> {
+        Ok(self.procs.try_clone()?.into())
     }
 
     /// Kill every process in the cgroup, and wait (briefly) for them to go.
@@ -124,7 +124,7 @@ impl Drop for Cgroup {
 
 /// Join the cgroup whose `cgroup.procs` is open as `fd`. Runs in the child
 /// between fork and exec, so it may only make async-signal-safe calls.
-pub fn join(fd: RawFd) -> io::Result<()> {
+pub(crate) fn join(fd: RawFd) -> io::Result<()> {
     // SAFETY: write(2) on a descriptor the parent opened and keeps open;
     // the buffer is a static string.
     let written = unsafe { libc::write(fd, b"0".as_ptr().cast(), 1) };

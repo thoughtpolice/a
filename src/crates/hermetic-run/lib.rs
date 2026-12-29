@@ -19,6 +19,7 @@ mod apart;
 pub mod cgroup;
 pub mod empty_root;
 mod run;
+mod spawn;
 
 pub use apart::write_apart;
 pub use cgroup::{Cgroup, Cgroups};
