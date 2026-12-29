@@ -100,6 +100,7 @@ pub struct Node {
     incoming: PathBuf,
     next_incoming: AtomicU64,
     room: take::Waiting,
+    arriving: take::Arriving,
     /// Wakes the packer before its time.
     pressure: Arc<Notify>,
     stopping: watch::Sender<bool>,
@@ -164,6 +165,7 @@ impl Node {
             incoming,
             next_incoming: AtomicU64::new(0),
             room: take::Waiting::default(),
+            arriving: Default::default(),
             pressure: Arc::new(Notify::new()),
             stopping: watch::Sender::new(false),
             packer: Default::default(),

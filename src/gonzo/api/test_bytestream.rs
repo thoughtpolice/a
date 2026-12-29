@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use futures::StreamExt as _;
+
 use super::test_helpers::*;
 
 // =================================================================================================================
@@ -907,6 +909,49 @@ async fn bytestream_write_of_a_stored_blob_returns_at_once() {
     let resp = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         bs.write_core(first, &mut rest),
+    )
+    .await
+    .expect("answered without the rest of the stream")
+    .unwrap();
+    assert_eq!(resp.committed_size, data.len() as i64);
+}
+
+/// A Write under way stops once another has stored the blob.
+#[tokio::test]
+async fn bytestream_write_of_a_blob_stored_meanwhile_returns_early() {
+    let store = make_store().await;
+    let bs = make_bs(store.clone());
+
+    const MIB: usize = 1024 * 1024;
+    let data = Bytes::from(vec![9u8; 40 * MIB]);
+    let cd = ContentDigest::new(DigestFn::Sha256, sha256(&data));
+    let piece = |n: usize| WriteRequest {
+        resource_name: format!("uploads/late/blobs/{}/{}", hex::encode(cd.hash), data.len()),
+        write_offset: (n * MIB) as i64,
+        finish_write: false,
+        data: data.slice(n * MIB..(n + 1) * MIB),
+    };
+    // The other upload finishes after this one's second piece, and this one
+    // never ends.
+    let mut rest = std::pin::pin!(
+        futures::stream::iter(1..30)
+            .then(|n| {
+                let (store, data, piece) = (store.clone(), data.clone(), piece(n));
+                async move {
+                    if n == 2 {
+                        store
+                            .cas_put_blob(&cd, data, Compression::Identity)
+                            .await
+                            .unwrap();
+                    }
+                    Ok(piece)
+                }
+            })
+            .chain(futures::stream::pending())
+    );
+    let resp = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        bs.write_core(piece(0), &mut rest),
     )
     .await
     .expect("answered without the rest of the stream")

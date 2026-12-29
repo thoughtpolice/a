@@ -3,15 +3,18 @@
 
 //! Taking blobs in.
 
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt as _, TryStreamExt as _};
+use tokio::sync::watch;
 
 use index::{Blob, Held as Holding, INLINE_MAX, NewBlob};
 use reapi_cas::{ContentDigest, Digest, DigestFn, Hasher};
@@ -56,6 +59,27 @@ impl Drop for Room<'_> {
     }
 }
 
+/// Blobs being taken in, and what each call that is at it says when done:
+/// nothing, but its sender is gone.
+pub(crate) type Arriving = Mutex<HashMap<(DigestFn, Digest), watch::Receiver<()>>>;
+
+/// The blobs one call is taking in, until this is dropped.
+pub(crate) struct Claim<'a> {
+    node: &'a Node,
+    names: HashSet<(DigestFn, Digest)>,
+    /// Dropped after the names are gone, which wakes those who wait.
+    _done: watch::Sender<()>,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        let mut arriving = self.node.arriving.lock().unwrap_or_else(|e| e.into_inner());
+        for name in &self.names {
+            arriving.remove(name);
+        }
+    }
+}
+
 /// Where a blob to take in is.
 pub(crate) enum Source {
     Memory(Bytes),
@@ -94,7 +118,9 @@ impl Node {
     }
 
     /// Take in blobs already checked against their digests, returning how
-    /// many were not stored yet.
+    /// many were not stored yet. Those another call is storing meanwhile
+    /// are waited for, not stored twice: a client building many actions on
+    /// one new toolchain uploads it for each of them at once.
     pub(crate) async fn take(
         &self,
         function: DigestFn,
@@ -102,15 +128,74 @@ impl Node {
     ) -> storage::Result<usize> {
         let mut seen = HashSet::new();
         // The empty blob is always there.
-        let blobs: Vec<_> = blobs
+        let mut blobs: Vec<_> = blobs
             .into_iter()
             .filter(|(digest, _)| digest.size > 0 && seen.insert(*digest))
             .collect();
+        let mut count = 0;
+        while !blobs.is_empty() {
+            self.index.ready().map_err(index_error)?;
+            let (claim, theirs) = self.claim(function, &blobs);
+            let (mine, others): (Vec<_>, Vec<_>) = blobs
+                .into_iter()
+                .partition(|(digest, _)| claim.names.contains(&(function, *digest)));
+            count += self.take_claimed(function, mine).await?;
+            // Given up before waiting, so that no two calls wait for each
+            // other.
+            drop(claim);
+            for mut stored in theirs {
+                // Fails once the claim is gone, which is what says so.
+                let _ = stored.changed().await;
+            }
+            // Stored now, most likely, and if not then this call's to store.
+            blobs = others;
+        }
+        Ok(count)
+    }
+
+    /// Claim those of `blobs` that no other call has, and say when each of
+    /// the other calls involved is done.
+    pub(crate) fn claim(
+        &self,
+        function: DigestFn,
+        blobs: &[(Digest, Source)],
+    ) -> (Claim<'_>, Vec<watch::Receiver<()>>) {
+        let done = watch::Sender::new(());
+        let mut names = HashSet::new();
+        let mut theirs: Vec<watch::Receiver<()>> = Vec::new();
+        let mut arriving = self.arriving.lock().unwrap_or_else(|e| e.into_inner());
+        for (digest, _) in blobs {
+            match arriving.entry((function, *digest)) {
+                Entry::Vacant(entry) => {
+                    entry.insert(done.subscribe());
+                    names.insert((function, *digest));
+                }
+                Entry::Occupied(entry) => {
+                    if !theirs.iter().any(|t| t.same_channel(entry.get())) {
+                        theirs.push(entry.get().clone());
+                    }
+                }
+            }
+        }
+        drop(arriving);
+        let claim = Claim {
+            node: self,
+            names,
+            _done: done,
+        };
+        (claim, theirs)
+    }
+
+    /// Take in blobs this call has claimed, returning how many were not
+    /// stored yet.
+    async fn take_claimed(
+        &self,
+        function: DigestFn,
+        blobs: Vec<(Digest, Source)>,
+    ) -> storage::Result<usize> {
         if blobs.is_empty() {
             return Ok(0);
         }
-        self.index.ready().map_err(index_error)?;
-
         let names: Vec<_> = blobs
             .iter()
             .map(|(digest, _)| key(function, digest))

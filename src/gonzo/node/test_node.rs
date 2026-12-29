@@ -457,6 +457,53 @@ async fn uploads_outrun_the_hot_store() {
     node.close().await.unwrap();
 }
 
+/// Many clients, or one that does not know its own mind, store the same
+/// blobs at once: each is stored once, and is there when any call says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn blobs_stored_by_many_at_once_are_stored_once() {
+    let env = Env::new().await;
+    let blobs: Vec<_> = (0..40).map(|n| blob(n, 5000 + usize::from(n))).collect();
+    let digests: Vec<_> = blobs.iter().map(|b| ContentDigest::compute(F, b)).collect();
+    let batches = (0..32).map(|n| {
+        // Each has most of them, in an order of its own.
+        let mut batch: Vec<_> = digests.iter().copied().zip(blobs.iter().cloned()).collect();
+        batch.rotate_left(n);
+        batch.truncate(30);
+        let node = env.node.clone();
+        tokio::spawn(async move {
+            let named: Vec<_> = batch.iter().map(|(digest, _)| *digest).collect();
+            let new = node.cas_put_verified_blobs(batch).await.unwrap();
+            assert!(
+                node.cas_blobs_fresh(&named)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .all(|f| *f)
+            );
+            new
+        })
+    });
+    let new = futures::future::try_join_all(batches).await.unwrap();
+    assert_eq!(new.iter().sum::<usize>(), blobs.len());
+    assert!(env.node.arriving.lock().unwrap().is_empty());
+}
+
+/// A call that is dropped, or fails, leaves its blobs to who waits.
+#[tokio::test]
+async fn a_blob_given_up_is_stored_by_who_waits() {
+    let env = Env::new().await;
+    let data = blob(1, 9000);
+    let digest = F.digest(&data);
+    let source = || crate::take::Source::Memory(data.clone());
+    let (given_up, _) = env.node.claim(F, &[(digest, source())]);
+    let mut waits = std::pin::pin!(put(&env.node, &data));
+    let early = tokio::time::timeout(Duration::from_millis(100), &mut waits).await;
+    assert!(early.is_err(), "it waits for the claim");
+    drop(given_up);
+    let stored = waits.await;
+    assert!(get(&env.node, &stored).await.as_ref() == Some(&data));
+}
+
 #[tokio::test]
 async fn files_are_packed_once_they_have_cooled() {
     let dir = tempfile::tempdir().unwrap();

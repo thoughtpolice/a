@@ -15,7 +15,8 @@ use protos::google::bytestream::{
 use storage::{Compression, MAX_BLOB_REASSEMBLE_SIZE, Store};
 
 use super::helpers::{
-    instrumented_rpc, parse_read_resource_name, parse_write_resource_name, store_error_to_status,
+    WriteResourceName, instrumented_rpc, parse_read_resource_name, parse_write_resource_name,
+    store_error_to_status,
 };
 
 const READ_CHUNK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB
@@ -117,15 +118,9 @@ impl ByteStreamService {
             .await
             .map_err(store_error_to_status)?
         {
-            telemetry::wide!("blob.already_stored", true);
-            return Ok(WriteResponse {
-                committed_size: if parsed.compressor == Compression::Identity {
-                    parsed.size
-                } else {
-                    -1
-                },
-            });
+            return Ok(already_stored(&parsed));
         }
+        let mut next_look = LOOK_AGAIN_BYTES;
 
         let decompressor_limit = (parsed.size as usize).min(MAX_BLOB_REASSEMBLE_SIZE);
         let mut decompressor = if parsed.compressor != Compression::Identity {
@@ -167,6 +162,18 @@ impl ByteStreamService {
         }
 
         while let Some(msg_result) = rest.next().await {
+            // Another upload of the blob may have finished meanwhile.
+            if wire_bytes >= next_look {
+                next_look = wire_bytes + LOOK_AGAIN_BYTES;
+                if self
+                    .store
+                    .cas_blob_fresh(&expected_cd)
+                    .await
+                    .map_err(store_error_to_status)?
+                {
+                    return Ok(already_stored(&parsed));
+                }
+            }
             let msg = msg_result?;
             if msg.write_offset != wire_bytes {
                 return Err(tonic::Status::invalid_argument(format!(
@@ -232,6 +239,22 @@ impl ByteStreamService {
         Ok(WriteResponse {
             committed_size: wire_bytes,
         })
+    }
+}
+
+/// How much of a blob a Write takes in before it looks again whether the
+/// blob has been stored by another.
+const LOOK_AGAIN_BYTES: i64 = 8 * 1024 * 1024;
+
+/// The answer to a Write of a blob that is stored already.
+fn already_stored(parsed: &WriteResourceName) -> WriteResponse {
+    telemetry::wide!("blob.already_stored", true);
+    WriteResponse {
+        committed_size: if parsed.compressor == Compression::Identity {
+            parsed.size
+        } else {
+            -1
+        },
     }
 }
 
