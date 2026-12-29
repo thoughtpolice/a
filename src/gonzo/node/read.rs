@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::os::unix::fs::FileExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -14,7 +14,7 @@ use futures::{StreamExt as _, TryStreamExt as _};
 
 use blob_pack::{EntryDecoder, Location, PackId, read_entry};
 use cold_tier::{ByteRange, ColdTier as _, ErrorKind};
-use index::Blob;
+use index::{Blob, NodeId};
 use reapi_cas::{Digest, DigestFn};
 use storage::{BlobStream, StoreError};
 
@@ -44,7 +44,12 @@ pub(crate) enum Found {
 enum Place {
     Memory(Bytes),
     File(std::fs::File),
-    Cold { pack: PackId, location: Location },
+    Cold {
+        pack: PackId,
+        location: Location,
+    },
+    /// In the hot store of another node that is there.
+    Peer(NodeId),
 }
 
 impl Node {
@@ -56,7 +61,12 @@ impl Node {
         // Twice, since a file may be packed and evicted between looking in
         // the index and opening it.
         for _ in 0..2 {
-            let blob = self.index.locate(&[name]).await.map_err(index_error)?;
+            let blob = self
+                .local
+                .index
+                .locate(&[name])
+                .await
+                .map_err(index_error)?;
             let blob = match blob.into_iter().next().flatten() {
                 None => return Ok(None),
                 Some(Blob::Inline(data)) => return Ok(Some(Place::Memory(data))),
@@ -65,14 +75,22 @@ impl Node {
             if let Some(file) = self.open_hot(function, digest)? {
                 return Ok(Some(Place::File(file)));
             }
-            if let Blob::Cold { pack, location } = blob {
-                return Ok(Some(Place::Cold { pack, location }));
+            match blob {
+                Blob::Cold { pack, location } => {
+                    return Ok(Some(Place::Cold { pack, location }));
+                }
+                Blob::Pending(node) if node != self.hot.id => {
+                    let live = self.hot.catalog.is_live(&node);
+                    return Ok(live.then_some(Place::Peer(node)));
+                }
+                _ => {}
             }
         }
         // The index says the file is here, and it is not.
         tracing::error!(%digest, "a blob's only copy is gone");
-        self.index
-            .disown(self.id, vec![name])
+        self.local
+            .index
+            .disown(self.hot.id, vec![name])
             .await
             .map_err(index_error)?;
         Ok(None)
@@ -84,17 +102,17 @@ impl Node {
         function: DigestFn,
         digest: &Digest,
     ) -> storage::Result<Option<Found>> {
-        let (pack, location) = match self.look(function, digest).await? {
+        match self.look(function, digest).await? {
             None => return Ok(None),
             Some(Place::Memory(data)) => return Ok(Some(Found::Memory(data))),
             Some(Place::File(file)) => return Ok(Some(Found::File(file))),
-            Some(Place::Cold { pack, location }) => (pack, location),
-        };
-        if digest.size <= IN_MEMORY_MAX {
-            let data = self.read_cold(function, digest, pack, &location).await?;
-            return Ok(data.map(Found::Memory));
+            Some(Place::Cold { pack, location }) if digest.size <= IN_MEMORY_MAX => {
+                let data = self.read_cold(function, digest, pack, &location).await?;
+                return Ok(data.map(Found::Memory));
+            }
+            Some(Place::Cold { .. } | Place::Peer(_)) => {}
         }
-        match self.files.fetch(self, function, &[*digest]).await {
+        match self.hot.files.fetch(self, function, &[*digest]).await {
             // Kept from eviction until it is open.
             Ok(_pinned) => Ok(self.open_hot(function, digest)?.map(Found::File)),
             Err(e) if reapi_exec::missing(&e).is_some() => Ok(None),
@@ -107,11 +125,7 @@ impl Node {
         function: DigestFn,
         digest: &Digest,
     ) -> storage::Result<Option<std::fs::File>> {
-        match self.files.open_file(function, digest) {
-            Ok(file) => Ok(Some(file)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(io_error(e)),
-        }
+        self.hot.open(function, digest).map_err(io_error)
     }
 
     /// The whole blob.
@@ -165,7 +179,12 @@ impl Node {
         location: &Location,
     ) -> storage::Result<Option<Bytes>> {
         let range = location.range();
-        let stored = match self.cold.read(pack, bounded(range.start, range.end)).await {
+        let stored = match self
+            .local
+            .cold
+            .read(pack, bounded(range.start, range.end))
+            .await
+        {
             Ok(read) => read.bytes,
             Err(e) if is_gone(e.kind()) => {
                 self.forget_cold(function, digest, pack, &e).await?;
@@ -194,7 +213,8 @@ impl Node {
         why: &(dyn std::fmt::Display + Sync),
     ) -> storage::Result<()> {
         tracing::error!(%digest, %pack, "a blob's copy in a pack is lost: {why}");
-        self.index
+        self.local
+            .index
             .drop_cold(pack, vec![key(function, digest)])
             .await
             .map_err(index_error)?;
@@ -213,6 +233,23 @@ impl Node {
             None => return Ok(false),
             Some(Place::Memory(data)) => Found::Memory(data),
             Some(Place::File(file)) => Found::File(file),
+            Some(Place::Peer(node)) => {
+                if self.read_peer(function, &digest, &node, &path).await? {
+                    return Ok(true);
+                }
+                // It may have packed and evicted it meanwhile.
+                match self.look(function, &digest).await? {
+                    Some(Place::Peer(again)) if again == node => {
+                        tracing::error!(%digest, %node, "a node lost a blob only it had");
+                        let name = key(function, &digest);
+                        self.local.index.disown(node, vec![name]).await?;
+                        return Ok(false);
+                    }
+                    None => return Ok(false),
+                    Some(_) => {}
+                }
+                return Box::pin(self.read_to(function, digest, path)).await;
+            }
             Some(Place::Cold { pack, location }) if digest.size > IN_MEMORY_MAX => {
                 return self.unpack(function, digest, pack, location, path).await;
             }
@@ -234,6 +271,28 @@ impl Node {
         .await
     }
 
+    /// Write a blob in another node's hot store to a new file at `path`,
+    /// checked. Returns whether the node had it.
+    async fn read_peer(
+        &self,
+        function: DigestFn,
+        digest: &Digest,
+        node: &NodeId,
+        path: &Path,
+    ) -> anyhow::Result<bool> {
+        let Some(peers) = self.local.peers.get() else {
+            return Ok(false);
+        };
+        match peers.read(node, function, digest, path).await {
+            Err(e) if !peers.is_live(node) => {
+                tracing::warn!(%digest, "a node left while a blob was read from it: {e:#}");
+                let _ = tokio::fs::remove_file(path).await;
+                Ok(false)
+            }
+            read => read,
+        }
+    }
+
     /// Write a large blob in a pack to a new file at `path`, checked, a
     /// range at a time.
     async fn unpack(
@@ -251,7 +310,7 @@ impl Node {
         let mut at = range.start;
         while at < range.end {
             let end = range.end.min(at + COLD_READ);
-            let stored = match self.cold.read(pack, bounded(at, end)).await {
+            let stored = match self.local.cold.read(pack, bounded(at, end)).await {
                 Ok(read) => read.bytes,
                 Err(e) if is_gone(e.kind()) => {
                     self.forget_cold(function, &digest, pack, &e).await?;

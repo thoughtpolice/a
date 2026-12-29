@@ -21,8 +21,9 @@ use reapi_cas::{ContentDigest, Digest, DigestFn, Hasher};
 use reflink_cache::Held;
 use storage::{BlobWriter, StoreError};
 
-use crate::store::{index_error, io_error};
-use crate::{Incoming, Node, key};
+use crate::hot::{Hot, Incoming};
+use crate::key;
+use crate::store::io_error;
 
 /// Files of one request made durable at once.
 const INGESTS: usize = 64;
@@ -46,13 +47,13 @@ pub(crate) struct Waiting {
 
 /// Room held for a file about to be dirty.
 pub(crate) struct Room<'a> {
-    node: &'a Node,
+    hot: &'a Hot,
     size: u64,
 }
 
 impl Drop for Room<'_> {
     fn drop(&mut self) {
-        self.node
+        self.hot
             .room
             .reserved
             .fetch_sub(self.size, Ordering::AcqRel);
@@ -65,7 +66,7 @@ pub(crate) type Arriving = Mutex<HashMap<(DigestFn, Digest), watch::Receiver<()>
 
 /// The blobs one call is taking in, until this is dropped.
 pub(crate) struct Claim<'a> {
-    node: &'a Node,
+    hot: &'a Hot,
     names: HashSet<(DigestFn, Digest)>,
     /// Dropped after the names are gone, which wakes those who wait.
     _done: watch::Sender<()>,
@@ -73,7 +74,7 @@ pub(crate) struct Claim<'a> {
 
 impl Drop for Claim<'_> {
     fn drop(&mut self) {
-        let mut arriving = self.node.arriving.lock().unwrap_or_else(|e| e.into_inner());
+        let mut arriving = self.hot.arriving.lock().unwrap_or_else(|e| e.into_inner());
         for name in &self.names {
             arriving.remove(name);
         }
@@ -87,11 +88,20 @@ pub(crate) enum Source {
     File(PathBuf),
 }
 
-impl Node {
+impl From<reapi_exec::Blob> for Source {
+    fn from(blob: reapi_exec::Blob) -> Self {
+        match blob {
+            reapi_exec::Blob::File(path) => Source::File(path),
+            reapi_exec::Blob::Memory(data) => Source::Memory(data),
+        }
+    }
+}
+
+impl Hot {
     /// Wait until `size` more bytes may be dirty, and hold their place
     /// until the result is dropped, which should be once they are.
     pub(crate) async fn make_room(&self, size: u64) -> storage::Result<Room<'_>> {
-        self.index.ready().map_err(index_error)?;
+        self.catalog.ready()?;
         let room = async {
             // One waits at a time, so that a large blob gets its turn.
             let _turn = self.room.turn.lock().await;
@@ -102,7 +112,7 @@ impl Node {
                 // One too large for the cap has to fit once it is alone.
                 if used + size <= usage.dirty_cap || used <= usage.dirty_cap / 2 {
                     self.room.reserved.fetch_add(size, Ordering::AcqRel);
-                    return Room { node: self, size };
+                    return Room { hot: self, size };
                 }
                 if usage.dirty_bytes > usage.dirty_cap / 2 {
                     self.pressure.notify_one();
@@ -134,7 +144,7 @@ impl Node {
             .collect();
         let mut count = 0;
         while !blobs.is_empty() {
-            self.index.ready().map_err(index_error)?;
+            self.catalog.ready()?;
             let (claim, theirs) = self.claim(function, &blobs);
             let (mine, others): (Vec<_>, Vec<_>) = blobs
                 .into_iter()
@@ -179,7 +189,7 @@ impl Node {
         }
         drop(arriving);
         let claim = Claim {
-            node: self,
+            hot: self,
             names,
             _done: done,
         };
@@ -200,7 +210,7 @@ impl Node {
             .iter()
             .map(|(digest, _)| key(function, digest))
             .collect();
-        let known = self.index.locate(&names).await.map_err(index_error)?;
+        let known = self.catalog.locate(&names).await?;
         let new: Vec<_> = blobs
             .into_iter()
             .zip(known)
@@ -218,10 +228,7 @@ impl Node {
             .await?;
         let count = taken.len();
         // Only now that the files are durable.
-        self.index
-            .register(self.id, taken, None)
-            .await
-            .map_err(index_error)?;
+        self.catalog.register(taken).await?;
         Ok(count)
     }
 
@@ -234,9 +241,10 @@ impl Node {
     ) -> bool {
         match blob {
             Some(Blob::Inline(_) | Blob::Cold { .. }) => true,
-            Some(Blob::Pending(node)) => {
-                *node == self.id && self.files.has(function, digest).is_some()
+            Some(Blob::Pending(node)) if *node == self.id => {
+                self.files.has(function, digest).is_some()
             }
+            Some(Blob::Pending(node)) => self.catalog.is_live(node),
             None => false,
         }
     }
@@ -289,7 +297,7 @@ impl Node {
 /// A blob arriving a piece at a time: in memory while it is small, and
 /// then in a file, hashed on the way.
 pub(crate) struct Writer<'a> {
-    node: &'a Node,
+    hot: &'a Hot,
     function: DigestFn,
     buffer: Vec<u8>,
     spool: Option<Spool>,
@@ -303,9 +311,9 @@ struct Spool {
 }
 
 impl<'a> Writer<'a> {
-    pub fn new(node: &'a Node, function: DigestFn) -> Self {
+    pub fn new(hot: &'a Hot, function: DigestFn) -> Self {
         Writer {
-            node,
+            hot,
             function,
             buffer: Vec::new(),
             spool: None,
@@ -320,11 +328,11 @@ impl<'a> Writer<'a> {
             None => {
                 // Its size is not known yet, so its place is held only once
                 // it has all arrived; but none starts while there is none.
-                drop(self.node.make_room(0).await?);
+                drop(self.hot.make_room(0).await?);
                 None
             }
         };
-        let path = spool.is_none().then(|| self.node.incoming());
+        let path = spool.is_none().then(|| self.hot.incoming());
         let function = self.function;
         let mut buffer = std::mem::take(&mut self.buffer);
         let (spool, buffer) = tokio::task::spawn_blocking(move || {
@@ -396,7 +404,7 @@ impl BlobWriter for Writer<'_> {
                 actual: content.to_string(),
             });
         }
-        self.node.take(function, vec![(digest, source)]).await?;
+        self.hot.take(function, vec![(digest, source)]).await?;
         Ok((content, self.written))
     }
 }

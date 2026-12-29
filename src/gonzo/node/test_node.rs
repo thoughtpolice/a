@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -23,11 +24,11 @@ use storage::{AssetEntry, Store};
 
 use crate::{Node, Options};
 
-const MIB: usize = 1 << 20;
+pub(crate) const MIB: usize = 1 << 20;
 const F: DigestFn = DigestFn::Sha256;
 
 /// `len` bytes that `seed` decides, half of them easy to compress.
-fn blob(seed: u8, len: usize) -> Bytes {
+pub(crate) fn blob(seed: u8, len: usize) -> Bytes {
     let mut x = u64::from(seed) + 1;
     (0..len)
         .map(|i| {
@@ -44,7 +45,7 @@ fn blob(seed: u8, len: usize) -> Bytes {
 }
 
 /// Options for a node whose packer runs only when told to.
-fn quiet() -> Options {
+pub(crate) fn quiet() -> Options {
     let mut options = Options::new(1 << 40);
     options.cool = Duration::from_secs(24 * 60 * 60);
     options.index.database.disk_reserve_bytes = Some(0);
@@ -74,13 +75,13 @@ async fn stream(node: &Arc<Node>, digest: &ContentDigest, offset: u64) -> Option
 }
 
 fn held(node: &Node, data: &Bytes) -> Option<Held> {
-    node.files.has(F, &F.digest(data))
+    node.hot.files.has(F, &F.digest(data))
 }
 
 /// Evict the blob, which must be clean.
 async fn evict(node: &Node, data: &Bytes) {
     assert_eq!(held(node, data), Some(Held::Clean));
-    assert!(node.files.discard(F, &F.digest(data)).await.unwrap());
+    assert!(node.hot.files.discard(F, &F.digest(data)).await.unwrap());
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -148,8 +149,8 @@ async fn blobs_of_every_size_are_kept_in_every_place() {
         }
     };
     check(&env.node).await;
-    env.node.pack_all().await.unwrap();
-    assert_eq!(env.node.files.usage().dirty_files, 0);
+    env.node.hot.pack_all().await.unwrap();
+    assert_eq!(env.node.hot.files.usage().dirty_files, 0);
     check(&env.node).await;
     for data in blobs.iter().filter(|data| data.len() > 4096) {
         evict(&env.node, data).await;
@@ -172,9 +173,9 @@ async fn every_digest_function_can_be_packed() {
                 .cas_put_verified_blobs(vec![(digest, data.clone())])
                 .await
                 .unwrap();
-            env.node.pack_all().await.unwrap();
+            env.node.hot.pack_all().await.unwrap();
             let sized = function.digest(&data);
-            assert!(env.node.files.discard(function, &sized).await.unwrap());
+            assert!(env.node.hot.files.discard(function, &sized).await.unwrap());
             assert!(get(&env.node, &digest).await == Some(data));
         }
     }
@@ -221,7 +222,7 @@ async fn only_what_is_new_is_stored() {
         node.cas_put_verified_blobs(blobs.to_vec()).await.unwrap(),
         0
     );
-    node.pack_all().await.unwrap();
+    node.hot.pack_all().await.unwrap();
     assert_eq!(
         node.cas_put_verified_blobs(blobs.to_vec()).await.unwrap(),
         0
@@ -234,7 +235,7 @@ async fn a_lost_index_costs_only_what_was_in_it() {
     let mut env = Env::new().await;
     let (dirty, clean) = (blob(1, 9000), blob(2, 9000));
     let clean_digest = put(&env.node, &clean).await;
-    env.node.pack_all().await.unwrap();
+    env.node.hot.pack_all().await.unwrap();
     let dirty_digest = put(&env.node, &dirty).await;
     env.node.close().await.unwrap();
     std::fs::remove_dir_all(env.dir.path().join("index")).unwrap();
@@ -280,10 +281,10 @@ async fn a_damaged_file_is_never_packed() {
         let data = blob(1, len);
         let digest = put(&env.node, &data).await;
         damage(&env.dir.path().join("files/dirty"));
-        env.node.pack_all().await.unwrap();
+        env.node.hot.pack_all().await.unwrap();
         assert_eq!(get(&env.node, &digest).await, None);
         put(&env.node, &data).await;
-        env.node.pack_all().await.unwrap();
+        env.node.hot.pack_all().await.unwrap();
         evict(&env.node, &data).await;
         assert!(get(&env.node, &digest).await == Some(data));
     }
@@ -295,7 +296,7 @@ async fn a_damaged_pack_is_a_miss_and_not_a_wrong_blob() {
         let env = Env::new().await;
         let data = blob(1, len);
         let digest = put(&env.node, &data).await;
-        env.node.pack_all().await.unwrap();
+        env.node.hot.pack_all().await.unwrap();
         evict(&env.node, &data).await;
         damage(&env.dir.path().join("cold/packs"));
         assert_eq!(get(&env.node, &digest).await, None);
@@ -350,7 +351,7 @@ async fn an_action_is_found_while_all_it_made_is_there() {
         node.action_result(&action).await.unwrap(),
         Some(encoded.clone())
     );
-    node.pack_all().await.unwrap();
+    node.hot.pack_all().await.unwrap();
     evict(node, &in_tree).await;
     assert_eq!(node.action_result(&action).await.unwrap(), Some(encoded));
 
@@ -449,7 +450,7 @@ async fn uploads_outrun_the_hot_store() {
     for (digest, data) in digests.iter().zip(&blobs) {
         assert!(get(&node, digest).await.as_ref() == Some(data));
     }
-    let usage = node.files.usage();
+    let usage = node.hot.files.usage();
     assert!(
         usage.clean_bytes + usage.dirty_bytes <= 20 * MIB as u64,
         "{usage:?}"
@@ -485,7 +486,7 @@ async fn blobs_stored_by_many_at_once_are_stored_once() {
     });
     let new = futures::future::try_join_all(batches).await.unwrap();
     assert_eq!(new.iter().sum::<usize>(), blobs.len());
-    assert!(env.node.arriving.lock().unwrap().is_empty());
+    assert!(env.node.hot.arriving.lock().unwrap().is_empty());
 }
 
 /// A call that is dropped, or fails, leaves its blobs to who waits.
@@ -495,7 +496,7 @@ async fn a_blob_given_up_is_stored_by_who_waits() {
     let data = blob(1, 9000);
     let digest = F.digest(&data);
     let source = || crate::take::Source::Memory(data.clone());
-    let (given_up, _) = env.node.claim(F, &[(digest, source())]);
+    let (given_up, _) = env.node.hot.claim(F, &[(digest, source())]);
     let mut waits = std::pin::pin!(put(&env.node, &data));
     let early = tokio::time::timeout(Duration::from_millis(100), &mut waits).await;
     assert!(early.is_err(), "it waits for the claim");
@@ -548,7 +549,7 @@ fn a_node_keeps_what_it_was_given(tc: TestCase) {
                     let small = blobs[n].len() <= index::INLINE_MAX;
                     stored.entry(n).or_insert(small);
                 }
-                4 => env.node.pack_all().await.unwrap(),
+                4 => env.node.hot.pack_all().await.unwrap(),
                 5 | 6 => {
                     if held(&env.node, &blobs[n]) == Some(Held::Clean) {
                         evict(&env.node, &blobs[n]).await;
@@ -589,4 +590,97 @@ fn a_node_keeps_what_it_was_given(tc: TestCase) {
         }
         env.node.close().await.unwrap();
     });
+}
+
+/// Another node, as far as this one can tell.
+#[derive(Default)]
+struct Other {
+    gone: std::sync::atomic::AtomicBool,
+    blobs: std::sync::Mutex<HashMap<Digest, Bytes>>,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+const OTHER: index::NodeId = index::NodeId([7; 32]);
+
+#[async_trait::async_trait]
+impl crate::Peers for Other {
+    fn is_live(&self, node: &index::NodeId) -> bool {
+        *node == OTHER && !self.gone.load(Relaxed)
+    }
+
+    async fn read(
+        &self,
+        node: &index::NodeId,
+        _: DigestFn,
+        digest: &Digest,
+        path: &Path,
+    ) -> anyhow::Result<bool> {
+        self.reads.fetch_add(1, Relaxed);
+        anyhow::ensure!(self.is_live(node), "nobody answers");
+        let blob = self.blobs.lock().unwrap().get(digest).cloned();
+        if let Some(blob) = &blob {
+            std::fs::write(path, blob)?;
+        }
+        Ok(blob.is_some())
+    }
+}
+
+impl Other {
+    /// Store `data` on this node, and say so in `node`'s index.
+    async fn put(&self, node: &Node, data: &Bytes) -> ContentDigest {
+        let digest = F.digest(data);
+        self.blobs.lock().unwrap().insert(digest, data.clone());
+        let blob = index::NewBlob {
+            digest: crate::key(F, &digest),
+            held: index::Held::OnNode,
+        };
+        let index = &node.local.index;
+        index.register(OTHER, vec![blob], None).await.unwrap();
+        digest.content(F)
+    }
+}
+
+#[tokio::test]
+async fn what_another_node_has_is_read_from_it_while_it_is_there() {
+    let env = Env::new().await;
+    let node = &env.node;
+    let other = Arc::new(Other::default());
+    let small = blob(1, 9000);
+    let large = blob(2, 3 * MIB);
+    let digests = [other.put(node, &small).await, other.put(node, &large).await];
+    assert_eq!(node.cas_blobs_fresh(&digests).await.unwrap(), [false; 2]);
+    node.set_peers(other.clone());
+    assert_eq!(node.cas_blobs_fresh(&digests).await.unwrap(), [true; 2]);
+    // Uploading it again stores nothing.
+    let again = vec![(digests[0], small.clone())];
+    assert_eq!(node.cas_put_verified_blobs(again).await.unwrap(), 0);
+
+    for _ in 0..2 {
+        assert_eq!(get(node, &digests[0]).await.as_ref(), Some(&small));
+        let (_, read) = stream(node, &digests[1], 5).await.unwrap();
+        assert!(read == large[5..]);
+    }
+    assert_eq!(other.reads.load(Relaxed), 2, "each once");
+    assert_eq!(held(node, &small), Some(Held::Clean));
+
+    // A copy here can be read, but may be evicted, so it promises nothing.
+    other.gone.store(true, Relaxed);
+    assert_eq!(node.cas_blobs_fresh(&digests).await.unwrap(), [false; 2]);
+    // Uploaded again, it is this node's.
+    put(node, &small).await;
+    assert_eq!(held(node, &small), Some(Held::Dirty));
+    assert_eq!(get(node, &digests[0]).await, Some(small));
+}
+
+#[tokio::test]
+async fn a_blob_another_node_lost_is_a_miss() {
+    let env = Env::new().await;
+    let node = &env.node;
+    let other = Arc::new(Other::default());
+    node.set_peers(other.clone());
+    let digest = other.put(node, &blob(1, 9000)).await;
+    other.blobs.lock().unwrap().clear();
+    assert_eq!(node.cas_blobs_fresh(&[digest]).await.unwrap(), [true]);
+    assert_eq!(get(node, &digest).await, None);
+    assert_eq!(node.cas_blobs_fresh(&[digest]).await.unwrap(), [false]);
 }

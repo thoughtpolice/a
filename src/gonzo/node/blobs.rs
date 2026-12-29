@@ -12,9 +12,10 @@ use bytes::Bytes;
 
 use reapi_cas::{Digest, DigestFn};
 use reapi_exec::{Blob, Blobs};
+use storage::BlobStream;
 
+use crate::Node;
 use crate::take::Source;
-use crate::{Node, key};
 
 #[async_trait]
 impl Blobs for Node {
@@ -35,30 +36,22 @@ impl Blobs for Node {
     }
 
     async fn find_missing(&self, function: DigestFn, digests: &[Digest]) -> Result<Vec<Digest>> {
-        let names: Vec<_> = digests.iter().map(|digest| key(function, digest)).collect();
-        let found = self.index.locate(&names).await?;
-        Ok(digests
-            .iter()
-            .zip(found)
-            .filter(|(digest, blob)| {
-                digest.size > 0 && !self.readable(function, digest, blob.as_ref())
-            })
-            .map(|(digest, _)| *digest)
-            .collect())
+        self.hot.find_missing(function, digests).await
     }
 
     async fn write_blobs(&self, function: DigestFn, blobs: Vec<(Digest, Blob)>) -> Result<()> {
-        let blobs = blobs
-            .into_iter()
-            .map(|(digest, blob)| {
-                let source = match blob {
-                    Blob::File(path) => Source::File(path),
-                    Blob::Memory(data) => Source::Memory(data),
-                };
-                (digest, source)
-            })
-            .collect();
-        self.take(function, blobs).await?;
+        let blobs = blobs.into_iter().map(|(d, blob)| (d, Source::from(blob)));
+        self.hot.take(function, blobs.collect()).await?;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl peer::Holder for Node {
+    /// Whatever can be read from here, from other nodes too: one node may
+    /// not reach another that this one does.
+    async fn open(&self, function: DigestFn, digest: &Digest) -> Result<Option<BlobStream>> {
+        let found = self.find(function, digest).await?;
+        Ok(found.map(|found| crate::read::stream(found, digest.size, 0)))
     }
 }

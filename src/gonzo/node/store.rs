@@ -79,7 +79,7 @@ impl Node {
     /// each can be read.
     async fn lookup(&self, digests: &[ContentDigest]) -> Result<Vec<Option<Digest>>> {
         let names: Vec<_> = digests.iter().map(|d| (code(d.function), d.hash)).collect();
-        let found = self.index.find(&names).await.map_err(index_error)?;
+        let found = self.local.index.find(&names).await.map_err(index_error)?;
         Ok(digests
             .iter()
             .zip(found)
@@ -89,7 +89,8 @@ impl Node {
                 }
                 let (name, blob) = found?;
                 let (function, digest) = unkey(&name);
-                self.readable(function, &digest, Some(&blob))
+                self.hot
+                    .readable(function, &digest, Some(&blob))
                     .then_some(digest)
             })
             .collect())
@@ -139,7 +140,7 @@ impl Store for Node {
     }
 
     fn cas_writer(&self, digest_fn: DigestFn) -> Box<dyn BlobWriter + '_> {
-        Box::new(Writer::new(self, digest_fn))
+        Box::new(Writer::new(&self.hot, digest_fn))
     }
 
     async fn cas_put_git_blobs(
@@ -155,7 +156,7 @@ impl Store for Node {
         digest_fn: DigestFn,
         git_id: &[u8; 20],
     ) -> Result<Option<GitBlobRecord>> {
-        let notes = self.index.notes(&[git_key(digest_fn, git_id)]).await;
+        let notes = self.local.index.notes(&[git_key(digest_fn, git_id)]).await;
         let Some(hash) = notes.map_err(index_error)?.pop().flatten() else {
             return Ok(None);
         };
@@ -174,6 +175,7 @@ impl Store for Node {
 
     async fn action_result(&self, action: &ContentDigest) -> Result<Option<Bytes>> {
         let found = self
+            .local
             .index
             .action(&action_key(action), &self.is_live())
             .await;
@@ -198,8 +200,9 @@ impl Store for Node {
                 .collect(),
             result: result.encode_to_vec().into(),
         };
-        self.index
-            .register(self.id, Vec::new(), Some(action))
+        self.local
+            .index
+            .register(self.hot.id, Vec::new(), Some(action))
             .await
             .map_err(index_error)
     }
@@ -211,6 +214,7 @@ impl Store for Node {
         qualifiers: &[(String, String)],
     ) -> Result<Option<AssetEntry>> {
         let notes = self
+            .local
             .index
             .notes(&[asset_note(digest_fn, uri, qualifiers)])
             .await;
@@ -228,11 +232,15 @@ impl Store for Node {
         entry: &AssetEntry,
     ) -> Result<()> {
         let note = (asset_note(digest_fn, uri, qualifiers), entry.to_bytes());
-        self.index.put_notes(vec![note]).await.map_err(index_error)
+        self.local
+            .index
+            .put_notes(vec![note])
+            .await
+            .map_err(index_error)
     }
 
     async fn failed(&self) -> CloseReason {
-        self.index.failed().await
+        self.local.index.failed().await
     }
 
     async fn close(&self) -> Result<()> {
@@ -262,9 +270,13 @@ impl Node {
             let sized = Digest::new(digest.hash, data.len() as u64);
             take.push((sized, Source::Memory(data)));
         }
-        let new = self.take(function, take).await?;
+        let new = self.hot.take(function, take).await?;
         if !notes.is_empty() {
-            self.index.put_notes(notes).await.map_err(index_error)?;
+            self.local
+                .index
+                .put_notes(notes)
+                .await
+                .map_err(index_error)?;
         }
         Ok(new)
     }

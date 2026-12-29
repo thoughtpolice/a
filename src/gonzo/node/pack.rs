@@ -12,20 +12,18 @@ use anyhow::{Context as _, Result, bail};
 use futures::StreamExt as _;
 use tokio::sync::watch;
 
-use blob_pack::{Entry, PackBuilder, PackId, PackMeta, StreamWriter};
-use cold_tier::ColdTier as _;
+use blob_pack::{Entry, PackBuilder, PackMeta, StreamWriter};
 use reapi_cas::{Digest, DigestFn};
 
-use crate::{Node, blocking, key, keys};
+use crate::catalog::PackUpload;
+use crate::hot::Hot;
+use crate::{blocking, key, keys};
 
 /// The longest the packer sleeps.
 const TICK: Duration = Duration::from_secs(15);
 
 /// How long the packer waits after failing, before it tries again.
 const RETRY: Duration = Duration::from_secs(5);
-
-/// Packs being written at once.
-const PACKS: usize = 4;
 
 /// How much of a large file is read at once.
 const READ: usize = 4 << 20;
@@ -39,16 +37,20 @@ type Name = (DigestFn, Digest);
 #[derive(Default)]
 pub(crate) struct Ages(HashMap<Name, Instant>);
 
-/// Pack files as they cool, until told to stop or the node is dropped.
-pub(crate) async fn run(node: Weak<Node>, mut stopping: watch::Receiver<bool>) {
+/// Pack files as they cool, until told to stop or the store is dropped.
+pub(crate) async fn run(hot: Weak<Hot>, mut stopping: watch::Receiver<bool>) {
     let mut ages = Ages::default();
     loop {
-        let Some(open) = node.upgrade() else {
+        let Some(open) = hot.upgrade() else {
             return;
         };
-        let packed = open.pack_due(&mut ages, Instant::now(), &stopping).await;
+        let packed = if open.catalog.connected() {
+            open.pack_due(&mut ages, Instant::now(), &stopping).await
+        } else {
+            Ok(())
+        };
         let mut pause = TICK
-            .min(open.options.cool / 4)
+            .min(open.policy.cool / 4)
             .max(Duration::from_millis(10));
         if let Err(e) = &packed {
             tracing::warn!("packing failed, and will be tried again: {e:#}");
@@ -71,7 +73,7 @@ pub(crate) async fn run(node: Weak<Node>, mut stopping: watch::Receiver<bool>) {
     }
 }
 
-impl Node {
+impl Hot {
     /// Pack the files that are due.
     pub(crate) async fn pack_due(
         &self,
@@ -89,7 +91,7 @@ impl Node {
                 }
                 self.pack(group).await
             })
-            .buffer_unordered(PACKS);
+            .buffer_unordered(self.policy.packs_at_once);
         // One that fails does not stop the rest.
         while let Some(packed) = packs.next().await {
             if packed.is_err() {
@@ -108,14 +110,14 @@ impl Node {
             .map(|name| (*name, ages.0.get(name).copied().unwrap_or(now)))
             .collect();
         let age = |name: &Name| now.saturating_duration_since(ages.0[name]);
-        let cool = self.options.cool;
+        let cool = self.policy.cool;
 
         let cooled: u64 = dirty
             .iter()
             .filter(|name| age(name) >= cool)
             .map(|(_, digest)| digest.size)
             .sum();
-        let worth_it = cooled >= self.options.packs.target_len
+        let worth_it = cooled >= self.policy.packs.target_len
             || dirty.iter().any(|name| age(name) >= cool * 2);
 
         let usage = self.files.usage();
@@ -141,7 +143,7 @@ impl Node {
     async fn unsettled(&self, files: Vec<Name>) -> Result<Vec<Name>> {
         let mut unsettled = Vec::with_capacity(files.len());
         for batch in files.chunks(BATCH) {
-            let settled = self.index.settled(&keys(batch)).await?;
+            let settled = self.catalog.settled(&keys(batch)).await?;
             for (name, settled) in batch.iter().zip(settled) {
                 if settled {
                     self.files.mark_clean(name.0, &[name.1]).await?;
@@ -155,7 +157,7 @@ impl Node {
 
     /// Split `files` into packs: a large one gets its own.
     fn groups(&self, files: Vec<Name>) -> Vec<Vec<Name>> {
-        let config = &self.options.packs;
+        let config = &self.policy.packs;
         let (large, small): (Vec<_>, Vec<_>) = files
             .into_iter()
             .partition(|(_, digest)| config.wants_own_pack(digest.size));
@@ -177,10 +179,10 @@ impl Node {
 
     /// Write one pack, record what is in it, and mark its files clean.
     async fn pack(&self, files: Vec<Name>) -> Result<()> {
-        let id = self.index.allocate_pack(self.id).await?;
+        let id = self.catalog.allocate_pack().await?;
         let created = u64::try_from(slatedb_utils::now_millis()).unwrap_or(0);
         let meta = PackMeta::new(id, created);
-        let large = files.len() == 1 && self.options.packs.wants_own_pack(files[0].1.size);
+        let large = files.len() == 1 && self.policy.packs.wants_own_pack(files[0].1.size);
         let written = if large {
             self.write_large(meta, files[0]).await
         } else {
@@ -189,10 +191,7 @@ impl Node {
         let Some((bytes, entries)) = written.with_context(|| format!("writing pack {id}"))? else {
             return Ok(());
         };
-        self.commit(id, bytes, entries).await
-    }
-
-    async fn commit(&self, id: PackId, bytes: u64, entries: Vec<Entry>) -> Result<()> {
+        // The pack is durable, and recorded, which the only copies wait for.
         let mut packed: HashMap<DigestFn, Vec<Digest>> = HashMap::new();
         let mut blob_bytes = 0;
         for entry in &entries {
@@ -200,24 +199,22 @@ impl Node {
             packed.entry(function).or_default().push(digest);
             blob_bytes += digest.size;
         }
-        let blobs = entries.len();
-        // Durable once this returns, which the only copies wait for.
-        self.index.commit_pack(id, bytes, entries).await?;
         for (function, digests) in packed {
             self.files.mark_clean(function, &digests).await?;
         }
+        let blobs = entries.len();
         tracing::info!(pack = %id, blobs, blob_bytes, pack_bytes = bytes, "wrote a pack");
         Ok(())
     }
 
-    /// Write a pack of small files, leaving out any that are damaged.
+    /// Store a pack of small files, leaving out any that are damaged.
     /// Returns its length and entries, or `None` if nothing was left.
     async fn write_small(
         &self,
         meta: PackMeta,
         files: Vec<Name>,
     ) -> Result<Option<(u64, Vec<Entry>)>> {
-        let (cache, config) = (self.files.clone(), self.options.packs.clone());
+        let (cache, config) = (self.files.clone(), self.policy.packs.clone());
         let (pack, damaged) = blocking(move || {
             let mut builder = PackBuilder::new(meta, config)?;
             let mut damaged = Vec::new();
@@ -248,23 +245,24 @@ impl Node {
             return Ok(None);
         };
         let len = pack.bytes.len() as u64;
-        self.cold.put(meta.id, pack.bytes).await?;
+        let entries = pack.entries.clone();
+        self.catalog
+            .store_pack(meta.id, pack.bytes, entries)
+            .await?;
         Ok(Some((len, pack.entries)))
     }
 
-    /// Write a pack of one large file, a part at a time.
+    /// Store a pack of one large file, a part at a time.
     async fn write_large(&self, meta: PackMeta, name: Name) -> Result<Option<(u64, Vec<Entry>)>> {
         let file = match self.files.open_file(name.0, &name.1) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        let upload = self.cold.create_upload(meta.id).await?;
-        let written = self.write_parts(meta, name, file, &upload).await;
-        if !matches!(written, Ok(Some(_)))
-            && let Err(e) = self.cold.abort_upload(&upload).await
-        {
-            tracing::warn!(pack = %meta.id, "abandoning a pack failed: {e}");
+        let mut upload = self.catalog.begin_pack(meta.id).await?;
+        let written = self.write_parts(meta, name, file, &mut *upload).await;
+        if !matches!(written, Ok(Some(_))) {
+            upload.abandon().await;
         }
         if let Ok(None) = written {
             self.drop_damaged(name).await?;
@@ -278,11 +276,11 @@ impl Node {
         meta: PackMeta,
         (function, digest): Name,
         file: std::fs::File,
-        upload: &cold_tier::Upload,
+        upload: &mut dyn PackUpload,
     ) -> Result<Option<(u64, Vec<Entry>)>> {
-        let writer = StreamWriter::new(meta, key(function, &digest), &self.options.packs)?;
+        let writer = StreamWriter::new(meta, key(function, &digest), &self.policy.packs)?;
         let mut state = (file, writer, function.hasher());
-        let mut tags = Vec::new();
+        let mut sent = 0;
         let mut left = digest.size;
         while left > 0 {
             let len = left.min(READ as u64) as usize;
@@ -298,11 +296,8 @@ impl Node {
             })
             .await?;
             for part in parts {
-                tags.push(
-                    self.cold
-                        .upload_part(upload, part.number, part.bytes)
-                        .await?,
-                );
+                upload.part(part.bytes).await?;
+                sent += 1;
             }
             left -= len as u64;
         }
@@ -312,17 +307,14 @@ impl Node {
         }
         let finished = blocking(move || Ok(writer.finish()?)).await?;
         for part in finished.parts {
-            tags.push(
-                self.cold
-                    .upload_part(upload, part.number, part.bytes)
-                    .await?,
-            );
+            upload.part(part.bytes).await?;
+            sent += 1;
         }
-        if tags.len() != finished.part_count as usize {
-            bail!("{} parts of {}", tags.len(), finished.part_count);
+        if sent != finished.part_count {
+            bail!("{sent} parts of {}", finished.part_count);
         }
-        self.cold
-            .complete_upload(upload, &tags, finished.pack_len)
+        upload
+            .finish(finished.pack_len, vec![finished.entry])
             .await?;
         Ok(Some((finished.pack_len, vec![finished.entry])))
     }
@@ -331,14 +323,12 @@ impl Node {
     /// is made again.
     async fn drop_damaged(&self, (function, digest): Name) -> Result<()> {
         tracing::error!(%digest, "a file is not its blob any more; dropping it");
-        self.index
-            .disown(self.id, vec![key(function, &digest)])
-            .await?;
+        self.catalog.disown(vec![key(function, &digest)]).await?;
         self.files.discard(function, &digest).await?;
         Ok(())
     }
 
-    #[cfg(test)]
+    /// Pack every file that is dirty now.
     pub(crate) async fn pack_all(&self) -> Result<()> {
         let files = self.unsettled(self.files.dirty_files()).await?;
         for group in self.groups(files) {

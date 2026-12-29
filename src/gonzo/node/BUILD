@@ -4,6 +4,7 @@
 load("@root//buck/shims:shims.bzl", depot = "shims")
 
 DEPS = [
+    "//src/crates/iroh-dial",
     "//src/crates/reapi-cas",
     "//src/crates/reapi-client",
     "//src/crates/reapi-protos:protos",
@@ -11,6 +12,9 @@ DEPS = [
     "//src/gonzo/blob-pack",
     "//src/gonzo/cold-tier",
     "//src/gonzo/index",
+    "//src/gonzo/mesh",
+    "//src/gonzo/peer",
+    "//src/gonzo/protos:gonzo-protos",
     "//src/gonzo/reapi-exec",
     "//src/gonzo/reflink-cache",
     "//src/gonzo/storage",
@@ -23,6 +27,8 @@ DEPS = [
     "third-party//rust:rand",
     "third-party//rust:slatedb",
     "third-party//rust:tokio",
+    "third-party//rust:tokio-stream",
+    "third-party//rust:tonic",
     "third-party//rust:tracing",
 ]
 
@@ -43,7 +49,11 @@ depot.rust_test(
     srcs = glob(["*.rs"]),
     crate_root = "lib.rs",
     deps = DEPS + [
+        "third-party//rust:dial9",
         "third-party//rust:hegeltest",
+        "third-party//rust:iroh",
         "third-party//rust:tempfile",
+        "//src/crates/dial9-tonic",
+        "//src/crates/iroh-utils",
     ],
 )

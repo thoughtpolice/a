@@ -38,24 +38,35 @@
 //! ([`reapi_exec::Blobs`]).
 
 mod blobs;
+mod catalog;
+mod hot;
+mod leader;
+mod member;
 mod pack;
 mod read;
+mod remote;
 mod store;
 mod take;
+mod wire;
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+pub use leader::LeaderService;
+pub use member::{Attending, Member, MemberOptions};
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use tokio::sync::{Notify, watch};
+use async_trait::async_trait;
 
 use cold_tier::{DirOptions, DirTier, Layout};
-use index::{Blob, Held as Holding, Index, NewBlob, NodeId};
+use index::{Index, NodeId};
 use reapi_cas::{Digest, DigestFn};
-use reflink_cache::{FileCache, Held, RealFs};
+use reflink_cache::FileCache;
 use slatedb_utils::Backend;
+
+use catalog::Local;
+use hot::{Hot, Opened, Policy};
 
 /// How to open a [`Node`].
 #[derive(Clone)]
@@ -90,60 +101,56 @@ impl Options {
     }
 }
 
+/// The other machines a node can read blobs from.
+#[async_trait]
+pub trait Peers: Send + Sync {
+    /// Whether the node is there now.
+    fn is_live(&self, node: &NodeId) -> bool;
+
+    /// Write a blob that `node` has to a new file at `path`, checked.
+    /// Returns whether it had it; if not, there is no file.
+    async fn read(
+        &self,
+        node: &NodeId,
+        function: DigestFn,
+        digest: &Digest,
+        path: &Path,
+    ) -> Result<bool>;
+}
+
 /// See the crate documentation.
 pub struct Node {
-    id: NodeId,
-    files: Arc<FileCache>,
-    index: Index,
-    cold: DirTier,
-    options: Options,
-    incoming: PathBuf,
-    next_incoming: AtomicU64,
-    room: take::Waiting,
-    arriving: take::Arriving,
-    /// Wakes the packer before its time.
-    pressure: Arc<Notify>,
-    stopping: watch::Sender<bool>,
-    packer: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    hot: Arc<Hot>,
+    local: Arc<Local>,
 }
 
 impl std::fmt::Debug for Node {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Node")
-            .field("id", &self.id)
+            .field("id", &self.hot.id)
             .finish_non_exhaustive()
     }
 }
-
-/// Blobs looked up at once while opening.
-const RECONCILE_BATCH: usize = 1024;
 
 impl Node {
     /// Open the node in `dir`, making a new, empty one if there is none.
     /// Nothing else may have it open.
     pub async fn open(dir: &Path, options: Options) -> Result<Arc<Self>> {
-        let incoming = dir.join("incoming");
-        let (id, files, cold) = {
-            let (dir, incoming) = (dir.to_path_buf(), incoming.clone());
-            let hot_bytes = options.hot_bytes;
+        let policy = Policy {
+            hot_bytes: options.hot_bytes,
+            cool: options.cool,
+            packs: options.packs,
+            packs_at_once: 4,
+        };
+        let (id, opened, cold) = {
+            let dir = dir.to_path_buf();
+            let hot_bytes = policy.hot_bytes;
             blocking(move || {
-                std::fs::create_dir_all(&dir)
-                    .with_context(|| format!("creating {}", dir.display()))?;
-                // Whatever was being received is of no use now.
-                match std::fs::remove_dir_all(&incoming) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                    _ => std::fs::create_dir(&incoming)?,
-                }
+                let opened = Opened::new(&dir, hot_bytes)?;
                 let id = node_id(&dir.join("node-id"))?;
-                let files = FileCache::open_with(
-                    RealFs,
-                    &dir.join("files"),
-                    reflink_cache::Options::new(hot_bytes),
-                )
-                .context("opening the hot store")?;
                 let cold = DirTier::open(dir.join("cold"), Layout::new("")?, DirOptions::default())
                     .context("opening the packs")?;
-                Ok((id, Arc::new(files), cold))
+                Ok((id, opened, cold))
             })
             .await?
         };
@@ -157,131 +164,48 @@ impl Node {
         }
         .context("opening the index")?;
 
-        let node = Arc::new(Node {
+        index.see_node(id, options.name).await?;
+        let store = index.store_id().to_string();
+        let local = Arc::new(Local {
             id,
-            files,
             index,
-            cold,
-            incoming,
-            next_incoming: AtomicU64::new(0),
-            room: take::Waiting::default(),
-            arriving: Default::default(),
-            pressure: Arc::new(Notify::new()),
-            stopping: watch::Sender::new(false),
-            packer: Default::default(),
-            options,
+            cold: Arc::new(cold),
+            peers: OnceLock::new(),
         });
-        node.reconcile().await.context("checking the hot store")?;
-        let packer = tokio::spawn(pack::run(Arc::downgrade(&node), node.stopping.subscribe()));
-        *node.packer.lock().await = Some(packer);
-        Ok(node)
+        let hot = Hot::new(id, opened, policy, Box::new(local.clone()));
+        hot.reconcile(&store)
+            .await
+            .context("checking the hot store")?;
+        hot.start_packing().await;
+        Ok(Arc::new(Node { hot, local }))
+    }
+
+    pub fn id(&self) -> NodeId {
+        self.hot.id
+    }
+
+    /// Read from `peers` what only they have, from now on. Set once.
+    pub fn set_peers(&self, peers: Arc<dyn Peers>) {
+        if self.local.peers.set(peers).is_err() {
+            tracing::error!("a node's peers were set twice");
+        }
     }
 
     /// The hot store, for a worker on this machine to share.
     pub fn files(&self) -> &Arc<FileCache> {
-        &self.files
-    }
-
-    /// Make the index and the hot store agree, after whatever a crash took
-    /// from either.
-    async fn reconcile(&self) -> Result<()> {
-        self.index
-            .see_node(self.id, self.options.name.clone())
-            .await?;
-
-        let recovery = self.files.recovery();
-        // An empty hot store says the same of itself.
-        if recovery.rehashed > 0 || !recovery.dropped.is_empty() {
-            tracing::warn!(
-                rehashed = recovery.rehashed,
-                damaged = recovery.dropped.len(),
-                "the node was not closed; checked the files it left"
-            );
-        }
-
-        // Clean files from before the index was made are only a cache.
-        let unvouched = self.files.join(&self.index.store_id().to_string()).await?;
-        for batch in unvouched.chunks(RECONCILE_BATCH) {
-            let known = self.index.locate(&keys(batch)).await?;
-            for (&(function, digest), blob) in batch.iter().zip(known) {
-                if matches!(blob, Some(Blob::Inline(_) | Blob::Cold { .. })) {
-                    self.files.vouch(function, &[digest]).await?;
-                }
-            }
-        }
-
-        let (mut registered, mut settled) = (0, 0);
-        for batch in self.files.dirty_files().chunks(RECONCILE_BATCH) {
-            let known = self.index.locate(&keys(batch)).await?;
-            let mut register = Vec::new();
-            for (&(function, digest), blob) in batch.iter().zip(known) {
-                match blob {
-                    Some(Blob::Pending(node)) if node == self.id => {}
-                    // The packer finds those the index has durably.
-                    Some(Blob::Inline(_) | Blob::Cold { .. }) => settled += 1,
-                    _ => register.push(NewBlob {
-                        digest: key(function, &digest),
-                        held: Holding::OnNode,
-                    }),
-                }
-            }
-            registered += register.len();
-            self.index.register(self.id, register, None).await?;
-        }
-
-        let lost: Vec<_> = self
-            .index
-            .pending_on(&self.id)
-            .await?
-            .into_iter()
-            .filter(|digest| {
-                let (function, digest) = unkey(digest);
-                self.files.has(function, &digest) != Some(Held::Dirty)
-            })
-            .collect();
-        if !lost.is_empty() {
-            tracing::warn!(
-                blobs = lost.len(),
-                "blobs were lost, and have to be made again"
-            );
-            self.index.disown(self.id, lost).await?;
-        }
-        if registered + settled > 0 {
-            tracing::info!(registered, settled, "found files the index did not expect");
-        }
-        Ok(())
+        &self.hot.files
     }
 
     /// Finish what is under way, and make everything durable. Files not
     /// packed yet stay dirty until the node is opened again.
     pub async fn close(&self) -> storage::Result<()> {
-        self.stopping.send_replace(true);
-        if let Some(packer) = self.packer.lock().await.take() {
-            let _ = packer.await;
-        }
-        self.files.close().await.map_err(store::io_error)?;
-        self.index.close().await.map_err(store::index_error)
+        self.hot.close().await?;
+        self.local.index.close().await.map_err(store::index_error)
     }
 
     /// Whether `node`'s files can be read from here.
     fn is_live(&self) -> impl Fn(&NodeId) -> bool {
-        let me = self.id;
-        move |node| *node == me
-    }
-
-    /// A path of its own for a file being received, removed when dropped.
-    fn incoming(&self) -> Incoming {
-        let n = self.next_incoming.fetch_add(1, Ordering::Relaxed);
-        Incoming(self.incoming.join(n.to_string()))
-    }
-}
-
-/// A file that is removed when this is dropped, unless moved by then.
-struct Incoming(PathBuf);
-
-impl Drop for Incoming {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        |node| *node == self.hot.id || self.hot.catalog.is_live(node)
     }
 }
 
@@ -334,5 +258,7 @@ fn unkey(key: &blob_pack::Digest) -> (DigestFn, Digest) {
     (function, Digest::new(key.hash, key.size))
 }
 
+#[cfg(test)]
+mod test_member;
 #[cfg(test)]
 mod test_node;
