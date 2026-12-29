@@ -858,6 +858,10 @@ pub enum MiOption {
     /// address space in arenas of this size; lowering it avoids
     /// over-committing in memory-constrained containers.
     ArenaReserve = mimalloc_ffi::mi_option_e_mi_option_arena_reserve,
+
+    /// How long freed memory is kept before it goes back to the OS (in
+    /// milliseconds): 0 returns it at once, -1 never.
+    PurgeDelay = mimalloc_ffi::mi_option_e_mi_option_purge_delay,
 }
 
 /// Get the current value of a mimalloc option.
