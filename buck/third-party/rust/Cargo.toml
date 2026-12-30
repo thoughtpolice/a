@@ -113,8 +113,9 @@ gix-zlib = "=0.4.1"
 # gix-features, which gix stopped using in 0.90.
 gix-utils = { version = "=0.5.3", features = ["progress"] }
 # Text shaping for quad's GUI (tilde/aseipp/quad), HarfBuzz's port to Rust;
-# it reads fonts with read-fonts, as skrifa does.
-harfrust = "0.15.0"
+# it reads fonts with read-fonts, as skrifa and fontique do: move the three
+# together, to versions that ask for the same read-fonts.
+harfrust = "0.16.2"
 hegeltest = "0.54.10"
 # Must match hegeltest's exact engine dependency.
 hegeltest-c = "=0.53.10"
@@ -227,7 +228,7 @@ sha1 = "0.11"
 sha2 = "0.11"
 # Glyph outlines and metrics for quad's GUI, which draws the outlines as
 # curves on the GPU (Slug).
-skrifa = "0.49.0"
+skrifa = "0.50.0"
 # NOTE (aseipp): default features enable `aws`, which drags in object_store/aws
 # -> reqwest/rustls -> ring. cache-server only uses the memory/local backends,
 # so keep just `foyer` (the block cache) and let object_store default to `fs`.
@@ -334,7 +335,7 @@ starlark_derive = { git = "https://github.com/facebook/starlark-rust", rev = "46
 smithay-clipboard = "=0.7.2"
 # The system's fonts and their fallbacks for quad's GUI, from fontconfig,
 # which it loads at run time ("fontconfig-dlopen"), as ash loads Vulkan.
-fontique = { version = "0.12.0", features = ["fontconfig-dlopen"] }
+fontique = { version = "0.14.0", features = ["fontconfig-dlopen"] }
 # Screen readers for quad's GUI: AccessKit's tree of what a window shows,
 # given to the desktop's accessibility bus (AT-SPI, over D-Bus: zbus, in
 # Rust, so nothing links against libdbus) by its winit adapter. Its D-Bus
@@ -365,7 +366,7 @@ winit = { version = "0.30.13", default-features = false, features = [
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 accesskit = "0.25.2"
 accesskit_winit = { version = "0.34.3", default-features = false, features = ["rwh_06"] }
-fontique = "0.12.0"
+fontique = "0.14.0"
 # ... drawn with Metal 4 into a CAMetalLayer. Each framework crate has a
 # feature per header, all on by default: only the headers used are named.
 objc2 = "0.6.5"
@@ -451,7 +452,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 accesskit = "0.25.2"
 accesskit_winit = { version = "0.34.3", default-features = false, features = ["rwh_06"] }
-fontique = "0.12.0"
+fontique = "0.14.0"
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
 # The Win32 and COM APIs quad calls itself: the clipboard, WASAPI for voice,
 # process times, whether the desktop is seen. The version accesskit_windows

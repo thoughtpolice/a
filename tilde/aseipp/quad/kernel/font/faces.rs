@@ -60,14 +60,12 @@ impl Fonts {
         }
         let (data, _) = blob.into_raw_parts();
         let mut font = skrifa::Font::new(data, index)?;
-        let variations = synthesis.variation_settings();
-        if !variations.is_empty() {
+        let mut variations = synthesis.variation_settings().peekable();
+        if variations.peek().is_some() {
             font = font
                 .instance_builder()
                 .variations(
-                    variations
-                        .iter()
-                        .map(|&(tag, value)| (skrifa::Tag::new(&tag.to_be_bytes()), value)),
+                    variations.map(|(tag, value)| (skrifa::Tag::new(&tag.to_bytes()), value)),
                 )
                 .build();
         }

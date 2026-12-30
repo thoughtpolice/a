@@ -11153,23 +11153,23 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "fontique",
-    actual = ":fontique-0.12",
+    actual = ":fontique-0.14",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "fontique-0.12.0.crate",
-    sha256 = "bbf1df16263783918b7da396077521f92b729ef7c429444dfcf03581f1448b77",
-    strip_prefix = "fontique-0.12.0",
-    urls = ["https://static.crates.io/crates/fontique/0.12.0/download"],
+    name = "fontique-0.14.0.crate",
+    sha256 = "ed8fc5fa81f4bf159a67873d2536575bc7b6e4cc21453aa232573372b19aac6b",
+    strip_prefix = "fontique-0.14.0",
+    urls = ["https://static.crates.io/crates/fontique/0.14.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "fontique-0.12",
-    srcs = [":fontique-0.12.0.crate"],
+    name = "fontique-0.14",
+    srcs = [":fontique-0.14.0.crate"],
     crate = "fontique",
-    crate_root = "fontique-0.12.0.crate/src/lib.rs",
+    crate_root = "fontique-0.14.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -11179,7 +11179,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "fontique",
-            "version": "0.12.0",
+            "version": "0.14.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -11233,7 +11233,7 @@ third_party_rust.rust_library(
         ":linebender_resource_handle-0.1",
         ":memmap2-0.9",
         ":parlance-0.1",
-        ":read-fonts-0.41",
+        ":read-fonts-0.47",
         ":smallvec-1",
     ],
 )
@@ -14996,23 +14996,23 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "harfrust",
-    actual = ":harfrust-0.15",
+    actual = ":harfrust-0.16",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "harfrust-0.15.0.crate",
-    sha256 = "865dcc4105d51c323d8fedbb2d75b5e9c8ecddf5613f74c82f851d0afbc97114",
-    strip_prefix = "harfrust-0.15.0",
-    urls = ["https://static.crates.io/crates/harfrust/0.15.0/download"],
+    name = "harfrust-0.16.2.crate",
+    sha256 = "d29463af2039b1bd7ccf60cb9f11fafbfe14b18ab6fb1790dab57aba456e155f",
+    strip_prefix = "harfrust-0.16.2",
+    urls = ["https://static.crates.io/crates/harfrust/0.16.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "harfrust-0.15",
-    srcs = [":harfrust-0.15.0.crate"],
+    name = "harfrust-0.16",
+    srcs = [":harfrust-0.16.2.crate"],
     crate = "harfrust",
-    crate_root = "harfrust-0.15.0.crate/src/lib.rs",
+    crate_root = "harfrust-0.16.2.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -15021,7 +15021,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "harfrust",
-            "version": "0.15.0",
+            "version": "0.16.2",
             "licenses": ["MIT"],
         },
     },
@@ -15029,7 +15029,7 @@ third_party_rust.rust_library(
     deps = [
         ":bitflags-2",
         ":bytemuck-1",
-        ":read-fonts-0.46",
+        ":read-fonts-0.47",
         ":smallvec-1",
         ":yoke-0.8",
     ],
@@ -30139,54 +30139,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "read-fonts-0.41.0.crate",
-    sha256 = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709",
-    strip_prefix = "read-fonts-0.41.0",
-    urls = ["https://static.crates.io/crates/read-fonts/0.41.0/download"],
+    name = "read-fonts-0.47.0.crate",
+    sha256 = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897",
+    strip_prefix = "read-fonts-0.47.0",
+    urls = ["https://static.crates.io/crates/read-fonts/0.47.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "read-fonts-0.41",
-    srcs = [":read-fonts-0.41.0.crate"],
+    name = "read-fonts-0.47",
+    srcs = [":read-fonts-0.47.0.crate"],
     crate = "read_fonts",
-    crate_root = "read-fonts-0.41.0.crate/src/lib.rs",
+    crate_root = "read-fonts-0.47.0.crate/src/lib.rs",
     edition = "2021",
     features = ["std"],
     metadata = {
         "third-party.metadata": {
             "name": "read-fonts",
-            "version": "0.41.0",
-            "licenses": ["MIT OR Apache-2.0"],
-        },
-    },
-    visibility = [],
-    deps = [
-        ":bytemuck-1",
-        ":font-types-0.12",
-        ":once_cell-1",
-    ],
-)
-
-shims.http_archive(
-    name = "read-fonts-0.46.0.crate",
-    sha256 = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330",
-    strip_prefix = "read-fonts-0.46.0",
-    urls = ["https://static.crates.io/crates/read-fonts/0.46.0/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "read-fonts-0.46",
-    srcs = [":read-fonts-0.46.0.crate"],
-    crate = "read_fonts",
-    crate_root = "read-fonts-0.46.0.crate/src/lib.rs",
-    edition = "2021",
-    features = ["std"],
-    metadata = {
-        "third-party.metadata": {
-            "name": "read-fonts",
-            "version": "0.46.0",
+            "version": "0.47.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -33922,23 +33892,23 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "skrifa",
-    actual = ":skrifa-0.49",
+    actual = ":skrifa-0.50",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "skrifa-0.49.0.crate",
-    sha256 = "a7459fb60888ad9a5f367dd293fa2fb9df142cb451aa6bfd6cd66a7d6a9b739d",
-    strip_prefix = "skrifa-0.49.0",
-    urls = ["https://static.crates.io/crates/skrifa/0.49.0/download"],
+    name = "skrifa-0.50.0.crate",
+    sha256 = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe",
+    strip_prefix = "skrifa-0.50.0",
+    urls = ["https://static.crates.io/crates/skrifa/0.50.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "skrifa-0.49",
-    srcs = [":skrifa-0.49.0.crate"],
+    name = "skrifa-0.50",
+    srcs = [":skrifa-0.50.0.crate"],
     crate = "skrifa",
-    crate_root = "skrifa-0.49.0.crate/src/lib.rs",
+    crate_root = "skrifa-0.50.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "autohint_shaping",
@@ -33948,7 +33918,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "skrifa",
-            "version": "0.49.0",
+            "version": "0.50.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -33956,7 +33926,7 @@ third_party_rust.rust_library(
     deps = [
         ":bytemuck-1",
         ":once_cell-1",
-        ":read-fonts-0.46",
+        ":read-fonts-0.47",
         ":smallvec-1",
         ":yoke-0.8",
     ],
