@@ -28953,12 +28953,6 @@ third_party_rust.rust_library(
     deps = [":memchr-2"],
 )
 
-shims.alias(
-    name = "quick-xml",
-    actual = ":quick-xml-0.42",
-    visibility = ["PUBLIC"],
-)
-
 shims.http_archive(
     name = "quick-xml-0.42.0.crate",
     sha256 = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b",
@@ -28975,7 +28969,6 @@ third_party_rust.rust_library(
     edition = "2024",
     features = [
         "default",
-        "overlapped-lists",
         "serde",
         "serialize",
     ],
@@ -28993,6 +28986,12 @@ third_party_rust.rust_library(
     ],
 )
 
+shims.alias(
+    name = "quick-xml",
+    actual = ":quick-xml-0.43",
+    visibility = ["PUBLIC"],
+)
+
 shims.http_archive(
     name = "quick-xml-0.43.0.crate",
     sha256 = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7",
@@ -29007,7 +29006,12 @@ third_party_rust.rust_library(
     crate = "quick_xml",
     crate_root = "quick-xml-0.43.0.crate/src/lib.rs",
     edition = "2024",
-    features = ["default"],
+    features = [
+        "default",
+        "overlapped-lists",
+        "serde",
+        "serialize",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "quick-xml",
@@ -29016,7 +29020,10 @@ third_party_rust.rust_library(
         },
     },
     visibility = [],
-    deps = [":memchr-2"],
+    deps = [
+        ":memchr-2",
+        ":serde-1",
+    ],
 )
 
 shims.alias(
