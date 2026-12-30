@@ -9,9 +9,10 @@ VERSION = pkg.version()
 # The source lists follow celt_sources.mk, silk_sources.mk and
 # opus_sources.mk: the floating-point build, in portable C. The SIMD
 # variants (x86 SSE to AVX2, ARM NEON) and the neural-network extensions
-# (deep PLC, DRED, OSCE: dnn/, which needs model data the release tarball
-# downloads separately) are left out; a voice call's encoder and decoder
-# take a fraction of a percent of a core without them.
+# (deep PLC, DRED, OSCE: dnn/, with megabytes of model data) are left out;
+# a voice call's encoder and decoder take a fraction of a percent of a core
+# without them. So are Opus HD (ENABLE_QEXT) and the custom-mode API, which
+# upstream leaves off by default.
 
 CELT_SOURCES = [
     "celt/bands.c",
@@ -188,7 +189,7 @@ TESTS = {
 
 shims.http_archive(
     name = "src",
-    sha256 = "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1",
+    sha256 = "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
     strip_prefix = "opus-{}".format(VERSION),
     sub_targets = sorted(
         SRCS +
@@ -198,7 +199,7 @@ shims.http_archive(
     ),
     type = "tar.gz",
     urls = [
-        "https://github.com/xiph/opus/releases/download/v{0}/opus-{0}.tar.gz".format(VERSION),
+        "https://downloads.xiph.org/releases/opus/opus-{}.tar.gz".format(VERSION),
     ],
 )
 

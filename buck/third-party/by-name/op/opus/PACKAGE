@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "OsvGitRepoInfo", "pkg")
 
 pkg.info(
-    version = "1.5.2",
+    version = "1.6.1",
     description = """
         Opus, the interactive speech and audio codec (RFC 6716): SILK for
         speech, CELT for music, and a hybrid of the two.
@@ -16,6 +16,6 @@ pkg.info(
     visibility = ["PUBLIC"],
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/xiph/opus",
-        commit = "ddbe48383984d56acd9e1ab6a090c54ca6b735a6",
+        commit = "22244de5a79bd1d6d623c32e72bf1954b56235be",
     ),
 )
