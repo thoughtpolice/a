@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The build script asks FreeBSD what release it runs, for its inotify; it does
+# nothing for any other target.
+buildscript.run = false

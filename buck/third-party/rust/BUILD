@@ -4606,28 +4606,27 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "chumsky",
-    actual = ":chumsky-0.13",
+    actual = ":chumsky-0.14",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "chumsky-0.13.0.crate",
-    sha256 = "e0d2bfadce76f963d776feff99db6dc33783829539258314776383b33e2a00f8",
-    strip_prefix = "chumsky-0.13.0",
-    urls = ["https://static.crates.io/crates/chumsky/0.13.0/download"],
+    name = "chumsky-0.14.2.crate",
+    sha256 = "6313a87def838ae23848f344d38799e6370342efd0ec0229b15469d3b6459923",
+    strip_prefix = "chumsky-0.14.2",
+    urls = ["https://static.crates.io/crates/chumsky/0.14.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "chumsky-0.13",
-    srcs = [":chumsky-0.13.0.crate"],
+    name = "chumsky-0.14",
+    srcs = [":chumsky-0.14.2.crate"],
     crate = "chumsky",
-    crate_root = "chumsky-0.13.0.crate/src/lib.rs",
+    crate_root = "chumsky-0.14.2.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
         "either",
-        "memoization",
         "pratt",
         "regex",
         "serde",
@@ -4637,14 +4636,14 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "chumsky",
-            "version": "0.13.0",
+            "version": "0.14.2",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
     deps = [
         ":either-1",
-        ":hashbrown-0.15",
+        ":hashbrown-0.16",
         ":regex-automata-0.4",
         ":serde-1",
         ":stacker-0.1",
@@ -15058,12 +15057,8 @@ third_party_rust.rust_library(
     crate_root = "hashbrown-0.15.5.crate/src/lib.rs",
     edition = "2021",
     features = [
-        "allocator-api2",
-        "default",
         "default-hasher",
-        "equivalent",
         "inline-more",
-        "raw-entry",
     ],
     metadata = {
         "third-party.metadata": {
@@ -15073,11 +15068,7 @@ third_party_rust.rust_library(
         },
     },
     visibility = [],
-    deps = [
-        ":allocator-api2-0.2",
-        ":equivalent-1",
-        ":foldhash-0.1",
-    ],
+    deps = [":foldhash-0.1"],
 )
 
 shims.http_archive(
@@ -23506,23 +23497,22 @@ third_party_rust.buildscript_run(
 )
 
 shims.http_archive(
-    name = "notify-8.2.2.crate",
-    sha256 = "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab",
-    strip_prefix = "notify-8.2.2",
-    urls = ["https://static.crates.io/crates/notify/8.2.2/download"],
+    name = "notify-9.0.1.crate",
+    sha256 = "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f",
+    strip_prefix = "notify-9.0.1",
+    urls = ["https://static.crates.io/crates/notify/9.0.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "notify-8",
-    srcs = [":notify-8.2.2.crate"],
+    name = "notify-9",
+    srcs = [":notify-9.0.1.crate"],
     crate = "notify",
-    crate_root = "notify-8.2.2.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "notify-9.0.1.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "crossbeam-channel",
         "default",
-        "fsevent-sys",
         "macos_fsevent",
         "objc2-core-foundation",
         "objc2-core-services",
@@ -23530,7 +23520,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "notify",
-            "version": "8.2.2",
+            "version": "9.0.1",
             "licenses": ["CC0-1.0"],
         },
     },
@@ -23562,13 +23552,13 @@ third_party_rust.rust_library(
             ],
         ),
         "windows-gnu": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
     },
     visibility = [],
@@ -23578,29 +23568,30 @@ third_party_rust.rust_library(
         ":log-0.4",
         ":notify-types-2",
         ":walkdir-2",
+        ":xxhash-rust-0.8",
     ],
 )
 
 shims.alias(
     name = "notify-debouncer-mini",
-    actual = ":notify-debouncer-mini-0.7",
+    actual = ":notify-debouncer-mini-0.8",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "notify-debouncer-mini-0.7.0.crate",
-    sha256 = "17849edfaabd9a5fef1c606d99cfc615a8e99f7ac4366406d86c7942a3184cf2",
-    strip_prefix = "notify-debouncer-mini-0.7.0",
-    urls = ["https://static.crates.io/crates/notify-debouncer-mini/0.7.0/download"],
+    name = "notify-debouncer-mini-0.8.0.crate",
+    sha256 = "2ce20d2a4f7b6929982f96f746c979fbb7450194350c88694b398aec6b73eae2",
+    strip_prefix = "notify-debouncer-mini-0.8.0",
+    urls = ["https://static.crates.io/crates/notify-debouncer-mini/0.8.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "notify-debouncer-mini-0.7",
-    srcs = [":notify-debouncer-mini-0.7.0.crate"],
+    name = "notify-debouncer-mini-0.8",
+    srcs = [":notify-debouncer-mini-0.8.0.crate"],
     crate = "notify_debouncer_mini",
-    crate_root = "notify-debouncer-mini-0.7.0.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "notify-debouncer-mini-0.8.0.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "crossbeam-channel",
         "default",
@@ -23609,7 +23600,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "notify-debouncer-mini",
-            "version": "0.7.0",
+            "version": "0.8.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -23617,9 +23608,8 @@ third_party_rust.rust_library(
     deps = [
         ":crossbeam-channel-0.5",
         ":log-0.4",
-        ":notify-8",
+        ":notify-9",
         ":notify-types-2",
-        ":tempfile-3",
     ],
 )
 
@@ -41448,9 +41438,12 @@ third_party_rust.rust_library(
         "Win32_System_Console",
         "Win32_System_IO",
         "Win32_System_Ioctl",
+        "Win32_System_LibraryLoader",
         "Win32_System_Memory",
         "Win32_System_SystemInformation",
         "Win32_System_SystemServices",
+        "Win32_System_Threading",
+        "Win32_System_WindowsProgramming",
         "Win32_UI",
         "Win32_UI_Shell",
         "default",

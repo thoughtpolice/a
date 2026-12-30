@@ -39,7 +39,7 @@ capnpc = "0.28.5"
 capnp-futures = "0.28.0"
 capnp-rpc = "0.28.5"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
-chumsky = { version = "0.13.0", features = ["either", "memoization", "pratt", "regex", "serde", "stacker"] }
+chumsky = { version = "0.14.2", features = ["either", "pratt", "regex", "serde", "stacker"] }
 # CRLite filters (src/crates/crlite). clubcard-crlite's default features
 # read the bincode-encoded (V3) filters Remote Settings publishes; `builder`
 # on both is for building filters in tests.
@@ -156,7 +156,7 @@ memmap2 = "0.9.12"
 # NOTE (n0-mainline): the version iroh-mainline-address-lookup uses, whose
 # client the two share: 0.6.1 of it is on 0.7, so leave 0.8 until it moves.
 n0-mainline = "0.7.2"
-notify-debouncer-mini = { version = "0.7.0", features = ["crossbeam-channel"] }
+notify-debouncer-mini = { version = "0.8.0", features = ["crossbeam-channel"] }
 # NOTE (num-bigint): 0.5 is out, but starlark, num-rational and der-parser are
 # on 0.4, and it would be a second copy.
 num-bigint = "0.4.8"
