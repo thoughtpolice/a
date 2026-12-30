@@ -10259,7 +10259,7 @@ dependencies = [
  "iroh-mainline-address-lookup",
  "iroh-mdns-address-lookup",
  "iroh-tickets",
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "jj-cli",
  "jj-lib",
  "landlock",

@@ -18765,12 +18765,6 @@ third_party_rust.rust_library(
     visibility = [],
 )
 
-shims.alias(
-    name = "jiff",
-    actual = ":jiff-0.2",
-    visibility = ["PUBLIC"],
-)
-
 shims.http_archive(
     name = "jiff-0.2.46.crate",
     sha256 = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f",
@@ -18827,6 +18821,12 @@ third_party_rust.rust_library(
         ),
     },
     visibility = [],
+)
+
+shims.alias(
+    name = "jiff",
+    actual = ":jiff-1",
+    visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
