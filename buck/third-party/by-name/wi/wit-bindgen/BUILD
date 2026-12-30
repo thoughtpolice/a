@@ -3,7 +3,7 @@
 
 load("@root//buck/shims:shims.bzl", depot = "shims")
 
-VERSION = "0.57.1"
+VERSION = "0.64.1"
 
 ARCH = "aarch64" if host_info().arch.is_aarch64 else ("x86_64" if host_info().arch.is_x86_64 else "unsupported")
 
@@ -12,10 +12,10 @@ OS = "macos" if host_info().os.is_macos else ("linux" if host_info().os.is_linux
 PLATFORM = "{}-{}".format(ARCH, OS)
 
 CHECKSUMS = {
-    "aarch64-linux": "832a48f8c17826c75977963732e66959e3cda2fffe59d03c32d7a943f1b694ff",
-    "aarch64-macos": "41853d25bbbcea84ae2e7f374f8e691d4225c7ca8b0db7b8e94d95ce3259174e",
-    "x86_64-linux": "ff95b2daf40fe4e83f30ebc7e12e919c9a96440f32bb87d4915e8ae5e98af2f3",
-    "x86_64-macos": "12522a63daf1067d481c41bd7e4c964e799db4ff17b264eed663e4e443b92b98",
+    "aarch64-linux": "dd4c6cf02a35036fc6b84a719b8cc9b0e3df5ea0b3db929f6c749ff7fc944fe8",
+    "aarch64-macos": "ff775e30c86082a50060601d8944b4c84e6fa697cc468010d24acf353ea202c0",
+    "x86_64-linux": "89a947e25c2d5916e58c5d26a9e5c1e075844c5002644b1c37cf81be62a2558f",
+    "x86_64-macos": "4c6aa31d61323a79fd9af7465b90ecf17514c6b6bc3d52079adc88c56a421604",
 }
 
 depot.http_archive(
