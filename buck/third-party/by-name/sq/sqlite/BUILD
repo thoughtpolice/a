@@ -26,7 +26,7 @@ URL_VERSION = "{major}{minor}{patch}00".format(
 
 shims.http_archive(
     name = "src",
-    sha256 = "c917d7db16648ec95f714974ace5e5dcf46b7dc70e26600a0a102a3141125db0",
+    sha256 = "1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8",
     strip_prefix = "sqlite-autoconf-{URL_VERSION}".format(URL_VERSION = URL_VERSION),
     sub_targets = [
         "sqlite3.c",

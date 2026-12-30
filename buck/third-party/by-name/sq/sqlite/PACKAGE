@@ -3,7 +3,7 @@
 
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
-VERSION="3.53.3"
+VERSION="3.55.0"
 
 pkg.info(
     version = VERSION,
@@ -18,6 +18,6 @@ pkg.info(
     # XXX TODO (aseipp): make sure this repo works with osv.dev?
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/sqlite/sqlite",
-        commit = "92a6c5c3636faa021ecc3be5403a00f50f65eda7",
+        commit = "65ceee7c97b1ec3db2c2e76a78f3c254abc1d473",
     ),
 )
