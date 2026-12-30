@@ -172,7 +172,7 @@ opentelemetry-resource-detectors = "0.13.1"
 opentelemetry-appender-log = "0.33.1"
 opentelemetry-semantic-conventions = "0.33.1"
 tracing-opentelemetry = "0.34.0"
-parking_lot = "0.12.5"
+parking_lot = "0.13.0"
 percent-encoding = "2"
 # PNG images for quad's GUI (tilde/aseipp/quad), decoded to draw them.
 png = "0.18"
@@ -216,7 +216,7 @@ reqwest = { version = "0.13.6", default-features = false, features = [
 rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"] }
 # chaos3 needs only s3s's core protocol adapter, not its optional TLS backends.
 s3s = { version = "0.17.0", default-features = false }
-salsa = "0.28.5"
+salsa = "0.29.0"
 serde = { version = "1.0", features = ["derive"] }
 # NOTE (fozzie): float_roundtrip parses floats exactly, so a value written
 # back parses to the same value. Fozzie's json-fuzz example checks that.

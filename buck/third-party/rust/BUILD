@@ -26386,12 +26386,6 @@ third_party_rust.rust_library(
     visibility = [],
 )
 
-shims.alias(
-    name = "parking_lot",
-    actual = ":parking_lot-0.12",
-    visibility = ["PUBLIC"],
-)
-
 shims.http_archive(
     name = "parking_lot-0.12.5.crate",
     sha256 = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a",
@@ -26422,6 +26416,12 @@ third_party_rust.rust_library(
         ":lock_api-0.4",
         ":parking_lot_core-0.9",
     ],
+)
+
+shims.alias(
+    name = "parking_lot",
+    actual = ":parking_lot-0.13",
+    visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
@@ -31842,23 +31842,23 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "salsa",
-    actual = ":salsa-0.28",
+    actual = ":salsa-0.29",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "salsa-0.28.7.crate",
-    sha256 = "bd5148601955971930fd37496e45eb2edc0be3e2281b9d8d63eead691ce8914b",
-    strip_prefix = "salsa-0.28.7",
-    urls = ["https://static.crates.io/crates/salsa/0.28.7/download"],
+    name = "salsa-0.29.0.crate",
+    sha256 = "9843d333573a320f84e919104645308e096fb1baa25338880e37074f9eace430",
+    strip_prefix = "salsa-0.29.0",
+    urls = ["https://static.crates.io/crates/salsa/0.29.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "salsa-0.28",
-    srcs = [":salsa-0.28.7.crate"],
+    name = "salsa-0.29",
+    srcs = [":salsa-0.29.0.crate"],
     crate = "salsa",
-    crate_root = "salsa-0.28.7.crate/src/lib.rs",
+    crate_root = "salsa-0.29.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "accumulator",
@@ -31871,7 +31871,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "salsa",
-            "version": "0.28.7",
+            "version": "0.29.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -31889,8 +31889,8 @@ third_party_rust.rust_library(
         ":portable-atomic-1",
         ":rayon-1",
         ":rustc-hash-2",
-        ":salsa-macro-rules-0.28",
-        ":salsa-macros-0.28",
+        ":salsa-macro-rules-0.29",
+        ":salsa-macros-0.29",
         ":smallvec-1",
         ":thin-vec-0.2",
         ":tracing-0.1",
@@ -31898,24 +31898,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "salsa-macro-rules-0.28.7.crate",
-    sha256 = "3cb73471a56622d81575f106a5da1c807d5d01b0e48ac31196dd1becfe8ec976",
-    strip_prefix = "salsa-macro-rules-0.28.7",
-    urls = ["https://static.crates.io/crates/salsa-macro-rules/0.28.7/download"],
+    name = "salsa-macro-rules-0.29.0.crate",
+    sha256 = "c74e0dacdaa3b612aca7e9ea86d281fd8ac70c780199f7dc90833ccf85acc353",
+    strip_prefix = "salsa-macro-rules-0.29.0",
+    urls = ["https://static.crates.io/crates/salsa-macro-rules/0.29.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "salsa-macro-rules-0.28",
-    srcs = [":salsa-macro-rules-0.28.7.crate"],
+    name = "salsa-macro-rules-0.29",
+    srcs = [":salsa-macro-rules-0.29.0.crate"],
     crate = "salsa_macro_rules",
-    crate_root = "salsa-macro-rules-0.28.7.crate/src/lib.rs",
+    crate_root = "salsa-macro-rules-0.29.0.crate/src/lib.rs",
     edition = "2024",
     features = ["accumulator"],
     metadata = {
         "third-party.metadata": {
             "name": "salsa-macro-rules",
-            "version": "0.28.7",
+            "version": "0.29.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -31923,24 +31923,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "salsa-macros-0.28.7.crate",
-    sha256 = "4eee1f33b33ff39441c4d5487e442fd7347b0505030ee69b1bb7c79c2a6a1d79",
-    strip_prefix = "salsa-macros-0.28.7",
-    urls = ["https://static.crates.io/crates/salsa-macros/0.28.7/download"],
+    name = "salsa-macros-0.29.0.crate",
+    sha256 = "e9e2f7463b4cc9ad89004b8eccdc195960ed65a68605858a9f40ba0438311c62",
+    strip_prefix = "salsa-macros-0.29.0",
+    urls = ["https://static.crates.io/crates/salsa-macros/0.29.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "salsa-macros-0.28",
-    srcs = [":salsa-macros-0.28.7.crate"],
+    name = "salsa-macros-0.29",
+    srcs = [":salsa-macros-0.29.0.crate"],
     crate = "salsa_macros",
-    crate_root = "salsa-macros-0.28.7.crate/src/lib.rs",
+    crate_root = "salsa-macros-0.29.0.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "salsa-macros",
-            "version": "0.28.7",
+            "version": "0.29.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
