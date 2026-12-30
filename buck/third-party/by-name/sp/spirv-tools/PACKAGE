@@ -3,12 +3,12 @@
 
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
-# Slang's pin, 78 commits after v2026.4. glslang pins SPIRV-Tools too, and
+# Slang's pin, 15 commits after v2026.5. glslang pins SPIRV-Tools too, and
 # the two have to move together.
-GIT_COMMIT = "b8c3b64b63758042576f6853d7f0abe9251460fa"
+GIT_COMMIT = "4032a7e10e840871c64604f0cf81f499ea248ce1"
 
 pkg.info(
-    version = "2026.4+gb8c3b64b",
+    version = "2026.5+g4032a7e1",
     description = """
         SPIRV-Tools, the Khronos SPIR-V assembler, disassembler, validator,
         optimizer, linker and reducer, as libraries and command line tools.

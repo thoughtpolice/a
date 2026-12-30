@@ -3,7 +3,7 @@
 
 load("@root//buck/shims:shims.bzl", "shims")
 
-GIT_COMMIT = "86f980c731e62ae4eaf383d320449d71687936bf"
+GIT_COMMIT = "127dc5fe0939f6669466a0ccef816f8b1f6c70fd"
 
 # include/spirv/unified1, the current headers; 1.0 to 1.2 are older copies.
 HEADERS = [
@@ -61,7 +61,7 @@ GRAMMARS = [
 
 shims.http_archive(
     name = "src",
-    sha256 = "d11ef011d0788ed002d7cc96224d298f43b126cabe887cd4d46199cb19ecf386",
+    sha256 = "19a1b68b4abd7c09bdece08ceefccf99a1a5dedc4914137380324857a3bd95a1",
     strip_prefix = "SPIRV-Headers-{}".format(GIT_COMMIT),
     sub_targets = ["include/spirv/unified1/{}".format(f) for f in HEADERS + GRAMMARS] +
                   ["include/spirv/1.2/{}".format(f) for f in HEADERS_1_2] + [

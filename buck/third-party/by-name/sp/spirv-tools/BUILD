@@ -22,7 +22,7 @@ load(
 # C++ users link :spirv-tools (libSPIRV-Tools: the assembler, disassembler
 # and validator), :spirv-tools-opt, -link, -reduce, -lint or -diff.
 
-GIT_COMMIT = "b8c3b64b63758042576f6853d7f0abe9251460fa"
+GIT_COMMIT = "4032a7e10e840871c64604f0cf81f499ea248ce1"
 
 SPIRV_HEADERS = "third-party//by-name/sp/spirv-headers"
 
@@ -51,7 +51,7 @@ shims.http_archive(
         "^external/",
         "^test/",
     ],
-    sha256 = "de63c9d0b6a45322203a4f281b6b967ab1263fd27e0fb8e0db400f42ef2aef1f",
+    sha256 = "5d2485f73425de8f55477791cc3b510b0af9fa663bbbedc2f5a6814a7508abc4",
     strip_prefix = "SPIRV-Tools-{}".format(GIT_COMMIT),
     sub_targets = sorted(
         SPIRV_TOOLS_SOURCES + OPT_SOURCES + LINK_SOURCES + REDUCE_SOURCES +
@@ -191,7 +191,7 @@ shims.genrule(
         "$OUT",
     ]),
     env = {
-        "FORCED_BUILD_VERSION_DESCRIPTION": "v2026.4-78-g{}".format(GIT_COMMIT[:8]),
+        "FORCED_BUILD_VERSION_DESCRIPTION": "v2026.5-15-g{}".format(GIT_COMMIT[:8]),
         "SOURCE_DATE_EPOCH": "0",
     },
 )
@@ -347,7 +347,7 @@ shims.export_file(
     shims.command_test(
         name = "test-{}-version".format(name),
         script = """
-            $(exe :{}) --version 2>&1 | grep -q "SPIRV-Tools v2026.4 v2026.4-78-g{}"
+            $(exe :{}) --version 2>&1 | grep -q "SPIRV-Tools v2026.5 v2026.5-15-g{}"
         """.format(
             name,
             GIT_COMMIT[:8],

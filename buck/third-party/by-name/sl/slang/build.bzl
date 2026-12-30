@@ -139,6 +139,8 @@ def _custom_command_impl(ctx: AnalysisContext) -> list[Provider]:
     cmd = cmd_args(ctx.attrs._step[RunInfo], "run", "--out", out.as_output())
     if ctx.attrs.working_directory != None:
         cmd.add("--cwd", cmd_args(ctx.attrs.working_directory, absolute_prefix = "$ROOT/"))
+    for name in ctx.attrs.directories:
+        cmd.add("--mkdir", name)
     for name, path in ctx.attrs.scratch.items():
         cmd.add("--scratch", name, cmd_args(path, absolute_prefix = "$ROOT/"))
     for name in ctx.attrs.unchanged:
@@ -160,7 +162,8 @@ custom_command = rule(
     doc = """
         add_custom_command(): `cmds`, each a command line run in turn
         (without a shell) from `working_directory`, or the project root,
-        that writes its outputs into the directory $OUT. Each entry of
+        that writes its outputs into the directory $OUT, where each of
+        `directories` is made first, with its parents. Each entry of
         `scratch` is copied, writable, to $SCRATCH/<name> first, for a
         command that rewrites its inputs; one named in `unchanged` must
         match its original afterwards. The files named in `outs` are
@@ -168,6 +171,7 @@ custom_command = rule(
     """,
     attrs = {
         "cmds": attrs.list(attrs.list(attrs.arg())),
+        "directories": attrs.list(attrs.string(), default = []),
         "outs": attrs.list(attrs.string(), default = []),
         "scratch": attrs.dict(attrs.string(), attrs.arg(), default = {}),
         "unchanged": attrs.list(attrs.string(), default = []),

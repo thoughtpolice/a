@@ -30,6 +30,18 @@ def glob_sources(root, directory):
     return sorted(found)
 
 
+def glob_tree(root, directory, suffixes):
+    """The files under `directory` ending in one of `suffixes`, relative to it,
+    as file(GLOB_RECURSE ... RELATIVE) finds them."""
+    top = os.path.join(root, directory)
+    return sorted(
+        os.path.relpath(os.path.join(dirpath, name), top)
+        for dirpath, dirnames, filenames in os.walk(top)
+        for name in filenames
+        if name.endswith(suffixes)
+    )
+
+
 def glob_names(root, directory, suffixes):
     """The names of the files directly in `directory` ending in one of
     `suffixes`, as a non-recursive file(GLOB ...) finds them."""
@@ -62,8 +74,9 @@ def main():
         # record-replay layer it adds as EXTRA_SOURCE_DIRS.
         "SLANG_SOURCES": glob_sources(root, "source/slang")
         + glob_sources(root, "source/slang-record-replay"),
-        # The inputs slang-fiddle scrapes: source/slang's own *.h and *.cpp.
-        "FIDDLE_INPUTS": glob_names(root, "source/slang", (".h", ".cpp")),
+        # The inputs slang-fiddle scrapes: every *.h and *.cpp under
+        # source/slang.
+        "FIDDLE_INPUTS": glob_tree(root, "source/slang", (".h", ".cpp")),
         # slang-capability-generator's inputs.
         "CAPABILITY_DEFS": glob_names(root, "source/slang", (".capdef",)),
         # slang-generate's inputs, which become the embedded core module

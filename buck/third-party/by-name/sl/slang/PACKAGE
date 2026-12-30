@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version = "2026.21",
+    version = "2026.24.2",
     description = """
         Slang, a shading language and compiler that targets SPIR-V, HLSL,
         GLSL, Metal, WGSL, CUDA and C++. Only the compiler (libslang-compiler
@@ -31,6 +31,6 @@ pkg.info(
 
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/shader-slang/slang",
-        commit = "e73d268973dae1a2af701277b27c2fddef98a274",
+        commit = "b657bfa7263315a1e9da6777027cfa59f603987e",
     ),
 )

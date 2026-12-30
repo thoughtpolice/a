@@ -5,10 +5,10 @@ load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 # Slang's pin. SPIRV-Headers has no releases of its own, only Vulkan SDK
 # tags; the version is the one its CMakeLists.txt declares.
-GIT_COMMIT = "86f980c731e62ae4eaf383d320449d71687936bf"
+GIT_COMMIT = "127dc5fe0939f6669466a0ccef816f8b1f6c70fd"
 
 pkg.info(
-    version = "1.5.5+g86f980c7",
+    version = "1.202610.0+g127dc5fe",
     description = """
         SPIRV-Headers, the Khronos SPIR-V headers for C and C++ and the
         machine-readable JSON grammars of SPIR-V and its extended

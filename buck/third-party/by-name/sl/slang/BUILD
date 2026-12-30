@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
+load("@prelude//:paths.bzl", "paths")
 load("@root//buck/shims:package.bzl", "pkg")
 load("@root//buck/shims:shims.bzl", "shims")
 load(
@@ -60,7 +61,9 @@ load(
 # the finished compiler (the standard modules, slangd, slangi, tests and
 # examples), and on Windows the slang.dll that forwards to
 # slang-compiler.dll for programs built against its old name
-# (SLANG_ENABLE_SLANG_PROXY). sources.bzl lists the sources CMake's globs
+# (SLANG_ENABLE_SLANG_PROXY), the object that turns the C runtime's failure
+# dialogs into messages on stderr (SLANG_IGNORE_ABORT_MSG) and slangc's
+# long-path manifest. sources.bzl lists the sources CMake's globs
 # would find; see sources.py. The generators run through build.bzl's rules
 # rather than a shell, so that the build runs on each of those hosts.
 
@@ -77,7 +80,7 @@ shims.http_archive(
         "^extras/",
         "^tests/",
     ],
-    sha256 = "7b9ede47b8d02108c3cec0b5924f4e9ad86c6b0ec9cf55706cbe3b95cb0a84ac",
+    sha256 = "d9911a04a817a172d02433c57bef9eef3c02177fd0ed306f5c77b1558f7c867b",
     strip_prefix = "slang-{}".format(VERSION),
     sub_targets = sorted(
         CORE_SOURCES +
@@ -143,7 +146,10 @@ shims.command_test(
 # MARK: core, compiler-core
 
 # The include directories source/core makes public: source/ for
-# "core/...", "compiler-core/..." and the like, and include/ for slang.h.
+# "core/...", "compiler-core/..." and the like, generated/source for the
+# slang-fiddle output of compiler-core's lexeme tables, which the archive
+# carries because slang-fiddle itself is built on them, and include/ for
+# slang.h.
 # The whole tree is named rather than its headers, so that every header is an
 # input of every compile.
 #
@@ -162,6 +168,7 @@ slang_library(
     }),
     exported_preprocessor_flags = [
         "-I$(location :src)/source",
+        "-I$(location :src)/generated/source",
         "-I$(location :src)/include",
         "-DSLANG_STATIC",
     ],
@@ -292,7 +299,8 @@ GENERATOR_DEPS = {
 # the diagnostic scripts for the other libraries' diagnostic tables.
 # slang-fiddle also rewrites an input whose template output has changed;
 # a release's inputs should already be current, and the step fails if one
-# is not, since the compile reads the archive's copy.
+# is not, since the compile reads the archive's copy. Each output is at its
+# input's path under $OUT, in directories that slang-fiddle expects to find.
 custom_command(
     name = "fiddle",
     cmds = [
@@ -304,6 +312,11 @@ custom_command(
             "$OUT/",
         ] + FIDDLE_INPUTS,
     ],
+    directories = sorted({
+        paths.dirname(f): None
+        for f in FIDDLE_INPUTS
+        if "/" in f
+    }.keys()),
     scratch = {
         "source": "$(location :src)/source",
     },

@@ -4,7 +4,7 @@
 """The build steps Slang's CMake build performs itself, for build.bzl's
 rules: the same on every host, with no shell.
 
-    step.py run --out DIR [--cwd DIR] [--scratch NAME PATH]... [--unchanged NAME]...
+    step.py run --out DIR [--cwd DIR] [--mkdir NAME]... [--scratch NAME PATH]... [--unchanged NAME]...
         -- COMMAND... [&& COMMAND...]
 
 add_custom_command(): runs each command in turn from the working directory
@@ -12,9 +12,10 @@ add_custom_command(): runs each command in turn from the working directory
 commands, $OUT stands for the output directory, made first, $SCRATCH for a
 scratch directory, and $ROOT for the directory step.py started in, which
 the rules put before every path so that the paths still hold after the
-working directory changes. Each --scratch copies PATH, a file or directory,
-to $SCRATCH/NAME, writable; each --unchanged NAME then fails the step if
-the command changed that copy.
+working directory changes. Each --mkdir makes the directory $OUT/NAME, with
+its parents. Each --scratch copies PATH, a file or directory, to
+$SCRATCH/NAME, writable; each --unchanged NAME then fails the step if the
+command changed that copy.
 
     step.py configure TEMPLATE OUTPUT NAME=VALUE...
 
@@ -68,6 +69,7 @@ def run(argv):
     parser = argparse.ArgumentParser(prog="step.py run")
     parser.add_argument("--out", required=True)
     parser.add_argument("--cwd")
+    parser.add_argument("--mkdir", action="append", default=[], metavar="NAME")
     parser.add_argument("--scratch", nargs=2, action="append", default=[], metavar=("NAME", "PATH"))
     parser.add_argument("--unchanged", action="append", default=[])
     parser.add_argument("command", nargs=argparse.REMAINDER)
@@ -86,6 +88,8 @@ def run(argv):
     root = os.getcwd()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
+    for name in args.mkdir:
+        os.makedirs(os.path.join(out, name), exist_ok=True)
 
     with tempfile.TemporaryDirectory() as scratch:
         variables = {"ROOT": root, "OUT": out, "SCRATCH": scratch}
