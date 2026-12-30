@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Its macros find the name iocraft goes by from the Cargo.toml in
+# CARGO_MANIFEST_DIR, in this crate too.
+cargo_env = true

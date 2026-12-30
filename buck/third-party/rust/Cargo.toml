@@ -12,7 +12,7 @@ name = "top"
 path = "top.rs"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 arbitrary = "1.1"
 argh = "0.1.19"
 # The key derivation for short join codes (src/gonzo/mesh); only the raw
@@ -29,11 +29,11 @@ base64 = "0.23.1"
 # filters (via clubcard-crlite) and of the intermediates file upstream's
 # query tool keeps beside them, which src/crates/crlite reads and writes.
 bincode = "1.3.3"
-bitflags = "2.13.2"
-blake3 = "1.8.7"
+bitflags = "2.13.3"
+blake3 = "1.8.9"
 brotli = "9.0"
 buck-resources = "1"
-bytes = "1.12.1"
+bytes = "1.12.2"
 capnp = "0.27.3"
 capnpc = "0.27.0"
 capnp-futures = "0.27.0"
@@ -49,7 +49,7 @@ clubcard-crlite = { version = "0.6.2", features = ["builder"] }
 # to arrive for free through jj-cli, which stopped enabling it in 0.45.
 clap = { version = "4.6", features = ["derive", "env"] }
 console-subscriber = "0.5.0"
-cedar-policy = "4.14.1"
+cedar-policy = "4.16.0"
 # NOTE (crc-fast): CRC-32C (iSCSI) with SIMD, for src/gonzo/blob-pack's
 # per-entry checksums. s3s already locks it, so this adds no new crate.
 crc-fast = "1.10.0"
@@ -99,7 +99,7 @@ gix = { version = "0.90.0", default-features = false, features = [
 # to the versions gix (above) resolves so they stay one crate stack.
 # `streaming-input` adds pack-stream indexing; it pulls in nothing new.
 # gix-error is the error type gix-pack reports since 0.77.
-gix-error = "=0.5.2"
+gix-error = "=0.5.3"
 gix-hash = "=0.28.1"
 gix-object = { version = "=0.66.1", default-features = false, features = ["sha1"] }
 gix-pack = { version = "=0.77.0", default-features = false, features = [
@@ -107,10 +107,10 @@ gix-pack = { version = "=0.77.0", default-features = false, features = [
     "sha1",
     "streaming-input",
 ] }
-gix-zlib = "=0.4.0"
+gix-zlib = "=0.4.1"
 # Progress sinks for gix-pack (`progress::Discard`); they moved here from
 # gix-features, which gix stopped using in 0.90.
-gix-utils = { version = "=0.5.2", features = ["progress"] }
+gix-utils = { version = "=0.5.3", features = ["progress"] }
 # Text shaping for quad's GUI (tilde/aseipp/quad), HarfBuzz's port to Rust;
 # it reads fonts with read-fonts, as skrifa does.
 harfrust = "0.15.0"
@@ -119,18 +119,18 @@ hegeltest = { version = "0.52.0", features = ["static-engine"] }
 hegeltest-c = "=0.50.0"
 hex = "0.4.3"
 hmac = "0.13"
-http = "1.5.0"
+http = "1.6.0"
 http-body-util = "0.1"
-hyper = "1.12.0"
-hyper-rustls = { version = "0.27.10", default-features = false, features = [
+hyper = "1.13.1"
+hyper-rustls = { version = "0.27.11", default-features = false, features = [
     "http1",
     "native-tokio",
 ] }
-ignore = "0.4.33"
+ignore = "0.4.35"
 indexmap = { version = "2", features = ["serde"] }
 hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "http1", "http2", "tokio"] }
 insta = "1.49.0"
-iocraft = "0.9.4"
+iocraft = "0.9.7"
 # NOTE (aseipp): default features enable `tls-ring`, so turn them off
 iroh = { version = "1.7.0", default-features = false, features = [
     "metrics",
@@ -145,24 +145,26 @@ iroh-mainline-address-lookup = "0.6.1"
 iroh-mdns-address-lookup = "0.6.1"
 iroh-tickets = "1.0.0"
 jiff = "0.2.41"
-landlock = "0.4.7"
-libc = "0.2.191"
+landlock = "0.4.8"
+libc = "0.2.192"
 linked-hash-map = "0.5.6"
 log = "0.4"
 md5 = "0.8"
 memmap2 = "0.9.12"
+# NOTE (n0-mainline): the version iroh-mainline-address-lookup uses, whose
+# client the two share: 0.6.1 of it is on 0.7, so leave 0.8 until it moves.
 n0-mainline = "0.7.2"
 notify-debouncer-mini = { version = "0.7.0", features = ["crossbeam-channel"] }
 num-bigint = "0.4.8"
 object_store = "0.14"
-openssl = "0.10.82"
+openssl = "0.10.83"
 # NOTE (opentelemetry): move the core crates, opentelemetry-resource-detectors
 # and tracing-opentelemetry together; each edge release requires exactly one
 # opentelemetry minor, so a partial bump puts two copies in the graph.
 opentelemetry = "0.33.1"
 opentelemetry_sdk = { version = "0.33.1", features = ["rt-tokio"] }
 opentelemetry-otlp = { version = "0.33.1", features = ["grpc-tonic"] }
-opentelemetry-resource-detectors = "0.13.0"
+opentelemetry-resource-detectors = "0.13.1"
 opentelemetry-appender-log = "0.33.1"
 opentelemetry-semantic-conventions = "0.33.1"
 tracing-opentelemetry = "0.34.0"
@@ -170,30 +172,31 @@ parking_lot = "0.12.5"
 percent-encoding = "2"
 # PNG images for quad's GUI (tilde/aseipp/quad), decoded to draw them.
 png = "0.18"
-pollster = "1.0.1"
-proc-macro2 = "1.0.107"
-prost = "0.14.4"
-prost-types = "0.14.4"
+pollster = "1.0.3"
+proc-macro2 = "1.0.113"
+prost = "0.14.6"
+prost-types = "0.14.6"
 quick-xml = { version = "0.42", features = ["serialize", "overlapped-lists"] }
 quote = "1.0.47"
 # cache-server's in-process cache of stored blobs; no default features, so
 # neither ahash nor parking_lot (it hashes with its own digest hasher).
+# NOTE: 1.0 is out, but lsm-tree (fjall) is on 0.6.
 quick_cache = { version = "0.6", default-features = false }
-rand = "0.10.3"
+rand = "0.10.5"
 ratatui = "0.30"
 rayon = "1.12.0"
-regex = "1.13.1"
+regex = "1.13.2"
 # NOTE (quad): a line ends at "\n" alone, as quad's text has it: no
 # unicode_lines or cr_lines, which also end lines at CR, CRLF, NEL and the
 # Unicode separators.
 ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
 regex-cursor = { version = "0.1.5", features = ["ropey"] }
 # NOTE (aseipp): no default features, ever: they pull in aws-lc-rs.
-rustls = { version = "0.23.46", default-features = false, features = ["std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 # NOTE (aseipp): reqwest 0.13 flipped `default-tls` to rustls (which pulls
 # ring/aws-lc-rs). We build against BoringSSL, so disable default features and
 # select `native-tls` explicitly; the rest mirrors reqwest's default set.
-reqwest = { version = "0.13.5", default-features = false, features = [
+reqwest = { version = "0.13.6", default-features = false, features = [
     "blocking",
     "json",
     "native-tls",
@@ -206,7 +209,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 # check them against CRLite and OneCRL. No crypto backend features (ring,
 # aws-lc-rs): signatures are verified with the rustls provider's algorithms.
 # Keep in step with the version rustls resolves.
-rustls-webpki = { version = "0.103.16", default-features = false, features = ["std"] }
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"] }
 # chaos3 needs only s3s's core protocol adapter, not its optional TLS backends.
 s3s = { version = "0.17.0", default-features = false }
 salsa = "0.28.5"
@@ -237,13 +240,13 @@ slatedb-common = "=0.18.1"
 syn = { version = "2.0.119", features = ["full"] }
 tar = "0.4"
 tempfile = "3.27.0"
-thiserror = "2.0.21"
-tonic = "0.14.9"
-tonic-build = "0.14.9"
-tonic-health = "0.14.9"
-tonic-prost-build = "0.14.9"
-tonic-prost = "0.14.9"
-tonic-reflection = "0.14.9"
+thiserror = "2.0.27"
+tonic = "0.14.11"
+tonic-build = "0.14.11"
+tonic-health = "0.14.11"
+tonic-prost-build = "0.14.11"
+tonic-prost = "0.14.11"
+tonic-reflection = "0.14.11"
 tokio = { version = "1.54", features = [
     "full",
     "tracing",
@@ -258,10 +261,10 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = [
 tokio-stream = "0.1.19"
 tokio-util = { version = "0.7.20", features = ["compat"] }
 tower = { version = "0.5", features = ["util", "limit"] }
-tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
 unicode-width = "0.2.3"
-uuid = { version = "1.29.1", features = ["v4"] }
+uuid = { version = "1.30.0", features = ["v4"] }
 # NOTE (x509-parser): never `verify` or `verify-aws`, which bring in ring and
 # aws-lc-rs; verify signatures with BoringSSL (the `openssl` crate) instead.
 x509-parser = "0.18.1"
@@ -283,13 +286,13 @@ wit-bindgen-core = "0.63.0"
 wit-bindgen-rust = { version = "0.63.0", features = ["clap"] }
 wit-component = "0.262.0"
 wit-parser = "0.262.0"
-zeroize = "1.9.1"
+zeroize = "1.9.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # NOTE (zstd): 0.14.3 / zstd-safe 8.2 carry the fixes for RUSTSEC-2026-0391
 # and RUSTSEC-2026-0395..0406; 0.13.4 / zstd-safe 7.4.0 backport them.
 # slatedb's foyer-storage still pins 0.13, so its copy stays alongside this
 # one over the shared zstd-sys build. Drop that copy once foyer moves to 0.14.
-zstd = "0.14.3"
+zstd = "0.14.6"
 
 ## Git repos come below
 
@@ -336,7 +339,7 @@ fontique = { version = "0.12.0", features = ["fontconfig-dlopen"] }
 # Rust, so nothing links against libdbus) by its winit adapter. Its D-Bus
 # connection runs on async-io's executor, on its own thread.
 accesskit = "0.25.2"
-accesskit_winit = { version = "0.34.2", default-features = false, features = [
+accesskit_winit = { version = "0.34.3", default-features = false, features = [
   "accesskit_unix",
   "async-io",
   "rwh_06",
@@ -360,7 +363,7 @@ winit = { version = "0.30.13", default-features = false, features = [
 # AccessKit's macOS adapter, and fontique's fonts from CoreText.
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 accesskit = "0.25.2"
-accesskit_winit = { version = "0.34.2", default-features = false, features = ["rwh_06"] }
+accesskit_winit = { version = "0.34.3", default-features = false, features = ["rwh_06"] }
 fontique = "0.12.0"
 # ... drawn with Metal 4 into a CAMetalLayer. Each framework crate has a
 # feature per header, all on by default: only the headers used are named.
@@ -446,12 +449,12 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 # Vulkan through ash, which loads vulkan-1.dll at run time ("loaded").
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 accesskit = "0.25.2"
-accesskit_winit = { version = "0.34.2", default-features = false, features = ["rwh_06"] }
+accesskit_winit = { version = "0.34.3", default-features = false, features = ["rwh_06"] }
 fontique = "0.12.0"
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
 # The Win32 and COM APIs quad calls itself: the clipboard, WASAPI for voice,
 # process times, whether the desktop is seen. The version accesskit_windows
-# and fontique already use.
+# and fontique use (0.101 is out; neither has moved to it).
 windows = { version = "0.62.2", features = [
   "Win32_Foundation",
   "Win32_Media_Audio",

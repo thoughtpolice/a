@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Asks rustc which target features it knows, for the target only, and writes
+# the macro that goes with them.
+buildscript.run = true

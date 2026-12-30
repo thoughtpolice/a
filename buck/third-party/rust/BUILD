@@ -97,23 +97,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "accesskit_atspi_common-0.21.1.crate",
-    sha256 = "24f5baf62e34a4a6c30e3d697e4782f821a7337049c44c3b40576a27dfbb580d",
-    strip_prefix = "accesskit_atspi_common-0.21.1",
-    urls = ["https://static.crates.io/crates/accesskit_atspi_common/0.21.1/download"],
+    name = "accesskit_atspi_common-0.21.2.crate",
+    sha256 = "49d8189d4f4ea662799d2ecfc5274643d6c00ae0537f3b117e59cb71674ebb0a",
+    strip_prefix = "accesskit_atspi_common-0.21.2",
+    urls = ["https://static.crates.io/crates/accesskit_atspi_common/0.21.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "accesskit_atspi_common-0.21",
-    srcs = [":accesskit_atspi_common-0.21.1.crate"],
+    srcs = [":accesskit_atspi_common-0.21.2.crate"],
     crate = "accesskit_atspi_common",
-    crate_root = "accesskit_atspi_common-0.21.1.crate/src/lib.rs",
+    crate_root = "accesskit_atspi_common-0.21.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "accesskit_atspi_common",
-            "version": "0.21.1",
+            "version": "0.21.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -129,23 +129,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "accesskit_consumer-0.39.2.crate",
-    sha256 = "f3da8f27636015191b2264ee1df681503170a632cafd832fdc1edfdd4e3a2fd3",
-    strip_prefix = "accesskit_consumer-0.39.2",
-    urls = ["https://static.crates.io/crates/accesskit_consumer/0.39.2/download"],
+    name = "accesskit_consumer-0.39.3.crate",
+    sha256 = "d3c24cf7f7bebc256ccf27aa3a1e41a3bac8c3ceb8f6a6a61ec987f9f0fca43d",
+    strip_prefix = "accesskit_consumer-0.39.3",
+    urls = ["https://static.crates.io/crates/accesskit_consumer/0.39.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "accesskit_consumer-0.39",
-    srcs = [":accesskit_consumer-0.39.2.crate"],
+    srcs = [":accesskit_consumer-0.39.3.crate"],
     crate = "accesskit_consumer",
-    crate_root = "accesskit_consumer-0.39.2.crate/src/lib.rs",
+    crate_root = "accesskit_consumer-0.39.3.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "accesskit_consumer",
-            "version": "0.39.2",
+            "version": "0.39.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -157,23 +157,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "accesskit_macos-0.27.2.crate",
-    sha256 = "123828ceeec755b05255e3976cb0852993202de98a0626c97dd8d34246991f84",
-    strip_prefix = "accesskit_macos-0.27.2",
-    urls = ["https://static.crates.io/crates/accesskit_macos/0.27.2/download"],
+    name = "accesskit_macos-0.27.3.crate",
+    sha256 = "1b39619ee890fc2143aea1eb3463c27a7bbf345c8d26d3e95ccb7493f1fa70e8",
+    strip_prefix = "accesskit_macos-0.27.3",
+    urls = ["https://static.crates.io/crates/accesskit_macos/0.27.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "accesskit_macos-0.27",
-    srcs = [":accesskit_macos-0.27.2.crate"],
+    srcs = [":accesskit_macos-0.27.3.crate"],
     crate = "accesskit_macos",
-    crate_root = "accesskit_macos-0.27.2.crate/src/lib.rs",
+    crate_root = "accesskit_macos-0.27.3.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "accesskit_macos",
-            "version": "0.27.2",
+            "version": "0.27.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -189,23 +189,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "accesskit_unix-0.24.1.crate",
-    sha256 = "30d5192871228c54f1b0fb4a85cef000e11a3804f25d2165f14afa0daa67f3f6",
-    strip_prefix = "accesskit_unix-0.24.1",
-    urls = ["https://static.crates.io/crates/accesskit_unix/0.24.1/download"],
+    name = "accesskit_unix-0.24.2.crate",
+    sha256 = "f3306042385f495780540ed0689c8caf3b976b13a6caccda93be9b745417060e",
+    strip_prefix = "accesskit_unix-0.24.2",
+    urls = ["https://static.crates.io/crates/accesskit_unix/0.24.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "accesskit_unix-0.24",
-    srcs = [":accesskit_unix-0.24.1.crate"],
+    srcs = [":accesskit_unix-0.24.2.crate"],
     crate = "accesskit_unix",
-    crate_root = "accesskit_unix-0.24.1.crate/src/lib.rs",
+    crate_root = "accesskit_unix-0.24.2.crate/src/lib.rs",
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "accesskit_unix",
         "CARGO_CRATE_NAME": "accesskit_unix",
-        "CARGO_MANIFEST_DIR": "accesskit_unix-0.24.1.crate",
+        "CARGO_MANIFEST_DIR": "accesskit_unix-0.24.2.crate",
         "CARGO_PKG_AUTHORS": "The AccessKit contributors",
         "CARGO_PKG_DESCRIPTION": "AccessKit UI accessibility infrastructure: Linux adapter",
         "CARGO_PKG_HOMEPAGE": "",
@@ -213,17 +213,17 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/AccessKit/accesskit",
         "CARGO_PKG_RUST_VERSION": "1.87",
-        "CARGO_PKG_VERSION": "0.24.1",
+        "CARGO_PKG_VERSION": "0.24.2",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "24",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_PATCH": "2",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = ["async-io"],
     metadata = {
         "third-party.metadata": {
             "name": "accesskit_unix",
-            "version": "0.24.1",
+            "version": "0.24.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -243,23 +243,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "accesskit_windows-0.35.2.crate",
-    sha256 = "498668b90da9995302a0055aaecad4756932333da2ddef6baee1c00844c430fc",
-    strip_prefix = "accesskit_windows-0.35.2",
-    urls = ["https://static.crates.io/crates/accesskit_windows/0.35.2/download"],
+    name = "accesskit_windows-0.35.3.crate",
+    sha256 = "2cf48dbd04039df6029473f97881c7302010896ff48fa1d967422f312f44a12c",
+    strip_prefix = "accesskit_windows-0.35.3",
+    urls = ["https://static.crates.io/crates/accesskit_windows/0.35.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "accesskit_windows-0.35",
-    srcs = [":accesskit_windows-0.35.2.crate"],
+    srcs = [":accesskit_windows-0.35.3.crate"],
     crate = "accesskit_windows",
-    crate_root = "accesskit_windows-0.35.2.crate/src/lib.rs",
+    crate_root = "accesskit_windows-0.35.3.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "accesskit_windows",
-            "version": "0.35.2",
+            "version": "0.35.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -281,24 +281,24 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "accesskit_winit-0.34.2.crate",
-    sha256 = "cd4ab4437b520ff03088fbe48676a11e7d44a929535e64b31432c1073e48dbcc",
-    strip_prefix = "accesskit_winit-0.34.2",
-    urls = ["https://static.crates.io/crates/accesskit_winit/0.34.2/download"],
+    name = "accesskit_winit-0.34.3.crate",
+    sha256 = "0f40e0334712f85951a788509caa660b37a55fe92fd497efc5ce246174d74964",
+    strip_prefix = "accesskit_winit-0.34.3",
+    urls = ["https://static.crates.io/crates/accesskit_winit/0.34.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "accesskit_winit-0.34",
-    srcs = [":accesskit_winit-0.34.2.crate"],
+    srcs = [":accesskit_winit-0.34.3.crate"],
     crate = "accesskit_winit",
-    crate_root = "accesskit_winit-0.34.2.crate/src/lib.rs",
+    crate_root = "accesskit_winit-0.34.3.crate/src/lib.rs",
     edition = "2024",
     features = ["rwh_06"],
     metadata = {
         "third-party.metadata": {
             "name": "accesskit_winit",
-            "version": "0.34.2",
+            "version": "0.34.3",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -491,18 +491,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ahash-0.8.12.crate",
-    sha256 = "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75",
-    strip_prefix = "ahash-0.8.12",
-    urls = ["https://static.crates.io/crates/ahash/0.8.12/download"],
+    name = "ahash-0.8.17.crate",
+    sha256 = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860",
+    strip_prefix = "ahash-0.8.17",
+    urls = ["https://static.crates.io/crates/ahash/0.8.17/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ahash-0.8",
-    srcs = [":ahash-0.8.12.crate"],
+    srcs = [":ahash-0.8.17.crate"],
     crate = "ahash",
-    crate_root = "ahash-0.8.12.crate/src/lib.rs",
+    crate_root = "ahash-0.8.17.crate/src/lib.rs",
     edition = "2018",
     features = [
         "default",
@@ -513,7 +513,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "ahash",
-            "version": "0.8.12",
+            "version": "0.8.17",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -528,7 +528,7 @@ third_party_rust.rust_library(
     visibility = [],
     deps = [
         ":cfg-if-1",
-        ":getrandom-0.3",
+        ":getrandom-0.4",
         ":once_cell-1",
         ":zerocopy-0.8",
     ],
@@ -694,18 +694,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "allocator-api2-0.2.21.crate",
-    sha256 = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923",
-    strip_prefix = "allocator-api2-0.2.21",
-    urls = ["https://static.crates.io/crates/allocator-api2/0.2.21/download"],
+    name = "allocator-api2-0.2.22.crate",
+    sha256 = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014",
+    strip_prefix = "allocator-api2-0.2.22",
+    urls = ["https://static.crates.io/crates/allocator-api2/0.2.22/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "allocator-api2-0.2",
-    srcs = [":allocator-api2-0.2.21.crate"],
+    srcs = [":allocator-api2-0.2.22.crate"],
     crate = "allocator_api2",
-    crate_root = "allocator-api2-0.2.21.crate/src/lib.rs",
+    crate_root = "allocator-api2-0.2.22.crate/src/lib.rs",
     edition = "2018",
     features = [
         "alloc",
@@ -715,7 +715,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "allocator-api2",
-            "version": "0.2.21",
+            "version": "0.2.22",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -785,18 +785,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "anstream-1.0.0.crate",
-    sha256 = "824a212faf96e9acacdbd09febd34438f8f711fb84e09a8916013cd7815ca28d",
-    strip_prefix = "anstream-1.0.0",
-    urls = ["https://static.crates.io/crates/anstream/1.0.0/download"],
+    name = "anstream-1.0.1.crate",
+    sha256 = "85c097ce94629611e0a15ef1078a2fe2ce3b4a0f4b44708e85eeb09dd5f188eb",
+    strip_prefix = "anstream-1.0.1",
+    urls = ["https://static.crates.io/crates/anstream/1.0.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "anstream-1",
-    srcs = [":anstream-1.0.0.crate"],
+    srcs = [":anstream-1.0.1.crate"],
     crate = "anstream",
-    crate_root = "anstream-1.0.0.crate/src/lib.rs",
+    crate_root = "anstream-1.0.1.crate/src/lib.rs",
     edition = "2021",
     features = [
         "auto",
@@ -806,7 +806,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "anstream",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -833,18 +833,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "anstyle-1.0.14.crate",
-    sha256 = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000",
-    strip_prefix = "anstyle-1.0.14",
-    urls = ["https://static.crates.io/crates/anstyle/1.0.14/download"],
+    name = "anstyle-1.0.15.crate",
+    sha256 = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7",
+    strip_prefix = "anstyle-1.0.15",
+    urls = ["https://static.crates.io/crates/anstyle/1.0.15/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "anstyle-1",
-    srcs = [":anstyle-1.0.14.crate"],
+    srcs = [":anstyle-1.0.15.crate"],
     crate = "anstyle",
-    crate_root = "anstyle-1.0.14.crate/src/lib.rs",
+    crate_root = "anstyle-1.0.15.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -853,7 +853,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "anstyle",
-            "version": "1.0.14",
+            "version": "1.0.15",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -861,18 +861,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "anstyle-parse-1.0.0.crate",
-    sha256 = "52ce7f38b242319f7cabaa6813055467063ecdc9d355bbb4ce0c68908cd8130e",
-    strip_prefix = "anstyle-parse-1.0.0",
-    urls = ["https://static.crates.io/crates/anstyle-parse/1.0.0/download"],
+    name = "anstyle-parse-1.0.1.crate",
+    sha256 = "a0571a23d2188b4aae7adc1df454cc81d6232cf37674fa717ac119f6c74d0dc1",
+    strip_prefix = "anstyle-parse-1.0.1",
+    urls = ["https://static.crates.io/crates/anstyle-parse/1.0.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "anstyle-parse-1",
-    srcs = [":anstyle-parse-1.0.0.crate"],
+    srcs = [":anstyle-parse-1.0.1.crate"],
     crate = "anstyle_parse",
-    crate_root = "anstyle-parse-1.0.0.crate/src/lib.rs",
+    crate_root = "anstyle-parse-1.0.1.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -881,7 +881,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "anstyle-parse",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -890,58 +890,58 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "anstyle-query-1.1.5.crate",
-    sha256 = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc",
-    strip_prefix = "anstyle-query-1.1.5",
-    urls = ["https://static.crates.io/crates/anstyle-query/1.1.5/download"],
+    name = "anstyle-query-1.1.6.crate",
+    sha256 = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f",
+    strip_prefix = "anstyle-query-1.1.6",
+    urls = ["https://static.crates.io/crates/anstyle-query/1.1.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "anstyle-query-1",
-    srcs = [":anstyle-query-1.1.5.crate"],
+    srcs = [":anstyle-query-1.1.6.crate"],
     crate = "anstyle_query",
-    crate_root = "anstyle-query-1.1.5.crate/src/lib.rs",
+    crate_root = "anstyle-query-1.1.6.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "anstyle-query",
-            "version": "1.1.5",
+            "version": "1.1.6",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     platform = {
         "windows-gnu": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
     },
     visibility = [],
 )
 
 shims.http_archive(
-    name = "anstyle-wincon-3.0.11.crate",
-    sha256 = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d",
-    strip_prefix = "anstyle-wincon-3.0.11",
-    urls = ["https://static.crates.io/crates/anstyle-wincon/3.0.11/download"],
+    name = "anstyle-wincon-3.0.12.crate",
+    sha256 = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221",
+    strip_prefix = "anstyle-wincon-3.0.12",
+    urls = ["https://static.crates.io/crates/anstyle-wincon/3.0.12/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "anstyle-wincon-3",
-    srcs = [":anstyle-wincon-3.0.11.crate"],
+    srcs = [":anstyle-wincon-3.0.12.crate"],
     crate = "anstyle_wincon",
-    crate_root = "anstyle-wincon-3.0.11.crate/src/lib.rs",
+    crate_root = "anstyle-wincon-3.0.12.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "anstyle-wincon",
-            "version": "3.0.11",
+            "version": "3.0.12",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -949,7 +949,7 @@ third_party_rust.rust_library(
     deps = [
         ":anstyle-1",
         ":once_cell_polyfill-1",
-        ":windows-sys-0.61",
+        ":windows-sys-0.101",
     ],
 )
 
@@ -960,18 +960,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "anyhow-1.0.104.crate",
-    sha256 = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470",
-    strip_prefix = "anyhow-1.0.104",
-    urls = ["https://static.crates.io/crates/anyhow/1.0.104/download"],
+    name = "anyhow-1.0.105.crate",
+    sha256 = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902",
+    strip_prefix = "anyhow-1.0.105",
+    urls = ["https://static.crates.io/crates/anyhow/1.0.105/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "anyhow-1",
-    srcs = [":anyhow-1.0.104.crate"],
+    srcs = [":anyhow-1.0.105.crate"],
     crate = "anyhow",
-    crate_root = "anyhow-1.0.104.crate/src/lib.rs",
+    crate_root = "anyhow-1.0.105.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -980,7 +980,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "anyhow",
-            "version": "1.0.104",
+            "version": "1.0.105",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -988,23 +988,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ar_archive_writer-0.5.3.crate",
-    sha256 = "73cd58deff2140a0a8eae87e417bd01db68a33e148aa93d1e8cd837e55e312b6",
-    strip_prefix = "ar_archive_writer-0.5.3",
-    urls = ["https://static.crates.io/crates/ar_archive_writer/0.5.3/download"],
+    name = "ar_archive_writer-0.5.5.crate",
+    sha256 = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec",
+    strip_prefix = "ar_archive_writer-0.5.5",
+    urls = ["https://static.crates.io/crates/ar_archive_writer/0.5.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ar_archive_writer-0.5",
-    srcs = [":ar_archive_writer-0.5.3.crate"],
+    srcs = [":ar_archive_writer-0.5.5.crate"],
     crate = "ar_archive_writer",
-    crate_root = "ar_archive_writer-0.5.3.crate/src/lib.rs",
+    crate_root = "ar_archive_writer-0.5.5.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "ar_archive_writer",
-            "version": "0.5.3",
+            "version": "0.5.5",
             "licenses": ["Apache-2.0 WITH LLVM-exception"],
         },
     },
@@ -1048,23 +1048,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "arc-swap-1.9.4.crate",
-    sha256 = "db4c94f57a570fce5d381be3289b3f79aef6332d72948fe82ab5772e423ccf92",
-    strip_prefix = "arc-swap-1.9.4",
-    urls = ["https://static.crates.io/crates/arc-swap/1.9.4/download"],
+    name = "arc-swap-1.9.5.crate",
+    sha256 = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5",
+    strip_prefix = "arc-swap-1.9.5",
+    urls = ["https://static.crates.io/crates/arc-swap/1.9.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "arc-swap-1",
-    srcs = [":arc-swap-1.9.4.crate"],
+    srcs = [":arc-swap-1.9.5.crate"],
     crate = "arc_swap",
-    crate_root = "arc-swap-1.9.4.crate/src/lib.rs",
+    crate_root = "arc-swap-1.9.5.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "arc-swap",
-            "version": "1.9.4",
+            "version": "1.9.5",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -1281,18 +1281,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "arrayvec-0.7.8.crate",
-    sha256 = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56",
-    strip_prefix = "arrayvec-0.7.8",
-    urls = ["https://static.crates.io/crates/arrayvec/0.7.8/download"],
+    name = "arrayvec-0.7.9.crate",
+    sha256 = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d",
+    strip_prefix = "arrayvec-0.7.9",
+    urls = ["https://static.crates.io/crates/arrayvec/0.7.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "arrayvec-0.7",
-    srcs = [":arrayvec-0.7.8.crate"],
+    srcs = [":arrayvec-0.7.9.crate"],
     crate = "arrayvec",
-    crate_root = "arrayvec-0.7.8.crate/src/lib.rs",
+    crate_root = "arrayvec-0.7.9.crate/src/lib.rs",
     edition = "2018",
     features = [
         "default",
@@ -1301,7 +1301,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "arrayvec",
-            "version": "0.7.8",
+            "version": "0.7.9",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -1620,23 +1620,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "async-io-2.6.0.crate",
-    sha256 = "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc",
-    strip_prefix = "async-io-2.6.0",
-    urls = ["https://static.crates.io/crates/async-io/2.6.0/download"],
+    name = "async-io-2.7.0.crate",
+    sha256 = "a2e652d45e3db18e801f4895dee115f87caeffee0b3b991606756c2c8a950087",
+    strip_prefix = "async-io-2.7.0",
+    urls = ["https://static.crates.io/crates/async-io/2.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "async-io-2",
-    srcs = [":async-io-2.6.0.crate"],
+    srcs = [":async-io-2.7.0.crate"],
     crate = "async_io",
-    crate_root = "async-io-2.6.0.crate/src/lib.rs",
+    crate_root = "async-io-2.7.0.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "async-io",
-            "version": "2.6.0",
+            "version": "2.7.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -1687,23 +1687,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "async-process-2.5.0.crate",
-    sha256 = "fc50921ec0055cdd8a16de48773bfeec5c972598674347252c0399676be7da75",
-    strip_prefix = "async-process-2.5.0",
-    urls = ["https://static.crates.io/crates/async-process/2.5.0/download"],
+    name = "async-process-2.6.0.crate",
+    sha256 = "9d70bec07044e0c42fcd4189783da1f378c3664e63145570fe43599b76a7dfba",
+    strip_prefix = "async-process-2.6.0",
+    urls = ["https://static.crates.io/crates/async-process/2.6.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "async-process-2",
-    srcs = [":async-process-2.5.0.crate"],
+    srcs = [":async-process-2.6.0.crate"],
     crate = "async_process",
-    crate_root = "async-process-2.5.0.crate/src/lib.rs",
+    crate_root = "async-process-2.6.0.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "async-process",
-            "version": "2.5.0",
+            "version": "2.6.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -1752,23 +1752,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "async-signal-0.2.14.crate",
-    sha256 = "52b5aaafa020cf5053a01f2a60e8ff5dccf550f0f77ec54a4e47285ac2bab485",
-    strip_prefix = "async-signal-0.2.14",
-    urls = ["https://static.crates.io/crates/async-signal/0.2.14/download"],
+    name = "async-signal-0.2.15.crate",
+    sha256 = "779776577c3b472c39320a898d999b19e3d31f416bfb5818df71c2f50dc5b17b",
+    strip_prefix = "async-signal-0.2.15",
+    urls = ["https://static.crates.io/crates/async-signal/0.2.15/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "async-signal-0.2",
-    srcs = [":async-signal-0.2.14.crate"],
+    srcs = [":async-signal-0.2.15.crate"],
     crate = "async_signal",
-    crate_root = "async-signal-0.2.14.crate/src/lib.rs",
+    crate_root = "async-signal-0.2.15.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "async-signal",
-            "version": "0.2.14",
+            "version": "0.2.15",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -1849,18 +1849,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "async-task-4.7.1.crate",
-    sha256 = "8b75356056920673b02621b35afd0f7dda9306d03c79a30f5c56c44cf256e3de",
-    strip_prefix = "async-task-4.7.1",
-    urls = ["https://static.crates.io/crates/async-task/4.7.1/download"],
+    name = "async-task-4.8.0.crate",
+    sha256 = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736",
+    strip_prefix = "async-task-4.8.0",
+    urls = ["https://static.crates.io/crates/async-task/4.8.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "async-task-4",
-    srcs = [":async-task-4.7.1.crate"],
+    srcs = [":async-task-4.8.0.crate"],
     crate = "async_task",
-    crate_root = "async-task-4.7.1.crate/src/lib.rs",
+    crate_root = "async-task-4.8.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -1869,7 +1869,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "async-task",
-            "version": "4.7.1",
+            "version": "4.8.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -1883,23 +1883,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "async-trait-0.1.92.crate",
-    sha256 = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667",
-    strip_prefix = "async-trait-0.1.92",
-    urls = ["https://static.crates.io/crates/async-trait/0.1.92/download"],
+    name = "async-trait-0.1.95.crate",
+    sha256 = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9",
+    strip_prefix = "async-trait-0.1.95",
+    urls = ["https://static.crates.io/crates/async-trait/0.1.95/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "async-trait-0.1",
-    srcs = [":async-trait-0.1.92.crate"],
+    srcs = [":async-trait-0.1.95.crate"],
     crate = "async_trait",
-    crate_root = "async-trait-0.1.92.crate/src/lib.rs",
+    crate_root = "async-trait-0.1.95.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "async-trait",
-            "version": "0.1.92",
+            "version": "0.1.95",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -2157,23 +2157,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "autocfg-1.5.1.crate",
-    sha256 = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53",
-    strip_prefix = "autocfg-1.5.1",
-    urls = ["https://static.crates.io/crates/autocfg/1.5.1/download"],
+    name = "autocfg-1.5.2.crate",
+    sha256 = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c",
+    strip_prefix = "autocfg-1.5.2",
+    urls = ["https://static.crates.io/crates/autocfg/1.5.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "autocfg-1",
-    srcs = [":autocfg-1.5.1.crate"],
+    srcs = [":autocfg-1.5.2.crate"],
     crate = "autocfg",
-    crate_root = "autocfg-1.5.1.crate/src/lib.rs",
+    crate_root = "autocfg-1.5.2.crate/src/lib.rs",
     edition = "2015",
     metadata = {
         "third-party.metadata": {
             "name": "autocfg",
-            "version": "1.5.1",
+            "version": "1.5.2",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -2260,18 +2260,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "backon-1.6.0.crate",
-    sha256 = "cffb0e931875b666fc4fcb20fee52e9bbd1ef836fd9e9e04ec21555f9f85f7ef",
-    strip_prefix = "backon-1.6.0",
-    urls = ["https://static.crates.io/crates/backon/1.6.0/download"],
+    name = "backon-1.7.1.crate",
+    sha256 = "bb749c29d5eec277b9d87fa91883d43b3c11057adf8c4c6e1a257943ecbcdf9b",
+    strip_prefix = "backon-1.7.1",
+    urls = ["https://static.crates.io/crates/backon/1.7.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "backon-1",
-    srcs = [":backon-1.6.0.crate"],
+    srcs = [":backon-1.7.1.crate"],
     crate = "backon",
-    crate_root = "backon-1.6.0.crate/src/lib.rs",
+    crate_root = "backon-1.7.1.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -2284,7 +2284,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "backon",
-            "version": "1.6.0",
+            "version": "1.7.1",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -2597,28 +2597,28 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "bit-set-0.8.0.crate",
-    sha256 = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3",
-    strip_prefix = "bit-set-0.8.0",
-    urls = ["https://static.crates.io/crates/bit-set/0.8.0/download"],
+    name = "bit-set-0.11.1.crate",
+    sha256 = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c",
+    strip_prefix = "bit-set-0.11.1",
+    urls = ["https://static.crates.io/crates/bit-set/0.11.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "bit-set-0.8",
-    srcs = [":bit-set-0.8.0.crate"],
+    name = "bit-set-0.11",
+    srcs = [":bit-set-0.11.1.crate"],
     crate = "bit_set",
-    crate_root = "bit-set-0.8.0.crate/src/lib.rs",
-    edition = "2015",
+    crate_root = "bit-set-0.11.1.crate/src/lib.rs",
+    edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "bit-set",
-            "version": "0.8.0",
+            "version": "0.11.1",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
-    deps = [":bit-vec-0.8"],
+    deps = [":bit-vec-0.10"],
 )
 
 shims.http_archive(
@@ -2647,23 +2647,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "bit-vec-0.8.0.crate",
-    sha256 = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7",
-    strip_prefix = "bit-vec-0.8.0",
-    urls = ["https://static.crates.io/crates/bit-vec/0.8.0/download"],
+    name = "bit-vec-0.10.2.crate",
+    sha256 = "72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0",
+    strip_prefix = "bit-vec-0.10.2",
+    urls = ["https://static.crates.io/crates/bit-vec/0.10.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "bit-vec-0.8",
-    srcs = [":bit-vec-0.8.0.crate"],
+    name = "bit-vec-0.10",
+    srcs = [":bit-vec-0.10.2.crate"],
     crate = "bit_vec",
-    crate_root = "bit-vec-0.8.0.crate/src/lib.rs",
-    edition = "2015",
+    crate_root = "bit-vec-0.10.2.crate/src/lib.rs",
+    edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "bit-vec",
-            "version": "0.8.0",
+            "version": "0.10.2",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -2702,18 +2702,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "bitflags-2.13.2.crate",
-    sha256 = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06",
-    strip_prefix = "bitflags-2.13.2",
-    urls = ["https://static.crates.io/crates/bitflags/2.13.2/download"],
+    name = "bitflags-2.13.3.crate",
+    sha256 = "3b5a669bcc736fea33ebf6dd91582933f8a3a409fec6b08e0a36d401736a86a6",
+    strip_prefix = "bitflags-2.13.3",
+    urls = ["https://static.crates.io/crates/bitflags/2.13.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "bitflags-2",
-    srcs = [":bitflags-2.13.2.crate"],
+    srcs = [":bitflags-2.13.3.crate"],
     crate = "bitflags",
-    crate_root = "bitflags-2.13.2.crate/src/lib.rs",
+    crate_root = "bitflags-2.13.3.crate/src/lib.rs",
     edition = "2021",
     features = [
         "serde",
@@ -2722,7 +2722,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "bitflags",
-            "version": "2.13.2",
+            "version": "2.13.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -2795,9 +2795,9 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "blake3-1.8.7.crate",
-    sha256 = "6d9e454fc11f76977dc803893aff6304ed33d6a26efae8696573bea74baa27ae",
-    strip_prefix = "blake3-1.8.7",
+    name = "blake3-1.8.9.crate",
+    sha256 = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6",
+    strip_prefix = "blake3-1.8.9",
     sub_targets = [
         "c/blake3.c",
         "c/blake3.h",
@@ -2818,15 +2818,15 @@ shims.http_archive(
         "c/blake3_sse41_x86-64_windows_gnu.S",
         "c/blake3_sse41_x86-64_windows_msvc.asm",
     ],
-    urls = ["https://static.crates.io/crates/blake3/1.8.7/download"],
+    urls = ["https://static.crates.io/crates/blake3/1.8.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "blake3-1",
-    srcs = [":blake3-1.8.7.crate"],
+    srcs = [":blake3-1.8.9.crate"],
     crate = "blake3",
-    crate_root = "blake3-1.8.7.crate/src/lib.rs",
+    crate_root = "blake3-1.8.9.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -2835,7 +2835,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "blake3",
-            "version": "1.8.7",
+            "version": "1.8.9",
             "licenses": ["CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"],
         },
     },
@@ -2905,39 +2905,39 @@ third_party_rust.rust_library(
     deps = [
         ":arrayvec-0.7",
         ":cfg-if-1",
-        ":constant_time_eq-0.4",
+        ":constant_time_eq-0.6",
     ],
 )
 
 third_party_rust.cxx_library(
     name = "blake3-1-simd_neon-aarch64",
-    srcs = [":blake3-1.8.7.crate[c/blake3_neon.c]"],
+    srcs = [":blake3-1.8.9.crate[c/blake3_neon.c]"],
     compatible_with = ["prelude//cpu:arm64"],
     headers = [
-        ":blake3-1.8.7.crate[c/blake3.h]",
-        ":blake3-1.8.7.crate[c/blake3_impl.h]",
+        ":blake3-1.8.9.crate[c/blake3.h]",
+        ":blake3-1.8.9.crate[c/blake3_impl.h]",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "blake3",
-            "version": "1.8.7",
+            "version": "1.8.9",
             "licenses": ["CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"],
         },
     },
-    preprocessor_flags = ["-I$(location :blake3-1.8.7.crate)/c"],
+    preprocessor_flags = ["-I$(location :blake3-1.8.9.crate)/c"],
     visibility = [],
 )
 
 third_party_rust.cxx_library(
     name = "blake3-1-simd_x86_unix",
     srcs = [
-        ":blake3-1.8.7.crate[c/blake3.c]",
-        ":blake3-1.8.7.crate[c/blake3_avx2_x86-64_unix.S]",
-        ":blake3-1.8.7.crate[c/blake3_avx512_x86-64_unix.S]",
-        ":blake3-1.8.7.crate[c/blake3_dispatch.c]",
-        ":blake3-1.8.7.crate[c/blake3_portable.c]",
-        ":blake3-1.8.7.crate[c/blake3_sse2_x86-64_unix.S]",
-        ":blake3-1.8.7.crate[c/blake3_sse41_x86-64_unix.S]",
+        ":blake3-1.8.9.crate[c/blake3.c]",
+        ":blake3-1.8.9.crate[c/blake3_avx2_x86-64_unix.S]",
+        ":blake3-1.8.9.crate[c/blake3_avx512_x86-64_unix.S]",
+        ":blake3-1.8.9.crate[c/blake3_dispatch.c]",
+        ":blake3-1.8.9.crate[c/blake3_portable.c]",
+        ":blake3-1.8.9.crate[c/blake3_sse2_x86-64_unix.S]",
+        ":blake3-1.8.9.crate[c/blake3_sse41_x86-64_unix.S]",
     ],
     compatible_with = [
         "//rust/fixups/blake3:linux-x86_64",
@@ -2948,30 +2948,30 @@ third_party_rust.cxx_library(
         "-mavx512vl",
     ],
     headers = [
-        ":blake3-1.8.7.crate[c/blake3.h]",
-        ":blake3-1.8.7.crate[c/blake3_impl.h]",
+        ":blake3-1.8.9.crate[c/blake3.h]",
+        ":blake3-1.8.9.crate[c/blake3_impl.h]",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "blake3",
-            "version": "1.8.7",
+            "version": "1.8.9",
             "licenses": ["CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"],
         },
     },
-    preprocessor_flags = ["-I$(location :blake3-1.8.7.crate)/c"],
+    preprocessor_flags = ["-I$(location :blake3-1.8.9.crate)/c"],
     visibility = [],
 )
 
 third_party_rust.cxx_library(
     name = "blake3-1-simd_x86_windows_gnu",
     srcs = [
-        ":blake3-1.8.7.crate[c/blake3.c]",
-        ":blake3-1.8.7.crate[c/blake3_avx2_x86-64_windows_gnu.S]",
-        ":blake3-1.8.7.crate[c/blake3_avx512_x86-64_windows_gnu.S]",
-        ":blake3-1.8.7.crate[c/blake3_dispatch.c]",
-        ":blake3-1.8.7.crate[c/blake3_portable.c]",
-        ":blake3-1.8.7.crate[c/blake3_sse2_x86-64_windows_gnu.S]",
-        ":blake3-1.8.7.crate[c/blake3_sse41_x86-64_windows_gnu.S]",
+        ":blake3-1.8.9.crate[c/blake3.c]",
+        ":blake3-1.8.9.crate[c/blake3_avx2_x86-64_windows_gnu.S]",
+        ":blake3-1.8.9.crate[c/blake3_avx512_x86-64_windows_gnu.S]",
+        ":blake3-1.8.9.crate[c/blake3_dispatch.c]",
+        ":blake3-1.8.9.crate[c/blake3_portable.c]",
+        ":blake3-1.8.9.crate[c/blake3_sse2_x86-64_windows_gnu.S]",
+        ":blake3-1.8.9.crate[c/blake3_sse41_x86-64_windows_gnu.S]",
     ],
     compatible_with = ["//rust/fixups/blake3:windows-x86_64"],
     compiler_flags = [
@@ -2979,60 +2979,60 @@ third_party_rust.cxx_library(
         "-mavx512vl",
     ],
     headers = [
-        ":blake3-1.8.7.crate[c/blake3.h]",
-        ":blake3-1.8.7.crate[c/blake3_impl.h]",
+        ":blake3-1.8.9.crate[c/blake3.h]",
+        ":blake3-1.8.9.crate[c/blake3_impl.h]",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "blake3",
-            "version": "1.8.7",
+            "version": "1.8.9",
             "licenses": ["CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"],
         },
     },
-    preprocessor_flags = ["-I$(location :blake3-1.8.7.crate)/c"],
+    preprocessor_flags = ["-I$(location :blake3-1.8.9.crate)/c"],
     visibility = [],
 )
 
 third_party_rust.cxx_library(
     name = "blake3-1-simd_x86_windows_msvc",
     srcs = [
-        ":blake3-1.8.7.crate[c/blake3.c]",
-        ":blake3-1.8.7.crate[c/blake3_avx2_x86-64_windows_msvc.asm]",
-        ":blake3-1.8.7.crate[c/blake3_avx512_x86-64_windows_msvc.asm]",
-        ":blake3-1.8.7.crate[c/blake3_dispatch.c]",
-        ":blake3-1.8.7.crate[c/blake3_portable.c]",
-        ":blake3-1.8.7.crate[c/blake3_sse2_x86-64_windows_msvc.asm]",
-        ":blake3-1.8.7.crate[c/blake3_sse41_x86-64_windows_msvc.asm]",
+        ":blake3-1.8.9.crate[c/blake3.c]",
+        ":blake3-1.8.9.crate[c/blake3_avx2_x86-64_windows_msvc.asm]",
+        ":blake3-1.8.9.crate[c/blake3_avx512_x86-64_windows_msvc.asm]",
+        ":blake3-1.8.9.crate[c/blake3_dispatch.c]",
+        ":blake3-1.8.9.crate[c/blake3_portable.c]",
+        ":blake3-1.8.9.crate[c/blake3_sse2_x86-64_windows_msvc.asm]",
+        ":blake3-1.8.9.crate[c/blake3_sse41_x86-64_windows_msvc.asm]",
     ],
     compatible_with = ["//rust/fixups/blake3:windows-x86_64"],
     headers = [
-        ":blake3-1.8.7.crate[c/blake3.h]",
-        ":blake3-1.8.7.crate[c/blake3_impl.h]",
+        ":blake3-1.8.9.crate[c/blake3.h]",
+        ":blake3-1.8.9.crate[c/blake3_impl.h]",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "blake3",
-            "version": "1.8.7",
+            "version": "1.8.9",
             "licenses": ["CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception"],
         },
     },
-    preprocessor_flags = ["-I$(location :blake3-1.8.7.crate)/c"],
+    preprocessor_flags = ["-I$(location :blake3-1.8.9.crate)/c"],
     visibility = [],
 )
 
 shims.http_archive(
-    name = "blazesym-0.2.7.crate",
-    sha256 = "3b7b394f5f7049b06702df3207b82932e03e8de884b048670ee2516273a10880",
-    strip_prefix = "blazesym-0.2.7",
-    urls = ["https://static.crates.io/crates/blazesym/0.2.7/download"],
+    name = "blazesym-0.2.8.crate",
+    sha256 = "61b27e4abd4517addb30f5fd25081a54248bc76172af644936544c4bbf990615",
+    strip_prefix = "blazesym-0.2.8",
+    urls = ["https://static.crates.io/crates/blazesym/0.2.8/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "blazesym-0.2",
-    srcs = [":blazesym-0.2.7.crate"],
+    srcs = [":blazesym-0.2.8.crate"],
     crate = "blazesym",
-    crate_root = "blazesym-0.2.7.crate/src/lib.rs",
+    crate_root = "blazesym-0.2.8.crate/src/lib.rs",
     edition = "2021",
     env = {
         "OUT_DIR": "$(location :blazesym-0.2-build-script-run[out_dir])",
@@ -3047,14 +3047,14 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "blazesym",
-            "version": "0.2.7",
+            "version": "0.2.8",
             "licenses": ["BSD-3-Clause"],
         },
     },
     rustc_flags = ["@$(location :blazesym-0.2-build-script-run[rustc_flags])"],
     visibility = [],
     deps = [
-        ":cpp_demangle-0.5",
+        ":cpp_demangle-0.6",
         ":crc32fast-1",
         ":flate2-1",
         ":gimli-0.34",
@@ -3067,9 +3067,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "blazesym-0.2-build-script-build",
-    srcs = [":blazesym-0.2.7.crate"],
+    srcs = [":blazesym-0.2.8.crate"],
     crate = "build_script_build",
-    crate_root = "blazesym-0.2.7.crate/build.rs",
+    crate_root = "blazesym-0.2.8.crate/build.rs",
     edition = "2021",
     features = [
         "backtrace",
@@ -3081,7 +3081,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "blazesym",
-            "version": "0.2.7",
+            "version": "0.2.8",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -3099,7 +3099,7 @@ third_party_rust.buildscript_run(
         "dwarf",
         "zlib",
     ],
-    version = "0.2.7",
+    version = "0.2.8",
 )
 
 shims.http_archive(
@@ -3128,23 +3128,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "block-buffer-0.12.1.crate",
-    sha256 = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa",
-    strip_prefix = "block-buffer-0.12.1",
-    urls = ["https://static.crates.io/crates/block-buffer/0.12.1/download"],
+    name = "block-buffer-0.12.3.crate",
+    sha256 = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88",
+    strip_prefix = "block-buffer-0.12.3",
+    urls = ["https://static.crates.io/crates/block-buffer/0.12.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "block-buffer-0.12",
-    srcs = [":block-buffer-0.12.1.crate"],
+    srcs = [":block-buffer-0.12.3.crate"],
     crate = "block_buffer",
-    crate_root = "block-buffer-0.12.1.crate/src/lib.rs",
+    crate_root = "block-buffer-0.12.3.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "block-buffer",
-            "version": "0.12.1",
+            "version": "0.12.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -3240,18 +3240,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "bon-3.10.3.crate",
-    sha256 = "a05442cd7005532d0cfedec676b5b9333d2b4c7c3afabe2b1a9ce2742fbe2ee6",
-    strip_prefix = "bon-3.10.3",
-    urls = ["https://static.crates.io/crates/bon/3.10.3/download"],
+    name = "bon-3.11.0.crate",
+    sha256 = "7ed3b5bb051fa6dea4d3c76a53381fc77e0db320d30da832cdd1d5c1257b2206",
+    strip_prefix = "bon-3.11.0",
+    urls = ["https://static.crates.io/crates/bon/3.11.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "bon-3",
-    srcs = [":bon-3.10.3.crate"],
+    srcs = [":bon-3.11.0.crate"],
     crate = "bon",
-    crate_root = "bon-3.10.3.crate/src/lib.rs",
+    crate_root = "bon-3.11.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "alloc",
@@ -3261,7 +3261,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "bon",
-            "version": "3.10.3",
+            "version": "3.11.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -3270,18 +3270,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "bon-macros-3.10.3.crate",
-    sha256 = "93833e97ac7c46ba97045afcf247238c27057538fcf2f06344662ddd5f567be6",
-    strip_prefix = "bon-macros-3.10.3",
-    urls = ["https://static.crates.io/crates/bon-macros/3.10.3/download"],
+    name = "bon-macros-3.11.0.crate",
+    sha256 = "7b8a07831e6b0d9038b116b052b6534bfb96d7a2363c77dcb3a141368bec7b42",
+    strip_prefix = "bon-macros-3.11.0",
+    urls = ["https://static.crates.io/crates/bon-macros/3.11.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "bon-macros-3",
-    srcs = [":bon-macros-3.10.3.crate"],
+    srcs = [":bon-macros-3.11.0.crate"],
     crate = "bon_macros",
-    crate_root = "bon-macros-3.10.3.crate/src/lib.rs",
+    crate_root = "bon-macros-3.11.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "alloc",
@@ -3291,7 +3291,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "bon-macros",
-            "version": "3.10.3",
+            "version": "3.11.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -3338,19 +3338,24 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "brotli-9.1.1.crate",
-    sha256 = "627b7cfb0578f0eafce087a90fcd40add1231900b69e4d4de2d456260a4f5d81",
-    strip_prefix = "brotli-9.1.1",
-    urls = ["https://static.crates.io/crates/brotli/9.1.1/download"],
+    name = "brotli-9.1.6.crate",
+    sha256 = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2",
+    strip_prefix = "brotli-9.1.6",
+    urls = ["https://static.crates.io/crates/brotli/9.1.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "brotli-9",
-    srcs = [":brotli-9.1.1.crate"],
+    srcs = [":brotli-9.1.6.crate"],
     crate = "brotli",
-    crate_root = "brotli-9.1.1.crate/src/lib.rs",
+    crate_root = "brotli-9.1.6.crate/src/lib.rs",
     edition = "2015",
+    env = {
+        "CARGO_PKG_VERSION_MAJOR": "9",
+        "CARGO_PKG_VERSION_MINOR": "1",
+        "CARGO_PKG_VERSION_PATCH": "6",
+    },
     features = [
         "alloc-stdlib",
         "default",
@@ -3359,7 +3364,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "brotli",
-            "version": "9.1.1",
+            "version": "9.1.6",
             "licenses": ["BSD-3-Clause AND MIT"],
         },
     },
@@ -3372,19 +3377,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "brotli-decompressor-6.3.0.crate",
-    sha256 = "97d9071e5b45944c5a9c06baf13a7a65ffa2c88c204015967852c90869692c05",
-    strip_prefix = "brotli-decompressor-6.3.0",
-    urls = ["https://static.crates.io/crates/brotli-decompressor/6.3.0/download"],
+    name = "brotli-decompressor-6.4.2.crate",
+    sha256 = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2",
+    strip_prefix = "brotli-decompressor-6.4.2",
+    urls = ["https://static.crates.io/crates/brotli-decompressor/6.4.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "brotli-decompressor-6",
-    srcs = [":brotli-decompressor-6.3.0.crate"],
+    srcs = [":brotli-decompressor-6.4.2.crate"],
     crate = "brotli_decompressor",
-    crate_root = "brotli-decompressor-6.3.0.crate/src/lib.rs",
+    crate_root = "brotli-decompressor-6.4.2.crate/src/lib.rs",
     edition = "2015",
+    env = {
+        "CARGO_PKG_VERSION_MAJOR": "6",
+        "CARGO_PKG_VERSION_MINOR": "4",
+        "CARGO_PKG_VERSION_PATCH": "2",
+    },
     features = [
         "alloc-stdlib",
         "std",
@@ -3392,7 +3402,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "brotli-decompressor",
-            "version": "6.3.0",
+            "version": "6.4.2",
             "licenses": ["BSD-3-Clause OR MIT"],
         },
     },
@@ -3404,18 +3414,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "bstr-1.13.1.crate",
-    sha256 = "6bb31b46c14244e20ee9984b11bf5c992b91fb6939fea616e3512c8baecdbe5f",
-    strip_prefix = "bstr-1.13.1",
-    urls = ["https://static.crates.io/crates/bstr/1.13.1/download"],
+    name = "bstr-1.14.0.crate",
+    sha256 = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214",
+    strip_prefix = "bstr-1.14.0",
+    urls = ["https://static.crates.io/crates/bstr/1.14.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "bstr-1",
-    srcs = [":bstr-1.13.1.crate"],
+    srcs = [":bstr-1.14.0.crate"],
     crate = "bstr",
-    crate_root = "bstr-1.13.1.crate/src/lib.rs",
+    crate_root = "bstr-1.14.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -3427,7 +3437,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "bstr",
-            "version": "1.13.1",
+            "version": "1.14.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -3477,24 +3487,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "bumpalo-3.20.3.crate",
-    sha256 = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649",
-    strip_prefix = "bumpalo-3.20.3",
-    urls = ["https://static.crates.io/crates/bumpalo/3.20.3/download"],
+    name = "bumpalo-3.20.4.crate",
+    sha256 = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db",
+    strip_prefix = "bumpalo-3.20.4",
+    urls = ["https://static.crates.io/crates/bumpalo/3.20.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "bumpalo-3",
-    srcs = [":bumpalo-3.20.3.crate"],
+    srcs = [":bumpalo-3.20.4.crate"],
     crate = "bumpalo",
-    crate_root = "bumpalo-3.20.3.crate/src/lib.rs",
+    crate_root = "bumpalo-3.20.4.crate/src/lib.rs",
     edition = "2021",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "bumpalo",
-            "version": "3.20.3",
+            "version": "3.20.4",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -3563,18 +3573,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "byteorder-1.5.0.crate",
-    sha256 = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b",
-    strip_prefix = "byteorder-1.5.0",
-    urls = ["https://static.crates.io/crates/byteorder/1.5.0/download"],
+    name = "byteorder-1.5.1.crate",
+    sha256 = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816",
+    strip_prefix = "byteorder-1.5.1",
+    urls = ["https://static.crates.io/crates/byteorder/1.5.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "byteorder-1",
-    srcs = [":byteorder-1.5.0.crate"],
+    srcs = [":byteorder-1.5.1.crate"],
     crate = "byteorder",
-    crate_root = "byteorder-1.5.0.crate/src/lib.rs",
+    crate_root = "byteorder-1.5.1.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -3583,7 +3593,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "byteorder",
-            "version": "1.5.0",
+            "version": "1.5.1",
             "licenses": ["Unlicense OR MIT"],
         },
     },
@@ -3625,18 +3635,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "bytes-1.12.1.crate",
-    sha256 = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04",
-    strip_prefix = "bytes-1.12.1",
-    urls = ["https://static.crates.io/crates/bytes/1.12.1/download"],
+    name = "bytes-1.12.2.crate",
+    sha256 = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c",
+    strip_prefix = "bytes-1.12.2",
+    urls = ["https://static.crates.io/crates/bytes/1.12.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "bytes-1",
-    srcs = [":bytes-1.12.1.crate"],
+    srcs = [":bytes-1.12.2.crate"],
     crate = "bytes",
-    crate_root = "bytes-1.12.1.crate/src/lib.rs",
+    crate_root = "bytes-1.12.2.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -3646,7 +3656,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "bytes",
-            "version": "1.12.1",
+            "version": "1.12.2",
             "licenses": ["MIT"],
         },
     },
@@ -3655,23 +3665,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "bytestring-1.5.1.crate",
-    sha256 = "86566c496f2f47d9b8147a4c8b02ffdb69c919fe0c2b2e7195d22cbba0e635c9",
-    strip_prefix = "bytestring-1.5.1",
-    urls = ["https://static.crates.io/crates/bytestring/1.5.1/download"],
+    name = "bytestring-1.6.1.crate",
+    sha256 = "07acef387a61fe24ed2ee3924f1fe89ac9f4b862dfd72b110109133158d7f9f8",
+    strip_prefix = "bytestring-1.6.1",
+    urls = ["https://static.crates.io/crates/bytestring/1.6.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "bytestring-1",
-    srcs = [":bytestring-1.5.1.crate"],
+    srcs = [":bytestring-1.6.1.crate"],
     crate = "bytestring",
-    crate_root = "bytestring-1.5.1.crate/src/lib.rs",
+    crate_root = "bytestring-1.6.1.crate/src/lib.rs",
     edition = "2021",
+    features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "bytestring",
-            "version": "1.5.1",
+            "version": "1.6.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -3832,23 +3843,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "capnp-futures-0.27.0.crate",
-    sha256 = "c3a1724aec0e9587f267bf19708934afa545113a44f20acac4b3db9a92857056",
-    strip_prefix = "capnp-futures-0.27.0",
-    urls = ["https://static.crates.io/crates/capnp-futures/0.27.0/download"],
+    name = "capnp-futures-0.27.1.crate",
+    sha256 = "3be9d2c64fef701b779960748be8c9d659bcecc6e01ecdd9e636c1d9584690cf",
+    strip_prefix = "capnp-futures-0.27.1",
+    urls = ["https://static.crates.io/crates/capnp-futures/0.27.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "capnp-futures-0.27",
-    srcs = [":capnp-futures-0.27.0.crate"],
+    srcs = [":capnp-futures-0.27.1.crate"],
     crate = "capnp_futures",
-    crate_root = "capnp-futures-0.27.0.crate/src/lib.rs",
+    crate_root = "capnp-futures-0.27.1.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "capnp-futures",
-            "version": "0.27.0",
+            "version": "0.27.1",
             "licenses": ["MIT"],
         },
     },
@@ -3867,23 +3878,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "capnp-rpc-0.27.3.crate",
-    sha256 = "629b0af76bb3b4073694783338d1844d993b13848d9b8618f67e2ed39870b4ca",
-    strip_prefix = "capnp-rpc-0.27.3",
-    urls = ["https://static.crates.io/crates/capnp-rpc/0.27.3/download"],
+    name = "capnp-rpc-0.27.5.crate",
+    sha256 = "78cc13745b71c62d9756537969000a394d559a55794e123f5fb955813d748d44",
+    strip_prefix = "capnp-rpc-0.27.5",
+    urls = ["https://static.crates.io/crates/capnp-rpc/0.27.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "capnp-rpc-0.27",
-    srcs = [":capnp-rpc-0.27.3.crate"],
+    srcs = [":capnp-rpc-0.27.5.crate"],
     crate = "capnp_rpc",
-    crate_root = "capnp-rpc-0.27.3.crate/src/lib.rs",
+    crate_root = "capnp-rpc-0.27.5.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "capnp-rpc",
-            "version": "0.27.3",
+            "version": "0.27.5",
             "licenses": ["MIT"],
         },
     },
@@ -3994,24 +4005,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "cc-1.11.1.crate",
-    sha256 = "4ff2a8126fff0f8c839080d619675a585e61720bb12d2baceae45769fd66f155",
-    strip_prefix = "cc-1.11.1",
-    urls = ["https://static.crates.io/crates/cc/1.11.1/download"],
+    name = "cc-1.16.0.crate",
+    sha256 = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4",
+    strip_prefix = "cc-1.16.0",
+    urls = ["https://static.crates.io/crates/cc/1.16.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "cc-1",
-    srcs = [":cc-1.11.1.crate"],
+    srcs = [":cc-1.16.0.crate"],
     crate = "cc",
-    crate_root = "cc-1.11.1.crate/src/lib.rs",
+    crate_root = "cc-1.16.0.crate/src/lib.rs",
     edition = "2021",
     features = ["parallel"],
     metadata = {
         "third-party.metadata": {
             "name": "cc",
-            "version": "1.11.1",
+            "version": "1.16.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4044,23 +4055,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "cedar-policy-4.14.1.crate",
-    sha256 = "5ab947d799cd1bacd4a060d2657c667fdb2559bae9b75319344d48fb6e22f408",
-    strip_prefix = "cedar-policy-4.14.1",
-    urls = ["https://static.crates.io/crates/cedar-policy/4.14.1/download"],
+    name = "cedar-policy-4.16.0.crate",
+    sha256 = "0133c16e9aa589a85f421b127b5bcc50f9a67aeb53bf7e7f7928b59b187cc528",
+    strip_prefix = "cedar-policy-4.16.0",
+    urls = ["https://static.crates.io/crates/cedar-policy/4.16.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "cedar-policy-4",
-    srcs = [":cedar-policy-4.14.1.crate"],
+    srcs = [":cedar-policy-4.16.0.crate"],
     crate = "cedar_policy",
-    crate_root = "cedar-policy-4.14.1.crate/src/lib.rs",
+    crate_root = "cedar-policy-4.16.0.crate/src/lib.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "cedar_policy",
         "CARGO_CRATE_NAME": "cedar_policy",
-        "CARGO_MANIFEST_DIR": "cedar-policy-4.14.1.crate",
+        "CARGO_MANIFEST_DIR": "cedar-policy-4.16.0.crate",
         "CARGO_PKG_AUTHORS": "",
         "CARGO_PKG_DESCRIPTION": "Cedar is a language for defining permissions as policies, which describe who should have access to what.",
         "CARGO_PKG_HOMEPAGE": "https://cedarpolicy.com",
@@ -4068,10 +4079,10 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/cedar-policy/cedar",
         "CARGO_PKG_RUST_VERSION": "1.89",
-        "CARGO_PKG_VERSION": "4.14.1",
+        "CARGO_PKG_VERSION": "4.16.0",
         "CARGO_PKG_VERSION_MAJOR": "4",
-        "CARGO_PKG_VERSION_MINOR": "14",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "16",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
         "OUT_DIR": "$(location :cedar-policy-4-build-script-run[out_dir])",
     },
@@ -4084,7 +4095,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "cedar-policy",
-            "version": "4.14.1",
+            "version": "4.16.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -4109,14 +4120,14 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "cedar-policy-4-build-script-build",
-    srcs = [":cedar-policy-4.14.1.crate"],
+    srcs = [":cedar-policy-4.16.0.crate"],
     crate = "build_script_build",
-    crate_root = "cedar-policy-4.14.1.crate/build.rs",
+    crate_root = "cedar-policy-4.16.0.crate/build.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "build-script-build",
         "CARGO_CRATE_NAME": "build_script_build",
-        "CARGO_MANIFEST_DIR": "cedar-policy-4.14.1.crate",
+        "CARGO_MANIFEST_DIR": "cedar-policy-4.16.0.crate",
         "CARGO_PKG_AUTHORS": "",
         "CARGO_PKG_DESCRIPTION": "Cedar is a language for defining permissions as policies, which describe who should have access to what.",
         "CARGO_PKG_HOMEPAGE": "https://cedarpolicy.com",
@@ -4124,10 +4135,10 @@ third_party_rust.rust_binary(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/cedar-policy/cedar",
         "CARGO_PKG_RUST_VERSION": "1.89",
-        "CARGO_PKG_VERSION": "4.14.1",
+        "CARGO_PKG_VERSION": "4.16.0",
         "CARGO_PKG_VERSION_MAJOR": "4",
-        "CARGO_PKG_VERSION_MINOR": "14",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "16",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -4139,7 +4150,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "cedar-policy",
-            "version": "4.14.1",
+            "version": "4.16.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -4158,8 +4169,8 @@ third_party_rust.buildscript_run(
         "CARGO_PKG_REPOSITORY": "https://github.com/cedar-policy/cedar",
         "CARGO_PKG_RUST_VERSION": "1.89",
         "CARGO_PKG_VERSION_MAJOR": "4",
-        "CARGO_PKG_VERSION_MINOR": "14",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "16",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -4168,27 +4179,27 @@ third_party_rust.buildscript_run(
         "default",
         "ipaddr",
     ],
-    version = "4.14.1",
+    version = "4.16.0",
 )
 
 shims.http_archive(
-    name = "cedar-policy-core-4.14.1.crate",
-    sha256 = "84f39a1d02e72014885b6c33d5ec4fbd0c7ede5ed1069b3a9e5775874bca066b",
-    strip_prefix = "cedar-policy-core-4.14.1",
-    urls = ["https://static.crates.io/crates/cedar-policy-core/4.14.1/download"],
+    name = "cedar-policy-core-4.16.0.crate",
+    sha256 = "e29a1aa8dc3605a1b77f5b91c1d13505dd1badec104ec539b7900ab12fc7228d",
+    strip_prefix = "cedar-policy-core-4.16.0",
+    urls = ["https://static.crates.io/crates/cedar-policy-core/4.16.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "cedar-policy-core-4",
-    srcs = [":cedar-policy-core-4.14.1.crate"],
+    srcs = [":cedar-policy-core-4.16.0.crate"],
     crate = "cedar_policy_core",
-    crate_root = "cedar-policy-core-4.14.1.crate/src/lib.rs",
+    crate_root = "cedar-policy-core-4.16.0.crate/src/lib.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "cedar_policy_core",
         "CARGO_CRATE_NAME": "cedar_policy_core",
-        "CARGO_MANIFEST_DIR": "cedar-policy-core-4.14.1.crate",
+        "CARGO_MANIFEST_DIR": "cedar-policy-core-4.16.0.crate",
         "CARGO_PKG_AUTHORS": "",
         "CARGO_PKG_DESCRIPTION": "Core implementation of the Cedar policy language",
         "CARGO_PKG_HOMEPAGE": "https://cedarpolicy.com",
@@ -4196,10 +4207,10 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/cedar-policy/cedar",
         "CARGO_PKG_RUST_VERSION": "1.89",
-        "CARGO_PKG_VERSION": "4.14.1",
+        "CARGO_PKG_VERSION": "4.16.0",
         "CARGO_PKG_VERSION_MAJOR": "4",
-        "CARGO_PKG_VERSION_MINOR": "14",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "16",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
         "OUT_DIR": "$(location :cedar-policy-core-4-build-script-run[out_dir])",
     },
@@ -4212,18 +4223,17 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "cedar-policy-core",
-            "version": "4.14.1",
+            "version": "4.16.0",
             "licenses": ["Apache-2.0"],
         },
     },
     rustc_flags = ["@$(location :cedar-policy-core-4-build-script-run[rustc_flags])"],
     visibility = [],
     deps = [
-        ":chrono-0.4",
         ":educe-0.8",
         ":either-1",
         ":itertools-0.15",
-        ":lalrpop-util-0.22",
+        ":lalrpop-util-0.23",
         ":linked-hash-map-0.5",
         ":linked_hash_set-0.1",
         ":miette-7",
@@ -4243,14 +4253,14 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "cedar-policy-core-4-build-script-build",
-    srcs = [":cedar-policy-core-4.14.1.crate"],
+    srcs = [":cedar-policy-core-4.16.0.crate"],
     crate = "build_script_build",
-    crate_root = "cedar-policy-core-4.14.1.crate/build.rs",
+    crate_root = "cedar-policy-core-4.16.0.crate/build.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "build-script-build",
         "CARGO_CRATE_NAME": "build_script_build",
-        "CARGO_MANIFEST_DIR": "cedar-policy-core-4.14.1.crate",
+        "CARGO_MANIFEST_DIR": "cedar-policy-core-4.16.0.crate",
         "CARGO_PKG_AUTHORS": "",
         "CARGO_PKG_DESCRIPTION": "Core implementation of the Cedar policy language",
         "CARGO_PKG_HOMEPAGE": "https://cedarpolicy.com",
@@ -4258,10 +4268,10 @@ third_party_rust.rust_binary(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/cedar-policy/cedar",
         "CARGO_PKG_RUST_VERSION": "1.89",
-        "CARGO_PKG_VERSION": "4.14.1",
+        "CARGO_PKG_VERSION": "4.16.0",
         "CARGO_PKG_VERSION_MAJOR": "4",
-        "CARGO_PKG_VERSION_MINOR": "14",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "16",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -4273,12 +4283,12 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "cedar-policy-core",
-            "version": "4.14.1",
+            "version": "4.16.0",
             "licenses": ["Apache-2.0"],
         },
     },
     visibility = [],
-    deps = [":lalrpop-0.22"],
+    deps = [":lalrpop-0.23"],
 )
 
 third_party_rust.buildscript_run(
@@ -4293,8 +4303,8 @@ third_party_rust.buildscript_run(
         "CARGO_PKG_REPOSITORY": "https://github.com/cedar-policy/cedar",
         "CARGO_PKG_RUST_VERSION": "1.89",
         "CARGO_PKG_VERSION_MAJOR": "4",
-        "CARGO_PKG_VERSION_MINOR": "14",
-        "CARGO_PKG_VERSION_PATCH": "1",
+        "CARGO_PKG_VERSION_MINOR": "16",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -4303,27 +4313,27 @@ third_party_rust.buildscript_run(
         "default",
         "ipaddr",
     ],
-    version = "4.14.1",
+    version = "4.16.0",
 )
 
 shims.http_archive(
-    name = "cedar-policy-formatter-4.14.1.crate",
-    sha256 = "9d778cb4470373659f37e4065646ea0080932f3ee77bd156ab0ecff6a7876357",
-    strip_prefix = "cedar-policy-formatter-4.14.1",
-    urls = ["https://static.crates.io/crates/cedar-policy-formatter/4.14.1/download"],
+    name = "cedar-policy-formatter-4.16.0.crate",
+    sha256 = "37944980bc02adb777e724870c4d85185a05fe92baa70ab555f6ac59d487ff10",
+    strip_prefix = "cedar-policy-formatter-4.16.0",
+    urls = ["https://static.crates.io/crates/cedar-policy-formatter/4.16.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "cedar-policy-formatter-4",
-    srcs = [":cedar-policy-formatter-4.14.1.crate"],
+    srcs = [":cedar-policy-formatter-4.16.0.crate"],
     crate = "cedar_policy_formatter",
-    crate_root = "cedar-policy-formatter-4.14.1.crate/src/lib.rs",
+    crate_root = "cedar-policy-formatter-4.16.0.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "cedar-policy-formatter",
-            "version": "4.14.1",
+            "version": "4.16.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -4461,18 +4471,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "chrono-0.4.45.crate",
-    sha256 = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327",
-    strip_prefix = "chrono-0.4.45",
-    urls = ["https://static.crates.io/crates/chrono/0.4.45/download"],
+    name = "chrono-0.4.46.crate",
+    sha256 = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb",
+    strip_prefix = "chrono-0.4.46",
+    urls = ["https://static.crates.io/crates/chrono/0.4.46/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "chrono-0.4",
-    srcs = [":chrono-0.4.45.crate"],
+    srcs = [":chrono-0.4.46.crate"],
     crate = "chrono",
-    crate_root = "chrono-0.4.45.crate/src/lib.rs",
+    crate_root = "chrono-0.4.46.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -4492,7 +4502,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "chrono",
-            "version": "0.4.45",
+            "version": "0.4.46",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4617,18 +4627,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "clap-4.6.7.crate",
-    sha256 = "aa8876b300ab35ba921adea3dfd70157a46249b33f95c9084ae5709785478946",
-    strip_prefix = "clap-4.6.7",
-    urls = ["https://static.crates.io/crates/clap/4.6.7/download"],
+    name = "clap-4.6.10.crate",
+    sha256 = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3",
+    strip_prefix = "clap-4.6.10",
+    urls = ["https://static.crates.io/crates/clap/4.6.10/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "clap-4",
-    srcs = [":clap-4.6.7.crate"],
+    srcs = [":clap-4.6.10.crate"],
     crate = "clap",
-    crate_root = "clap-4.6.7.crate/src/lib.rs",
+    crate_root = "clap-4.6.10.crate/src/lib.rs",
     edition = "2024",
     features = [
         "color",
@@ -4648,7 +4658,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "clap",
-            "version": "4.6.7",
+            "version": "4.6.10",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4685,18 +4695,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "clap_builder-4.6.7.crate",
-    sha256 = "ec0797fb7aeb1406c84efac526901f7ec3ead2124f946b494e72879d4b54704d",
-    strip_prefix = "clap_builder-4.6.7",
-    urls = ["https://static.crates.io/crates/clap_builder/4.6.7/download"],
+    name = "clap_builder-4.6.10.crate",
+    sha256 = "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590",
+    strip_prefix = "clap_builder-4.6.10",
+    urls = ["https://static.crates.io/crates/clap_builder/4.6.10/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "clap_builder-4",
-    srcs = [":clap_builder-4.6.7.crate"],
+    srcs = [":clap_builder-4.6.10.crate"],
     crate = "clap_builder",
-    crate_root = "clap_builder-4.6.7.crate/src/lib.rs",
+    crate_root = "clap_builder-4.6.10.crate/src/lib.rs",
     edition = "2024",
     features = [
         "color",
@@ -4714,7 +4724,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "clap_builder",
-            "version": "4.6.7",
+            "version": "4.6.10",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4729,18 +4739,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "clap_complete-4.6.11.crate",
-    sha256 = "037e2a1a92236d0aff7e845093f64661d6df4c02c9fcc61a60e9e1d736fa392f",
-    strip_prefix = "clap_complete-4.6.11",
-    urls = ["https://static.crates.io/crates/clap_complete/4.6.11/download"],
+    name = "clap_complete-4.6.12.crate",
+    sha256 = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848",
+    strip_prefix = "clap_complete-4.6.12",
+    urls = ["https://static.crates.io/crates/clap_complete/4.6.12/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "clap_complete-4",
-    srcs = [":clap_complete-4.6.11.crate"],
+    srcs = [":clap_complete-4.6.12.crate"],
     crate = "clap_complete",
-    crate_root = "clap_complete-4.6.11.crate/src/lib.rs",
+    crate_root = "clap_complete-4.6.12.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -4749,7 +4759,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "clap_complete",
-            "version": "4.6.11",
+            "version": "4.6.12",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4763,24 +4773,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "clap_complete_nushell-4.6.2.crate",
-    sha256 = "ffb66bc82eb9c92b1727310ae2c5868df22ae7cf46185bc5c544a4fa71955e49",
-    strip_prefix = "clap_complete_nushell-4.6.2",
-    urls = ["https://static.crates.io/crates/clap_complete_nushell/4.6.2/download"],
+    name = "clap_complete_nushell-4.6.3.crate",
+    sha256 = "2572c7b66e6c875ce4f4b57b852a3238e3f6dadd209798c714d9408a4f892131",
+    strip_prefix = "clap_complete_nushell-4.6.3",
+    urls = ["https://static.crates.io/crates/clap_complete_nushell/4.6.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "clap_complete_nushell-4",
-    srcs = [":clap_complete_nushell-4.6.2.crate"],
+    srcs = [":clap_complete_nushell-4.6.3.crate"],
     crate = "clap_complete_nushell",
-    crate_root = "clap_complete_nushell-4.6.2.crate/src/lib.rs",
+    crate_root = "clap_complete_nushell-4.6.3.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "clap_complete_nushell",
-            "version": "4.6.2",
+            "version": "4.6.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4792,18 +4802,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "clap_derive-4.6.7.crate",
-    sha256 = "f9c751b79415d4e559e3d1fcf128e09e720eb673a06d26cf6f392d37d75b66e0",
-    strip_prefix = "clap_derive-4.6.7",
-    urls = ["https://static.crates.io/crates/clap_derive/4.6.7/download"],
+    name = "clap_derive-4.6.9.crate",
+    sha256 = "b4c174f11f949b9ca8c60580925e282b9cbd5454750e506f08648b2038080cd7",
+    strip_prefix = "clap_derive-4.6.9",
+    urls = ["https://static.crates.io/crates/clap_derive/4.6.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "clap_derive-4",
-    srcs = [":clap_derive-4.6.7.crate"],
+    srcs = [":clap_derive-4.6.9.crate"],
     crate = "clap_derive",
-    crate_root = "clap_derive-4.6.7.crate/src/lib.rs",
+    crate_root = "clap_derive-4.6.9.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -4812,7 +4822,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "clap_derive",
-            "version": "4.6.7",
+            "version": "4.6.9",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4827,23 +4837,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "clap_lex-1.1.1.crate",
-    sha256 = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486",
-    strip_prefix = "clap_lex-1.1.1",
-    urls = ["https://static.crates.io/crates/clap_lex/1.1.1/download"],
+    name = "clap_lex-1.1.2.crate",
+    sha256 = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79",
+    strip_prefix = "clap_lex-1.1.2",
+    urls = ["https://static.crates.io/crates/clap_lex/1.1.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "clap_lex-1",
-    srcs = [":clap_lex-1.1.1.crate"],
+    srcs = [":clap_lex-1.1.2.crate"],
     crate = "clap_lex",
-    crate_root = "clap_lex-1.1.1.crate/src/lib.rs",
+    crate_root = "clap_lex-1.1.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "clap_lex",
-            "version": "1.1.1",
+            "version": "1.1.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4851,24 +4861,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "clap_mangen-0.3.3.crate",
-    sha256 = "211d617eaa4b735c96c9e0228fcbdb5120ef623f2b8cb67ffb84c3e02dbc28a4",
-    strip_prefix = "clap_mangen-0.3.3",
-    urls = ["https://static.crates.io/crates/clap_mangen/0.3.3/download"],
+    name = "clap_mangen-0.3.4.crate",
+    sha256 = "a3b6a8907b1723f211693e27b9af5899b86a9512ef5b08bd4a15b6bceb30da6d",
+    strip_prefix = "clap_mangen-0.3.4",
+    urls = ["https://static.crates.io/crates/clap_mangen/0.3.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "clap_mangen-0.3",
-    srcs = [":clap_mangen-0.3.3.crate"],
+    srcs = [":clap_mangen-0.3.4.crate"],
     crate = "clap_mangen",
-    crate_root = "clap_mangen-0.3.3.crate/src/lib.rs",
+    crate_root = "clap_mangen-0.3.4.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "clap_mangen",
-            "version": "0.3.3",
+            "version": "0.3.4",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -4880,23 +4890,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "clipboard-win-5.4.3.crate",
-    sha256 = "052af7878466feccda12ba7a6a67d019d712f296809559b47c12c8cc196d3a9a",
-    strip_prefix = "clipboard-win-5.4.3",
-    urls = ["https://static.crates.io/crates/clipboard-win/5.4.3/download"],
+    name = "clipboard-win-5.5.1.crate",
+    sha256 = "6972a9d60fcd316c19fb3fd476a164a844692b6941f705552e4787a66217f44c",
+    strip_prefix = "clipboard-win-5.5.1",
+    urls = ["https://static.crates.io/crates/clipboard-win/5.5.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "clipboard-win-5",
-    srcs = [":clipboard-win-5.4.3.crate"],
+    srcs = [":clipboard-win-5.5.1.crate"],
     crate = "clipboard_win",
-    crate_root = "clipboard-win-5.4.3.crate/src/lib.rs",
+    crate_root = "clipboard-win-5.5.1.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "clipboard-win",
-            "version": "5.4.3",
+            "version": "5.5.1",
             "licenses": ["BSL-1.0"],
         },
     },
@@ -5075,23 +5085,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "colorchoice-1.0.5.crate",
-    sha256 = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570",
-    strip_prefix = "colorchoice-1.0.5",
-    urls = ["https://static.crates.io/crates/colorchoice/1.0.5/download"],
+    name = "colorchoice-1.0.6.crate",
+    sha256 = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e",
+    strip_prefix = "colorchoice-1.0.6",
+    urls = ["https://static.crates.io/crates/colorchoice/1.0.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "colorchoice-1",
-    srcs = [":colorchoice-1.0.5.crate"],
+    srcs = [":colorchoice-1.0.6.crate"],
     crate = "colorchoice",
-    crate_root = "colorchoice-1.0.5.crate/src/lib.rs",
+    crate_root = "colorchoice-1.0.6.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "colorchoice",
-            "version": "1.0.5",
+            "version": "1.0.6",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -5190,19 +5200,19 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "console-0.16.6.crate",
-    sha256 = "e96a4956774c13c126a8b5af4daa79384f4d826534c95a02d76afb39e2ab64e3",
-    strip_prefix = "console-0.16.6",
-    urls = ["https://static.crates.io/crates/console/0.16.6/download"],
+    name = "console-0.16.8.crate",
+    sha256 = "dd750a4de70c5061be919fd94fc5a79d6edb134ca5c1b18e0826c8de9e4f72f3",
+    strip_prefix = "console-0.16.8",
+    urls = ["https://static.crates.io/crates/console/0.16.8/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "console-0.16",
-    srcs = [":console-0.16.6.crate"],
+    srcs = [":console-0.16.8.crate"],
     crate = "console",
-    crate_root = "console-0.16.6.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "console-0.16.8.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "alloc",
         "std",
@@ -5210,7 +5220,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "console",
-            "version": "0.16.6",
+            "version": "0.16.8",
             "licenses": ["MIT"],
         },
     },
@@ -5218,19 +5228,19 @@ third_party_rust.rust_library(
         "windows-gnu": dict(
             deps = [
                 ":encode_unicode-1",
-                ":windows-sys-0.61",
+                ":windows-link-0.101",
             ],
         ),
         "windows-msvc": dict(
             deps = [
                 ":encode_unicode-1",
-                ":windows-sys-0.61",
+                ":windows-link-0.101",
             ],
         ),
         "windows-msvc-arm64": dict(
             deps = [
                 ":encode_unicode-1",
-                ":windows-sys-0.61",
+                ":windows-link-0.101",
             ],
         ),
     },
@@ -5327,23 +5337,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "const-oid-0.10.2.crate",
-    sha256 = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c",
-    strip_prefix = "const-oid-0.10.2",
-    urls = ["https://static.crates.io/crates/const-oid/0.10.2/download"],
+    name = "const-oid-0.10.3.crate",
+    sha256 = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a",
+    strip_prefix = "const-oid-0.10.3",
+    urls = ["https://static.crates.io/crates/const-oid/0.10.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "const-oid-0.10",
-    srcs = [":const-oid-0.10.2.crate"],
+    srcs = [":const-oid-0.10.3.crate"],
     crate = "const_oid",
-    crate_root = "const-oid-0.10.2.crate/src/lib.rs",
+    crate_root = "const-oid-0.10.3.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "const-oid",
-            "version": "0.10.2",
+            "version": "0.10.3",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -5351,24 +5361,27 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "constant_time_eq-0.4.2.crate",
-    sha256 = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b",
-    strip_prefix = "constant_time_eq-0.4.2",
-    urls = ["https://static.crates.io/crates/constant_time_eq/0.4.2/download"],
+    name = "constant_time_eq-0.5.0.crate",
+    sha256 = "1a1ec0cfec728a79a5109075543131387f911cb4d07716436d7ae20533657a96",
+    strip_prefix = "constant_time_eq-0.5.0",
+    urls = ["https://static.crates.io/crates/constant_time_eq/0.5.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "constant_time_eq-0.4",
-    srcs = [":constant_time_eq-0.4.2.crate"],
+    name = "constant_time_eq-0.5",
+    srcs = [":constant_time_eq-0.5.0.crate"],
     crate = "constant_time_eq",
-    crate_root = "constant_time_eq-0.4.2.crate/src/lib.rs",
+    crate_root = "constant_time_eq-0.5.0.crate/src/lib.rs",
     edition = "2024",
-    features = ["std"],
+    features = [
+        "default",
+        "std",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "constant_time_eq",
-            "version": "0.4.2",
+            "version": "0.5.0",
             "licenses": ["CC0-1.0 OR MIT-0 OR Apache-2.0"],
         },
     },
@@ -5376,18 +5389,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "constant_time_eq-0.6.1.crate",
-    sha256 = "9eb6feb175df65d0a3ccd3e73484e940d0ac664e8034f0519fd49a93db3071d9",
-    strip_prefix = "constant_time_eq-0.6.1",
-    urls = ["https://static.crates.io/crates/constant_time_eq/0.6.1/download"],
+    name = "constant_time_eq-0.6.2.crate",
+    sha256 = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7",
+    strip_prefix = "constant_time_eq-0.6.2",
+    urls = ["https://static.crates.io/crates/constant_time_eq/0.6.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "constant_time_eq-0.6",
-    srcs = [":constant_time_eq-0.6.1.crate"],
+    srcs = [":constant_time_eq-0.6.2.crate"],
     crate = "constant_time_eq",
-    crate_root = "constant_time_eq-0.6.1.crate/src/lib.rs",
+    crate_root = "constant_time_eq-0.6.2.crate/src/lib.rs",
     edition = "2021",
     env = {
         "OUT_DIR": "$(location :constant_time_eq-0.6-build-script-run[out_dir])",
@@ -5399,7 +5412,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "constant_time_eq",
-            "version": "0.6.1",
+            "version": "0.6.2",
             "licenses": ["CC0-1.0 OR MIT-0 OR Apache-2.0"],
         },
     },
@@ -5409,9 +5422,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "constant_time_eq-0.6-build-script-build",
-    srcs = [":constant_time_eq-0.6.1.crate"],
+    srcs = [":constant_time_eq-0.6.2.crate"],
     crate = "build_script_build",
-    crate_root = "constant_time_eq-0.6.1.crate/build.rs",
+    crate_root = "constant_time_eq-0.6.2.crate/build.rs",
     edition = "2021",
     features = [
         "default",
@@ -5420,7 +5433,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "constant_time_eq",
-            "version": "0.6.1",
+            "version": "0.6.2",
             "licenses": ["CC0-1.0 OR MIT-0 OR Apache-2.0"],
         },
     },
@@ -5436,7 +5449,7 @@ third_party_rust.buildscript_run(
         "default",
         "std",
     ],
-    version = "0.6.1",
+    version = "0.6.2",
 )
 
 shims.http_archive(
@@ -5725,18 +5738,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "cpp_demangle-0.5.1.crate",
-    sha256 = "0667304c32ea56cb4cd6d2d7c0cfe9a2f8041229db8c033af7f8d69492429def",
-    strip_prefix = "cpp_demangle-0.5.1",
-    urls = ["https://static.crates.io/crates/cpp_demangle/0.5.1/download"],
+    name = "cpp_demangle-0.6.0.crate",
+    sha256 = "9b0fa7b695ebf7023a5af95490233db9d2987c212ce56ec1cf831763f9deaf80",
+    strip_prefix = "cpp_demangle-0.6.0",
+    urls = ["https://static.crates.io/crates/cpp_demangle/0.6.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "cpp_demangle-0.5",
-    srcs = [":cpp_demangle-0.5.1.crate"],
+    name = "cpp_demangle-0.6",
+    srcs = [":cpp_demangle-0.6.0.crate"],
     crate = "cpp_demangle",
-    crate_root = "cpp_demangle-0.5.1.crate/src/lib.rs",
+    crate_root = "cpp_demangle-0.6.0.crate/src/lib.rs",
     edition = "2018",
     features = [
         "alloc",
@@ -5746,7 +5759,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "cpp_demangle",
-            "version": "0.5.1",
+            "version": "0.6.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -5811,23 +5824,26 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "cpufeatures-0.3.1.crate",
-    sha256 = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566",
-    strip_prefix = "cpufeatures-0.3.1",
-    urls = ["https://static.crates.io/crates/cpufeatures/0.3.1/download"],
+    name = "cpufeatures-0.3.2.crate",
+    sha256 = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f",
+    strip_prefix = "cpufeatures-0.3.2",
+    urls = ["https://static.crates.io/crates/cpufeatures/0.3.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "cpufeatures-0.3",
-    srcs = [":cpufeatures-0.3.1.crate"],
+    srcs = [":cpufeatures-0.3.2.crate"],
     crate = "cpufeatures",
-    crate_root = "cpufeatures-0.3.1.crate/src/lib.rs",
+    crate_root = "cpufeatures-0.3.2.crate/src/lib.rs",
     edition = "2024",
+    env = {
+        "OUT_DIR": "$(location :cpufeatures-0.3-build-script-run[out_dir])",
+    },
     metadata = {
         "third-party.metadata": {
             "name": "cpufeatures",
-            "version": "0.3.1",
+            "version": "0.3.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -5839,7 +5855,31 @@ third_party_rust.rust_library(
             deps = [":libc-0.2"],
         ),
     },
+    rustc_flags = ["@$(location :cpufeatures-0.3-build-script-run[rustc_flags])"],
     visibility = [],
+)
+
+third_party_rust.rust_binary(
+    name = "cpufeatures-0.3-build-script-build",
+    srcs = [":cpufeatures-0.3.2.crate"],
+    crate = "build_script_build",
+    crate_root = "cpufeatures-0.3.2.crate/build.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "cpufeatures",
+            "version": "0.3.2",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+third_party_rust.buildscript_run(
+    name = "cpufeatures-0.3-build-script-run",
+    package_name = "cpufeatures",
+    buildscript_rule = ":cpufeatures-0.3-build-script-build",
+    version = "0.3.2",
 )
 
 shims.http_archive(
@@ -5953,18 +5993,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "crc32fast-1.5.4.crate",
-    sha256 = "5f97d3416d5337d15c4b0d78c8c91df922ca143f57ec20e2d1c188333047ef04",
-    strip_prefix = "crc32fast-1.5.4",
-    urls = ["https://static.crates.io/crates/crc32fast/1.5.4/download"],
+    name = "crc32fast-1.5.6.crate",
+    sha256 = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945",
+    strip_prefix = "crc32fast-1.5.6",
+    urls = ["https://static.crates.io/crates/crc32fast/1.5.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "crc32fast-1",
-    srcs = [":crc32fast-1.5.4.crate"],
+    srcs = [":crc32fast-1.5.6.crate"],
     crate = "crc32fast",
-    crate_root = "crc32fast-1.5.4.crate/src/lib.rs",
+    crate_root = "crc32fast-1.5.6.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -5973,7 +6013,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "crc32fast",
-            "version": "1.5.4",
+            "version": "1.5.6",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -6719,44 +6759,44 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ctrlc-3.5.2.crate",
-    sha256 = "e0b1fab2ae45819af2d0731d60f2afe17227ebb1a1538a236da84c93e9a60162",
-    strip_prefix = "ctrlc-3.5.2",
-    urls = ["https://static.crates.io/crates/ctrlc/3.5.2/download"],
+    name = "ctrlc-3.5.4.crate",
+    sha256 = "9e3856ec917bc75acd6f710368fe26b352b5d274c20642d2c0a3ee620e27f818",
+    strip_prefix = "ctrlc-3.5.4",
+    urls = ["https://static.crates.io/crates/ctrlc/3.5.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ctrlc-3",
-    srcs = [":ctrlc-3.5.2.crate"],
+    srcs = [":ctrlc-3.5.4.crate"],
     crate = "ctrlc",
-    crate_root = "ctrlc-3.5.2.crate/src/lib.rs",
+    crate_root = "ctrlc-3.5.4.crate/src/lib.rs",
     edition = "2021",
     features = ["termination"],
     metadata = {
         "third-party.metadata": {
             "name": "ctrlc",
-            "version": "3.5.2",
+            "version": "3.5.4",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     platform = {
         "linux-arm64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "linux-x86_64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "macos-arm64": dict(
             deps = [
                 ":dispatch2-0.3",
-                ":nix-0.31",
+                ":nix-0.32",
             ],
         ),
         "macos-x86_64": dict(
             deps = [
                 ":dispatch2-0.3",
-                ":nix-0.31",
+                ":nix-0.32",
             ],
         ),
         "windows-gnu": dict(
@@ -6773,23 +6813,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ctutils-0.4.8.crate",
-    sha256 = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f",
-    strip_prefix = "ctutils-0.4.8",
-    urls = ["https://static.crates.io/crates/ctutils/0.4.8/download"],
+    name = "ctutils-0.4.9.crate",
+    sha256 = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13",
+    strip_prefix = "ctutils-0.4.9",
+    urls = ["https://static.crates.io/crates/ctutils/0.4.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ctutils-0.4",
-    srcs = [":ctutils-0.4.8.crate"],
+    srcs = [":ctutils-0.4.9.crate"],
     crate = "ctutils",
-    crate_root = "ctutils-0.4.8.crate/src/lib.rs",
+    crate_root = "ctutils-0.4.9.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "ctutils",
-            "version": "0.4.8",
+            "version": "0.4.9",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -6827,18 +6867,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "curve25519-dalek-5.1.0.crate",
-    sha256 = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f",
-    strip_prefix = "curve25519-dalek-5.1.0",
-    urls = ["https://static.crates.io/crates/curve25519-dalek/5.1.0/download"],
+    name = "curve25519-dalek-5.1.1.crate",
+    sha256 = "6c9d0676e79dd3ef3a892be92b0f85c903a7a26b8ddd51f6af3eee884bfcdb57",
+    strip_prefix = "curve25519-dalek-5.1.1",
+    urls = ["https://static.crates.io/crates/curve25519-dalek/5.1.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "curve25519-dalek-5",
-    srcs = [":curve25519-dalek-5.1.0.crate"],
+    srcs = [":curve25519-dalek-5.1.1.crate"],
     crate = "curve25519_dalek",
-    crate_root = "curve25519-dalek-5.1.0.crate/src/lib.rs",
+    crate_root = "curve25519-dalek-5.1.1.crate/src/lib.rs",
     edition = "2024",
     env = {
         "OUT_DIR": "$(location :curve25519-dalek-5-build-script-run[out_dir])",
@@ -6855,7 +6895,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "curve25519-dalek",
-            "version": "5.1.0",
+            "version": "5.1.1",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -6899,9 +6939,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "curve25519-dalek-5-build-script-build",
-    srcs = [":curve25519-dalek-5.1.0.crate"],
+    srcs = [":curve25519-dalek-5.1.1.crate"],
     crate = "build_script_build",
-    crate_root = "curve25519-dalek-5.1.0.crate/build.rs",
+    crate_root = "curve25519-dalek-5.1.1.crate/build.rs",
     edition = "2024",
     features = [
         "alloc",
@@ -6915,7 +6955,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "curve25519-dalek",
-            "version": "5.1.0",
+            "version": "5.1.1",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -6936,7 +6976,7 @@ third_party_rust.buildscript_run(
         "serde",
         "zeroize",
     ],
-    version = "5.1.0",
+    version = "5.1.1",
 )
 
 shims.http_archive(
@@ -7106,23 +7146,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "dashu-base-0.6.1.crate",
-    sha256 = "861a614e79388a4c72aa66b0bdabc91e3a4f30d53e0c8d962953e207d75884d0",
-    strip_prefix = "dashu-base-0.6.1",
-    urls = ["https://static.crates.io/crates/dashu-base/0.6.1/download"],
+    name = "dashu-base-0.6.3.crate",
+    sha256 = "663d518a344b9ac2210272b9e81457def629e20a35c8cd99054fa30f006b3eba",
+    strip_prefix = "dashu-base-0.6.3",
+    urls = ["https://static.crates.io/crates/dashu-base/0.6.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "dashu-base-0.6",
-    srcs = [":dashu-base-0.6.1.crate"],
+    srcs = [":dashu-base-0.6.3.crate"],
     crate = "dashu_base",
-    crate_root = "dashu-base-0.6.1.crate/src/lib.rs",
+    crate_root = "dashu-base-0.6.3.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "dashu-base",
-            "version": "0.6.1",
+            "version": "0.6.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -7131,23 +7171,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "dashu-int-0.6.2.crate",
-    sha256 = "64a0490b40a6a3f6427970035f17f76fd59c01d3cd9f9140809672863a0d64c8",
-    strip_prefix = "dashu-int-0.6.2",
-    urls = ["https://static.crates.io/crates/dashu-int/0.6.2/download"],
+    name = "dashu-int-0.6.5.crate",
+    sha256 = "47bbd4bbbec5ef449eda2efd726aed44f7abe1f644131c286e56f19d6fd807a5",
+    strip_prefix = "dashu-int-0.6.5",
+    urls = ["https://static.crates.io/crates/dashu-int/0.6.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "dashu-int-0.6",
-    srcs = [":dashu-int-0.6.2.crate"],
+    srcs = [":dashu-int-0.6.5.crate"],
     crate = "dashu_int",
-    crate_root = "dashu-int-0.6.2.crate/src/lib.rs",
+    crate_root = "dashu-int-0.6.5.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "dashu-int",
-            "version": "0.6.2",
+            "version": "0.6.5",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -7161,18 +7201,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "data-encoding-2.11.1.crate",
-    sha256 = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06",
-    strip_prefix = "data-encoding-2.11.1",
-    urls = ["https://static.crates.io/crates/data-encoding/2.11.1/download"],
+    name = "data-encoding-2.12.0.crate",
+    sha256 = "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92",
+    strip_prefix = "data-encoding-2.12.0",
+    urls = ["https://static.crates.io/crates/data-encoding/2.12.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "data-encoding-2",
-    srcs = [":data-encoding-2.11.1.crate"],
+    srcs = [":data-encoding-2.12.0.crate"],
     crate = "data_encoding",
-    crate_root = "data-encoding-2.11.1.crate/src/lib.rs",
+    crate_root = "data-encoding-2.12.0.crate/src/lib.rs",
     edition = "2018",
     features = [
         "alloc",
@@ -7182,7 +7222,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "data-encoding",
-            "version": "2.11.1",
+            "version": "2.12.0",
             "licenses": ["MIT"],
         },
     },
@@ -7190,23 +7230,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "data-encoding-macro-0.1.21.crate",
-    sha256 = "c6a127ecbb3c4632e1525380e04c0c3fcf8dcb44d32a79ea290d8a36906edcd8",
-    strip_prefix = "data-encoding-macro-0.1.21",
-    urls = ["https://static.crates.io/crates/data-encoding-macro/0.1.21/download"],
+    name = "data-encoding-macro-0.1.22.crate",
+    sha256 = "4ede67fc78f0ea4eac881f5335e4562a5b51bec9b324b4c7269ae61dfdea124e",
+    strip_prefix = "data-encoding-macro-0.1.22",
+    urls = ["https://static.crates.io/crates/data-encoding-macro/0.1.22/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "data-encoding-macro-0.1",
-    srcs = [":data-encoding-macro-0.1.21.crate"],
+    srcs = [":data-encoding-macro-0.1.22.crate"],
     crate = "data_encoding_macro",
-    crate_root = "data-encoding-macro-0.1.21.crate/src/lib.rs",
+    crate_root = "data-encoding-macro-0.1.22.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "data-encoding-macro",
-            "version": "0.1.21",
+            "version": "0.1.22",
             "licenses": ["MIT"],
         },
     },
@@ -7218,23 +7258,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "data-encoding-macro-internal-0.1.19.crate",
-    sha256 = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead",
-    strip_prefix = "data-encoding-macro-internal-0.1.19",
-    urls = ["https://static.crates.io/crates/data-encoding-macro-internal/0.1.19/download"],
+    name = "data-encoding-macro-internal-0.1.20.crate",
+    sha256 = "bdde6c5e6e982dc2c4808450ab3c79af70c3d7cfb7b8b4619e8a4399297882d7",
+    strip_prefix = "data-encoding-macro-internal-0.1.20",
+    urls = ["https://static.crates.io/crates/data-encoding-macro-internal/0.1.20/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "data-encoding-macro-internal-0.1",
-    srcs = [":data-encoding-macro-internal-0.1.19.crate"],
+    srcs = [":data-encoding-macro-internal-0.1.20.crate"],
     crate = "data_encoding_macro_internal",
-    crate_root = "data-encoding-macro-internal-0.1.19.crate/src/lib.rs",
+    crate_root = "data-encoding-macro-internal-0.1.20.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "data-encoding-macro-internal",
-            "version": "0.1.19",
+            "version": "0.1.20",
             "licenses": ["MIT"],
         },
     },
@@ -8218,13 +8258,13 @@ third_party_rust.rust_library(
             deps = [":libc-0.2"],
         ),
         "windows-gnu": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
     },
     visibility = [],
@@ -9574,23 +9614,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "enum-assoc-1.4.2.crate",
-    sha256 = "378cfad7ff892555026001b3bb6c2becb98f0aafcd7ddccd5dfa506977f17c8a",
-    strip_prefix = "enum-assoc-1.4.2",
-    urls = ["https://static.crates.io/crates/enum-assoc/1.4.2/download"],
+    name = "enum-assoc-1.5.0.crate",
+    sha256 = "52c6ee4845339f9e0485d1634de7c009a89b38ad3aafa87cdba74d93259fdd97",
+    strip_prefix = "enum-assoc-1.5.0",
+    urls = ["https://static.crates.io/crates/enum-assoc/1.5.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "enum-assoc-1",
-    srcs = [":enum-assoc-1.4.2.crate"],
+    srcs = [":enum-assoc-1.5.0.crate"],
     crate = "enum_assoc",
-    crate_root = "enum-assoc-1.4.2.crate/src/lib.rs",
+    crate_root = "enum-assoc-1.5.0.crate/src/lib.rs",
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "enum_assoc",
         "CARGO_CRATE_NAME": "enum_assoc",
-        "CARGO_MANIFEST_DIR": "enum-assoc-1.4.2.crate",
+        "CARGO_MANIFEST_DIR": "enum-assoc-1.5.0.crate",
         "CARGO_PKG_AUTHORS": "Griffin O'Neill <gsoneill1003@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "Procedural macro to associate constants with enum variants.",
         "CARGO_PKG_HOMEPAGE": "https://github.com/Eolu/enum-assoc",
@@ -9598,22 +9638,23 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/Eolu/enum-assoc",
         "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "1.4.2",
+        "CARGO_PKG_VERSION": "1.5.0",
         "CARGO_PKG_VERSION_MAJOR": "1",
-        "CARGO_PKG_VERSION_MINOR": "4",
-        "CARGO_PKG_VERSION_PATCH": "2",
+        "CARGO_PKG_VERSION_MINOR": "5",
+        "CARGO_PKG_VERSION_PATCH": "0",
         "CARGO_PKG_VERSION_PRE": "",
     },
     metadata = {
         "third-party.metadata": {
             "name": "enum-assoc",
-            "version": "1.4.2",
+            "version": "1.5.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     proc_macro = True,
     visibility = [],
     deps = [
+        ":manyhow-0.14",
         ":proc-macro2-1",
         ":quote-1",
         ":syn-3",
@@ -9828,19 +9869,19 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "env_filter-2.0.0.crate",
-    sha256 = "900d271a03799a1ee8d1ca9b19893b48ca674a9284fefcfb85f05e74ed314217",
-    strip_prefix = "env_filter-2.0.0",
-    urls = ["https://static.crates.io/crates/env_filter/2.0.0/download"],
+    name = "env_filter-2.1.0.crate",
+    sha256 = "288efae2d67fb0418d01f837feb55c7a9cdc4c5db38d3dee91324a1c7ec6fd31",
+    strip_prefix = "env_filter-2.1.0",
+    urls = ["https://static.crates.io/crates/env_filter/2.1.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "env_filter-2",
-    srcs = [":env_filter-2.0.0.crate"],
+    srcs = [":env_filter-2.1.0.crate"],
     crate = "env_filter",
-    crate_root = "env_filter-2.0.0.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "env_filter-2.1.0.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "regex",
         "std",
@@ -9848,7 +9889,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "env_filter",
-            "version": "2.0.0",
+            "version": "2.1.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -9866,19 +9907,19 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "env_logger-0.11.11.crate",
-    sha256 = "de671bd27a75a797dc9ae289ba1e77276e75e2026408aab65185384e2d5cd3f6",
-    strip_prefix = "env_logger-0.11.11",
-    urls = ["https://static.crates.io/crates/env_logger/0.11.11/download"],
+    name = "env_logger-0.11.13.crate",
+    sha256 = "75847ee931171ade8f5ed56a733d210d192a925283b9f32a7cff9d50cd82fe47",
+    strip_prefix = "env_logger-0.11.13",
+    urls = ["https://static.crates.io/crates/env_logger/0.11.13/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "env_logger-0.11",
-    srcs = [":env_logger-0.11.11.crate"],
+    srcs = [":env_logger-0.11.13.crate"],
     crate = "env_logger",
-    crate_root = "env_logger-0.11.11.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "env_logger-0.11.13.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "auto-color",
         "color",
@@ -9889,7 +9930,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "env_logger",
-            "version": "0.11.11",
+            "version": "0.11.13",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -9898,7 +9939,7 @@ third_party_rust.rust_library(
         ":anstream-1",
         ":anstyle-1",
         ":env_filter-2",
-        ":jiff-0.2",
+        ":jiff-1",
         ":log-0.4",
     ],
 )
@@ -9957,18 +9998,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "erased-serde-0.4.11.crate",
-    sha256 = "1e59b668157f32d3459d4bd634861a06ffa2503a461ca5f0916b9f0252605e66",
-    strip_prefix = "erased-serde-0.4.11",
-    urls = ["https://static.crates.io/crates/erased-serde/0.4.11/download"],
+    name = "erased-serde-0.4.12.crate",
+    sha256 = "8c54bb9649de9c5a40d6b8cca14d0f3d5e785b4351af73ba52de5e3b98809075",
+    strip_prefix = "erased-serde-0.4.12",
+    urls = ["https://static.crates.io/crates/erased-serde/0.4.12/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "erased-serde-0.4",
-    srcs = [":erased-serde-0.4.11.crate"],
+    srcs = [":erased-serde-0.4.12.crate"],
     crate = "erased_serde",
-    crate_root = "erased-serde-0.4.11.crate/src/lib.rs",
+    crate_root = "erased-serde-0.4.12.crate/src/lib.rs",
     edition = "2021",
     env = {
         "OUT_DIR": "$(location :erased-serde-0.4-build-script-run[out_dir])",
@@ -9981,7 +10022,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "erased-serde",
-            "version": "0.4.11",
+            "version": "0.4.12",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -9995,9 +10036,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "erased-serde-0.4-build-script-build",
-    srcs = [":erased-serde-0.4.11.crate"],
+    srcs = [":erased-serde-0.4.12.crate"],
     crate = "build_script_build",
-    crate_root = "erased-serde-0.4.11.crate/build.rs",
+    crate_root = "erased-serde-0.4.12.crate/build.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -10007,7 +10048,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "erased-serde",
-            "version": "0.4.11",
+            "version": "0.4.12",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -10023,22 +10064,22 @@ third_party_rust.buildscript_run(
         "default",
         "std",
     ],
-    version = "0.4.11",
+    version = "0.4.12",
 )
 
 shims.http_archive(
-    name = "errno-0.3.14.crate",
-    sha256 = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb",
-    strip_prefix = "errno-0.3.14",
-    urls = ["https://static.crates.io/crates/errno/0.3.14/download"],
+    name = "errno-0.3.15.crate",
+    sha256 = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776",
+    strip_prefix = "errno-0.3.15",
+    urls = ["https://static.crates.io/crates/errno/0.3.15/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "errno-0.3",
-    srcs = [":errno-0.3.14.crate"],
+    srcs = [":errno-0.3.15.crate"],
     crate = "errno",
-    crate_root = "errno-0.3.14.crate/src/lib.rs",
+    crate_root = "errno-0.3.15.crate/src/lib.rs",
     edition = "2018",
     features = [
         "default",
@@ -10047,7 +10088,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "errno",
-            "version": "0.3.14",
+            "version": "0.3.15",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -10056,23 +10097,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "error-code-3.4.0.crate",
-    sha256 = "0b5343afd4a8365a643ac588dab4cf234a190c7f6c88c9f6dd6ffe00837661b7",
-    strip_prefix = "error-code-3.4.0",
-    urls = ["https://static.crates.io/crates/error-code/3.4.0/download"],
+    name = "error-code-3.4.1.crate",
+    sha256 = "95ed5e28ad74ffc073f621053b6e5e3e71a105add6990d4a060a455a52a53057",
+    strip_prefix = "error-code-3.4.1",
+    urls = ["https://static.crates.io/crates/error-code/3.4.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "error-code-3",
-    srcs = [":error-code-3.4.0.crate"],
+    srcs = [":error-code-3.4.1.crate"],
     crate = "error_code",
-    crate_root = "error-code-3.4.0.crate/src/lib.rs",
+    crate_root = "error-code-3.4.1.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "error-code",
-            "version": "3.4.0",
+            "version": "3.4.1",
             "licenses": ["BSL-1.0"],
         },
     },
@@ -10419,6 +10460,34 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "faster-hex-2.2.0.crate",
+    sha256 = "e98d526a729262d9977f396407aa76759e94033539dd66a4ca1a0add013f2b11",
+    strip_prefix = "faster-hex-2.2.0",
+    urls = ["https://static.crates.io/crates/faster-hex/2.2.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "faster-hex-2",
+    srcs = [":faster-hex-2.2.0.crate"],
+    crate = "faster_hex",
+    crate_root = "faster-hex-2.2.0.crate/src/lib.rs",
+    edition = "2018",
+    features = [
+        "alloc",
+        "std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "faster-hex",
+            "version": "2.2.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "fastrand-2.5.0.crate",
     sha256 = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223",
     strip_prefix = "fastrand-2.5.0",
@@ -10632,23 +10701,26 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "filetime-0.2.29.crate",
-    sha256 = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759",
-    strip_prefix = "filetime-0.2.29",
-    urls = ["https://static.crates.io/crates/filetime/0.2.29/download"],
+    name = "filetime-0.2.30.crate",
+    sha256 = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7",
+    strip_prefix = "filetime-0.2.30",
+    urls = ["https://static.crates.io/crates/filetime/0.2.30/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "filetime-0.2",
-    srcs = [":filetime-0.2.29.crate"],
+    srcs = [":filetime-0.2.30.crate"],
     crate = "filetime",
-    crate_root = "filetime-0.2.29.crate/src/lib.rs",
+    crate_root = "filetime-0.2.30.crate/src/lib.rs",
     edition = "2018",
+    env = {
+        "OUT_DIR": "$(location :filetime-0.2-build-script-run[out_dir])",
+    },
     metadata = {
         "third-party.metadata": {
             "name": "filetime",
-            "version": "0.2.29",
+            "version": "0.2.30",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -10666,28 +10738,52 @@ third_party_rust.rust_library(
             deps = [":libc-0.2"],
         ),
     },
+    rustc_flags = ["@$(location :filetime-0.2-build-script-run[rustc_flags])"],
     visibility = [],
     deps = [":cfg-if-1"],
 )
 
+third_party_rust.rust_binary(
+    name = "filetime-0.2-build-script-build",
+    srcs = [":filetime-0.2.30.crate"],
+    crate = "build_script_build",
+    crate_root = "filetime-0.2.30.crate/build.rs",
+    edition = "2018",
+    metadata = {
+        "third-party.metadata": {
+            "name": "filetime",
+            "version": "0.2.30",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+third_party_rust.buildscript_run(
+    name = "filetime-0.2-build-script-run",
+    package_name = "filetime",
+    buildscript_rule = ":filetime-0.2-build-script-build",
+    version = "0.2.30",
+)
+
 shims.http_archive(
-    name = "find-msvc-tools-0.1.15.crate",
-    sha256 = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48",
-    strip_prefix = "find-msvc-tools-0.1.15",
-    urls = ["https://static.crates.io/crates/find-msvc-tools/0.1.15/download"],
+    name = "find-msvc-tools-0.1.18.crate",
+    sha256 = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1",
+    strip_prefix = "find-msvc-tools-0.1.18",
+    urls = ["https://static.crates.io/crates/find-msvc-tools/0.1.18/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "find-msvc-tools-0.1",
-    srcs = [":find-msvc-tools-0.1.15.crate"],
+    srcs = [":find-msvc-tools-0.1.18.crate"],
     crate = "find_msvc_tools",
-    crate_root = "find-msvc-tools-0.1.15.crate/src/lib.rs",
+    crate_root = "find-msvc-tools-0.1.18.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "find-msvc-tools",
-            "version": "0.1.15",
+            "version": "0.1.18",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -10886,18 +10982,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "flate2-1.1.11.crate",
-    sha256 = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4",
-    strip_prefix = "flate2-1.1.11",
-    urls = ["https://static.crates.io/crates/flate2/1.1.11/download"],
+    name = "flate2-1.2.0.crate",
+    sha256 = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7",
+    strip_prefix = "flate2-1.2.0",
+    urls = ["https://static.crates.io/crates/flate2/1.2.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "flate2-1",
-    srcs = [":flate2-1.1.11.crate"],
+    srcs = [":flate2-1.2.0.crate"],
     crate = "flate2",
-    crate_root = "flate2-1.1.11.crate/src/lib.rs",
+    crate_root = "flate2-1.2.0.crate/src/lib.rs",
     edition = "2018",
     features = [
         "any_impl",
@@ -10911,7 +11007,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "flate2",
-            "version": "1.1.11",
+            "version": "1.2.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -11963,18 +12059,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "futures-lite-2.6.1.crate",
-    sha256 = "f78e10609fe0e0b3f4157ffab1876319b5b0db102a2c60dc4626306dc46b44ad",
-    strip_prefix = "futures-lite-2.6.1",
-    urls = ["https://static.crates.io/crates/futures-lite/2.6.1/download"],
+    name = "futures-lite-2.7.0.crate",
+    sha256 = "28aadd44bf60a243dd4f49b467a5ff30fee9e4dbaed326795d433ffa8a561730",
+    strip_prefix = "futures-lite-2.7.0",
+    urls = ["https://static.crates.io/crates/futures-lite/2.7.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "futures-lite-2",
-    srcs = [":futures-lite-2.6.1.crate"],
+    srcs = [":futures-lite-2.7.0.crate"],
     crate = "futures_lite",
-    crate_root = "futures-lite-2.6.1.crate/src/lib.rs",
+    crate_root = "futures-lite-2.7.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -11988,7 +12084,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "futures-lite",
-            "version": "2.6.1",
+            "version": "2.7.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -12462,18 +12558,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "getrandom-0.4.3.crate",
-    sha256 = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099",
-    strip_prefix = "getrandom-0.4.3",
-    urls = ["https://static.crates.io/crates/getrandom/0.4.3/download"],
+    name = "getrandom-0.4.4.crate",
+    sha256 = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
+    strip_prefix = "getrandom-0.4.4",
+    urls = ["https://static.crates.io/crates/getrandom/0.4.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "getrandom-0.4",
-    srcs = [":getrandom-0.4.3.crate"],
+    srcs = [":getrandom-0.4.4.crate"],
     crate = "getrandom",
-    crate_root = "getrandom-0.4.3.crate/src/lib.rs",
+    crate_root = "getrandom-0.4.4.crate/src/lib.rs",
     edition = "2024",
     features = [
         "std",
@@ -12482,7 +12578,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "getrandom",
-            "version": "0.4.3",
+            "version": "0.4.4",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -12533,18 +12629,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gimli-0.34.0.crate",
-    sha256 = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10",
-    strip_prefix = "gimli-0.34.0",
-    urls = ["https://static.crates.io/crates/gimli/0.34.0/download"],
+    name = "gimli-0.34.1.crate",
+    sha256 = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b",
+    strip_prefix = "gimli-0.34.1",
+    urls = ["https://static.crates.io/crates/gimli/0.34.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gimli-0.34",
-    srcs = [":gimli-0.34.0.crate"],
+    srcs = [":gimli-0.34.1.crate"],
     crate = "gimli",
-    crate_root = "gimli-0.34.0.crate/src/lib.rs",
+    crate_root = "gimli-0.34.1.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -12558,7 +12654,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "gimli",
-            "version": "0.34.0",
+            "version": "0.34.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -12757,23 +12853,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-bitmap-0.6.1.crate",
-    sha256 = "422cd23418fd80e9e965595323975d72abd6364a66ff8f0daade5c105a7f35d2",
-    strip_prefix = "gix-bitmap-0.6.1",
-    urls = ["https://static.crates.io/crates/gix-bitmap/0.6.1/download"],
+    name = "gix-bitmap-0.6.2.crate",
+    sha256 = "9543567ee22142c81fdf75b2811160bec749a5b9f48665e4763f88b1789b8612",
+    strip_prefix = "gix-bitmap-0.6.2",
+    urls = ["https://static.crates.io/crates/gix-bitmap/0.6.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-bitmap-0.6",
-    srcs = [":gix-bitmap-0.6.1.crate"],
+    srcs = [":gix-bitmap-0.6.2.crate"],
     crate = "gix_bitmap",
-    crate_root = "gix-bitmap-0.6.1.crate/src/lib.rs",
+    crate_root = "gix-bitmap-0.6.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-bitmap",
-            "version": "0.6.1",
+            "version": "0.6.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -12782,23 +12878,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-chunk-0.10.1.crate",
-    sha256 = "dc6a775aba54f0d65698126cc4214b6bf8ddb208312e4ef4240dfe34b0697b87",
-    strip_prefix = "gix-chunk-0.10.1",
-    urls = ["https://static.crates.io/crates/gix-chunk/0.10.1/download"],
+    name = "gix-chunk-0.10.2.crate",
+    sha256 = "60cd5f0e47ffae98bad241ccbc031693765004fb4c2a419f7fda2963232af1e3",
+    strip_prefix = "gix-chunk-0.10.2",
+    urls = ["https://static.crates.io/crates/gix-chunk/0.10.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-chunk-0.10",
-    srcs = [":gix-chunk-0.10.1.crate"],
+    srcs = [":gix-chunk-0.10.2.crate"],
     crate = "gix_chunk",
-    crate_root = "gix-chunk-0.10.1.crate/src/lib.rs",
+    crate_root = "gix-chunk-0.10.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-chunk",
-            "version": "0.10.1",
+            "version": "0.10.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -12807,23 +12903,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-command-0.12.1.crate",
-    sha256 = "df63215f103299169e239dfe76f5cfa4a3d6d4adf69a01774085e3e0423cba34",
-    strip_prefix = "gix-command-0.12.1",
-    urls = ["https://static.crates.io/crates/gix-command/0.12.1/download"],
+    name = "gix-command-0.12.2.crate",
+    sha256 = "2986e78ebad43510ccd7dd18bd9f22e9afd52f2de791e2979b9c715bacb6f0a8",
+    strip_prefix = "gix-command-0.12.2",
+    urls = ["https://static.crates.io/crates/gix-command/0.12.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-command-0.12",
-    srcs = [":gix-command-0.12.1.crate"],
+    srcs = [":gix-command-0.12.2.crate"],
     crate = "gix_command",
-    crate_root = "gix-command-0.12.1.crate/src/lib.rs",
+    crate_root = "gix-command-0.12.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-command",
-            "version": "0.12.1",
+            "version": "0.12.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -12908,23 +13004,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-config-value-0.21.1.crate",
-    sha256 = "6cdada8bd9c97dc6522505c08226d9c88f0a1286f2c06b9e1bf51c3bf7ad7b2b",
-    strip_prefix = "gix-config-value-0.21.1",
-    urls = ["https://static.crates.io/crates/gix-config-value/0.21.1/download"],
+    name = "gix-config-value-0.21.2.crate",
+    sha256 = "d7666081ef0ecc5e1dc54bc6ce16dac9d7b9490780f6c130393ef9e50c909d4a",
+    strip_prefix = "gix-config-value-0.21.2",
+    urls = ["https://static.crates.io/crates/gix-config-value/0.21.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-config-value-0.21",
-    srcs = [":gix-config-value-0.21.1.crate"],
+    srcs = [":gix-config-value-0.21.2.crate"],
     crate = "gix_config_value",
-    crate_root = "gix-config-value-0.21.1.crate/src/lib.rs",
+    crate_root = "gix-config-value-0.21.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-config-value",
-            "version": "0.21.1",
+            "version": "0.21.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -13156,18 +13252,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "gix-error-0.5.2.crate",
-    sha256 = "d87ff4b3f3daf01234d38d176b0ec00e92de514cc0e3fb8a8898c5cb7ccd22bb",
-    strip_prefix = "gix-error-0.5.2",
-    urls = ["https://static.crates.io/crates/gix-error/0.5.2/download"],
+    name = "gix-error-0.5.3.crate",
+    sha256 = "50ad6c42fa50280f382026ff838a8afa7ab2ad83e92349cab4392972baae69cd",
+    strip_prefix = "gix-error-0.5.3",
+    urls = ["https://static.crates.io/crates/gix-error/0.5.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-error-0.5",
-    srcs = [":gix-error-0.5.2.crate"],
+    srcs = [":gix-error-0.5.3.crate"],
     crate = "gix_error",
-    crate_root = "gix-error-0.5.2.crate/src/lib.rs",
+    crate_root = "gix-error-0.5.3.crate/src/lib.rs",
     edition = "2024",
     features = [
         "auto-chain-error",
@@ -13176,7 +13272,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "gix-error",
-            "version": "0.5.2",
+            "version": "0.5.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -13405,24 +13501,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-imara-diff-0.3.3.crate",
-    sha256 = "7518b930f6aeb75e871d32ce873c2ae46e35cef19b5a0b039d4337f651d897cd",
-    strip_prefix = "gix-imara-diff-0.3.3",
-    urls = ["https://static.crates.io/crates/gix-imara-diff/0.3.3/download"],
+    name = "gix-imara-diff-0.3.4.crate",
+    sha256 = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e",
+    strip_prefix = "gix-imara-diff-0.3.4",
+    urls = ["https://static.crates.io/crates/gix-imara-diff/0.3.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-imara-diff-0.3",
-    srcs = [":gix-imara-diff-0.3.3.crate"],
+    srcs = [":gix-imara-diff-0.3.4.crate"],
     crate = "gix_imara_diff",
-    crate_root = "gix-imara-diff-0.3.3.crate/src/lib.rs",
+    crate_root = "gix-imara-diff-0.3.4.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "gix-imara-diff",
-            "version": "0.3.3",
+            "version": "0.3.4",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -13535,23 +13631,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-macros-0.2.1.crate",
-    sha256 = "d02e51a52e15255757c06a6873529ae01205711aa9e8f9a1d46b556f1a14a96e",
-    strip_prefix = "gix-macros-0.2.1",
-    urls = ["https://static.crates.io/crates/gix-macros/0.2.1/download"],
+    name = "gix-macros-0.2.2.crate",
+    sha256 = "79ca2ec664aea06d549444f9cd35546dd1732b2ea188b48159cea4fbf2a05848",
+    strip_prefix = "gix-macros-0.2.2",
+    urls = ["https://static.crates.io/crates/gix-macros/0.2.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-macros-0.2",
-    srcs = [":gix-macros-0.2.1.crate"],
+    srcs = [":gix-macros-0.2.2.crate"],
     crate = "gix_macros",
-    crate_root = "gix-macros-0.2.1.crate/src/lib.rs",
+    crate_root = "gix-macros-0.2.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-macros",
-            "version": "0.2.1",
+            "version": "0.2.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -13560,7 +13656,7 @@ third_party_rust.rust_library(
     deps = [
         ":proc-macro2-1",
         ":quote-1",
-        ":syn-2",
+        ":syn-3",
     ],
 )
 
@@ -13750,18 +13846,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-packetline-0.24.1.crate",
-    sha256 = "8ebb59ef7aff9d435946a5e5c3d9cfb673be7665839fd72961c08c733a934fb7",
-    strip_prefix = "gix-packetline-0.24.1",
-    urls = ["https://static.crates.io/crates/gix-packetline/0.24.1/download"],
+    name = "gix-packetline-0.24.2.crate",
+    sha256 = "6e198121152a397ad1007e3334931b04b393fa17f6af34f17b33e376b15bf5ea",
+    strip_prefix = "gix-packetline-0.24.2",
+    urls = ["https://static.crates.io/crates/gix-packetline/0.24.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-packetline-0.24",
-    srcs = [":gix-packetline-0.24.1.crate"],
+    srcs = [":gix-packetline-0.24.2.crate"],
     crate = "gix_packetline",
-    crate_root = "gix-packetline-0.24.1.crate/src/lib.rs",
+    crate_root = "gix-packetline-0.24.2.crate/src/lib.rs",
     edition = "2024",
     features = [
         "blocking-io",
@@ -13770,32 +13866,32 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "gix-packetline",
-            "version": "0.24.1",
+            "version": "0.24.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
         ":bstr-1",
-        ":faster-hex-0.10",
+        ":faster-hex-2",
         ":gix-error-0.5",
         ":gix-trace-0.3",
     ],
 )
 
 shims.http_archive(
-    name = "gix-parallel-0.50.1.crate",
-    sha256 = "58e7e10f8343e05f6ad8651f97dffa1caca1531bb274bfc8e3050e80e3ed5946",
-    strip_prefix = "gix-parallel-0.50.1",
-    urls = ["https://static.crates.io/crates/gix-parallel/0.50.1/download"],
+    name = "gix-parallel-0.50.2.crate",
+    sha256 = "d3a5c86eeec0194a3444611b4762ba05cc5029408a617348b4f6a74a34c222cd",
+    strip_prefix = "gix-parallel-0.50.2",
+    urls = ["https://static.crates.io/crates/gix-parallel/0.50.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-parallel-0.50",
-    srcs = [":gix-parallel-0.50.1.crate"],
+    srcs = [":gix-parallel-0.50.2.crate"],
     crate = "gix_parallel",
-    crate_root = "gix-parallel-0.50.1.crate/src/lib.rs",
+    crate_root = "gix-parallel-0.50.2.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -13805,7 +13901,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "gix-parallel",
-            "version": "0.50.1",
+            "version": "0.50.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -13814,30 +13910,41 @@ third_party_rust.rust_library(
         ":crossbeam-channel-0.5",
         ":gix-trace-0.3",
         ":once_cell-1",
-        ":parking_lot-0.12",
+        ":parking_lot-0.13",
     ],
 )
 
 shims.http_archive(
-    name = "gix-path-0.14.1.crate",
-    sha256 = "83976e926a485e6fb4b8d9a0d7a30c53c1f607b81b5d310f06f92fd8385bf16a",
-    strip_prefix = "gix-path-0.14.1",
-    urls = ["https://static.crates.io/crates/gix-path/0.14.1/download"],
+    name = "gix-path-0.14.2.crate",
+    sha256 = "615e3ff75800c67022ec8065b67e0846420a88c5f484e6c4fd81c78472e4c77a",
+    strip_prefix = "gix-path-0.14.2",
+    urls = ["https://static.crates.io/crates/gix-path/0.14.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-path-0.14",
-    srcs = [":gix-path-0.14.1.crate"],
+    srcs = [":gix-path-0.14.2.crate"],
     crate = "gix_path",
-    crate_root = "gix-path-0.14.1.crate/src/lib.rs",
+    crate_root = "gix-path-0.14.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-path",
-            "version": "0.14.1",
+            "version": "0.14.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
+    },
+    platform = {
+        "windows-gnu": dict(
+            deps = [":winreg-0.56"],
+        ),
+        "windows-msvc": dict(
+            deps = [":winreg-0.56"],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [":winreg-0.56"],
+        ),
     },
     visibility = [],
     deps = [
@@ -13882,48 +13989,48 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-prompt-0.19.1.crate",
-    sha256 = "4d9650eedebb85e55577831db217403333416573356de722a040415c416f1cec",
-    strip_prefix = "gix-prompt-0.19.1",
-    urls = ["https://static.crates.io/crates/gix-prompt/0.19.1/download"],
+    name = "gix-prompt-0.19.2.crate",
+    sha256 = "e090a9a8faea3a6ba8b341aa7f209a7d889f53663aa504b7f4b0151c8dfcbf68",
+    strip_prefix = "gix-prompt-0.19.2",
+    urls = ["https://static.crates.io/crates/gix-prompt/0.19.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-prompt-0.19",
-    srcs = [":gix-prompt-0.19.1.crate"],
+    srcs = [":gix-prompt-0.19.2.crate"],
     crate = "gix_prompt",
-    crate_root = "gix-prompt-0.19.1.crate/src/lib.rs",
+    crate_root = "gix-prompt-0.19.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-prompt",
-            "version": "0.19.1",
+            "version": "0.19.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     platform = {
         "linux-arm64": dict(
             deps = [
-                ":parking_lot-0.12",
+                ":parking_lot-0.13",
                 ":rustix-1",
             ],
         ),
         "linux-x86_64": dict(
             deps = [
-                ":parking_lot-0.12",
+                ":parking_lot-0.13",
                 ":rustix-1",
             ],
         ),
         "macos-arm64": dict(
             deps = [
-                ":parking_lot-0.12",
+                ":parking_lot-0.13",
                 ":rustix-1",
             ],
         ),
         "macos-x86_64": dict(
             deps = [
-                ":parking_lot-0.12",
+                ":parking_lot-0.13",
                 ":rustix-1",
             ],
         ),
@@ -13985,23 +14092,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-quote-0.10.1.crate",
-    sha256 = "2413e65271303e9b674ec4785d469df4c3c36e888dbd165e3035de0405c6d9d1",
-    strip_prefix = "gix-quote-0.10.1",
-    urls = ["https://static.crates.io/crates/gix-quote/0.10.1/download"],
+    name = "gix-quote-0.10.2.crate",
+    sha256 = "5069a7ec021bb47abe9f12dcc075d292e8cf4a9dff5fffd38595b39c6b419aaa",
+    strip_prefix = "gix-quote-0.10.2",
+    urls = ["https://static.crates.io/crates/gix-quote/0.10.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-quote-0.10",
-    srcs = [":gix-quote-0.10.1.crate"],
+    srcs = [":gix-quote-0.10.2.crate"],
     crate = "gix_quote",
-    crate_root = "gix-quote-0.10.1.crate/src/lib.rs",
+    crate_root = "gix-quote-0.10.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-quote",
-            "version": "0.10.1",
+            "version": "0.10.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -14382,24 +14489,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-trace-0.3.1.crate",
-    sha256 = "c477c029518d3f235c26db21ff7cccc1fa13c0c31b05c005a55b7affd4ffbd81",
-    strip_prefix = "gix-trace-0.3.1",
-    urls = ["https://static.crates.io/crates/gix-trace/0.3.1/download"],
+    name = "gix-trace-0.3.2.crate",
+    sha256 = "1c96f84d731a96780e6a7ad5ee70b4ecc398499946b62617945fbaeb6ab878f8",
+    strip_prefix = "gix-trace-0.3.2",
+    urls = ["https://static.crates.io/crates/gix-trace/0.3.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-trace-0.3",
-    srcs = [":gix-trace-0.3.1.crate"],
+    srcs = [":gix-trace-0.3.2.crate"],
     crate = "gix_trace",
-    crate_root = "gix-trace-0.3.1.crate/src/lib.rs",
+    crate_root = "gix-trace-0.3.2.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "gix-trace",
-            "version": "0.3.1",
+            "version": "0.3.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -14547,18 +14654,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "gix-utils-0.5.2.crate",
-    sha256 = "11a9446060447e9ec58f5d333b98bed53389dfa10de5d8dd46fc76d01dfc2954",
-    strip_prefix = "gix-utils-0.5.2",
-    urls = ["https://static.crates.io/crates/gix-utils/0.5.2/download"],
+    name = "gix-utils-0.5.3.crate",
+    sha256 = "b5e6d46894c7a4fd9c5e26d233a0fa836002ba0af9a11aef58923d317c486e10",
+    strip_prefix = "gix-utils-0.5.3",
+    urls = ["https://static.crates.io/crates/gix-utils/0.5.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-utils-0.5",
-    srcs = [":gix-utils-0.5.2.crate"],
+    srcs = [":gix-utils-0.5.3.crate"],
     crate = "gix_utils",
-    crate_root = "gix-utils-0.5.2.crate/src/lib.rs",
+    crate_root = "gix-utils-0.5.3.crate/src/lib.rs",
     edition = "2024",
     features = [
         "bstr",
@@ -14569,7 +14676,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "gix-utils",
-            "version": "0.5.2",
+            "version": "0.5.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -14586,23 +14693,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "gix-validate-0.13.1.crate",
-    sha256 = "02b617c17754bf37ee7a9b48e33ffb806abecbbed779ba415199ac1480acf699",
-    strip_prefix = "gix-validate-0.13.1",
-    urls = ["https://static.crates.io/crates/gix-validate/0.13.1/download"],
+    name = "gix-validate-0.13.2.crate",
+    sha256 = "5d6f293fd8abd9bd9bc1e0a23541f73607e932b5a2bde2246320da38edde5726",
+    strip_prefix = "gix-validate-0.13.2",
+    urls = ["https://static.crates.io/crates/gix-validate/0.13.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-validate-0.13",
-    srcs = [":gix-validate-0.13.1.crate"],
+    srcs = [":gix-validate-0.13.2.crate"],
     crate = "gix_validate",
-    crate_root = "gix-validate-0.13.1.crate/src/lib.rs",
+    crate_root = "gix-validate-0.13.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-validate",
-            "version": "0.13.1",
+            "version": "0.13.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -14704,23 +14811,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "gix-zlib-0.4.0.crate",
-    sha256 = "7c5b29808570149d86f417184605111ede9dda5aa06015e9ea6da07f0c3ca41e",
-    strip_prefix = "gix-zlib-0.4.0",
-    urls = ["https://static.crates.io/crates/gix-zlib/0.4.0/download"],
+    name = "gix-zlib-0.4.1.crate",
+    sha256 = "81a49a8b263d2a140f1c178ff93375b8d4cc7b1d3252cd87ce1ca88bce62b9b9",
+    strip_prefix = "gix-zlib-0.4.1",
+    urls = ["https://static.crates.io/crates/gix-zlib/0.4.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "gix-zlib-0.4",
-    srcs = [":gix-zlib-0.4.0.crate"],
+    srcs = [":gix-zlib-0.4.1.crate"],
     crate = "gix_zlib",
-    crate_root = "gix-zlib-0.4.0.crate/src/lib.rs",
+    crate_root = "gix-zlib-0.4.1.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "gix-zlib",
-            "version": "0.4.0",
+            "version": "0.4.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -14762,18 +14869,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "globset-0.4.21.crate",
-    sha256 = "f98b0d85522dc0a824cfebbc9594ff4a9b289c568bea0370319dfbdf20ccdd2d",
-    strip_prefix = "globset-0.4.21",
-    urls = ["https://static.crates.io/crates/globset/0.4.21/download"],
+    name = "globset-0.4.22.crate",
+    sha256 = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0",
+    strip_prefix = "globset-0.4.22",
+    urls = ["https://static.crates.io/crates/globset/0.4.22/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "globset-0.4",
-    srcs = [":globset-0.4.21.crate"],
+    srcs = [":globset-0.4.22.crate"],
     crate = "globset",
-    crate_root = "globset-0.4.21.crate/src/lib.rs",
+    crate_root = "globset-0.4.22.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -14782,7 +14889,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "globset",
-            "version": "0.4.21",
+            "version": "0.4.22",
             "licenses": ["Unlicense OR MIT"],
         },
     },
@@ -14797,23 +14904,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "graphviz-rust-0.9.9.crate",
-    sha256 = "9d50c23bbf5cea2a6d93e3602d3cd6688dc97dbb882a3d18a5f74ba0970d43ad",
-    strip_prefix = "graphviz-rust-0.9.9",
-    urls = ["https://static.crates.io/crates/graphviz-rust/0.9.9/download"],
+    name = "graphviz-rust-0.9.10.crate",
+    sha256 = "157ff5a1bcd9d9b877e9088b7192fc3da99826e2d004fbd51b3b66b000100a39",
+    strip_prefix = "graphviz-rust-0.9.10",
+    urls = ["https://static.crates.io/crates/graphviz-rust/0.9.10/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "graphviz-rust-0.9",
-    srcs = [":graphviz-rust-0.9.9.crate"],
+    srcs = [":graphviz-rust-0.9.10.crate"],
     crate = "graphviz_rust",
-    crate_root = "graphviz-rust-0.9.9.crate/src/lib.rs",
+    crate_root = "graphviz-rust-0.9.10.crate/src/lib.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "graphviz_rust",
         "CARGO_CRATE_NAME": "graphviz_rust",
-        "CARGO_MANIFEST_DIR": "graphviz-rust-0.9.9.crate",
+        "CARGO_MANIFEST_DIR": "graphviz-rust-0.9.10.crate",
         "CARGO_PKG_AUTHORS": "BorisZhguchev <zhguchev@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "The library provides the basic access to the graphs in graphviz format with ability to import into or export from it.",
         "CARGO_PKG_HOMEPAGE": "https://github.com/besok/graphviz-rust",
@@ -14821,10 +14928,10 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/besok/graphviz-rust",
         "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.9.9",
+        "CARGO_PKG_VERSION": "0.9.10",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "9",
-        "CARGO_PKG_VERSION_PATCH": "9",
+        "CARGO_PKG_VERSION_PATCH": "10",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -14834,7 +14941,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "graphviz-rust",
-            "version": "0.9.9",
+            "version": "0.9.10",
             "licenses": [],
         },
     },
@@ -14851,23 +14958,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "h2-0.4.20.crate",
-    sha256 = "7d29020232d6aa3fb1daca64c1127cf662cf97f254ae16c18c05b8ab635fc118",
-    strip_prefix = "h2-0.4.20",
-    urls = ["https://static.crates.io/crates/h2/0.4.20/download"],
+    name = "h2-0.4.21.crate",
+    sha256 = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8",
+    strip_prefix = "h2-0.4.21",
+    urls = ["https://static.crates.io/crates/h2/0.4.21/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "h2-0.4",
-    srcs = [":h2-0.4.20.crate"],
+    srcs = [":h2-0.4.21.crate"],
     crate = "h2",
-    crate_root = "h2-0.4.20.crate/src/lib.rs",
+    crate_root = "h2-0.4.21.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "h2",
-            "version": "0.4.20",
+            "version": "0.4.21",
             "licenses": ["MIT"],
         },
     },
@@ -15090,18 +15197,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "hashbrown-0.17.1.crate",
-    sha256 = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a",
-    strip_prefix = "hashbrown-0.17.1",
-    urls = ["https://static.crates.io/crates/hashbrown/0.17.1/download"],
+    name = "hashbrown-0.17.2.crate",
+    sha256 = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc",
+    strip_prefix = "hashbrown-0.17.2",
+    urls = ["https://static.crates.io/crates/hashbrown/0.17.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "hashbrown-0.17",
-    srcs = [":hashbrown-0.17.1.crate"],
+    srcs = [":hashbrown-0.17.2.crate"],
     crate = "hashbrown",
-    crate_root = "hashbrown-0.17.1.crate/src/lib.rs",
+    crate_root = "hashbrown-0.17.2.crate/src/lib.rs",
     edition = "2024",
     features = [
         "allocator-api2",
@@ -15115,7 +15222,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "hashbrown",
-            "version": "0.17.1",
+            "version": "0.17.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -15129,23 +15236,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "hashlink-0.12.2.crate",
-    sha256 = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb",
-    strip_prefix = "hashlink-0.12.2",
-    urls = ["https://static.crates.io/crates/hashlink/0.12.2/download"],
+    name = "hashlink-0.12.3.crate",
+    sha256 = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae",
+    strip_prefix = "hashlink-0.12.3",
+    urls = ["https://static.crates.io/crates/hashlink/0.12.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "hashlink-0.12",
-    srcs = [":hashlink-0.12.2.crate"],
+    srcs = [":hashlink-0.12.3.crate"],
     crate = "hashlink",
-    crate_root = "hashlink-0.12.2.crate/src/lib.rs",
+    crate_root = "hashlink-0.12.3.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "hashlink",
-            "version": "0.12.2",
+            "version": "0.12.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -15529,23 +15636,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "hickory-proto-0.26.3.crate",
-    sha256 = "12b92608f679a6fa515dd1d15c1ff89443026e391200a2c840c7afcba482893d",
-    strip_prefix = "hickory-proto-0.26.3",
-    urls = ["https://static.crates.io/crates/hickory-proto/0.26.3/download"],
+    name = "hickory-proto-0.26.4.crate",
+    sha256 = "927c672dc4fd1e4b7cfcb7b751fe1d5766638080b8d243b78165ef660c2061e7",
+    strip_prefix = "hickory-proto-0.26.4",
+    urls = ["https://static.crates.io/crates/hickory-proto/0.26.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "hickory-proto-0.26",
-    srcs = [":hickory-proto-0.26.3.crate"],
+    srcs = [":hickory-proto-0.26.4.crate"],
     crate = "hickory_proto",
-    crate_root = "hickory-proto-0.26.3.crate/src/lib.rs",
+    crate_root = "hickory-proto-0.26.4.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "hickory-proto",
-            "version": "0.26.3",
+            "version": "0.26.4",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -15685,18 +15792,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "http-1.5.0.crate",
-    sha256 = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0",
-    strip_prefix = "http-1.5.0",
-    urls = ["https://static.crates.io/crates/http/1.5.0/download"],
+    name = "http-1.6.0.crate",
+    sha256 = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05",
+    strip_prefix = "http-1.6.0",
+    urls = ["https://static.crates.io/crates/http/1.6.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "http-1",
-    srcs = [":http-1.5.0.crate"],
+    srcs = [":http-1.6.0.crate"],
     crate = "http",
-    crate_root = "http-1.5.0.crate/src/lib.rs",
+    crate_root = "http-1.6.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -15705,7 +15812,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "http",
-            "version": "1.5.0",
+            "version": "1.6.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -15811,23 +15918,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "httpdate-1.0.3.crate",
-    sha256 = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9",
-    strip_prefix = "httpdate-1.0.3",
-    urls = ["https://static.crates.io/crates/httpdate/1.0.3/download"],
+    name = "httpdate-1.0.4.crate",
+    sha256 = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3",
+    strip_prefix = "httpdate-1.0.4",
+    urls = ["https://static.crates.io/crates/httpdate/1.0.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "httpdate-1",
-    srcs = [":httpdate-1.0.3.crate"],
+    srcs = [":httpdate-1.0.4.crate"],
     crate = "httpdate",
-    crate_root = "httpdate-1.0.3.crate/src/lib.rs",
+    crate_root = "httpdate-1.0.4.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "httpdate",
-            "version": "1.0.3",
+            "version": "1.0.4",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -15859,23 +15966,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "hybrid-array-0.4.15.crate",
-    sha256 = "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17",
-    strip_prefix = "hybrid-array-0.4.15",
-    urls = ["https://static.crates.io/crates/hybrid-array/0.4.15/download"],
+    name = "hybrid-array-0.4.16.crate",
+    sha256 = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89",
+    strip_prefix = "hybrid-array-0.4.16",
+    urls = ["https://static.crates.io/crates/hybrid-array/0.4.16/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "hybrid-array-0.4",
-    srcs = [":hybrid-array-0.4.15.crate"],
+    srcs = [":hybrid-array-0.4.16.crate"],
     crate = "hybrid_array",
-    crate_root = "hybrid-array-0.4.15.crate/src/lib.rs",
+    crate_root = "hybrid-array-0.4.16.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "hybrid-array",
-            "version": "0.4.15",
+            "version": "0.4.16",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -15890,18 +15997,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "hyper-1.12.0.crate",
-    sha256 = "2c3e324da4c95177d6291d4c8730197c0d1822f8a9766814a4a44fa5ab797c9c",
-    strip_prefix = "hyper-1.12.0",
-    urls = ["https://static.crates.io/crates/hyper/1.12.0/download"],
+    name = "hyper-1.13.1.crate",
+    sha256 = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c",
+    strip_prefix = "hyper-1.13.1",
+    urls = ["https://static.crates.io/crates/hyper/1.13.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "hyper-1",
-    srcs = [":hyper-1.12.0.crate"],
+    srcs = [":hyper-1.13.1.crate"],
     crate = "hyper",
-    crate_root = "hyper-1.12.0.crate/src/lib.rs",
+    crate_root = "hyper-1.13.1.crate/src/lib.rs",
     edition = "2021",
     features = [
         "client",
@@ -15913,7 +16020,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "hyper",
-            "version": "1.12.0",
+            "version": "1.13.1",
             "licenses": ["MIT"],
         },
     },
@@ -15943,18 +16050,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "hyper-rustls-0.27.10.crate",
-    sha256 = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53",
-    strip_prefix = "hyper-rustls-0.27.10",
-    urls = ["https://static.crates.io/crates/hyper-rustls/0.27.10/download"],
+    name = "hyper-rustls-0.27.11.crate",
+    sha256 = "9c0534eaceb2efbacd90cfc1e9263d6b58a94340cafa4f0c3f093181ff5826a1",
+    strip_prefix = "hyper-rustls-0.27.11",
+    urls = ["https://static.crates.io/crates/hyper-rustls/0.27.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "hyper-rustls-0.27",
-    srcs = [":hyper-rustls-0.27.10.crate"],
+    srcs = [":hyper-rustls-0.27.11.crate"],
     crate = "hyper_rustls",
-    crate_root = "hyper-rustls-0.27.10.crate/src/lib.rs",
+    crate_root = "hyper-rustls-0.27.11.crate/src/lib.rs",
     edition = "2021",
     features = [
         "http1",
@@ -15966,7 +16073,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "hyper-rustls",
-            "version": "0.27.10",
+            "version": "0.27.11",
             "licenses": ["Apache-2.0 OR ISC OR MIT"],
         },
     },
@@ -16056,18 +16163,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "hyper-util-0.1.21.crate",
-    sha256 = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff",
-    strip_prefix = "hyper-util-0.1.21",
-    urls = ["https://static.crates.io/crates/hyper-util/0.1.21/download"],
+    name = "hyper-util-0.1.23.crate",
+    sha256 = "3ed6bc133d1596e01ed1c7cffec4c4e3cf6de9ff0e22bd3e805c89977614a2a7",
+    strip_prefix = "hyper-util-0.1.23",
+    urls = ["https://static.crates.io/crates/hyper-util/0.1.23/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "hyper-util-0.1",
-    srcs = [":hyper-util-0.1.21.crate"],
+    srcs = [":hyper-util-0.1.23.crate"],
     crate = "hyper_util",
-    crate_root = "hyper-util-0.1.21.crate/src/lib.rs",
+    crate_root = "hyper-util-0.1.23.crate/src/lib.rs",
     edition = "2024",
     features = [
         "client",
@@ -16086,25 +16193,25 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "hyper-util",
-            "version": "0.1.21",
+            "version": "0.1.23",
             "licenses": ["MIT"],
         },
     },
     platform = {
         "macos-arm64": dict(
-            deps = [":system-configuration-0.7"],
+            deps = [":system-configuration-0.8"],
         ),
         "macos-x86_64": dict(
-            deps = [":system-configuration-0.7"],
+            deps = [":system-configuration-0.8"],
         ),
         "windows-gnu": dict(
-            deps = [":windows-registry-0.6"],
+            deps = [":windows-registry-0.101"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-registry-0.6"],
+            deps = [":windows-registry-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            deps = [":windows-registry-0.6"],
+            deps = [":windows-registry-0.101"],
         ),
     },
     visibility = [],
@@ -16122,6 +16229,7 @@ third_party_rust.rust_library(
         ":percent-encoding-2",
         ":pin-project-lite-0.2",
         ":socket2-0.6",
+        ":sync_wrapper-1",
         ":tokio-1",
         ":tower-service-0.3",
         ":tracing-0.1",
@@ -16692,23 +16800,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "ignore-0.4.34.crate",
-    sha256 = "484be5657551d7868d67587df967fb4fcbe9d266a761cc855aaa148fda0b3cc7",
-    strip_prefix = "ignore-0.4.34",
-    urls = ["https://static.crates.io/crates/ignore/0.4.34/download"],
+    name = "ignore-0.4.35.crate",
+    sha256 = "df0a7d5f105e76bda602bed0a44af048542d3c9af12ec35aaf16f106c6f34270",
+    strip_prefix = "ignore-0.4.35",
+    urls = ["https://static.crates.io/crates/ignore/0.4.35/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ignore-0.4",
-    srcs = [":ignore-0.4.34.crate"],
+    srcs = [":ignore-0.4.35.crate"],
     crate = "ignore",
-    crate_root = "ignore-0.4.34.crate/src/lib.rs",
+    crate_root = "ignore-0.4.35.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "ignore",
-            "version": "0.4.34",
+            "version": "0.4.35",
             "licenses": ["Unlicense OR MIT"],
         },
     },
@@ -16826,18 +16934,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "indexmap-2.14.2.crate",
-    sha256 = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855",
-    strip_prefix = "indexmap-2.14.2",
-    urls = ["https://static.crates.io/crates/indexmap/2.14.2/download"],
+    name = "indexmap-2.15.0.crate",
+    sha256 = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78",
+    strip_prefix = "indexmap-2.15.0",
+    urls = ["https://static.crates.io/crates/indexmap/2.15.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "indexmap-2",
-    srcs = [":indexmap-2.14.2.crate"],
+    srcs = [":indexmap-2.15.0.crate"],
     crate = "indexmap",
-    crate_root = "indexmap-2.14.2.crate/src/lib.rs",
+    crate_root = "indexmap-2.15.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -16847,7 +16955,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "indexmap",
-            "version": "2.14.2",
+            "version": "2.15.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -16860,23 +16968,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "indoc-2.0.8.crate",
-    sha256 = "a37b2691796cffeb8a8cd305ac66e65841559f147f4e63231d0eafa4db5384d1",
-    strip_prefix = "indoc-2.0.8",
-    urls = ["https://static.crates.io/crates/indoc/2.0.8/download"],
+    name = "indoc-2.0.9.crate",
+    sha256 = "76e7217d10630ccd0e2f599fb4093264334839c620648a103ac60b863438b05d",
+    strip_prefix = "indoc-2.0.9",
+    urls = ["https://static.crates.io/crates/indoc/2.0.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "indoc-2",
-    srcs = [":indoc-2.0.8.crate"],
+    srcs = [":indoc-2.0.9.crate"],
     crate = "indoc",
-    crate_root = "indoc-2.0.8.crate/src/lib.rs",
+    crate_root = "indoc-2.0.9.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "indoc",
-            "version": "2.0.8",
+            "version": "2.0.9",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17087,18 +17195,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "interim-0.2.2.crate",
-    sha256 = "4711cb91b46a8f9d5b8dc20531c49c968fa7806e8016ddc8f9ef9b09e065bc1e",
-    strip_prefix = "interim-0.2.2",
-    urls = ["https://static.crates.io/crates/interim/0.2.2/download"],
+    name = "interim-0.2.3.crate",
+    sha256 = "a49337120b4838faac82a256cf05db0efb679a1567453f1ddbc7d999c1c35ee6",
+    strip_prefix = "interim-0.2.3",
+    urls = ["https://static.crates.io/crates/interim/0.2.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "interim-0.2",
-    srcs = [":interim-0.2.2.crate"],
+    srcs = [":interim-0.2.3.crate"],
     crate = "interim",
-    crate_root = "interim-0.2.2.crate/src/lib.rs",
+    crate_root = "interim-0.2.3.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -17108,7 +17216,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "interim",
-            "version": "0.2.2",
+            "version": "0.2.3",
             "licenses": ["MIT"],
         },
     },
@@ -17230,23 +17338,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "inventory-0.3.25.crate",
-    sha256 = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c",
-    strip_prefix = "inventory-0.3.25",
-    urls = ["https://static.crates.io/crates/inventory/0.3.25/download"],
+    name = "inventory-0.3.29.crate",
+    sha256 = "788ca6fc4011e5807409aa60950a718845b4e834e6d6aa65163a23a576bc6a41",
+    strip_prefix = "inventory-0.3.29",
+    urls = ["https://static.crates.io/crates/inventory/0.3.29/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "inventory-0.3",
-    srcs = [":inventory-0.3.25.crate"],
+    srcs = [":inventory-0.3.29.crate"],
     crate = "inventory",
-    crate_root = "inventory-0.3.25.crate/src/lib.rs",
+    crate_root = "inventory-0.3.29.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "inventory",
-            "version": "0.3.25",
+            "version": "0.3.29",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17301,23 +17409,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "io-uring-0.7.15.crate",
-    sha256 = "ed3bd0ecfbb87805f538bb7b32e5239ca0763890c623e349860ecba69469f2bb",
-    strip_prefix = "io-uring-0.7.15",
-    urls = ["https://static.crates.io/crates/io-uring/0.7.15/download"],
+    name = "io-uring-0.7.17.crate",
+    sha256 = "42a8b27af47f173c8ccb750868620435d2afc8190ca314356f9dc29470274123",
+    strip_prefix = "io-uring-0.7.17",
+    urls = ["https://static.crates.io/crates/io-uring/0.7.17/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "io-uring-0.7",
-    srcs = [":io-uring-0.7.15.crate"],
+    srcs = [":io-uring-0.7.17.crate"],
     crate = "io_uring",
-    crate_root = "io-uring-0.7.15.crate/src/lib.rs",
+    crate_root = "io-uring-0.7.17.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "io-uring",
-            "version": "0.7.15",
+            "version": "0.7.17",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17336,19 +17444,36 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "iocraft-0.9.4.crate",
-    sha256 = "e028d4507ae8d12747d024913b6c867f21809433a769dc3bfa03917f147db0f1",
-    strip_prefix = "iocraft-0.9.4",
-    urls = ["https://static.crates.io/crates/iocraft/0.9.4/download"],
+    name = "iocraft-0.9.7.crate",
+    sha256 = "a30198bdacffdf72fa6138ffbfb15db1428996d006cceee98ad3a2d99605c5bb",
+    strip_prefix = "iocraft-0.9.7",
+    urls = ["https://static.crates.io/crates/iocraft/0.9.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "iocraft-0.9",
-    srcs = [":iocraft-0.9.4.crate"],
+    srcs = [":iocraft-0.9.7.crate"],
     crate = "iocraft",
-    crate_root = "iocraft-0.9.4.crate/src/lib.rs",
+    crate_root = "iocraft-0.9.7.crate/src/lib.rs",
     edition = "2021",
+    env = {
+        "CARGO_BIN_NAME": "iocraft",
+        "CARGO_CRATE_NAME": "iocraft",
+        "CARGO_MANIFEST_DIR": "iocraft-0.9.7.crate",
+        "CARGO_PKG_AUTHORS": "",
+        "CARGO_PKG_DESCRIPTION": "Create beautifully crafted CLI programs and text output with a declarative React-like Rust API.",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "iocraft",
+        "CARGO_PKG_README": "README.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/ccbrown/iocraft",
+        "CARGO_PKG_RUST_VERSION": "",
+        "CARGO_PKG_VERSION": "0.9.7",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "9",
+        "CARGO_PKG_VERSION_PATCH": "7",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
     features = [
         "crossterm",
         "default",
@@ -17356,7 +17481,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "iocraft",
-            "version": "0.9.4",
+            "version": "0.9.7",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17375,23 +17500,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "iocraft-macros-0.2.6.crate",
-    sha256 = "af30de216ec7e8dbd285c2c54bcb32a9ac22f28500e8a5739007ba22ca4ddb25",
-    strip_prefix = "iocraft-macros-0.2.6",
-    urls = ["https://static.crates.io/crates/iocraft-macros/0.2.6/download"],
+    name = "iocraft-macros-0.2.8.crate",
+    sha256 = "d662feec016a16e6866ff430356496354685fa6b4759635e65e77d8dd23e4d7d",
+    strip_prefix = "iocraft-macros-0.2.8",
+    urls = ["https://static.crates.io/crates/iocraft-macros/0.2.8/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "iocraft-macros-0.2",
-    srcs = [":iocraft-macros-0.2.6.crate"],
+    srcs = [":iocraft-macros-0.2.8.crate"],
     crate = "iocraft_macros",
-    crate_root = "iocraft-macros-0.2.6.crate/src/lib.rs",
+    crate_root = "iocraft-macros-0.2.8.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "iocraft-macros",
-            "version": "0.2.6",
+            "version": "0.2.8",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17406,19 +17531,19 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ipconfig-0.3.4.crate",
-    sha256 = "4d40460c0ce33d6ce4b0630ad68ff63d6661961c48b6dba35e5a4d81cfb48222",
-    strip_prefix = "ipconfig-0.3.4",
-    urls = ["https://static.crates.io/crates/ipconfig/0.3.4/download"],
+    name = "ipconfig-0.3.5.crate",
+    sha256 = "7abb1e07b0e8d30f90c5555a8201d19176373d6a6bad988f7a44bbe89d3877b8",
+    strip_prefix = "ipconfig-0.3.5",
+    urls = ["https://static.crates.io/crates/ipconfig/0.3.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ipconfig-0.3",
-    srcs = [":ipconfig-0.3.4.crate"],
+    srcs = [":ipconfig-0.3.5.crate"],
     crate = "ipconfig",
-    crate_root = "ipconfig-0.3.4.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "ipconfig-0.3.5.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "computer",
         "default",
@@ -17426,7 +17551,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "ipconfig",
-            "version": "0.3.4",
+            "version": "0.3.5",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17434,34 +17559,35 @@ third_party_rust.rust_library(
     deps = [
         ":socket2-0.6",
         ":widestring-1",
-        ":windows-registry-0.6",
-        ":windows-result-0.4",
-        ":windows-sys-0.61",
+        ":windows-link-0.101",
+        ":windows-registry-0.101",
+        ":windows-result-0.101",
     ],
 )
 
 shims.http_archive(
-    name = "ipnet-2.12.2.crate",
-    sha256 = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0",
-    strip_prefix = "ipnet-2.12.2",
-    urls = ["https://static.crates.io/crates/ipnet/2.12.2/download"],
+    name = "ipnet-2.12.3.crate",
+    sha256 = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433",
+    strip_prefix = "ipnet-2.12.3",
+    urls = ["https://static.crates.io/crates/ipnet/2.12.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ipnet-2",
-    srcs = [":ipnet-2.12.2.crate"],
+    srcs = [":ipnet-2.12.3.crate"],
     crate = "ipnet",
-    crate_root = "ipnet-2.12.2.crate/src/lib.rs",
+    crate_root = "ipnet-2.12.3.crate/src/lib.rs",
     edition = "2018",
     features = [
+        "alloc",
         "default",
         "std",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "ipnet",
-            "version": "2.12.2",
+            "version": "2.12.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -17731,7 +17857,7 @@ third_party_rust.rust_library(
         ":bao-tree-0.17",
         ":bytes-1",
         ":chrono-0.4",
-        ":constant_time_eq-0.6",
+        ":constant_time_eq-0.5",
         ":data-encoding-2",
         ":derive_more-2",
         ":genawaiter-0.99",
@@ -18044,18 +18170,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "iroh-metrics-1.0.2.crate",
-    sha256 = "8ede55536349842337f7cdc63012ec33dc637945f3259c98a0763aac364cdf09",
-    strip_prefix = "iroh-metrics-1.0.2",
-    urls = ["https://static.crates.io/crates/iroh-metrics/1.0.2/download"],
+    name = "iroh-metrics-1.0.3.crate",
+    sha256 = "e136dab0f56d67ae1e8e4de75f84e271b6b2ccf0cdbed1be79936783247c1590",
+    strip_prefix = "iroh-metrics-1.0.3",
+    urls = ["https://static.crates.io/crates/iroh-metrics/1.0.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "iroh-metrics-1",
-    srcs = [":iroh-metrics-1.0.2.crate"],
+    srcs = [":iroh-metrics-1.0.3.crate"],
     crate = "iroh_metrics",
-    crate_root = "iroh-metrics-1.0.2.crate/src/lib.rs",
+    crate_root = "iroh-metrics-1.0.3.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -18064,7 +18190,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "iroh-metrics",
-            "version": "1.0.2",
+            "version": "1.0.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -18571,7 +18697,6 @@ third_party_rust.rust_library(
     crate_root = "itertools-0.14.0.crate/src/lib.rs",
     edition = "2018",
     features = [
-        "default",
         "use_alloc",
         "use_std",
     ],
@@ -18647,18 +18772,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "jiff-0.2.41.crate",
-    sha256 = "fcefdcefac59ac8f8401852e3427d55610481fc41e6625c39bac62d2d771623a",
-    strip_prefix = "jiff-0.2.41",
-    urls = ["https://static.crates.io/crates/jiff/0.2.41/download"],
+    name = "jiff-0.2.46.crate",
+    sha256 = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f",
+    strip_prefix = "jiff-0.2.46",
+    urls = ["https://static.crates.io/crates/jiff/0.2.46/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "jiff-0.2",
-    srcs = [":jiff-0.2.41.crate"],
+    srcs = [":jiff-0.2.46.crate"],
     crate = "jiff",
-    crate_root = "jiff-0.2.41.crate/src/lib.rs",
+    crate_root = "jiff-0.2.46.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -18675,7 +18800,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "jiff",
-            "version": "0.2.41",
+            "version": "0.2.46",
             "licenses": ["Unlicense OR MIT"],
         },
     },
@@ -18707,18 +18832,73 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "jiff-core-0.1.4.crate",
-    sha256 = "77a24020db0ee88d1c681d677681bd31f9f4ea189a455425223d52ce4f1508aa",
-    strip_prefix = "jiff-core-0.1.4",
-    urls = ["https://static.crates.io/crates/jiff-core/0.1.4/download"],
+    name = "jiff-1.1.1.crate",
+    sha256 = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec",
+    strip_prefix = "jiff-1.1.1",
+    urls = ["https://static.crates.io/crates/jiff/1.1.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "jiff-1",
+    srcs = [":jiff-1.1.1.crate"],
+    crate = "jiff",
+    crate_root = "jiff-1.1.1.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "alloc",
+        "std",
+        "tz-system",
+        "tzdb-bundle-platform",
+        "tzdb-concatenated",
+        "tzdb-zoneinfo",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "jiff",
+            "version": "1.1.1",
+            "licenses": ["Unlicense OR MIT"],
+        },
+    },
+    named_deps = {
+        "jcore": ":jiff-core-1",
+    },
+    platform = {
+        "windows-gnu": dict(
+            deps = [
+                ":jiff-tzdb-platform-1",
+                ":windows-link-0.2",
+            ],
+        ),
+        "windows-msvc": dict(
+            deps = [
+                ":jiff-tzdb-platform-1",
+                ":windows-link-0.2",
+            ],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [
+                ":jiff-tzdb-platform-1",
+                ":windows-link-0.2",
+            ],
+        ),
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "jiff-core-0.1.8.crate",
+    sha256 = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b",
+    strip_prefix = "jiff-core-0.1.8",
+    urls = ["https://static.crates.io/crates/jiff-core/0.1.8/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "jiff-core-0.1",
-    srcs = [":jiff-core-0.1.4.crate"],
+    srcs = [":jiff-core-0.1.8.crate"],
     crate = "jiff_core",
-    crate_root = "jiff-core-0.1.4.crate/src/lib.rs",
+    crate_root = "jiff-core-0.1.8.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -18728,7 +18908,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "jiff-core",
-            "version": "0.1.4",
+            "version": "0.1.8",
             "licenses": ["Unlicense OR MIT"],
         },
     },
@@ -18736,23 +18916,75 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "jiff-tzdb-0.1.9.crate",
-    sha256 = "fa8377070c6bae868759445e5a77f66d84f0b72f3a054bfb00e6d038b8282da7",
-    strip_prefix = "jiff-tzdb-0.1.9",
-    urls = ["https://static.crates.io/crates/jiff-tzdb/0.1.9/download"],
+    name = "jiff-core-1.1.1.crate",
+    sha256 = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c",
+    strip_prefix = "jiff-core-1.1.1",
+    urls = ["https://static.crates.io/crates/jiff-core/1.1.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "jiff-core-1",
+    srcs = [":jiff-core-1.1.1.crate"],
+    crate = "jiff_core",
+    crate_root = "jiff-core-1.1.1.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "alloc",
+        "std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "jiff-core",
+            "version": "1.1.1",
+            "licenses": ["Unlicense OR MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "jiff-tzdb-0.1.10.crate",
+    sha256 = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2",
+    strip_prefix = "jiff-tzdb-0.1.10",
+    urls = ["https://static.crates.io/crates/jiff-tzdb/0.1.10/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "jiff-tzdb-0.1",
-    srcs = [":jiff-tzdb-0.1.9.crate"],
+    srcs = [":jiff-tzdb-0.1.10.crate"],
     crate = "jiff_tzdb",
-    crate_root = "jiff-tzdb-0.1.9.crate/lib.rs",
+    crate_root = "jiff-tzdb-0.1.10.crate/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "jiff-tzdb",
-            "version": "0.1.9",
+            "version": "0.1.10",
+            "licenses": ["Unlicense OR MIT"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
+    name = "jiff-tzdb-1.0.0.crate",
+    sha256 = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc",
+    strip_prefix = "jiff-tzdb-1.0.0",
+    urls = ["https://static.crates.io/crates/jiff-tzdb/1.0.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "jiff-tzdb-1",
+    srcs = [":jiff-tzdb-1.0.0.crate"],
+    crate = "jiff_tzdb",
+    crate_root = "jiff-tzdb-1.0.0.crate/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "jiff-tzdb",
+            "version": "1.0.0",
             "licenses": ["Unlicense OR MIT"],
         },
     },
@@ -18782,6 +19014,31 @@ third_party_rust.rust_library(
     },
     visibility = [],
     deps = [":jiff-tzdb-0.1"],
+)
+
+shims.http_archive(
+    name = "jiff-tzdb-platform-1.0.0.crate",
+    sha256 = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e",
+    strip_prefix = "jiff-tzdb-platform-1.0.0",
+    urls = ["https://static.crates.io/crates/jiff-tzdb-platform/1.0.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "jiff-tzdb-platform-1",
+    srcs = [":jiff-tzdb-platform-1.0.0.crate"],
+    crate = "jiff_tzdb_platform",
+    crate_root = "jiff-tzdb-platform-1.0.0.crate/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "jiff-tzdb-platform",
+            "version": "1.0.0",
+            "licenses": ["Unlicense OR MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":jiff-tzdb-1"],
 )
 
 shims.alias(
@@ -19215,23 +19472,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "jobserver-0.1.35.crate",
-    sha256 = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3",
-    strip_prefix = "jobserver-0.1.35",
-    urls = ["https://static.crates.io/crates/jobserver/0.1.35/download"],
+    name = "jobserver-0.1.36.crate",
+    sha256 = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2",
+    strip_prefix = "jobserver-0.1.36",
+    urls = ["https://static.crates.io/crates/jobserver/0.1.36/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "jobserver-0.1",
-    srcs = [":jobserver-0.1.35.crate"],
+    srcs = [":jobserver-0.1.36.crate"],
     crate = "jobserver",
-    crate_root = "jobserver-0.1.35.crate/src/lib.rs",
+    crate_root = "jobserver-0.1.36.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "jobserver",
-            "version": "0.1.35",
+            "version": "0.1.36",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -19262,24 +19519,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "kasuari-0.4.13.crate",
-    sha256 = "72f14c90e40a6133f4805b83542a7ed7364f56070b447f56e7f4e90297122209",
-    strip_prefix = "kasuari-0.4.13",
-    urls = ["https://static.crates.io/crates/kasuari/0.4.13/download"],
+    name = "kasuari-0.4.16.crate",
+    sha256 = "fd8ae6a725ed66ecc523fcafd0d3502c686869b65634a5c7e00eb25464ae1d4a",
+    strip_prefix = "kasuari-0.4.16",
+    urls = ["https://static.crates.io/crates/kasuari/0.4.16/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "kasuari-0.4",
-    srcs = [":kasuari-0.4.13.crate"],
+    srcs = [":kasuari-0.4.16.crate"],
     crate = "kasuari",
-    crate_root = "kasuari-0.4.13.crate/src/lib.rs",
+    crate_root = "kasuari-0.4.16.crate/src/lib.rs",
     edition = "2021",
     features = ["std"],
     metadata = {
         "third-party.metadata": {
             "name": "kasuari",
-            "version": "0.4.13",
+            "version": "0.4.16",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -19291,38 +19548,31 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "keccak-0.1.6.crate",
-    sha256 = "cb26cec98cce3a3d96cbb7bced3c4b16e3d13f27ec56dbd62cbc8f39cfb9d653",
-    strip_prefix = "keccak-0.1.6",
-    urls = ["https://static.crates.io/crates/keccak/0.1.6/download"],
+    name = "keccak-0.2.4.crate",
+    sha256 = "28996985e93b439ec41d932c04b414f8cdfacc0d6b7e98814eee1fe68f1eceb8",
+    strip_prefix = "keccak-0.2.4",
+    urls = ["https://static.crates.io/crates/keccak/0.2.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "keccak-0.1",
-    srcs = [":keccak-0.1.6.crate"],
+    name = "keccak-0.2",
+    srcs = [":keccak-0.2.4.crate"],
     crate = "keccak",
-    crate_root = "keccak-0.1.6.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "keccak-0.2.4.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "keccak",
-            "version": "0.1.6",
+            "version": "0.2.4",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
-    platform = {
-        "linux-arm64": dict(
-            deps = [":cpufeatures-0.2"],
-        ),
-        "macos-arm64": dict(
-            deps = [":cpufeatures-0.2"],
-        ),
-        "windows-msvc-arm64": dict(
-            deps = [":cpufeatures-0.2"],
-        ),
-    },
     visibility = [],
+    deps = [
+        ":cfg-if-1",
+        ":cpufeatures-0.3",
+    ],
 )
 
 shims.http_archive(
@@ -19411,33 +19661,33 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "lalrpop-0.22.2.crate",
-    sha256 = "ba4ebbd48ce411c1d10fb35185f5a51a7bfa3d8b24b4e330d30c9e3a34129501",
-    strip_prefix = "lalrpop-0.22.2",
-    urls = ["https://static.crates.io/crates/lalrpop/0.22.2/download"],
+    name = "lalrpop-0.23.2.crate",
+    sha256 = "6d315a5ee87f679f2e7caead474b08ec8de60de01a08c942248d4e3c2754565d",
+    strip_prefix = "lalrpop-0.23.2",
+    urls = ["https://static.crates.io/crates/lalrpop/0.23.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "lalrpop-0.22",
-    srcs = [":lalrpop-0.22.2.crate"],
+    name = "lalrpop-0.23",
+    srcs = [":lalrpop-0.23.2.crate"],
     crate = "lalrpop",
-    crate_root = "lalrpop-0.22.2.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "lalrpop-0.23.2.crate/src/lib.rs",
+    edition = "2024",
     env = {
         "CARGO_BIN_NAME": "lalrpop",
         "CARGO_CRATE_NAME": "lalrpop",
-        "CARGO_MANIFEST_DIR": "lalrpop-0.22.2.crate",
+        "CARGO_MANIFEST_DIR": "lalrpop-0.23.2.crate",
         "CARGO_PKG_AUTHORS": "Niko Matsakis <niko@alum.mit.edu>",
         "CARGO_PKG_DESCRIPTION": "convenient LR(1) parser generator",
         "CARGO_PKG_HOMEPAGE": "",
         "CARGO_PKG_NAME": "lalrpop",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/lalrpop/lalrpop",
-        "CARGO_PKG_RUST_VERSION": "1.70",
-        "CARGO_PKG_VERSION": "0.22.2",
+        "CARGO_PKG_RUST_VERSION": "1.86",
+        "CARGO_PKG_VERSION": "0.23.2",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "22",
+        "CARGO_PKG_VERSION_MINOR": "23",
         "CARGO_PKG_VERSION_PATCH": "2",
         "CARGO_PKG_VERSION_PRE": "",
     },
@@ -19450,23 +19700,23 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "lalrpop",
-            "version": "0.22.2",
+            "version": "0.23.2",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
     deps = [
         ":ascii-canvas-4",
-        ":bit-set-0.8",
+        ":bit-set-0.11",
         ":ena-0.14",
-        ":itertools-0.14",
-        ":lalrpop-util-0.22",
-        ":petgraph-0.7",
+        ":itertools-0.15",
+        ":lalrpop-util-0.23",
+        ":petgraph-0.8",
         ":pico-args-0.5",
         ":regex-1",
         ":regex-syntax-0.8",
-        ":sha3-0.10",
-        ":string_cache-0.8",
+        ":sha3-0.12",
+        ":string_cache-0.11",
         ":term-1",
         ":unicode-xid-0.2",
         ":walkdir-2",
@@ -19505,38 +19755,73 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "lalrpop-util-0.22.2.crate",
-    sha256 = "b5baa5e9ff84f1aefd264e6869907646538a52147a755d494517a8007fb48733",
-    strip_prefix = "lalrpop-util-0.22.2",
-    urls = ["https://static.crates.io/crates/lalrpop-util/0.22.2/download"],
+    name = "lalrpop-util-0.23.2.crate",
+    sha256 = "364b49d1c98c07972e16fe1346463becc08bcd663da04e6e37ab1bea068dce6a",
+    strip_prefix = "lalrpop-util-0.23.2",
+    urls = ["https://static.crates.io/crates/lalrpop-util/0.23.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "lalrpop-util-0.22",
-    srcs = [":lalrpop-util-0.22.2.crate"],
+    name = "lalrpop-util-0.23",
+    srcs = [":lalrpop-util-0.23.2.crate"],
     crate = "lalrpop_util",
-    crate_root = "lalrpop-util-0.22.2.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "lalrpop-util-0.23.2.crate/src/lib.rs",
+    edition = "2024",
+    env = {
+        "OUT_DIR": "$(location :lalrpop-util-0.23-build-script-run[out_dir])",
+    },
     features = [
         "default",
         "lexer",
-        "regex-automata",
         "std",
         "unicode",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "lalrpop-util",
-            "version": "0.22.2",
+            "version": "0.23.2",
+            "licenses": ["Apache-2.0 OR MIT"],
+        },
+    },
+    rustc_flags = ["@$(location :lalrpop-util-0.23-build-script-run[rustc_flags])"],
+    visibility = [],
+    deps = [":regex-automata-0.4"],
+)
+
+third_party_rust.rust_binary(
+    name = "lalrpop-util-0.23-build-script-build",
+    srcs = [":lalrpop-util-0.23.2.crate"],
+    crate = "build_script_build",
+    crate_root = "lalrpop-util-0.23.2.crate/build.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "lexer",
+        "std",
+        "unicode",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "lalrpop-util",
+            "version": "0.23.2",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
-    deps = [
-        ":regex-automata-0.4",
-        ":rustversion-1",
+)
+
+third_party_rust.buildscript_run(
+    name = "lalrpop-util-0.23-build-script-run",
+    package_name = "lalrpop-util",
+    buildscript_rule = ":lalrpop-util-0.23-build-script-build",
+    features = [
+        "default",
+        "lexer",
+        "std",
+        "unicode",
     ],
+    version = "0.23.2",
 )
 
 shims.alias(
@@ -19546,23 +19831,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "landlock-0.4.7.crate",
-    sha256 = "4cca98e95f35b29d469dade6724c6f96cec9236640f745a0e99b0334ec320ab1",
-    strip_prefix = "landlock-0.4.7",
-    urls = ["https://static.crates.io/crates/landlock/0.4.7/download"],
+    name = "landlock-0.4.8.crate",
+    sha256 = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087",
+    strip_prefix = "landlock-0.4.8",
+    urls = ["https://static.crates.io/crates/landlock/0.4.8/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "landlock-0.4",
-    srcs = [":landlock-0.4.7.crate"],
+    srcs = [":landlock-0.4.8.crate"],
     crate = "landlock",
-    crate_root = "landlock-0.4.7.crate/src/lib.rs",
+    crate_root = "landlock-0.4.8.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "landlock",
-            "version": "0.4.7",
+            "version": "0.4.8",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -19629,18 +19914,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "libc-0.2.191.crate",
-    sha256 = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
-    strip_prefix = "libc-0.2.191",
-    urls = ["https://static.crates.io/crates/libc/0.2.191/download"],
+    name = "libc-0.2.192.crate",
+    sha256 = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308",
+    strip_prefix = "libc-0.2.192",
+    urls = ["https://static.crates.io/crates/libc/0.2.192/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "libc-0.2",
-    srcs = [":libc-0.2.191.crate"],
+    srcs = [":libc-0.2.192.crate"],
     crate = "libc",
-    crate_root = "libc-0.2.191.crate/src/lib.rs",
+    crate_root = "libc-0.2.192.crate/src/lib.rs",
     edition = "2021",
     env = {
         "OUT_DIR": "$(location :libc-0.2-build-script-run[out_dir])",
@@ -19652,7 +19937,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "libc",
-            "version": "0.2.191",
+            "version": "0.2.192",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -19676,9 +19961,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "libc-0.2-build-script-build",
-    srcs = [":libc-0.2.191.crate"],
+    srcs = [":libc-0.2.192.crate"],
     crate = "build_script_build",
-    crate_root = "libc-0.2.191.crate/build.rs",
+    crate_root = "libc-0.2.192.crate/build.rs",
     edition = "2021",
     features = [
         "default",
@@ -19687,7 +19972,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "libc",
-            "version": "0.2.191",
+            "version": "0.2.192",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -19730,7 +20015,7 @@ third_party_rust.buildscript_run(
             features = ["extra_traits"],
         ),
     },
-    version = "0.2.191",
+    version = "0.2.192",
 )
 
 shims.http_archive(
@@ -19799,23 +20084,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "line-clipping-0.3.8.crate",
-    sha256 = "e752191d037c44ad111a8caa762921926658402f01cc1253f7bef2020ece4f5e",
-    strip_prefix = "line-clipping-0.3.8",
-    urls = ["https://static.crates.io/crates/line-clipping/0.3.8/download"],
+    name = "line-clipping-0.3.9.crate",
+    sha256 = "fc96128f24bfc91dd8b688b86038d5d1807b8105cce0a7291ca16e0d755885a5",
+    strip_prefix = "line-clipping-0.3.9",
+    urls = ["https://static.crates.io/crates/line-clipping/0.3.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "line-clipping-0.3",
-    srcs = [":line-clipping-0.3.8.crate"],
+    srcs = [":line-clipping-0.3.9.crate"],
     crate = "line_clipping",
-    crate_root = "line-clipping-0.3.8.crate/src/lib.rs",
+    crate_root = "line-clipping-0.3.9.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "line-clipping",
-            "version": "0.3.8",
+            "version": "0.3.9",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -20004,23 +20289,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "litrs-1.0.1.crate",
-    sha256 = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70",
-    strip_prefix = "litrs-1.0.1",
-    urls = ["https://static.crates.io/crates/litrs/1.0.1/download"],
+    name = "litrs-1.1.0.crate",
+    sha256 = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175",
+    strip_prefix = "litrs-1.1.0",
+    urls = ["https://static.crates.io/crates/litrs/1.1.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "litrs-1",
-    srcs = [":litrs-1.0.1.crate"],
+    srcs = [":litrs-1.1.0.crate"],
     crate = "litrs",
-    crate_root = "litrs-1.0.1.crate/src/lib.rs",
+    crate_root = "litrs-1.1.0.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "litrs",
-            "version": "1.0.1",
+            "version": "1.1.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -20049,6 +20334,35 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "lock_api",
             "version": "0.4.14",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [":scopeguard-1"],
+)
+
+shims.http_archive(
+    name = "lock_api-0.5.0.crate",
+    sha256 = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af",
+    strip_prefix = "lock_api-0.5.0",
+    urls = ["https://static.crates.io/crates/lock_api/0.5.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "lock_api-0.5",
+    srcs = [":lock_api-0.5.0.crate"],
+    crate = "lock_api",
+    crate_root = "lock_api-0.5.0.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "atomic_usize",
+        "default",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "lock_api",
+            "version": "0.5.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -20152,18 +20466,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "logos-0.16.1.crate",
-    sha256 = "eb2c55a318a87600ea870ff8c2012148b44bf18b74fad48d0f835c38c7d07c5f",
-    strip_prefix = "logos-0.16.1",
-    urls = ["https://static.crates.io/crates/logos/0.16.1/download"],
+    name = "logos-0.16.2.crate",
+    sha256 = "43aa7fd33c3475f72ae40d32be4e4b317123328ccd0d82bc6e5d201255b43a2b",
+    strip_prefix = "logos-0.16.2",
+    urls = ["https://static.crates.io/crates/logos/0.16.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "logos-0.16",
-    srcs = [":logos-0.16.1.crate"],
+    srcs = [":logos-0.16.2.crate"],
     crate = "logos",
-    crate_root = "logos-0.16.1.crate/src/lib.rs",
+    crate_root = "logos-0.16.2.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -20174,7 +20488,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "logos",
-            "version": "0.16.1",
+            "version": "0.16.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -20217,23 +20531,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "logos-codegen-0.16.1.crate",
-    sha256 = "58b3ffaa284e1350d017a57d04ada118c4583cf260c8fb01e0fe28a2e9cf8970",
-    strip_prefix = "logos-codegen-0.16.1",
-    urls = ["https://static.crates.io/crates/logos-codegen/0.16.1/download"],
+    name = "logos-codegen-0.16.2.crate",
+    sha256 = "5b90b35c1a21797fd0906d863686fb868f7320207e4181c0806ed35492a8524a",
+    strip_prefix = "logos-codegen-0.16.2",
+    urls = ["https://static.crates.io/crates/logos-codegen/0.16.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "logos-codegen-0.16",
-    srcs = [":logos-codegen-0.16.1.crate"],
+    srcs = [":logos-codegen-0.16.2.crate"],
     crate = "logos_codegen",
-    crate_root = "logos-codegen-0.16.1.crate/src/lib.rs",
+    crate_root = "logos-codegen-0.16.2.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "logos-codegen",
-            "version": "0.16.1",
+            "version": "0.16.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -20245,7 +20559,7 @@ third_party_rust.rust_library(
         ":quote-1",
         ":regex-automata-0.4",
         ":regex-syntax-0.8",
-        ":syn-2",
+        ":syn-3",
     ],
 )
 
@@ -20309,23 +20623,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "logos-derive-0.16.1.crate",
-    sha256 = "52d3a9855747c17eaf4383823f135220716ab49bea5fbea7dd42cc9a92f8aa31",
-    strip_prefix = "logos-derive-0.16.1",
-    urls = ["https://static.crates.io/crates/logos-derive/0.16.1/download"],
+    name = "logos-derive-0.16.2.crate",
+    sha256 = "8b915f4c80ef3d8d1108ceb52f698129f02f7d9c1b30b82b2c57b7aa391b4735",
+    strip_prefix = "logos-derive-0.16.2",
+    urls = ["https://static.crates.io/crates/logos-derive/0.16.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "logos-derive-0.16",
-    srcs = [":logos-derive-0.16.1.crate"],
+    srcs = [":logos-derive-0.16.2.crate"],
     crate = "logos_derive",
-    crate_root = "logos-derive-0.16.1.crate/src/lib.rs",
+    crate_root = "logos-derive-0.16.2.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "logos-derive",
-            "version": "0.16.1",
+            "version": "0.16.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -20388,18 +20702,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "lru-0.19.2.crate",
-    sha256 = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba",
-    strip_prefix = "lru-0.19.2",
-    urls = ["https://static.crates.io/crates/lru/0.19.2/download"],
+    name = "lru-0.19.3.crate",
+    sha256 = "a73e2c2d89a95379363dcc3c623d9775d3b198f7c381291b665d6976a3828b8a",
+    strip_prefix = "lru-0.19.3",
+    urls = ["https://static.crates.io/crates/lru/0.19.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "lru-0.19",
-    srcs = [":lru-0.19.2.crate"],
+    srcs = [":lru-0.19.3.crate"],
     crate = "lru",
-    crate_root = "lru-0.19.2.crate/src/lib.rs",
+    crate_root = "lru-0.19.3.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -20408,7 +20722,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "lru",
-            "version": "0.19.2",
+            "version": "0.19.3",
             "licenses": ["MIT"],
         },
     },
@@ -20777,18 +21091,18 @@ third_party_rust.cxx_library(
 )
 
 shims.http_archive(
-    name = "lz4_flex-0.13.1.crate",
-    sha256 = "7ef0d4ed8669f8f8826eb00dc878084aa8f253506c4fd5e8f58f5bce72ddb97e",
-    strip_prefix = "lz4_flex-0.13.1",
-    urls = ["https://static.crates.io/crates/lz4_flex/0.13.1/download"],
+    name = "lz4_flex-0.13.2.crate",
+    sha256 = "6a027efd2ad3c4dbb4123b5c018e3efbe7f6236da7c7612f122dad030f5d2de5",
+    strip_prefix = "lz4_flex-0.13.2",
+    urls = ["https://static.crates.io/crates/lz4_flex/0.13.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "lz4_flex-0.13",
-    srcs = [":lz4_flex-0.13.1.crate"],
+    srcs = [":lz4_flex-0.13.2.crate"],
     crate = "lz4_flex",
-    crate_root = "lz4_flex-0.13.1.crate/src/lib.rs",
+    crate_root = "lz4_flex-0.13.2.crate/src/lib.rs",
     edition = "2021",
     features = [
         "checked-decode",
@@ -20801,7 +21115,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "lz4_flex",
-            "version": "0.13.1",
+            "version": "0.13.2",
             "licenses": ["MIT"],
         },
     },
@@ -20838,38 +21152,38 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "mac_address-1.2.1.crate",
-    sha256 = "f3d0581a75c45969c63afd2bb87b1d8b25cfcc556c7a918cf9bb13b0fe8d2381",
-    strip_prefix = "mac_address-1.2.1",
-    urls = ["https://static.crates.io/crates/mac_address/1.2.1/download"],
+    name = "mac_address-1.2.2.crate",
+    sha256 = "dc044e573034e3d1f65e0fcee4467a6dc5720951cdb7ac2d16a32301ca9b4a29",
+    strip_prefix = "mac_address-1.2.2",
+    urls = ["https://static.crates.io/crates/mac_address/1.2.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "mac_address-1",
-    srcs = [":mac_address-1.2.1.crate"],
+    srcs = [":mac_address-1.2.2.crate"],
     crate = "mac_address",
-    crate_root = "mac_address-1.2.1.crate/src/lib.rs",
+    crate_root = "mac_address-1.2.2.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "mac_address",
-            "version": "1.2.1",
+            "version": "1.2.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     platform = {
         "linux-arm64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "linux-x86_64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "macos-arm64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "macos-x86_64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "windows-gnu": dict(
             deps = [":windows-sys-0.61"],
@@ -20882,6 +21196,73 @@ third_party_rust.rust_library(
         ),
     },
     visibility = [],
+)
+
+shims.http_archive(
+    name = "manyhow-0.14.1.crate",
+    sha256 = "f1704b073316272a6785b70599f91f73b49022c2e290b065591ee6b9109ed8c7",
+    strip_prefix = "manyhow-0.14.1",
+    urls = ["https://static.crates.io/crates/manyhow/0.14.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "manyhow-0.14",
+    srcs = [":manyhow-0.14.1.crate"],
+    crate = "manyhow",
+    crate_root = "manyhow-0.14.1.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "macros",
+        "syn",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "manyhow",
+            "version": "0.14.1",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    named_deps = {
+        "macros": ":manyhow-macros-0.14",
+    },
+    visibility = [],
+    deps = [
+        ":proc-macro2-1",
+        ":quote-1",
+        ":syn-3",
+    ],
+)
+
+shims.http_archive(
+    name = "manyhow-macros-0.14.1.crate",
+    sha256 = "31601db71f1f5fb6f831a18aa3052d13a62528ee4f2cba7e8c9a5e258d953725",
+    strip_prefix = "manyhow-macros-0.14.1",
+    urls = ["https://static.crates.io/crates/manyhow-macros/0.14.1/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "manyhow-macros-0.14",
+    srcs = [":manyhow-macros-0.14.1.crate"],
+    crate = "manyhow_macros",
+    crate_root = "manyhow-macros-0.14.1.crate/src/lib.rs",
+    edition = "2021",
+    metadata = {
+        "third-party.metadata": {
+            "name": "manyhow-macros",
+            "version": "0.14.1",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    proc_macro = True,
+    visibility = [],
+    deps = [
+        ":proc-macro-utils-0.10",
+        ":proc-macro2-1",
+        ":quote-1",
+    ],
 )
 
 shims.http_archive(
@@ -21026,18 +21407,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "memchr-2.8.3.crate",
-    sha256 = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98",
-    strip_prefix = "memchr-2.8.3",
-    urls = ["https://static.crates.io/crates/memchr/2.8.3/download"],
+    name = "memchr-2.8.4.crate",
+    sha256 = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36",
+    strip_prefix = "memchr-2.8.4",
+    urls = ["https://static.crates.io/crates/memchr/2.8.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "memchr-2",
-    srcs = [":memchr-2.8.3.crate"],
+    srcs = [":memchr-2.8.4.crate"],
     crate = "memchr",
-    crate_root = "memchr-2.8.3.crate/src/lib.rs",
+    crate_root = "memchr-2.8.4.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -21047,7 +21428,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "memchr",
-            "version": "2.8.3",
+            "version": "2.8.4",
             "licenses": ["Unlicense OR MIT"],
         },
     },
@@ -21318,18 +21699,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "metrique-0.1.33.crate",
-    sha256 = "2d73091a31175e903e78e876a246659bd2b2c8e2bd87b7b29bfc9ce2ad337015",
-    strip_prefix = "metrique-0.1.33",
-    urls = ["https://static.crates.io/crates/metrique/0.1.33/download"],
+    name = "metrique-0.1.34.crate",
+    sha256 = "175b7bbf3ee915da1ac245e08615e7548d285d67f2e5113a9d1910cf7b1c5599",
+    strip_prefix = "metrique-0.1.34",
+    urls = ["https://static.crates.io/crates/metrique/0.1.34/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "metrique-0.1",
-    srcs = [":metrique-0.1.33.crate"],
+    srcs = [":metrique-0.1.34.crate"],
     crate = "metrique",
-    crate_root = "metrique-0.1.33.crate/src/lib.rs",
+    crate_root = "metrique-0.1.34.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -21338,7 +21719,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "metrique",
-            "version": "0.1.33",
+            "version": "0.1.34",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -21352,29 +21733,30 @@ third_party_rust.rust_library(
         ":metrique-writer-0.1",
         ":metrique-writer-core-0.1",
         ":metrique-writer-macro-0.1",
+        ":pin-project-lite-0.2",
         ":ryu-1",
         ":tokio-1",
     ],
 )
 
 shims.http_archive(
-    name = "metrique-core-0.1.24.crate",
-    sha256 = "ef48bd0b3616269daf647473b43a5a832db438392a2956c3a928ff859f9d2dac",
-    strip_prefix = "metrique-core-0.1.24",
-    urls = ["https://static.crates.io/crates/metrique-core/0.1.24/download"],
+    name = "metrique-core-0.1.25.crate",
+    sha256 = "d83f06c3376a43d928f31ac8c9ed03a4fcdade2bc63b4816be86e9397e902f55",
+    strip_prefix = "metrique-core-0.1.25",
+    urls = ["https://static.crates.io/crates/metrique-core/0.1.25/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "metrique-core-0.1",
-    srcs = [":metrique-core-0.1.24.crate"],
+    srcs = [":metrique-core-0.1.25.crate"],
     crate = "metrique_core",
-    crate_root = "metrique-core-0.1.24.crate/src/lib.rs",
+    crate_root = "metrique-core-0.1.25.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "metrique-core",
-            "version": "0.1.24",
+            "version": "0.1.25",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -21386,23 +21768,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "metrique-macro-0.1.24.crate",
-    sha256 = "2c35873982fe77f6876b701e095058785491bb415eb6bdcfc5b0b291ead76099",
-    strip_prefix = "metrique-macro-0.1.24",
-    urls = ["https://static.crates.io/crates/metrique-macro/0.1.24/download"],
+    name = "metrique-macro-0.1.25.crate",
+    sha256 = "7c2d8ad7a16792f421fd39260b6224438bfda4f3755be639c45515cc8a245ff2",
+    strip_prefix = "metrique-macro-0.1.25",
+    urls = ["https://static.crates.io/crates/metrique-macro/0.1.25/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "metrique-macro-0.1",
-    srcs = [":metrique-macro-0.1.24.crate"],
+    srcs = [":metrique-macro-0.1.25.crate"],
     crate = "metrique_macro",
-    crate_root = "metrique-macro-0.1.24.crate/src/lib.rs",
+    crate_root = "metrique-macro-0.1.25.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "metrique-macro",
-            "version": "0.1.24",
+            "version": "0.1.25",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -21418,23 +21800,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "metrique-service-metrics-0.1.24.crate",
-    sha256 = "2f3174803bacaeaa025a7b8ff998b415892d0bd0272d4694cb22ee55f93ee027",
-    strip_prefix = "metrique-service-metrics-0.1.24",
-    urls = ["https://static.crates.io/crates/metrique-service-metrics/0.1.24/download"],
+    name = "metrique-service-metrics-0.1.25.crate",
+    sha256 = "2636d8406b613eb1b16486babca1c4c669d790c6854f2943370a334dd5c23a7b",
+    strip_prefix = "metrique-service-metrics-0.1.25",
+    urls = ["https://static.crates.io/crates/metrique-service-metrics/0.1.25/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "metrique-service-metrics-0.1",
-    srcs = [":metrique-service-metrics-0.1.24.crate"],
+    srcs = [":metrique-service-metrics-0.1.25.crate"],
     crate = "metrique_service_metrics",
-    crate_root = "metrique-service-metrics-0.1.24.crate/src/lib.rs",
+    crate_root = "metrique-service-metrics-0.1.25.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "metrique-service-metrics",
-            "version": "0.1.24",
+            "version": "0.1.25",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -21443,24 +21825,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "metrique-timesource-0.1.10.crate",
-    sha256 = "2faca4e4480069ff02b1763b3b79f5cec7e8628e24d9dc5b6073f53d2577a4d9",
-    strip_prefix = "metrique-timesource-0.1.10",
-    urls = ["https://static.crates.io/crates/metrique-timesource/0.1.10/download"],
+    name = "metrique-timesource-0.1.11.crate",
+    sha256 = "76b97ea03148eab45cc5fefc775a1c7eb874f1d01cda4eadb50567b4c2dc1004",
+    strip_prefix = "metrique-timesource-0.1.11",
+    urls = ["https://static.crates.io/crates/metrique-timesource/0.1.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "metrique-timesource-0.1",
-    srcs = [":metrique-timesource-0.1.10.crate"],
+    srcs = [":metrique-timesource-0.1.11.crate"],
     crate = "metrique_timesource",
-    crate_root = "metrique-timesource-0.1.10.crate/src/lib.rs",
+    crate_root = "metrique-timesource-0.1.11.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "metrique-timesource",
-            "version": "0.1.10",
+            "version": "0.1.11",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -21468,18 +21850,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "metrique-writer-0.1.29.crate",
-    sha256 = "d3b3d251bde7a2ef3cb27371d41751770191041ffe56f6ac22d2fa30ca99e68b",
-    strip_prefix = "metrique-writer-0.1.29",
-    urls = ["https://static.crates.io/crates/metrique-writer/0.1.29/download"],
+    name = "metrique-writer-0.1.30.crate",
+    sha256 = "d8d2d66aaa527cfe55cd2b26e81c69154e65f7e4588e0056ebdf1c6539abe8d3",
+    strip_prefix = "metrique-writer-0.1.30",
+    urls = ["https://static.crates.io/crates/metrique-writer/0.1.30/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "metrique-writer-0.1",
-    srcs = [":metrique-writer-0.1.29.crate"],
+    srcs = [":metrique-writer-0.1.30.crate"],
     crate = "metrique_writer",
-    crate_root = "metrique-writer-0.1.29.crate/src/lib.rs",
+    crate_root = "metrique-writer-0.1.30.crate/src/lib.rs",
     edition = "2024",
     features = [
         "background-queue",
@@ -21489,7 +21871,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "metrique-writer",
-            "version": "0.1.29",
+            "version": "0.1.30",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -21514,24 +21896,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "metrique-writer-core-0.1.22.crate",
-    sha256 = "5e253373268b34ae3f1b0e0348dd56fd0924f45ea49b086913e18d273ee03098",
-    strip_prefix = "metrique-writer-core-0.1.22",
-    urls = ["https://static.crates.io/crates/metrique-writer-core/0.1.22/download"],
+    name = "metrique-writer-core-0.1.23.crate",
+    sha256 = "2d4f27821aae2142961a971442fe8335cf1ee1ed13119b26d684461a33894f4a",
+    strip_prefix = "metrique-writer-core-0.1.23",
+    urls = ["https://static.crates.io/crates/metrique-writer-core/0.1.23/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "metrique-writer-core-0.1",
-    srcs = [":metrique-writer-core-0.1.22.crate"],
+    srcs = [":metrique-writer-core-0.1.23.crate"],
     crate = "metrique_writer_core",
-    crate_root = "metrique-writer-core-0.1.22.crate/src/lib.rs",
+    crate_root = "metrique-writer-core-0.1.23.crate/src/lib.rs",
     edition = "2024",
     features = ["serde"],
     metadata = {
         "third-party.metadata": {
             "name": "metrique-writer-core",
-            "version": "0.1.22",
+            "version": "0.1.23",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -21547,23 +21929,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "metrique-writer-macro-0.1.12.crate",
-    sha256 = "4f0c50a61ecf0e0afd1778768ccb662ae5aa759b7ff15748003a4a920d61ff51",
-    strip_prefix = "metrique-writer-macro-0.1.12",
-    urls = ["https://static.crates.io/crates/metrique-writer-macro/0.1.12/download"],
+    name = "metrique-writer-macro-0.1.13.crate",
+    sha256 = "0fa66219265e71e292a81edf7ae893b2605c8d85747e79653d93a303811580d0",
+    strip_prefix = "metrique-writer-macro-0.1.13",
+    urls = ["https://static.crates.io/crates/metrique-writer-macro/0.1.13/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "metrique-writer-macro-0.1",
-    srcs = [":metrique-writer-macro-0.1.12.crate"],
+    srcs = [":metrique-writer-macro-0.1.13.crate"],
     crate = "metrique_writer_macro",
-    crate_root = "metrique-writer-macro-0.1.12.crate/src/lib.rs",
+    crate_root = "metrique-writer-macro-0.1.13.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "metrique-writer-macro",
-            "version": "0.1.12",
+            "version": "0.1.13",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -21779,18 +22161,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "mio-1.2.4.crate",
-    sha256 = "1788edb87fdc09c7e26304471e2f5be8cdefb1b6930d6e3985fc02ff53bf86ee",
-    strip_prefix = "mio-1.2.4",
-    urls = ["https://static.crates.io/crates/mio/1.2.4/download"],
+    name = "mio-1.2.6.crate",
+    sha256 = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b",
+    strip_prefix = "mio-1.2.6",
+    urls = ["https://static.crates.io/crates/mio/1.2.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "mio-1",
-    srcs = [":mio-1.2.4.crate"],
+    srcs = [":mio-1.2.6.crate"],
     crate = "mio",
-    crate_root = "mio-1.2.4.crate/src/lib.rs",
+    crate_root = "mio-1.2.6.crate/src/lib.rs",
     edition = "2021",
     features = [
         "net",
@@ -21800,7 +22182,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "mio",
-            "version": "1.2.4",
+            "version": "1.2.6",
             "licenses": ["MIT"],
         },
     },
@@ -21937,30 +22319,32 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "n0-dns-resolver-0.1.0.crate",
-    sha256 = "535c99c9a786bee714155d2ee4fc2477405c2c43536e1bc6a51de09a0d1448f7",
-    strip_prefix = "n0-dns-resolver-0.1.0",
-    urls = ["https://static.crates.io/crates/n0-dns-resolver/0.1.0/download"],
+    name = "n0-dns-resolver-0.1.2.crate",
+    sha256 = "bab01a5201f728edcdbd7cd33120f0e71367d34025074396b836f8a76080c33a",
+    strip_prefix = "n0-dns-resolver-0.1.2",
+    urls = ["https://static.crates.io/crates/n0-dns-resolver/0.1.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "n0-dns-resolver-0.1",
-    srcs = [":n0-dns-resolver-0.1.0.crate"],
+    srcs = [":n0-dns-resolver-0.1.2.crate"],
     crate = "n0_dns_resolver",
-    crate_root = "n0-dns-resolver-0.1.0.crate/src/lib.rs",
+    crate_root = "n0-dns-resolver-0.1.2.crate/src/lib.rs",
     edition = "2024",
     env = {
         "OUT_DIR": "$(location :n0-dns-resolver-0.1-build-script-run[out_dir])",
     },
     features = [
         "transport-https",
+        "transport-https-http1",
+        "transport-https-http2",
         "transport-tls",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "n0-dns-resolver",
-            "version": "0.1.0",
+            "version": "0.1.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -21992,7 +22376,7 @@ third_party_rust.rust_library(
         ":reqwest-0.13",
         ":rustc-hash-2",
         ":rustls-0.23",
-        ":simple-dns-0.12",
+        ":simple-dns-0.13",
         ":tokio-1",
         ":tokio-rustls-0.26",
         ":tracing-0.1",
@@ -22002,18 +22386,20 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "n0-dns-resolver-0.1-build-script-build",
-    srcs = [":n0-dns-resolver-0.1.0.crate"],
+    srcs = [":n0-dns-resolver-0.1.2.crate"],
     crate = "build_script_build",
-    crate_root = "n0-dns-resolver-0.1.0.crate/build.rs",
+    crate_root = "n0-dns-resolver-0.1.2.crate/build.rs",
     edition = "2024",
     features = [
         "transport-https",
+        "transport-https-http1",
+        "transport-https-http2",
         "transport-tls",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "n0-dns-resolver",
-            "version": "0.1.0",
+            "version": "0.1.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -22026,9 +22412,11 @@ third_party_rust.buildscript_run(
     buildscript_rule = ":n0-dns-resolver-0.1-build-script-build",
     features = [
         "transport-https",
+        "transport-https-http1",
+        "transport-https-http2",
         "transport-tls",
     ],
-    version = "0.1.0",
+    version = "0.1.2",
 )
 
 shims.http_archive(
@@ -22897,21 +23285,93 @@ third_party_rust.buildscript_run(
 )
 
 shims.http_archive(
-    name = "nix-0.31.3.crate",
-    sha256 = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d",
-    strip_prefix = "nix-0.31.3",
-    urls = ["https://static.crates.io/crates/nix/0.31.3/download"],
+    name = "nix-0.31.4.crate",
+    sha256 = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7",
+    strip_prefix = "nix-0.31.4",
+    urls = ["https://static.crates.io/crates/nix/0.31.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "nix-0.31",
-    srcs = [":nix-0.31.3.crate"],
+    srcs = [":nix-0.31.4.crate"],
     crate = "nix",
-    crate_root = "nix-0.31.3.crate/src/lib.rs",
+    crate_root = "nix-0.31.4.crate/src/lib.rs",
     edition = "2021",
     env = {
         "OUT_DIR": "$(location :nix-0.31-build-script-run[out_dir])",
+    },
+    features = [
+        "default",
+        "process",
+        "signal",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "nix",
+            "version": "0.31.4",
+            "licenses": ["MIT"],
+        },
+    },
+    rustc_flags = ["@$(location :nix-0.31-build-script-run[rustc_flags])"],
+    visibility = [],
+    deps = [
+        ":bitflags-2",
+        ":cfg-if-1",
+        ":libc-0.2",
+    ],
+)
+
+third_party_rust.rust_binary(
+    name = "nix-0.31-build-script-build",
+    srcs = [":nix-0.31.4.crate"],
+    crate = "build_script_build",
+    crate_root = "nix-0.31.4.crate/build.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "process",
+        "signal",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "nix",
+            "version": "0.31.4",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":cfg_aliases-0.2"],
+)
+
+third_party_rust.buildscript_run(
+    name = "nix-0.31-build-script-run",
+    package_name = "nix",
+    buildscript_rule = ":nix-0.31-build-script-build",
+    features = [
+        "default",
+        "process",
+        "signal",
+    ],
+    version = "0.31.4",
+)
+
+shims.http_archive(
+    name = "nix-0.32.0.crate",
+    sha256 = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc",
+    strip_prefix = "nix-0.32.0",
+    urls = ["https://static.crates.io/crates/nix/0.32.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "nix-0.32",
+    srcs = [":nix-0.32.0.crate"],
+    crate = "nix",
+    crate_root = "nix-0.32.0.crate/src/lib.rs",
+    edition = "2021",
+    env = {
+        "OUT_DIR": "$(location :nix-0.32-build-script-run[out_dir])",
     },
     features = [
         "default",
@@ -22924,7 +23384,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "nix",
-            "version": "0.31.3",
+            "version": "0.32.0",
             "licenses": ["MIT"],
         },
     },
@@ -22936,7 +23396,7 @@ third_party_rust.rust_library(
             features = ["fs"],
         ),
     },
-    rustc_flags = ["@$(location :nix-0.31-build-script-run[rustc_flags])"],
+    rustc_flags = ["@$(location :nix-0.32-build-script-run[rustc_flags])"],
     visibility = [],
     deps = [
         ":bitflags-2",
@@ -22947,10 +23407,10 @@ third_party_rust.rust_library(
 )
 
 third_party_rust.rust_binary(
-    name = "nix-0.31-build-script-build",
-    srcs = [":nix-0.31.3.crate"],
+    name = "nix-0.32-build-script-build",
+    srcs = [":nix-0.32.0.crate"],
     crate = "build_script_build",
-    crate_root = "nix-0.31.3.crate/build.rs",
+    crate_root = "nix-0.32.0.crate/build.rs",
     edition = "2021",
     features = [
         "default",
@@ -22963,7 +23423,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "nix",
-            "version": "0.31.3",
+            "version": "0.32.0",
             "licenses": ["MIT"],
         },
     },
@@ -22980,9 +23440,9 @@ third_party_rust.rust_binary(
 )
 
 third_party_rust.buildscript_run(
-    name = "nix-0.31-build-script-run",
+    name = "nix-0.32-build-script-run",
     package_name = "nix",
-    buildscript_rule = ":nix-0.31-build-script-build",
+    buildscript_rule = ":nix-0.32-build-script-build",
     features = [
         "default",
         "memoffset",
@@ -22999,7 +23459,7 @@ third_party_rust.buildscript_run(
             features = ["fs"],
         ),
     },
-    version = "0.31.3",
+    version = "0.32.0",
 )
 
 shims.http_archive(
@@ -23418,23 +23878,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "notify-types-2.2.0.crate",
-    sha256 = "0a437a9308232ce794b1e7fdf540d38ea37efc3c73492640c13b4c8568b8f108",
-    strip_prefix = "notify-types-2.2.0",
-    urls = ["https://static.crates.io/crates/notify-types/2.2.0/download"],
+    name = "notify-types-2.3.1.crate",
+    sha256 = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f",
+    strip_prefix = "notify-types-2.3.1",
+    urls = ["https://static.crates.io/crates/notify-types/2.3.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "notify-types-2",
-    srcs = [":notify-types-2.2.0.crate"],
+    srcs = [":notify-types-2.3.1.crate"],
     crate = "notify_types",
-    crate_root = "notify-types-2.2.0.crate/src/lib.rs",
+    crate_root = "notify-types-2.3.1.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "notify-types",
-            "version": "2.2.0",
+            "version": "2.3.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -23884,18 +24344,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "num_enum-0.7.6.crate",
-    sha256 = "5d0bca838442ec211fa11de3a8b0e0e8f3a4522575b5c4c06ed722e005036f26",
-    strip_prefix = "num_enum-0.7.6",
-    urls = ["https://static.crates.io/crates/num_enum/0.7.6/download"],
+    name = "num_enum-0.7.7.crate",
+    sha256 = "3366ff2f9d8e9a371fafcbf03e1b747312f1f0cbdb188bfab2dd17e97f825a24",
+    strip_prefix = "num_enum-0.7.7",
+    urls = ["https://static.crates.io/crates/num_enum/0.7.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "num_enum-0.7",
-    srcs = [":num_enum-0.7.6.crate"],
+    srcs = [":num_enum-0.7.7.crate"],
     crate = "num_enum",
-    crate_root = "num_enum-0.7.6.crate/src/lib.rs",
+    crate_root = "num_enum-0.7.7.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -23904,7 +24364,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "num_enum",
-            "version": "0.7.6",
+            "version": "0.7.7",
             "licenses": ["BSD-3-Clause OR MIT OR Apache-2.0"],
         },
     },
@@ -23916,18 +24376,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "num_enum_derive-0.7.6.crate",
-    sha256 = "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8",
-    strip_prefix = "num_enum_derive-0.7.6",
-    urls = ["https://static.crates.io/crates/num_enum_derive/0.7.6/download"],
+    name = "num_enum_derive-0.7.7.crate",
+    sha256 = "b91242475ccaa0ffebbaf838d3d463cb942504f3300d4db21288b8b9adefea68",
+    strip_prefix = "num_enum_derive-0.7.7",
+    urls = ["https://static.crates.io/crates/num_enum_derive/0.7.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "num_enum_derive-0.7",
-    srcs = [":num_enum_derive-0.7.6.crate"],
+    srcs = [":num_enum_derive-0.7.7.crate"],
     crate = "num_enum_derive",
-    crate_root = "num_enum_derive-0.7.6.crate/src/lib.rs",
+    crate_root = "num_enum_derive-0.7.7.crate/src/lib.rs",
     edition = "2021",
     features = [
         "proc-macro-crate",
@@ -23936,7 +24396,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "num_enum_derive",
-            "version": "0.7.6",
+            "version": "0.7.7",
             "licenses": ["BSD-3-Clause OR MIT OR Apache-2.0"],
         },
     },
@@ -23946,7 +24406,7 @@ third_party_rust.rust_library(
         ":proc-macro-crate-3",
         ":proc-macro2-1",
         ":quote-1",
-        ":syn-2",
+        ":syn-3",
     ],
 )
 
@@ -24995,34 +25455,34 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "object_store-0.14.2.crate",
-    sha256 = "f1796bc93603f78c5760a69f2d58badc9618d22adade0a95385bb2adbae4eb94",
-    strip_prefix = "object_store-0.14.2",
-    urls = ["https://static.crates.io/crates/object_store/0.14.2/download"],
+    name = "object_store-0.14.3.crate",
+    sha256 = "051c2a7c924939feca727590c50b06d1dbe6cd3842f017c5229980cfabbf9c89",
+    strip_prefix = "object_store-0.14.3",
+    urls = ["https://static.crates.io/crates/object_store/0.14.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "object_store-0.14",
-    srcs = [":object_store-0.14.2.crate"],
+    srcs = [":object_store-0.14.3.crate"],
     crate = "object_store",
-    crate_root = "object_store-0.14.2.crate/src/lib.rs",
+    crate_root = "object_store-0.14.3.crate/src/lib.rs",
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "object_store",
         "CARGO_CRATE_NAME": "object_store",
-        "CARGO_MANIFEST_DIR": "object_store-0.14.2.crate",
+        "CARGO_MANIFEST_DIR": "object_store-0.14.3.crate",
         "CARGO_PKG_AUTHORS": "",
         "CARGO_PKG_DESCRIPTION": "A generic object store interface for uniformly interacting with AWS S3, Google Cloud Storage, Azure Blob Storage and local files.",
         "CARGO_PKG_HOMEPAGE": "",
         "CARGO_PKG_NAME": "object_store",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/apache/arrow-rs-object-store",
-        "CARGO_PKG_RUST_VERSION": "1.85",
-        "CARGO_PKG_VERSION": "0.14.2",
+        "CARGO_PKG_RUST_VERSION": "1.95",
+        "CARGO_PKG_VERSION": "0.14.3",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "14",
-        "CARGO_PKG_VERSION_PATCH": "2",
+        "CARGO_PKG_VERSION_PATCH": "3",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -25036,31 +25496,31 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "object_store",
-            "version": "0.14.2",
+            "version": "0.14.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     platform = {
         "linux-arm64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "linux-x86_64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "macos-arm64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "macos-x86_64": dict(
-            deps = [":nix-0.31"],
+            deps = [":nix-0.32"],
         ),
         "windows-gnu": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
     },
     visibility = [],
@@ -25071,9 +25531,8 @@ third_party_rust.rust_library(
         ":futures-core-0.3",
         ":futures-util-0.3",
         ":http-1",
-        ":humantime-2",
         ":itertools-0.15",
-        ":parking_lot-0.12",
+        ":parking_lot-0.13",
         ":percent-encoding-2",
         ":thiserror-2",
         ":tokio-1",
@@ -25242,18 +25701,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "openssl-0.10.82.crate",
-    sha256 = "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2",
-    strip_prefix = "openssl-0.10.82",
-    urls = ["https://static.crates.io/crates/openssl/0.10.82/download"],
+    name = "openssl-0.10.83.crate",
+    sha256 = "5afbb421262f92493420c49d81f59a59357241666f42859ed77403785685df51",
+    strip_prefix = "openssl-0.10.83",
+    urls = ["https://static.crates.io/crates/openssl/0.10.83/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "openssl-0.10",
-    srcs = [":openssl-0.10.82.crate"],
+    srcs = [":openssl-0.10.83.crate"],
     crate = "openssl",
-    crate_root = "openssl-0.10.82.crate/src/lib.rs",
+    crate_root = "openssl-0.10.83.crate/src/lib.rs",
     edition = "2021",
     features = [
         "bindgen",
@@ -25263,7 +25722,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "openssl",
-            "version": "0.10.82",
+            "version": "0.10.83",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -25335,23 +25794,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "openssl-macros-0.1.1.crate",
-    sha256 = "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c",
-    strip_prefix = "openssl-macros-0.1.1",
-    urls = ["https://static.crates.io/crates/openssl-macros/0.1.1/download"],
+    name = "openssl-macros-0.1.2.crate",
+    sha256 = "69b95b14a57dba1226deefbd9a1199f14bd1e8fbe47f87166ce2af627c8f7842",
+    strip_prefix = "openssl-macros-0.1.2",
+    urls = ["https://static.crates.io/crates/openssl-macros/0.1.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "openssl-macros-0.1",
-    srcs = [":openssl-macros-0.1.1.crate"],
+    srcs = [":openssl-macros-0.1.2.crate"],
     crate = "openssl_macros",
-    crate_root = "openssl-macros-0.1.1.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "openssl-macros-0.1.2.crate/src/lib.rs",
+    edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "openssl-macros",
-            "version": "0.1.1",
+            "version": "0.1.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -25360,7 +25819,7 @@ third_party_rust.rust_library(
     deps = [
         ":proc-macro2-1",
         ":quote-1",
-        ":syn-2",
+        ":syn-3",
     ],
 )
 
@@ -25389,18 +25848,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "openssl-sys-0.9.118.crate",
-    sha256 = "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
-    strip_prefix = "openssl-sys-0.9.118",
-    urls = ["https://static.crates.io/crates/openssl-sys/0.9.118/download"],
+    name = "openssl-sys-0.9.119.crate",
+    sha256 = "22848cd05d6e4ca75458b03a9723dfec6c9d8827032e53a0d1dc32f2a6e06608",
+    strip_prefix = "openssl-sys-0.9.119",
+    urls = ["https://static.crates.io/crates/openssl-sys/0.9.119/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "openssl-sys-0.9",
-    srcs = [":openssl-sys-0.9.118.crate"],
+    srcs = [":openssl-sys-0.9.119.crate"],
     crate = "openssl_sys",
-    crate_root = "openssl-sys-0.9.118.crate/src/lib.rs",
+    crate_root = "openssl-sys-0.9.119.crate/src/lib.rs",
     edition = "2021",
     features = [
         "bindgen",
@@ -25409,7 +25868,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "openssl-sys",
-            "version": "0.9.118",
+            "version": "0.9.119",
             "licenses": ["MIT"],
         },
     },
@@ -25704,28 +26163,29 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "opentelemetry-resource-detectors-0.13.0.crate",
-    sha256 = "60ac54422fb2a7ed2e0325b5650bedff0b6e777e33dbbac7b49572d92d689a56",
-    strip_prefix = "opentelemetry-resource-detectors-0.13.0",
-    urls = ["https://static.crates.io/crates/opentelemetry-resource-detectors/0.13.0/download"],
+    name = "opentelemetry-resource-detectors-0.13.1.crate",
+    sha256 = "dfe8108824d824e717166f131c9d3d7e23fa268bc3b989dbf48343da9bde54a3",
+    strip_prefix = "opentelemetry-resource-detectors-0.13.1",
+    urls = ["https://static.crates.io/crates/opentelemetry-resource-detectors/0.13.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "opentelemetry-resource-detectors-0.13",
-    srcs = [":opentelemetry-resource-detectors-0.13.0.crate"],
+    srcs = [":opentelemetry-resource-detectors-0.13.1.crate"],
     crate = "opentelemetry_resource_detectors",
-    crate_root = "opentelemetry-resource-detectors-0.13.0.crate/src/lib.rs",
+    crate_root = "opentelemetry-resource-detectors-0.13.1.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "opentelemetry-resource-detectors",
-            "version": "0.13.0",
+            "version": "0.13.1",
             "licenses": ["Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
+        ":hostname-0.4",
         ":opentelemetry-0.33",
         ":opentelemetry-semantic-conventions-0.33",
         ":opentelemetry_sdk-0.33",
@@ -25924,23 +26384,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ordered-stream-0.2.0.crate",
-    sha256 = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50",
-    strip_prefix = "ordered-stream-0.2.0",
-    urls = ["https://static.crates.io/crates/ordered-stream/0.2.0/download"],
+    name = "ordered-stream-0.2.1.crate",
+    sha256 = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f",
+    strip_prefix = "ordered-stream-0.2.1",
+    urls = ["https://static.crates.io/crates/ordered-stream/0.2.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ordered-stream-0.2",
-    srcs = [":ordered-stream-0.2.0.crate"],
+    srcs = [":ordered-stream-0.2.1.crate"],
     crate = "ordered_stream",
-    crate_root = "ordered-stream-0.2.0.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "ordered-stream-0.2.1.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "ordered-stream",
-            "version": "0.2.0",
+            "version": "0.2.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -26129,6 +26589,35 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "parking_lot-0.13.0.crate",
+    sha256 = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226",
+    strip_prefix = "parking_lot-0.13.0",
+    urls = ["https://static.crates.io/crates/parking_lot/0.13.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "parking_lot-0.13",
+    srcs = [":parking_lot-0.13.0.crate"],
+    crate = "parking_lot",
+    crate_root = "parking_lot-0.13.0.crate/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "parking_lot",
+            "version": "0.13.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":lock_api-0.5",
+        ":parking_lot_core-0.10",
+    ],
+)
+
+shims.http_archive(
     name = "parking_lot_core-0.9.12.crate",
     sha256 = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1",
     strip_prefix = "parking_lot_core-0.9.12",
@@ -26207,24 +26696,72 @@ third_party_rust.buildscript_run(
 )
 
 shims.http_archive(
-    name = "parlance-0.1.1.crate",
-    sha256 = "73072a9470554c8e794778acece2312661218aaabb635600957d952cf01c716e",
-    strip_prefix = "parlance-0.1.1",
-    urls = ["https://static.crates.io/crates/parlance/0.1.1/download"],
+    name = "parking_lot_core-0.10.0.crate",
+    sha256 = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826",
+    strip_prefix = "parking_lot_core-0.10.0",
+    urls = ["https://static.crates.io/crates/parking_lot_core/0.10.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "parking_lot_core-0.10",
+    srcs = [":parking_lot_core-0.10.0.crate"],
+    crate = "parking_lot_core",
+    crate_root = "parking_lot_core-0.10.0.crate/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "parking_lot_core",
+            "version": "0.10.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    platform = {
+        "linux-arm64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "linux-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "macos-arm64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "windows-gnu": dict(
+            deps = [":windows-link-0.2"],
+        ),
+        "windows-msvc": dict(
+            deps = [":windows-link-0.2"],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [":windows-link-0.2"],
+        ),
+    },
+    visibility = [],
+    deps = [":smallvec-1"],
+)
+
+shims.http_archive(
+    name = "parlance-0.1.2.crate",
+    sha256 = "d4dcf6494b3c3efb17296ea83ed6b0040d857785b2806e66d61ef3f73f5e03ef",
+    strip_prefix = "parlance-0.1.2",
+    urls = ["https://static.crates.io/crates/parlance/0.1.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "parlance-0.1",
-    srcs = [":parlance-0.1.1.crate"],
+    srcs = [":parlance-0.1.2.crate"],
     crate = "parlance",
-    crate_root = "parlance-0.1.1.crate/src/lib.rs",
+    crate_root = "parlance-0.1.2.crate/src/lib.rs",
     edition = "2024",
     features = ["std"],
     metadata = {
         "third-party.metadata": {
             "name": "parlance",
-            "version": "0.1.1",
+            "version": "0.1.2",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -26440,19 +26977,19 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "pest-2.9.5.crate",
-    sha256 = "a8db75153506001cb36ed924f08cadc862eb3f8c4d0d534139f29074769d7660",
-    strip_prefix = "pest-2.9.5",
-    urls = ["https://static.crates.io/crates/pest/2.9.5/download"],
+    name = "pest-2.9.7.crate",
+    sha256 = "44cf434b793f79ab490e99ae3b2f9acce4ef02cdac3eee541a69de78c1aadd7c",
+    strip_prefix = "pest-2.9.7",
+    urls = ["https://static.crates.io/crates/pest/2.9.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "pest-2",
-    srcs = [":pest-2.9.5.crate"],
+    srcs = [":pest-2.9.7.crate"],
     crate = "pest",
-    crate_root = "pest-2.9.5.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "pest-2.9.7.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "default",
         "memchr",
@@ -26461,7 +26998,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "pest",
-            "version": "2.9.5",
+            "version": "2.9.7",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -26474,19 +27011,19 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "pest_derive-2.9.5.crate",
-    sha256 = "20aa17e11fb35664b67d5214a0afac57a360d231b6ec53d6eba0700b27d933b4",
-    strip_prefix = "pest_derive-2.9.5",
-    urls = ["https://static.crates.io/crates/pest_derive/2.9.5/download"],
+    name = "pest_derive-2.9.7.crate",
+    sha256 = "082f5f21b49230a02b9ee78a8a39d5771fd0ed6dc4d88ecc9fd583cb781e5751",
+    strip_prefix = "pest_derive-2.9.7",
+    urls = ["https://static.crates.io/crates/pest_derive/2.9.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "pest_derive-2",
-    srcs = [":pest_derive-2.9.5.crate"],
+    srcs = [":pest_derive-2.9.7.crate"],
     crate = "pest_derive",
-    crate_root = "pest_derive-2.9.5.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "pest_derive-2.9.7.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "default",
         "std",
@@ -26494,7 +27031,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "pest_derive",
-            "version": "2.9.5",
+            "version": "2.9.7",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -26507,24 +27044,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "pest_generator-2.9.5.crate",
-    sha256 = "626ec5afccf44ccbfeb2b232316510bb55b4bf34d891afcb0fb07d2b17d7fe9d",
-    strip_prefix = "pest_generator-2.9.5",
-    urls = ["https://static.crates.io/crates/pest_generator/2.9.5/download"],
+    name = "pest_generator-2.9.7.crate",
+    sha256 = "5e4725db179c5bc5ea719d3312ce518f4b70d368139d630f4c9309d9117a3ac1",
+    strip_prefix = "pest_generator-2.9.7",
+    urls = ["https://static.crates.io/crates/pest_generator/2.9.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "pest_generator-2",
-    srcs = [":pest_generator-2.9.5.crate"],
+    srcs = [":pest_generator-2.9.7.crate"],
     crate = "pest_generator",
-    crate_root = "pest_generator-2.9.5.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "pest_generator-2.9.7.crate/src/lib.rs",
+    edition = "2024",
     features = ["std"],
     metadata = {
         "third-party.metadata": {
             "name": "pest_generator",
-            "version": "2.9.5",
+            "version": "2.9.7",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -26539,24 +27076,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "pest_meta-2.9.5.crate",
-    sha256 = "b3f45b6caa65c1b08186832745159c2529994146340a7bf44168095469720f5d",
-    strip_prefix = "pest_meta-2.9.5",
-    urls = ["https://static.crates.io/crates/pest_meta/2.9.5/download"],
+    name = "pest_meta-2.9.7.crate",
+    sha256 = "8363b5d48f0960fc3db68b1c8aa0bdc1a370d465a8c74287172ed5093a4cf293",
+    strip_prefix = "pest_meta-2.9.7",
+    urls = ["https://static.crates.io/crates/pest_meta/2.9.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "pest_meta-2",
-    srcs = [":pest_meta-2.9.5.crate"],
+    srcs = [":pest_meta-2.9.7.crate"],
     crate = "pest_meta",
-    crate_root = "pest_meta-2.9.5.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "pest_meta-2.9.7.crate/src/lib.rs",
+    edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "pest_meta",
-            "version": "2.9.5",
+            "version": "2.9.7",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -26677,34 +27214,6 @@ third_party_rust.rust_library(
     visibility = [],
     deps = [
         ":fixedbitset-0.4",
-        ":indexmap-2",
-    ],
-)
-
-shims.http_archive(
-    name = "petgraph-0.7.1.crate",
-    sha256 = "3672b37090dbd86368a4145bc067582552b29c27377cad4e0a306c97f9bd7772",
-    strip_prefix = "petgraph-0.7.1",
-    urls = ["https://static.crates.io/crates/petgraph/0.7.1/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "petgraph-0.7",
-    srcs = [":petgraph-0.7.1.crate"],
-    crate = "petgraph",
-    crate_root = "petgraph-0.7.1.crate/src/lib.rs",
-    edition = "2018",
-    metadata = {
-        "third-party.metadata": {
-            "name": "petgraph",
-            "version": "0.7.1",
-            "licenses": ["MIT OR Apache-2.0"],
-        },
-    },
-    visibility = [],
-    deps = [
-        ":fixedbitset-0.5",
         ":indexmap-2",
     ],
 )
@@ -27009,7 +27518,10 @@ third_party_rust.rust_library(
     crate = "phf_shared",
     crate_root = "phf_shared-0.14.0.crate/src/lib.rs",
     edition = "2024",
-    features = ["std"],
+    features = [
+        "default",
+        "std",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "phf_shared",
@@ -27046,23 +27558,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "pin-project-1.1.13.crate",
-    sha256 = "2466b2336ed02bcdca6b294417127b90ec92038d1d5c4fbeac971a922e0e0924",
-    strip_prefix = "pin-project-1.1.13",
-    urls = ["https://static.crates.io/crates/pin-project/1.1.13/download"],
+    name = "pin-project-1.2.0.crate",
+    sha256 = "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9",
+    strip_prefix = "pin-project-1.2.0",
+    urls = ["https://static.crates.io/crates/pin-project/1.2.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "pin-project-1",
-    srcs = [":pin-project-1.1.13.crate"],
+    srcs = [":pin-project-1.2.0.crate"],
     crate = "pin_project",
-    crate_root = "pin-project-1.1.13.crate/src/lib.rs",
+    crate_root = "pin-project-1.2.0.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "pin-project",
-            "version": "1.1.13",
+            "version": "1.2.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -27071,23 +27583,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "pin-project-internal-1.1.13.crate",
-    sha256 = "c96395f0a926bc13b1c17622aaddda1ecb55d49c8f1bf9777e4d877800a43f8b",
-    strip_prefix = "pin-project-internal-1.1.13",
-    urls = ["https://static.crates.io/crates/pin-project-internal/1.1.13/download"],
+    name = "pin-project-internal-1.2.0.crate",
+    sha256 = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756",
+    strip_prefix = "pin-project-internal-1.2.0",
+    urls = ["https://static.crates.io/crates/pin-project-internal/1.2.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "pin-project-internal-1",
-    srcs = [":pin-project-internal-1.1.13.crate"],
+    srcs = [":pin-project-internal-1.2.0.crate"],
     crate = "pin_project_internal",
-    crate_root = "pin-project-internal-1.1.13.crate/src/lib.rs",
+    crate_root = "pin-project-internal-1.2.0.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "pin-project-internal",
-            "version": "1.1.13",
+            "version": "1.2.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -27096,28 +27608,28 @@ third_party_rust.rust_library(
     deps = [
         ":proc-macro2-1",
         ":quote-1",
-        ":syn-2",
+        ":syn-3",
     ],
 )
 
 shims.http_archive(
-    name = "pin-project-lite-0.2.17.crate",
-    sha256 = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
-    strip_prefix = "pin-project-lite-0.2.17",
-    urls = ["https://static.crates.io/crates/pin-project-lite/0.2.17/download"],
+    name = "pin-project-lite-0.2.19.crate",
+    sha256 = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+    strip_prefix = "pin-project-lite-0.2.19",
+    urls = ["https://static.crates.io/crates/pin-project-lite/0.2.19/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "pin-project-lite-0.2",
-    srcs = [":pin-project-lite-0.2.17.crate"],
+    srcs = [":pin-project-lite-0.2.19.crate"],
     crate = "pin_project_lite",
-    crate_root = "pin-project-lite-0.2.17.crate/src/lib.rs",
+    crate_root = "pin-project-lite-0.2.19.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "pin-project-lite",
-            "version": "0.2.17",
+            "version": "0.2.19",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -27191,18 +27703,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "plist-1.10.3.crate",
-    sha256 = "327a4cb2ad49dc48adfdc9da89e22c64d488b508c67a044d71ba729e4521a285",
-    strip_prefix = "plist-1.10.3",
-    urls = ["https://static.crates.io/crates/plist/1.10.3/download"],
+    name = "plist-1.11.1.crate",
+    sha256 = "ee9ed0a8a14bf6932f200f29e14f7cd3e63d6a446d21af7429a9058c8d52376c",
+    strip_prefix = "plist-1.11.1",
+    urls = ["https://static.crates.io/crates/plist/1.11.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "plist-1",
-    srcs = [":plist-1.10.3.crate"],
+    srcs = [":plist-1.11.1.crate"],
     crate = "plist",
-    crate_root = "plist-1.10.3.crate/src/lib.rs",
+    crate_root = "plist-1.11.1.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -27211,7 +27723,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "plist",
-            "version": "1.10.3",
+            "version": "1.11.1",
             "licenses": ["MIT"],
         },
     },
@@ -27219,7 +27731,7 @@ third_party_rust.rust_library(
     deps = [
         ":base64-0.23",
         ":indexmap-2",
-        ":quick-xml-0.42",
+        ":quick-xml-0.43",
         ":serde-1",
         ":time-0.3",
     ],
@@ -27263,23 +27775,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "polling-3.11.0.crate",
-    sha256 = "5d0e4f59085d47d8241c88ead0f274e8a0cb551f3625263c05eb8dd897c34218",
-    strip_prefix = "polling-3.11.0",
-    urls = ["https://static.crates.io/crates/polling/3.11.0/download"],
+    name = "polling-3.12.0.crate",
+    sha256 = "7ef68681b8567f8908e84dbaf3e0ca8d6200671d9c4b6b791b6ced20341465bb",
+    strip_prefix = "polling-3.12.0",
+    urls = ["https://static.crates.io/crates/polling/3.12.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "polling-3",
-    srcs = [":polling-3.11.0.crate"],
+    srcs = [":polling-3.12.0.crate"],
     crate = "polling",
-    crate_root = "polling-3.11.0.crate/src/lib.rs",
+    crate_root = "polling-3.12.0.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "polling",
-            "version": "3.11.0",
+            "version": "3.12.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -27297,24 +27809,24 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "pollster-1.0.1.crate",
-    sha256 = "bc6355899e1c9462875b6757c79f3caa011a1fdae12bbb1a2e72dd1f234f8336",
-    strip_prefix = "pollster-1.0.1",
-    urls = ["https://static.crates.io/crates/pollster/1.0.1/download"],
+    name = "pollster-1.0.3.crate",
+    sha256 = "7e9b9cf600136f5b976fbc5727d58c26e1ecab8ee23088d44ef1c7af793550ab",
+    strip_prefix = "pollster-1.0.3",
+    urls = ["https://static.crates.io/crates/pollster/1.0.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "pollster-1",
-    srcs = [":pollster-1.0.1.crate"],
+    srcs = [":pollster-1.0.3.crate"],
     crate = "pollster",
-    crate_root = "pollster-1.0.1.crate/src/lib.rs",
+    crate_root = "pollster-1.0.3.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "pollster",
-            "version": "1.0.1",
-            "licenses": ["Apache-2.0 OR MIT"],
+            "version": "1.0.3",
+            "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
@@ -27556,18 +28068,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "postcard-1.1.3.crate",
-    sha256 = "6764c3b5dd454e283a30e6dfe78e9b31096d9e32036b5d1eaac7a6119ccb9a24",
-    strip_prefix = "postcard-1.1.3",
-    urls = ["https://static.crates.io/crates/postcard/1.1.3/download"],
+    name = "postcard-1.2.0.crate",
+    sha256 = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca",
+    strip_prefix = "postcard-1.2.0",
+    urls = ["https://static.crates.io/crates/postcard/1.2.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "postcard-1",
-    srcs = [":postcard-1.1.3.crate"],
+    srcs = [":postcard-1.2.0.crate"],
     crate = "postcard",
-    crate_root = "postcard-1.1.3.crate/src/lib.rs",
+    crate_root = "postcard-1.2.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -27581,7 +28093,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "postcard",
-            "version": "1.1.3",
+            "version": "1.2.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -27595,23 +28107,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "postcard-derive-0.2.2.crate",
-    sha256 = "e0232bd009a197ceec9cc881ba46f727fcd8060a2d8d6a9dde7a69030a6fe2bb",
-    strip_prefix = "postcard-derive-0.2.2",
-    urls = ["https://static.crates.io/crates/postcard-derive/0.2.2/download"],
+    name = "postcard-derive-0.2.3.crate",
+    sha256 = "81eb7aa11a5014b132321e6abc20e2e39fb32ee149890042019f08ecfb0e17ef",
+    strip_prefix = "postcard-derive-0.2.3",
+    urls = ["https://static.crates.io/crates/postcard-derive/0.2.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "postcard-derive-0.2",
-    srcs = [":postcard-derive-0.2.2.crate"],
+    srcs = [":postcard-derive-0.2.3.crate"],
     crate = "postcard_derive",
-    crate_root = "postcard-derive-0.2.2.crate/src/lib.rs",
+    crate_root = "postcard-derive-0.2.3.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "postcard-derive",
-            "version": "0.2.2",
+            "version": "0.2.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -27809,40 +28321,40 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "prettyplease-0.3.0.crate",
-    sha256 = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0",
-    strip_prefix = "prettyplease-0.3.0",
-    urls = ["https://static.crates.io/crates/prettyplease/0.3.0/download"],
+    name = "prettyplease-0.3.2.crate",
+    sha256 = "34578cb2432d558ff01ef44f21674a72cdce9992b1ee50048d0f27c8f7ffdf40",
+    strip_prefix = "prettyplease-0.3.2",
+    urls = ["https://static.crates.io/crates/prettyplease/0.3.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "prettyplease-0.3",
-    srcs = [":prettyplease-0.3.0.crate"],
+    srcs = [":prettyplease-0.3.2.crate"],
     crate = "prettyplease",
-    crate_root = "prettyplease-0.3.0.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "prettyplease-0.3.2.crate/src/lib.rs",
+    edition = "2024",
     env = {
         "CARGO_BIN_NAME": "prettyplease",
         "CARGO_CRATE_NAME": "prettyplease",
-        "CARGO_MANIFEST_DIR": "prettyplease-0.3.0.crate",
+        "CARGO_MANIFEST_DIR": "prettyplease-0.3.2.crate",
         "CARGO_PKG_AUTHORS": "David Tolnay <dtolnay@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "A minimal `syn` syntax tree pretty-printer",
         "CARGO_PKG_HOMEPAGE": "",
         "CARGO_PKG_NAME": "prettyplease",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/dtolnay/prettyplease",
-        "CARGO_PKG_RUST_VERSION": "1.71",
-        "CARGO_PKG_VERSION": "0.3.0",
+        "CARGO_PKG_RUST_VERSION": "1.88",
+        "CARGO_PKG_VERSION": "0.3.2",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "3",
-        "CARGO_PKG_VERSION_PATCH": "0",
+        "CARGO_PKG_VERSION_PATCH": "2",
         "CARGO_PKG_VERSION_PRE": "",
     },
     metadata = {
         "third-party.metadata": {
             "name": "prettyplease",
-            "version": "0.3.0",
+            "version": "0.3.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -27992,6 +28504,43 @@ third_party_rust.rust_library(
     visibility = [],
 )
 
+shims.http_archive(
+    name = "proc-macro-utils-0.10.0.crate",
+    sha256 = "eeaf08a13de400bc215877b5bdc088f241b12eb42f0a548d3390dc1c56bb7071",
+    strip_prefix = "proc-macro-utils-0.10.0",
+    urls = ["https://static.crates.io/crates/proc-macro-utils/0.10.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "proc-macro-utils-0.10",
+    srcs = [":proc-macro-utils-0.10.0.crate"],
+    crate = "proc_macro_utils",
+    crate_root = "proc-macro-utils-0.10.0.crate/src/lib.rs",
+    edition = "2021",
+    features = [
+        "default",
+        "parser",
+        "proc-macro",
+        "proc-macro2",
+        "quote",
+        "smallvec",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "proc-macro-utils",
+            "version": "0.10.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":proc-macro2-1",
+        ":quote-1",
+        ":smallvec-1",
+    ],
+)
+
 shims.alias(
     name = "proc-macro2",
     actual = ":proc-macro2-1",
@@ -27999,18 +28548,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "proc-macro2-1.0.107.crate",
-    sha256 = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
-    strip_prefix = "proc-macro2-1.0.107",
-    urls = ["https://static.crates.io/crates/proc-macro2/1.0.107/download"],
+    name = "proc-macro2-1.0.113.crate",
+    sha256 = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229",
+    strip_prefix = "proc-macro2-1.0.113",
+    urls = ["https://static.crates.io/crates/proc-macro2/1.0.113/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "proc-macro2-1",
-    srcs = [":proc-macro2-1.0.107.crate"],
+    srcs = [":proc-macro2-1.0.113.crate"],
     crate = "proc_macro2",
-    crate_root = "proc-macro2-1.0.107.crate/src/lib.rs",
+    crate_root = "proc-macro2-1.0.113.crate/src/lib.rs",
     edition = "2021",
     env = {
         "OUT_DIR": "$(location :proc-macro2-1-build-script-run[out_dir])",
@@ -28022,7 +28571,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "proc-macro2",
-            "version": "1.0.107",
+            "version": "1.0.113",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -28033,9 +28582,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "proc-macro2-1-build-script-build",
-    srcs = [":proc-macro2-1.0.107.crate"],
+    srcs = [":proc-macro2-1.0.113.crate"],
     crate = "build_script_build",
-    crate_root = "proc-macro2-1.0.107.crate/build.rs",
+    crate_root = "proc-macro2-1.0.113.crate/build.rs",
     edition = "2021",
     features = [
         "default",
@@ -28044,7 +28593,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "proc-macro2",
-            "version": "1.0.107",
+            "version": "1.0.113",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -28059,7 +28608,7 @@ third_party_rust.buildscript_run(
         "default",
         "proc-macro",
     ],
-    version = "1.0.107",
+    version = "1.0.113",
 )
 
 shims.http_archive(
@@ -28134,18 +28683,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "prost-0.14.4.crate",
-    sha256 = "528ac67416ff8646872a3c02cad9cc4ee5dc9f9540c9b10771855c95cb2e5ae1",
-    strip_prefix = "prost-0.14.4",
-    urls = ["https://static.crates.io/crates/prost/0.14.4/download"],
+    name = "prost-0.14.6.crate",
+    sha256 = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4",
+    strip_prefix = "prost-0.14.6",
+    urls = ["https://static.crates.io/crates/prost/0.14.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "prost-0.14",
-    srcs = [":prost-0.14.4.crate"],
+    srcs = [":prost-0.14.6.crate"],
     crate = "prost",
-    crate_root = "prost-0.14.4.crate/src/lib.rs",
+    crate_root = "prost-0.14.6.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -28155,7 +28704,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "prost",
-            "version": "0.14.4",
+            "version": "0.14.6",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -28167,18 +28716,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "prost-build-0.14.4.crate",
-    sha256 = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042",
-    strip_prefix = "prost-build-0.14.4",
-    urls = ["https://static.crates.io/crates/prost-build/0.14.4/download"],
+    name = "prost-build-0.14.6.crate",
+    sha256 = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2",
+    strip_prefix = "prost-build-0.14.6",
+    urls = ["https://static.crates.io/crates/prost-build/0.14.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "prost-build-0.14",
-    srcs = [":prost-build-0.14.4.crate"],
+    srcs = [":prost-build-0.14.6.crate"],
     crate = "prost_build",
-    crate_root = "prost-build-0.14.4.crate/src/lib.rs",
+    crate_root = "prost-build-0.14.6.crate/src/lib.rs",
     edition = "2021",
     features = [
         "cleanup-markdown",
@@ -28188,46 +28737,46 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "prost-build",
-            "version": "0.14.4",
+            "version": "0.14.6",
             "licenses": ["Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
         ":heck-0.5",
-        ":itertools-0.14",
+        ":itertools-0.15",
         ":log-0.4",
         ":multimap-0.10",
         ":petgraph-0.8",
-        ":prettyplease-0.2",
+        ":prettyplease-0.3",
         ":prost-0.14",
         ":prost-types-0.14",
         ":pulldown-cmark-0.13",
         ":pulldown-cmark-to-cmark-22",
         ":regex-1",
-        ":syn-2",
+        ":syn-3",
         ":tempfile-3",
     ],
 )
 
 shims.http_archive(
-    name = "prost-derive-0.14.4.crate",
-    sha256 = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf",
-    strip_prefix = "prost-derive-0.14.4",
-    urls = ["https://static.crates.io/crates/prost-derive/0.14.4/download"],
+    name = "prost-derive-0.14.6.crate",
+    sha256 = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d",
+    strip_prefix = "prost-derive-0.14.6",
+    urls = ["https://static.crates.io/crates/prost-derive/0.14.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "prost-derive-0.14",
-    srcs = [":prost-derive-0.14.4.crate"],
+    srcs = [":prost-derive-0.14.6.crate"],
     crate = "prost_derive",
-    crate_root = "prost-derive-0.14.4.crate/src/lib.rs",
+    crate_root = "prost-derive-0.14.6.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "prost-derive",
-            "version": "0.14.4",
+            "version": "0.14.6",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -28235,7 +28784,7 @@ third_party_rust.rust_library(
     visibility = [],
     deps = [
         ":anyhow-1",
-        ":itertools-0.14",
+        ":itertools-0.15",
         ":proc-macro2-1",
         ":quote-1",
         ":syn-2",
@@ -28249,18 +28798,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "prost-types-0.14.4.crate",
-    sha256 = "f94967dc7688f3054c7fac87473ffae4cc4c3904800e2d9f5b857246d8963b0a",
-    strip_prefix = "prost-types-0.14.4",
-    urls = ["https://static.crates.io/crates/prost-types/0.14.4/download"],
+    name = "prost-types-0.14.6.crate",
+    sha256 = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b",
+    strip_prefix = "prost-types-0.14.6",
+    urls = ["https://static.crates.io/crates/prost-types/0.14.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "prost-types-0.14",
-    srcs = [":prost-types-0.14.4.crate"],
+    srcs = [":prost-types-0.14.6.crate"],
     crate = "prost_types",
-    crate_root = "prost-types-0.14.4.crate/src/lib.rs",
+    crate_root = "prost-types-0.14.6.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -28269,7 +28818,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "prost-types",
-            "version": "0.14.4",
+            "version": "0.14.6",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -28633,6 +29182,32 @@ third_party_rust.rust_library(
     ],
 )
 
+shims.http_archive(
+    name = "quick-xml-0.43.0.crate",
+    sha256 = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7",
+    strip_prefix = "quick-xml-0.43.0",
+    urls = ["https://static.crates.io/crates/quick-xml/0.43.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "quick-xml-0.43",
+    srcs = [":quick-xml-0.43.0.crate"],
+    crate = "quick_xml",
+    crate_root = "quick-xml-0.43.0.crate/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "quick-xml",
+            "version": "0.43.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
+    deps = [":memchr-2"],
+)
+
 shims.alias(
     name = "quick_cache",
     actual = ":quick_cache-0.6",
@@ -28826,18 +29401,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "rand-0.10.3.crate",
-    sha256 = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af",
-    strip_prefix = "rand-0.10.3",
-    urls = ["https://static.crates.io/crates/rand/0.10.3/download"],
+    name = "rand-0.10.5.crate",
+    sha256 = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7",
+    strip_prefix = "rand-0.10.5",
+    urls = ["https://static.crates.io/crates/rand/0.10.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rand-0.10",
-    srcs = [":rand-0.10.3.crate"],
+    srcs = [":rand-0.10.5.crate"],
     crate = "rand",
-    crate_root = "rand-0.10.3.crate/src/lib.rs",
+    crate_root = "rand-0.10.5.crate/src/lib.rs",
     edition = "2024",
     features = [
         "alloc",
@@ -28850,7 +29425,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "rand",
-            "version": "0.10.3",
+            "version": "0.10.5",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -28921,18 +29496,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "rand_chacha-0.10.0.crate",
-    sha256 = "3e6af7f3e25ded52c41df4e0b1af2d047e45896c2f3281792ed68a1c243daedb",
-    strip_prefix = "rand_chacha-0.10.0",
-    urls = ["https://static.crates.io/crates/rand_chacha/0.10.0/download"],
+    name = "rand_chacha-0.10.1.crate",
+    sha256 = "436542124ba846055e06bed3f40c2705a86c310daa8bb89c8304ff34f0e4a69c",
+    strip_prefix = "rand_chacha-0.10.1",
+    urls = ["https://static.crates.io/crates/rand_chacha/0.10.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rand_chacha-0.10",
-    srcs = [":rand_chacha-0.10.0.crate"],
+    srcs = [":rand_chacha-0.10.1.crate"],
     crate = "rand_chacha",
-    crate_root = "rand_chacha-0.10.0.crate/src/lib.rs",
+    crate_root = "rand_chacha-0.10.1.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -28941,7 +29516,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "rand_chacha",
-            "version": "0.10.0",
+            "version": "0.10.1",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -29036,23 +29611,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "rand_pcg-0.10.2.crate",
-    sha256 = "caa0f4137e1c0a72f4c651489402276c8e8e1cf081f3b0ba156d2cbeef09e86a",
-    strip_prefix = "rand_pcg-0.10.2",
-    urls = ["https://static.crates.io/crates/rand_pcg/0.10.2/download"],
+    name = "rand_pcg-0.10.3.crate",
+    sha256 = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df",
+    strip_prefix = "rand_pcg-0.10.3",
+    urls = ["https://static.crates.io/crates/rand_pcg/0.10.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rand_pcg-0.10",
-    srcs = [":rand_pcg-0.10.2.crate"],
+    srcs = [":rand_pcg-0.10.3.crate"],
     crate = "rand_pcg",
-    crate_root = "rand_pcg-0.10.2.crate/src/lib.rs",
+    crate_root = "rand_pcg-0.10.3.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "rand_pcg",
-            "version": "0.10.2",
+            "version": "0.10.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -29111,23 +29686,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "rand_xoshiro-0.8.1.crate",
-    sha256 = "662effc7698e08ea324d3acccf8d9d7f7bf79b9785e270a174ea36e56900c91d",
-    strip_prefix = "rand_xoshiro-0.8.1",
-    urls = ["https://static.crates.io/crates/rand_xoshiro/0.8.1/download"],
+    name = "rand_xoshiro-0.8.2.crate",
+    sha256 = "905ba3ffb2d41441ed3382287a8c9d7cde1bdf49c33db808956e9f01ebb13436",
+    strip_prefix = "rand_xoshiro-0.8.2",
+    urls = ["https://static.crates.io/crates/rand_xoshiro/0.8.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rand_xoshiro-0.8",
-    srcs = [":rand_xoshiro-0.8.1.crate"],
+    srcs = [":rand_xoshiro-0.8.2.crate"],
     crate = "rand_xoshiro",
-    crate_root = "rand_xoshiro-0.8.1.crate/src/lib.rs",
+    crate_root = "rand_xoshiro-0.8.2.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "rand_xoshiro",
-            "version": "0.8.1",
+            "version": "0.8.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -29572,18 +30147,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "redb-4.5.0.crate",
-    sha256 = "8b317ef681e18f6091efbfab532eaf924a135c492d9d0299d0fbfae07e92a39b",
-    strip_prefix = "redb-4.5.0",
-    urls = ["https://static.crates.io/crates/redb/4.5.0/download"],
+    name = "redb-4.6.0.crate",
+    sha256 = "096b1dd5ec053c9c2a5a26a93aafeadf73ebcb710ea54dc3151f17a8e20535ef",
+    strip_prefix = "redb-4.6.0",
+    urls = ["https://static.crates.io/crates/redb/4.6.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "redb-4",
-    srcs = [":redb-4.5.0.crate"],
+    srcs = [":redb-4.6.0.crate"],
     crate = "redb",
-    crate_root = "redb-4.5.0.crate/src/lib.rs",
+    crate_root = "redb-4.6.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -29592,7 +30167,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "redb",
-            "version": "4.5.0",
+            "version": "4.6.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -29757,38 +30332,32 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "reflink-copy-0.1.32.crate",
-    sha256 = "1ad64f61357bcf16105a0f353f9783733409c8bd889bc326ad857959605ea927",
-    strip_prefix = "reflink-copy-0.1.32",
-    urls = ["https://static.crates.io/crates/reflink-copy/0.1.32/download"],
+    name = "reflink-copy-0.1.35.crate",
+    sha256 = "c6c08dd4eaffac03792a173e1d61c501614e08e8026dd8559d45a5526bc61b50",
+    strip_prefix = "reflink-copy-0.1.35",
+    urls = ["https://static.crates.io/crates/reflink-copy/0.1.35/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "reflink-copy-0.1",
-    srcs = [":reflink-copy-0.1.32.crate"],
+    srcs = [":reflink-copy-0.1.35.crate"],
     crate = "reflink_copy",
-    crate_root = "reflink-copy-0.1.32.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "reflink-copy-0.1.35.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "reflink-copy",
-            "version": "0.1.32",
+            "version": "0.1.35",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     platform = {
         "linux-arm64": dict(
-            deps = [
-                ":libc-0.2",
-                ":rustix-1",
-            ],
+            deps = [":libc-0.2"],
         ),
         "linux-x86_64": dict(
-            deps = [
-                ":libc-0.2",
-                ":rustix-1",
-            ],
+            deps = [":libc-0.2"],
         ),
         "macos-arm64": dict(
             deps = [":libc-0.2"],
@@ -29797,17 +30366,16 @@ third_party_rust.rust_library(
             deps = [":libc-0.2"],
         ),
         "windows-gnu": dict(
-            deps = [":windows-0.62"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-0.62"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            deps = [":windows-0.62"],
+            deps = [":windows-sys-0.101"],
         ),
     },
     visibility = [],
-    deps = [":cfg-if-1"],
 )
 
 shims.alias(
@@ -29817,18 +30385,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "regex-1.13.1.crate",
-    sha256 = "f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d",
-    strip_prefix = "regex-1.13.1",
-    urls = ["https://static.crates.io/crates/regex/1.13.1/download"],
+    name = "regex-1.13.2.crate",
+    sha256 = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857",
+    strip_prefix = "regex-1.13.2",
+    urls = ["https://static.crates.io/crates/regex/1.13.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "regex-1",
-    srcs = [":regex-1.13.1.crate"],
+    srcs = [":regex-1.13.2.crate"],
     crate = "regex",
-    crate_root = "regex-1.13.1.crate/src/lib.rs",
+    crate_root = "regex-1.13.2.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -29852,7 +30420,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "regex",
-            "version": "1.13.1",
+            "version": "1.13.2",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -29866,18 +30434,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "regex-automata-0.4.18.crate",
-    sha256 = "ad8553b9b26413251cbf30e620595c7a41b3887f03da04579c0e6b0d6a06b4b2",
-    strip_prefix = "regex-automata-0.4.18",
-    urls = ["https://static.crates.io/crates/regex-automata/0.4.18/download"],
+    name = "regex-automata-0.4.19.crate",
+    sha256 = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158",
+    strip_prefix = "regex-automata-0.4.19",
+    urls = ["https://static.crates.io/crates/regex-automata/0.4.19/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "regex-automata-0.4",
-    srcs = [":regex-automata-0.4.18.crate"],
+    srcs = [":regex-automata-0.4.19.crate"],
     crate = "regex_automata",
-    crate_root = "regex-automata-0.4.18.crate/src/lib.rs",
+    crate_root = "regex-automata-0.4.19.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -29912,7 +30480,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "regex-automata",
-            "version": "0.4.18",
+            "version": "0.4.19",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -30002,18 +30570,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "regex-syntax-0.8.11.crate",
-    sha256 = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4",
-    strip_prefix = "regex-syntax-0.8.11",
-    urls = ["https://static.crates.io/crates/regex-syntax/0.8.11/download"],
+    name = "regex-syntax-0.8.12.crate",
+    sha256 = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6",
+    strip_prefix = "regex-syntax-0.8.12",
+    urls = ["https://static.crates.io/crates/regex-syntax/0.8.12/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "regex-syntax-0.8",
-    srcs = [":regex-syntax-0.8.11.crate"],
+    srcs = [":regex-syntax-0.8.12.crate"],
     crate = "regex_syntax",
-    crate_root = "regex-syntax-0.8.11.crate/src/lib.rs",
+    crate_root = "regex-syntax-0.8.12.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -30030,7 +30598,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "regex-syntax",
-            "version": "0.8.11",
+            "version": "0.8.12",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -30044,18 +30612,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "reqwest-0.13.5.crate",
-    sha256 = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029",
-    strip_prefix = "reqwest-0.13.5",
-    urls = ["https://static.crates.io/crates/reqwest/0.13.5/download"],
+    name = "reqwest-0.13.6.crate",
+    sha256 = "0e0653e9e1f72c9407e6ce9b60f1b71b1a8a1d73ad6ba82a8060205ac785ebe6",
+    strip_prefix = "reqwest-0.13.6",
+    urls = ["https://static.crates.io/crates/reqwest/0.13.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "reqwest-0.13",
-    srcs = [":reqwest-0.13.5.crate"],
+    srcs = [":reqwest-0.13.6.crate"],
     crate = "reqwest",
-    crate_root = "reqwest-0.13.5.crate/src/lib.rs",
+    crate_root = "reqwest-0.13.6.crate/src/lib.rs",
     edition = "2021",
     features = [
         "__native-tls",
@@ -30074,7 +30642,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "reqwest",
-            "version": "0.13.5",
+            "version": "0.13.6",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -30112,7 +30680,7 @@ third_party_rust.rust_library(
         ":tokio-rustls-0.26",
         ":tokio-util-0.7",
         ":tower-0.5",
-        ":tower-http-0.6",
+        ":tower-http-0.7",
         ":tower-service-0.3",
         ":url-2",
     ],
@@ -30178,23 +30746,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "rpassword-7.5.4.crate",
-    sha256 = "2da316a15f47e3d053de9cb2c439650bd8fa4aaeb9365f2e5f27f492ff73c196",
-    strip_prefix = "rpassword-7.5.4",
-    urls = ["https://static.crates.io/crates/rpassword/7.5.4/download"],
+    name = "rpassword-7.5.5.crate",
+    sha256 = "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464",
+    strip_prefix = "rpassword-7.5.5",
+    urls = ["https://static.crates.io/crates/rpassword/7.5.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rpassword-7",
-    srcs = [":rpassword-7.5.4.crate"],
+    srcs = [":rpassword-7.5.5.crate"],
     crate = "rpassword",
-    crate_root = "rpassword-7.5.4.crate/src/lib.rs",
+    crate_root = "rpassword-7.5.5.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "rpassword",
-            "version": "7.5.4",
+            "version": "7.5.5",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -30222,27 +30790,27 @@ third_party_rust.rust_library(
         ),
     },
     visibility = [],
-    deps = [":rtoolbox-0.0.6"],
+    deps = [":rtoolbox-0.0.8"],
 )
 
 shims.http_archive(
-    name = "rtoolbox-0.0.6.crate",
-    sha256 = "9a1efe12a1469752d0e6ff5ebec0b6ef4924cc5c4c71046b0ec730040535819d",
-    strip_prefix = "rtoolbox-0.0.6",
-    urls = ["https://static.crates.io/crates/rtoolbox/0.0.6/download"],
+    name = "rtoolbox-0.0.8.crate",
+    sha256 = "6fb768b4677f3225ac2d5817e9402bcac0e377ddb2c709013ff1e9728aa46c03",
+    strip_prefix = "rtoolbox-0.0.8",
+    urls = ["https://static.crates.io/crates/rtoolbox/0.0.8/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "rtoolbox-0.0.6",
-    srcs = [":rtoolbox-0.0.6.crate"],
+    name = "rtoolbox-0.0.8",
+    srcs = [":rtoolbox-0.0.8.crate"],
     crate = "rtoolbox",
-    crate_root = "rtoolbox-0.0.6.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "rtoolbox-0.0.8.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "rtoolbox",
-            "version": "0.0.6",
+            "version": "0.0.8",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -30260,13 +30828,13 @@ third_party_rust.rust_library(
             deps = [":libc-0.2"],
         ),
         "windows-gnu": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
     },
     visibility = [],
@@ -30352,18 +30920,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "rustc-hash-2.1.3.crate",
-    sha256 = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d",
-    strip_prefix = "rustc-hash-2.1.3",
-    urls = ["https://static.crates.io/crates/rustc-hash/2.1.3/download"],
+    name = "rustc-hash-2.1.5.crate",
+    sha256 = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf",
+    strip_prefix = "rustc-hash-2.1.5",
+    urls = ["https://static.crates.io/crates/rustc-hash/2.1.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rustc-hash-2",
-    srcs = [":rustc-hash-2.1.3.crate"],
+    srcs = [":rustc-hash-2.1.5.crate"],
     crate = "rustc_hash",
-    crate_root = "rustc-hash-2.1.3.crate/src/lib.rs",
+    crate_root = "rustc-hash-2.1.5.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -30372,7 +30940,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "rustc-hash",
-            "version": "2.1.3",
+            "version": "2.1.5",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -30551,18 +31119,18 @@ third_party_rust.buildscript_run(
 )
 
 shims.http_archive(
-    name = "rustix-1.1.6.crate",
-    sha256 = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa",
-    strip_prefix = "rustix-1.1.6",
-    urls = ["https://static.crates.io/crates/rustix/1.1.6/download"],
+    name = "rustix-1.1.7.crate",
+    sha256 = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51",
+    strip_prefix = "rustix-1.1.7",
+    urls = ["https://static.crates.io/crates/rustix/1.1.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rustix-1",
-    srcs = [":rustix-1.1.6.crate"],
+    srcs = [":rustix-1.1.7.crate"],
     crate = "rustix",
-    crate_root = "rustix-1.1.6.crate/src/lib.rs",
+    crate_root = "rustix-1.1.7.crate/src/lib.rs",
     edition = "2021",
     env = {
         "OUT_DIR": "$(location :rustix-1-build-script-run[out_dir])",
@@ -30582,7 +31150,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "rustix",
-            "version": "1.1.6",
+            "version": "1.1.7",
             "licenses": ["Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"],
         },
     },
@@ -30627,9 +31195,9 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "rustix-1-build-script-build",
-    srcs = [":rustix-1.1.6.crate"],
+    srcs = [":rustix-1.1.7.crate"],
     crate = "build_script_build",
-    crate_root = "rustix-1.1.6.crate/build.rs",
+    crate_root = "rustix-1.1.7.crate/build.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -30646,7 +31214,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "rustix",
-            "version": "1.1.6",
+            "version": "1.1.7",
             "licenses": ["Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"],
         },
     },
@@ -30709,7 +31277,7 @@ third_party_rust.buildscript_run(
             ],
         ),
     },
-    version = "1.1.6",
+    version = "1.1.7",
 )
 
 shims.alias(
@@ -30719,18 +31287,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "rustls-0.23.46.crate",
-    sha256 = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf",
-    strip_prefix = "rustls-0.23.46",
-    urls = ["https://static.crates.io/crates/rustls/0.23.46/download"],
+    name = "rustls-0.23.49.crate",
+    sha256 = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f",
+    strip_prefix = "rustls-0.23.49",
+    urls = ["https://static.crates.io/crates/rustls/0.23.49/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rustls-0.23",
-    srcs = [":rustls-0.23.46.crate"],
+    srcs = [":rustls-0.23.49.crate"],
     crate = "rustls",
-    crate_root = "rustls-0.23.46.crate/src/lib.rs",
+    crate_root = "rustls-0.23.49.crate/src/lib.rs",
     edition = "2021",
     features = [
         "log",
@@ -30741,7 +31309,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "rustls",
-            "version": "0.23.46",
+            "version": "0.23.49",
             "licenses": ["Apache-2.0 OR ISC OR MIT"],
         },
     },
@@ -30809,18 +31377,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "rustls-pki-types-1.15.1.crate",
-    sha256 = "2f4925028c7eb5d1fcdaf196971378ed9d2c1c4efc7dc5d011256f76c99c0a96",
-    strip_prefix = "rustls-pki-types-1.15.1",
-    urls = ["https://static.crates.io/crates/rustls-pki-types/1.15.1/download"],
+    name = "rustls-pki-types-1.16.0.crate",
+    sha256 = "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb",
+    strip_prefix = "rustls-pki-types-1.16.0",
+    urls = ["https://static.crates.io/crates/rustls-pki-types/1.16.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rustls-pki-types-1",
-    srcs = [":rustls-pki-types-1.15.1.crate"],
+    srcs = [":rustls-pki-types-1.16.0.crate"],
     crate = "rustls_pki_types",
-    crate_root = "rustls-pki-types-1.15.1.crate/src/lib.rs",
+    crate_root = "rustls-pki-types-1.16.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -30830,7 +31398,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "rustls-pki-types",
-            "version": "1.15.1",
+            "version": "1.16.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -30912,18 +31480,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "rustls-webpki-0.103.16.crate",
-    sha256 = "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281",
-    strip_prefix = "rustls-webpki-0.103.16",
-    urls = ["https://static.crates.io/crates/rustls-webpki/0.103.16/download"],
+    name = "rustls-webpki-0.103.17.crate",
+    sha256 = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5",
+    strip_prefix = "rustls-webpki-0.103.17",
+    urls = ["https://static.crates.io/crates/rustls-webpki/0.103.17/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "rustls-webpki-0.103",
-    srcs = [":rustls-webpki-0.103.16.crate"],
+    srcs = [":rustls-webpki-0.103.17.crate"],
     crate = "webpki",
-    crate_root = "rustls-webpki-0.103.16.crate/src/lib.rs",
+    crate_root = "rustls-webpki-0.103.17.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -30932,7 +31500,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "rustls-webpki",
-            "version": "0.103.16",
+            "version": "0.103.17",
             "licenses": ["ISC"],
         },
     },
@@ -31366,23 +31934,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "saa-5.6.2.crate",
-    sha256 = "bd85992a680de788217d9c70b74aa7685b108cf1aba02f728fb27f1b27199ad1",
-    strip_prefix = "saa-5.6.2",
-    urls = ["https://static.crates.io/crates/saa/5.6.2/download"],
+    name = "saa-5.6.12.crate",
+    sha256 = "f38ee1614d412d25c4d210d230b039b301bd8c0d45e17a0d26327826d9d0c37a",
+    strip_prefix = "saa-5.6.12",
+    urls = ["https://static.crates.io/crates/saa/5.6.12/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "saa-5",
-    srcs = [":saa-5.6.2.crate"],
+    srcs = [":saa-5.6.12.crate"],
     crate = "saa",
-    crate_root = "saa-5.6.2.crate/src/lib.rs",
+    crate_root = "saa-5.6.12.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "saa",
-            "version": "5.6.2",
+            "version": "5.6.12",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -31396,18 +31964,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "salsa-0.28.5.crate",
-    sha256 = "27d2e6e19e39591cd99c01ac4141544b4d012cfd0831348629b8187fa9fe6d34",
-    strip_prefix = "salsa-0.28.5",
-    urls = ["https://static.crates.io/crates/salsa/0.28.5/download"],
+    name = "salsa-0.28.7.crate",
+    sha256 = "bd5148601955971930fd37496e45eb2edc0be3e2281b9d8d63eead691ce8914b",
+    strip_prefix = "salsa-0.28.7",
+    urls = ["https://static.crates.io/crates/salsa/0.28.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "salsa-0.28",
-    srcs = [":salsa-0.28.5.crate"],
+    srcs = [":salsa-0.28.7.crate"],
     crate = "salsa",
-    crate_root = "salsa-0.28.5.crate/src/lib.rs",
+    crate_root = "salsa-0.28.7.crate/src/lib.rs",
     edition = "2024",
     features = [
         "accumulator",
@@ -31420,7 +31988,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "salsa",
-            "version": "0.28.5",
+            "version": "0.28.7",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -31434,7 +32002,7 @@ third_party_rust.rust_library(
         ":indexmap-2",
         ":intrusive-collections-0.10",
         ":inventory-0.3",
-        ":parking_lot-0.12",
+        ":parking_lot-0.13",
         ":portable-atomic-1",
         ":rayon-1",
         ":rustc-hash-2",
@@ -31443,29 +32011,28 @@ third_party_rust.rust_library(
         ":smallvec-1",
         ":thin-vec-0.2",
         ":tracing-0.1",
-        ":typeid-1",
     ],
 )
 
 shims.http_archive(
-    name = "salsa-macro-rules-0.28.5.crate",
-    sha256 = "baf90a551c38f25ed8489111d3d5827aa18e1b85963f5e6a298505b1d1e2cb7e",
-    strip_prefix = "salsa-macro-rules-0.28.5",
-    urls = ["https://static.crates.io/crates/salsa-macro-rules/0.28.5/download"],
+    name = "salsa-macro-rules-0.28.7.crate",
+    sha256 = "3cb73471a56622d81575f106a5da1c807d5d01b0e48ac31196dd1becfe8ec976",
+    strip_prefix = "salsa-macro-rules-0.28.7",
+    urls = ["https://static.crates.io/crates/salsa-macro-rules/0.28.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "salsa-macro-rules-0.28",
-    srcs = [":salsa-macro-rules-0.28.5.crate"],
+    srcs = [":salsa-macro-rules-0.28.7.crate"],
     crate = "salsa_macro_rules",
-    crate_root = "salsa-macro-rules-0.28.5.crate/src/lib.rs",
+    crate_root = "salsa-macro-rules-0.28.7.crate/src/lib.rs",
     edition = "2024",
     features = ["accumulator"],
     metadata = {
         "third-party.metadata": {
             "name": "salsa-macro-rules",
-            "version": "0.28.5",
+            "version": "0.28.7",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -31473,24 +32040,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "salsa-macros-0.28.5.crate",
-    sha256 = "69dd77f86ec10e72e314f4ddf7c44c8d349e73cdff1aad524ba9668603fb0549",
-    strip_prefix = "salsa-macros-0.28.5",
-    urls = ["https://static.crates.io/crates/salsa-macros/0.28.5/download"],
+    name = "salsa-macros-0.28.7.crate",
+    sha256 = "4eee1f33b33ff39441c4d5487e442fd7347b0505030ee69b1bb7c79c2a6a1d79",
+    strip_prefix = "salsa-macros-0.28.7",
+    urls = ["https://static.crates.io/crates/salsa-macros/0.28.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "salsa-macros-0.28",
-    srcs = [":salsa-macros-0.28.5.crate"],
+    srcs = [":salsa-macros-0.28.7.crate"],
     crate = "salsa_macros",
-    crate_root = "salsa-macros-0.28.5.crate/src/lib.rs",
+    crate_root = "salsa-macros-0.28.7.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "salsa-macros",
-            "version": "0.28.5",
+            "version": "0.28.7",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -31605,23 +32172,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "scc-3.8.8.crate",
-    sha256 = "5d5f8ca67c4f6208caf824037a6a9df0211b4e0937fccc4f543441f294d04511",
-    strip_prefix = "scc-3.8.8",
-    urls = ["https://static.crates.io/crates/scc/3.8.8/download"],
+    name = "scc-3.9.9.crate",
+    sha256 = "a91b5b3aa4964a0042c3f2f8d9de6ac4c105ff75befa43f16ae278beba6b5749",
+    strip_prefix = "scc-3.9.9",
+    urls = ["https://static.crates.io/crates/scc/3.9.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "scc-3",
-    srcs = [":scc-3.8.8.crate"],
+    srcs = [":scc-3.9.9.crate"],
     crate = "scc",
-    crate_root = "scc-3.8.8.crate/src/lib.rs",
+    crate_root = "scc-3.9.9.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "scc",
-            "version": "3.8.8",
+            "version": "3.9.9",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -31633,28 +32200,27 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "schannel-0.1.30.crate",
-    sha256 = "9cb23c424d8ee841bb4d813677ca237e2a610067d594fec130f87d6093495ab5",
-    strip_prefix = "schannel-0.1.30",
-    urls = ["https://static.crates.io/crates/schannel/0.1.30/download"],
+    name = "schannel-0.1.31.crate",
+    sha256 = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078",
+    strip_prefix = "schannel-0.1.31",
+    urls = ["https://static.crates.io/crates/schannel/0.1.31/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "schannel-0.1",
-    srcs = [":schannel-0.1.30.crate"],
+    srcs = [":schannel-0.1.31.crate"],
     crate = "schannel",
-    crate_root = "schannel-0.1.30.crate/src/lib.rs",
+    crate_root = "schannel-0.1.31.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "schannel",
-            "version": "0.1.30",
+            "version": "0.1.31",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
-    deps = [":windows-sys-0.61"],
 )
 
 shims.http_archive(
@@ -31847,28 +32413,27 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "sdd-4.8.11.crate",
-    sha256 = "a31877eee03686b905845993b5d9809a220c9dd5a10e9d6021d7ca67384c9070",
-    strip_prefix = "sdd-4.8.11",
-    urls = ["https://static.crates.io/crates/sdd/4.8.11/download"],
+    name = "sdd-4.11.0.crate",
+    sha256 = "2261bd1061e065dc43dd5fe899053b11b8374726b43a75d0eb32b2141f58d921",
+    strip_prefix = "sdd-4.11.0",
+    urls = ["https://static.crates.io/crates/sdd/4.11.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "sdd-4",
-    srcs = [":sdd-4.8.11.crate"],
+    srcs = [":sdd-4.11.0.crate"],
     crate = "sdd",
-    crate_root = "sdd-4.8.11.crate/src/lib.rs",
+    crate_root = "sdd-4.11.0.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "sdd",
-            "version": "4.8.11",
+            "version": "4.11.0",
             "licenses": ["Apache-2.0"],
         },
     },
     visibility = [],
-    deps = [":saa-5"],
 )
 
 shims.http_archive(
@@ -32023,21 +32588,21 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "serde-1.0.229.crate",
-    sha256 = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
-    strip_prefix = "serde-1.0.229",
-    urls = ["https://static.crates.io/crates/serde/1.0.229/download"],
+    name = "serde-1.0.230.crate",
+    sha256 = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
+    strip_prefix = "serde-1.0.230",
+    urls = ["https://static.crates.io/crates/serde/1.0.230/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "serde-1",
-    srcs = [":serde-1.0.229.crate"],
+    srcs = [":serde-1.0.230.crate"],
     crate = "serde",
-    crate_root = "serde-1.0.229.crate/src/lib.rs",
+    crate_root = "serde-1.0.230.crate/src/lib.rs",
     edition = "2021",
     env = {
-        "CARGO_PKG_VERSION_PATCH": "229",
+        "CARGO_PKG_VERSION_PATCH": "230",
         "OUT_DIR": "$(location :serde-1-build-script-run[out_dir])",
     },
     features = [
@@ -32051,7 +32616,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "serde",
-            "version": "1.0.229",
+            "version": "1.0.230",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32065,12 +32630,12 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "serde-1-build-script-build",
-    srcs = [":serde-1.0.229.crate"],
+    srcs = [":serde-1.0.230.crate"],
     crate = "build_script_build",
-    crate_root = "serde-1.0.229.crate/build.rs",
+    crate_root = "serde-1.0.230.crate/build.rs",
     edition = "2021",
     env = {
-        "CARGO_PKG_VERSION_PATCH": "229",
+        "CARGO_PKG_VERSION_PATCH": "230",
     },
     features = [
         "alloc",
@@ -32083,7 +32648,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "serde",
-            "version": "1.0.229",
+            "version": "1.0.230",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32095,7 +32660,7 @@ third_party_rust.buildscript_run(
     package_name = "serde",
     buildscript_rule = ":serde-1-build-script-build",
     env = {
-        "CARGO_PKG_VERSION_PATCH": "229",
+        "CARGO_PKG_VERSION_PATCH": "230",
     },
     features = [
         "alloc",
@@ -32105,27 +32670,27 @@ third_party_rust.buildscript_run(
         "serde_derive",
         "std",
     ],
-    version = "1.0.229",
+    version = "1.0.230",
 )
 
 shims.http_archive(
-    name = "serde_bencode-0.2.4.crate",
-    sha256 = "a70dfc7b7438b99896e7f8992363ab8e2c4ba26aa5ec675d32d1c3c2c33d413e",
-    strip_prefix = "serde_bencode-0.2.4",
-    urls = ["https://static.crates.io/crates/serde_bencode/0.2.4/download"],
+    name = "serde_bencode-0.2.5.crate",
+    sha256 = "b10865519581b717f198a89998b9aa53fc1d9834f50facb4f327bb5947deba29",
+    strip_prefix = "serde_bencode-0.2.5",
+    urls = ["https://static.crates.io/crates/serde_bencode/0.2.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "serde_bencode-0.2",
-    srcs = [":serde_bencode-0.2.4.crate"],
+    srcs = [":serde_bencode-0.2.5.crate"],
     crate = "serde_bencode",
-    crate_root = "serde_bencode-0.2.4.crate/src/lib.rs",
+    crate_root = "serde_bencode-0.2.5.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "serde_bencode",
-            "version": "0.2.4",
+            "version": "0.2.5",
             "licenses": ["MIT"],
         },
     },
@@ -32199,21 +32764,21 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "serde_core-1.0.229.crate",
-    sha256 = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
-    strip_prefix = "serde_core-1.0.229",
-    urls = ["https://static.crates.io/crates/serde_core/1.0.229/download"],
+    name = "serde_core-1.0.230.crate",
+    sha256 = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+    strip_prefix = "serde_core-1.0.230",
+    urls = ["https://static.crates.io/crates/serde_core/1.0.230/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "serde_core-1",
-    srcs = [":serde_core-1.0.229.crate"],
+    srcs = [":serde_core-1.0.230.crate"],
     crate = "serde_core",
-    crate_root = "serde_core-1.0.229.crate/src/lib.rs",
+    crate_root = "serde_core-1.0.230.crate/src/lib.rs",
     edition = "2021",
     env = {
-        "CARGO_PKG_VERSION_PATCH": "229",
+        "CARGO_PKG_VERSION_PATCH": "230",
         "OUT_DIR": "$(location :serde_core-1-build-script-run[out_dir])",
     },
     features = [
@@ -32226,7 +32791,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "serde_core",
-            "version": "1.0.229",
+            "version": "1.0.230",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32236,12 +32801,12 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "serde_core-1-build-script-build",
-    srcs = [":serde_core-1.0.229.crate"],
+    srcs = [":serde_core-1.0.230.crate"],
     crate = "build_script_build",
-    crate_root = "serde_core-1.0.229.crate/build.rs",
+    crate_root = "serde_core-1.0.230.crate/build.rs",
     edition = "2021",
     env = {
-        "CARGO_PKG_VERSION_PATCH": "229",
+        "CARGO_PKG_VERSION_PATCH": "230",
     },
     features = [
         "alloc",
@@ -32253,7 +32818,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "serde_core",
-            "version": "1.0.229",
+            "version": "1.0.230",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32265,7 +32830,7 @@ third_party_rust.buildscript_run(
     package_name = "serde_core",
     buildscript_rule = ":serde_core-1-build-script-build",
     env = {
-        "CARGO_PKG_VERSION_PATCH": "229",
+        "CARGO_PKG_VERSION_PATCH": "230",
     },
     features = [
         "alloc",
@@ -32274,27 +32839,27 @@ third_party_rust.buildscript_run(
         "result",
         "std",
     ],
-    version = "1.0.229",
+    version = "1.0.230",
 )
 
 shims.http_archive(
-    name = "serde_derive-1.0.229.crate",
-    sha256 = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
-    strip_prefix = "serde_derive-1.0.229",
-    urls = ["https://static.crates.io/crates/serde_derive/1.0.229/download"],
+    name = "serde_derive-1.0.230.crate",
+    sha256 = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e",
+    strip_prefix = "serde_derive-1.0.230",
+    urls = ["https://static.crates.io/crates/serde_derive/1.0.230/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "serde_derive-1",
-    srcs = [":serde_derive-1.0.229.crate"],
+    srcs = [":serde_derive-1.0.230.crate"],
     crate = "serde_derive",
-    crate_root = "serde_derive-1.0.229.crate/src/lib.rs",
+    crate_root = "serde_derive-1.0.230.crate/src/lib.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "serde_derive",
         "CARGO_CRATE_NAME": "serde_derive",
-        "CARGO_MANIFEST_DIR": "serde_derive-1.0.229.crate",
+        "CARGO_MANIFEST_DIR": "serde_derive-1.0.230.crate",
         "CARGO_PKG_AUTHORS": "Erick Tryzelaar <erick.tryzelaar@gmail.com>:David Tolnay <dtolnay@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "Macros 1.1 implementation of #[derive(Serialize, Deserialize)]",
         "CARGO_PKG_HOMEPAGE": "https://serde.rs",
@@ -32302,17 +32867,17 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "crates-io.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/serde-rs/serde",
         "CARGO_PKG_RUST_VERSION": "1.71",
-        "CARGO_PKG_VERSION": "1.0.229",
+        "CARGO_PKG_VERSION": "1.0.230",
         "CARGO_PKG_VERSION_MAJOR": "1",
         "CARGO_PKG_VERSION_MINOR": "0",
-        "CARGO_PKG_VERSION_PATCH": "229",
+        "CARGO_PKG_VERSION_PATCH": "230",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "serde_derive",
-            "version": "1.0.229",
+            "version": "1.0.230",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32542,18 +33107,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "serde_with-3.24.0.crate",
-    sha256 = "df9adc193c780ef8f159aee8b61e2d5801aaa555e6eb0947fe45530ec506296f",
-    strip_prefix = "serde_with-3.24.0",
-    urls = ["https://static.crates.io/crates/serde_with/3.24.0/download"],
+    name = "serde_with-3.25.0.crate",
+    sha256 = "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204",
+    strip_prefix = "serde_with-3.25.0",
+    urls = ["https://static.crates.io/crates/serde_with/3.25.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "serde_with-3",
-    srcs = [":serde_with-3.24.0.crate"],
+    srcs = [":serde_with-3.25.0.crate"],
     crate = "serde_with",
-    crate_root = "serde_with-3.24.0.crate/src/lib.rs",
+    crate_root = "serde_with-3.25.0.crate/src/lib.rs",
     edition = "2021",
     features = [
         "alloc",
@@ -32565,7 +33130,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "serde_with",
-            "version": "3.24.0",
+            "version": "3.25.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32578,23 +33143,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "serde_with_macros-3.24.0.crate",
-    sha256 = "3e17bbc68e28663bbbb90df47e058aa7eda4fb445b89fe70457bb94fbccf6e49",
-    strip_prefix = "serde_with_macros-3.24.0",
-    urls = ["https://static.crates.io/crates/serde_with_macros/3.24.0/download"],
+    name = "serde_with_macros-3.25.0.crate",
+    sha256 = "cff15a7c864bbec77d9586ca6822bc7c369bdf19e9243134a62b0b51ce26b31f",
+    strip_prefix = "serde_with_macros-3.25.0",
+    urls = ["https://static.crates.io/crates/serde_with_macros/3.25.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "serde_with_macros-3",
-    srcs = [":serde_with_macros-3.24.0.crate"],
+    srcs = [":serde_with_macros-3.25.0.crate"],
     crate = "serde_with_macros",
-    crate_root = "serde_with_macros-3.24.0.crate/src/lib.rs",
+    crate_root = "serde_with_macros-3.25.0.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "serde_with_macros",
-            "version": "3.24.0",
+            "version": "3.25.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32827,18 +33392,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "sha2-0.11.1.crate",
-    sha256 = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19",
-    strip_prefix = "sha2-0.11.1",
-    urls = ["https://static.crates.io/crates/sha2/0.11.1/download"],
+    name = "sha2-0.11.3.crate",
+    sha256 = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+    strip_prefix = "sha2-0.11.3",
+    urls = ["https://static.crates.io/crates/sha2/0.11.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "sha2-0.11",
-    srcs = [":sha2-0.11.1.crate"],
+    srcs = [":sha2-0.11.3.crate"],
     crate = "sha2",
-    crate_root = "sha2-0.11.1.crate/src/lib.rs",
+    crate_root = "sha2-0.11.3.crate/src/lib.rs",
     edition = "2024",
     features = [
         "alloc",
@@ -32848,7 +33413,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "sha2",
-            "version": "0.11.1",
+            "version": "0.11.3",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -32861,30 +33426,31 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "sha3-0.10.9.crate",
-    sha256 = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874",
-    strip_prefix = "sha3-0.10.9",
-    urls = ["https://static.crates.io/crates/sha3/0.10.9/download"],
+    name = "sha3-0.12.0.crate",
+    sha256 = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759",
+    strip_prefix = "sha3-0.12.0",
+    urls = ["https://static.crates.io/crates/sha3/0.12.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "sha3-0.10",
-    srcs = [":sha3-0.10.9.crate"],
+    name = "sha3-0.12",
+    srcs = [":sha3-0.12.0.crate"],
     crate = "sha3",
-    crate_root = "sha3-0.10.9.crate/src/lib.rs",
-    edition = "2018",
+    crate_root = "sha3-0.12.0.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "sha3",
-            "version": "0.10.9",
+            "version": "0.12.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
-        ":digest-0.10",
-        ":keccak-0.1",
+        ":digest-0.11",
+        ":keccak-0.2",
+        ":sponge-cursor-0.1",
     ],
 )
 
@@ -33010,23 +33576,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "signal-hook-registry-1.4.8.crate",
-    sha256 = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b",
-    strip_prefix = "signal-hook-registry-1.4.8",
-    urls = ["https://static.crates.io/crates/signal-hook-registry/1.4.8/download"],
+    name = "signal-hook-registry-1.4.9.crate",
+    sha256 = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34",
+    strip_prefix = "signal-hook-registry-1.4.9",
+    urls = ["https://static.crates.io/crates/signal-hook-registry/1.4.9/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "signal-hook-registry-1",
-    srcs = [":signal-hook-registry-1.4.8.crate"],
+    srcs = [":signal-hook-registry-1.4.9.crate"],
     crate = "signal_hook_registry",
-    crate_root = "signal-hook-registry-1.4.8.crate/src/lib.rs",
+    crate_root = "signal-hook-registry-1.4.9.crate/src/lib.rs",
     edition = "2015",
     metadata = {
         "third-party.metadata": {
             "name": "signal-hook-registry",
-            "version": "1.4.8",
+            "version": "1.4.9",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -33155,35 +33721,6 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "simple-dns-0.12.0.crate",
-    sha256 = "2b6f884fa9a8d48101774bfbd3aeb81e968dd22cffd19a372da69f183db22c1a",
-    strip_prefix = "simple-dns-0.12.0",
-    urls = ["https://static.crates.io/crates/simple-dns/0.12.0/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "simple-dns-0.12",
-    srcs = [":simple-dns-0.12.0.crate"],
-    crate = "simple_dns",
-    crate_root = "simple-dns-0.12.0.crate/src/lib.rs",
-    edition = "2021",
-    features = [
-        "default",
-        "std",
-    ],
-    metadata = {
-        "third-party.metadata": {
-            "name": "simple-dns",
-            "version": "0.12.0",
-            "licenses": ["MIT"],
-        },
-    },
-    visibility = [],
-    deps = [":bitflags-2"],
-)
-
-shims.http_archive(
     name = "simple-dns-0.13.1.crate",
     sha256 = "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7",
     strip_prefix = "simple-dns-0.13.1",
@@ -33213,18 +33750,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "siphasher-1.0.4.crate",
-    sha256 = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256",
-    strip_prefix = "siphasher-1.0.4",
-    urls = ["https://static.crates.io/crates/siphasher/1.0.4/download"],
+    name = "siphasher-1.0.6.crate",
+    sha256 = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5",
+    strip_prefix = "siphasher-1.0.6",
+    urls = ["https://static.crates.io/crates/siphasher/1.0.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "siphasher-1",
-    srcs = [":siphasher-1.0.4.crate"],
+    srcs = [":siphasher-1.0.6.crate"],
     crate = "siphasher",
-    crate_root = "siphasher-1.0.4.crate/src/lib.rs",
+    crate_root = "siphasher-1.0.6.crate/src/lib.rs",
     edition = "2018",
     features = [
         "default",
@@ -33233,7 +33770,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "siphasher",
-            "version": "1.0.4",
+            "version": "1.0.6",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -33614,18 +34151,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "smallvec-1.16.5.crate",
-    sha256 = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46",
-    strip_prefix = "smallvec-1.16.5",
-    urls = ["https://static.crates.io/crates/smallvec/1.16.5/download"],
+    name = "smallvec-1.16.7.crate",
+    sha256 = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b",
+    strip_prefix = "smallvec-1.16.7",
+    urls = ["https://static.crates.io/crates/smallvec/1.16.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "smallvec-1",
-    srcs = [":smallvec-1.16.5.crate"],
+    srcs = [":smallvec-1.16.7.crate"],
     crate = "smallvec",
-    crate_root = "smallvec-1.16.5.crate/src/lib.rs",
+    crate_root = "smallvec-1.16.7.crate/src/lib.rs",
     edition = "2018",
     features = [
         "const_generics",
@@ -33637,7 +34174,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "smallvec",
-            "version": "1.16.5",
+            "version": "1.16.7",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -33840,24 +34377,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "socket2-0.6.5.crate",
-    sha256 = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4",
-    strip_prefix = "socket2-0.6.5",
-    urls = ["https://static.crates.io/crates/socket2/0.6.5/download"],
+    name = "socket2-0.6.7.crate",
+    sha256 = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b",
+    strip_prefix = "socket2-0.6.7",
+    urls = ["https://static.crates.io/crates/socket2/0.6.7/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "socket2-0.6",
-    srcs = [":socket2-0.6.5.crate"],
+    srcs = [":socket2-0.6.7.crate"],
     crate = "socket2",
-    crate_root = "socket2-0.6.5.crate/src/lib.rs",
+    crate_root = "socket2-0.6.7.crate/src/lib.rs",
     edition = "2021",
     features = ["all"],
     metadata = {
         "third-party.metadata": {
             "name": "socket2",
-            "version": "0.6.5",
+            "version": "0.6.7",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -34012,6 +34549,30 @@ third_party_rust.rust_library(
     },
     visibility = [],
     deps = [":der-0.8"],
+)
+
+shims.http_archive(
+    name = "sponge-cursor-0.1.0.crate",
+    sha256 = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620",
+    strip_prefix = "sponge-cursor-0.1.0",
+    urls = ["https://static.crates.io/crates/sponge-cursor/0.1.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "sponge-cursor-0.1",
+    srcs = [":sponge-cursor-0.1.0.crate"],
+    crate = "sponge_cursor",
+    crate_root = "sponge-cursor-0.1.0.crate/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "sponge-cursor",
+            "version": "0.1.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
 )
 
 shims.http_archive(
@@ -34437,6 +34998,36 @@ third_party_rust.rust_library(
     ],
 )
 
+shims.http_archive(
+    name = "string_cache-0.11.0.crate",
+    sha256 = "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6",
+    strip_prefix = "string_cache-0.11.0",
+    urls = ["https://static.crates.io/crates/string_cache/0.11.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "string_cache-0.11",
+    srcs = [":string_cache-0.11.0.crate"],
+    crate = "string_cache",
+    crate_root = "string_cache-0.11.0.crate/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "string_cache",
+            "version": "0.11.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":new_debug_unreachable-1",
+        ":parking_lot-0.12",
+        ":phf_shared-0.14",
+        ":precomputed-hash-0.1",
+    ],
+)
+
 third_party_rust.rust_library(
     name = "strong_hash-0.1",
     srcs = [":starlark-rust-a9d911d33fd77ff2.git"],
@@ -34621,23 +35212,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "swarm-discovery-0.6.5.crate",
-    sha256 = "d7e56b7e93eaffb9baba3e64936a5912540847516fc5f26d66ad18044b8d4a14",
-    strip_prefix = "swarm-discovery-0.6.5",
-    urls = ["https://static.crates.io/crates/swarm-discovery/0.6.5/download"],
+    name = "swarm-discovery-0.6.6.crate",
+    sha256 = "c349937bc28998d12eed97a4fabcf71e78e15342b10af81eb99e6e0c248ba5fd",
+    strip_prefix = "swarm-discovery-0.6.6",
+    urls = ["https://static.crates.io/crates/swarm-discovery/0.6.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "swarm-discovery-0.6",
-    srcs = [":swarm-discovery-0.6.5.crate"],
+    srcs = [":swarm-discovery-0.6.6.crate"],
     crate = "swarm_discovery",
-    crate_root = "swarm-discovery-0.6.5.crate/src/lib.rs",
+    crate_root = "swarm-discovery-0.6.6.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "swarm-discovery",
-            "version": "0.6.5",
+            "version": "0.6.6",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -34720,7 +35311,6 @@ third_party_rust.rust_library(
         "default",
         "derive",
         "extra-traits",
-        "fold",
         "full",
         "parsing",
         "printing",
@@ -34744,18 +35334,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "syn-3.0.9.crate",
-    sha256 = "d78c8dee4c7bf0e14673097256fed6142ce9d3b85a408189d07482442145823b",
-    strip_prefix = "syn-3.0.9",
-    urls = ["https://static.crates.io/crates/syn/3.0.9/download"],
+    name = "syn-3.0.12.crate",
+    sha256 = "b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5",
+    strip_prefix = "syn-3.0.12",
+    urls = ["https://static.crates.io/crates/syn/3.0.12/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "syn-3",
-    srcs = [":syn-3.0.9.crate"],
+    srcs = [":syn-3.0.12.crate"],
     crate = "syn",
-    crate_root = "syn-3.0.9.crate/src/lib.rs",
+    crate_root = "syn-3.0.12.crate/src/lib.rs",
     edition = "2021",
     features = [
         "clone-impls",
@@ -34773,7 +35363,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "syn",
-            "version": "3.0.9",
+            "version": "3.0.12",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -34815,18 +35405,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "sync_wrapper-1.0.2.crate",
-    sha256 = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263",
-    strip_prefix = "sync_wrapper-1.0.2",
-    urls = ["https://static.crates.io/crates/sync_wrapper/1.0.2/download"],
+    name = "sync_wrapper-1.0.3.crate",
+    sha256 = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb",
+    strip_prefix = "sync_wrapper-1.0.3",
+    urls = ["https://static.crates.io/crates/sync_wrapper/1.0.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "sync_wrapper-1",
-    srcs = [":sync_wrapper-1.0.2.crate"],
+    srcs = [":sync_wrapper-1.0.3.crate"],
     crate = "sync_wrapper",
-    crate_root = "sync_wrapper-1.0.2.crate/src/lib.rs",
+    crate_root = "sync_wrapper-1.0.3.crate/src/lib.rs",
     edition = "2021",
     features = [
         "futures",
@@ -34835,7 +35425,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "sync_wrapper",
-            "version": "1.0.2",
+            "version": "1.0.3",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -34984,35 +35574,6 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "system-configuration-0.7.0.crate",
-    sha256 = "a13f3d0daba03132c0aa9767f98351b3488edc2c100cda2d2ec2b04f3d8d3c8b",
-    strip_prefix = "system-configuration-0.7.0",
-    urls = ["https://static.crates.io/crates/system-configuration/0.7.0/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "system-configuration-0.7",
-    srcs = [":system-configuration-0.7.0.crate"],
-    crate = "system_configuration",
-    crate_root = "system-configuration-0.7.0.crate/src/lib.rs",
-    edition = "2021",
-    metadata = {
-        "third-party.metadata": {
-            "name": "system-configuration",
-            "version": "0.7.0",
-            "licenses": ["MIT OR Apache-2.0"],
-        },
-    },
-    visibility = [],
-    deps = [
-        ":bitflags-2",
-        ":core-foundation-0.9",
-        ":system-configuration-sys-0.6",
-    ],
-)
-
-shims.http_archive(
     name = "system-configuration-0.8.0.crate",
     sha256 = "501336eb7ba9e417300a6a0fa985721065467aa83a6dcf0422a8e43e4c0328fa",
     strip_prefix = "system-configuration-0.8.0",
@@ -35138,18 +35699,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tar-0.4.46.crate",
-    sha256 = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840",
-    strip_prefix = "tar-0.4.46",
-    urls = ["https://static.crates.io/crates/tar/0.4.46/download"],
+    name = "tar-0.4.47.crate",
+    sha256 = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c",
+    strip_prefix = "tar-0.4.47",
+    urls = ["https://static.crates.io/crates/tar/0.4.47/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tar-0.4",
-    srcs = [":tar-0.4.46.crate"],
+    srcs = [":tar-0.4.47.crate"],
     crate = "tar",
-    crate_root = "tar-0.4.46.crate/src/lib.rs",
+    crate_root = "tar-0.4.47.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -35158,7 +35719,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tar",
-            "version": "0.4.46",
+            "version": "0.4.47",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -35689,6 +36250,7 @@ third_party_rust.rust_library(
     crate_root = "thin-vec-0.2.21.crate/src/lib.rs",
     edition = "2024",
     features = [
+        "const_new",
         "default",
         "std",
     ],
@@ -35805,23 +36367,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "thiserror-2.0.21.crate",
-    sha256 = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e",
-    strip_prefix = "thiserror-2.0.21",
-    urls = ["https://static.crates.io/crates/thiserror/2.0.21/download"],
+    name = "thiserror-2.0.27.crate",
+    sha256 = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6",
+    strip_prefix = "thiserror-2.0.27",
+    urls = ["https://static.crates.io/crates/thiserror/2.0.27/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "thiserror-2",
-    srcs = [":thiserror-2.0.21.crate"],
+    srcs = [":thiserror-2.0.27.crate"],
     crate = "thiserror",
-    crate_root = "thiserror-2.0.21.crate/src/lib.rs",
+    crate_root = "thiserror-2.0.27.crate/src/lib.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "thiserror",
         "CARGO_CRATE_NAME": "thiserror",
-        "CARGO_MANIFEST_DIR": "thiserror-2.0.21.crate",
+        "CARGO_MANIFEST_DIR": "thiserror-2.0.27.crate",
         "CARGO_PKG_AUTHORS": "David Tolnay <dtolnay@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "derive(Error)",
         "CARGO_PKG_HOMEPAGE": "",
@@ -35829,10 +36391,10 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/dtolnay/thiserror",
         "CARGO_PKG_RUST_VERSION": "1.77",
-        "CARGO_PKG_VERSION": "2.0.21",
+        "CARGO_PKG_VERSION": "2.0.27",
         "CARGO_PKG_VERSION_MAJOR": "2",
         "CARGO_PKG_VERSION_MINOR": "0",
-        "CARGO_PKG_VERSION_PATCH": "21",
+        "CARGO_PKG_VERSION_PATCH": "27",
         "CARGO_PKG_VERSION_PRE": "",
         "OUT_DIR": "$(location :thiserror-2-build-script-run[out_dir])",
     },
@@ -35843,7 +36405,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "thiserror",
-            "version": "2.0.21",
+            "version": "2.0.27",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -35854,14 +36416,14 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "thiserror-2-build-script-build",
-    srcs = [":thiserror-2.0.21.crate"],
+    srcs = [":thiserror-2.0.27.crate"],
     crate = "build_script_build",
-    crate_root = "thiserror-2.0.21.crate/build.rs",
+    crate_root = "thiserror-2.0.27.crate/build.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "build-script-build",
         "CARGO_CRATE_NAME": "build_script_build",
-        "CARGO_MANIFEST_DIR": "thiserror-2.0.21.crate",
+        "CARGO_MANIFEST_DIR": "thiserror-2.0.27.crate",
         "CARGO_PKG_AUTHORS": "David Tolnay <dtolnay@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "derive(Error)",
         "CARGO_PKG_HOMEPAGE": "",
@@ -35869,10 +36431,10 @@ third_party_rust.rust_binary(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/dtolnay/thiserror",
         "CARGO_PKG_RUST_VERSION": "1.77",
-        "CARGO_PKG_VERSION": "2.0.21",
+        "CARGO_PKG_VERSION": "2.0.27",
         "CARGO_PKG_VERSION_MAJOR": "2",
         "CARGO_PKG_VERSION_MINOR": "0",
-        "CARGO_PKG_VERSION_PATCH": "21",
+        "CARGO_PKG_VERSION_PATCH": "27",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -35882,7 +36444,7 @@ third_party_rust.rust_binary(
     metadata = {
         "third-party.metadata": {
             "name": "thiserror",
-            "version": "2.0.21",
+            "version": "2.0.27",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -35902,14 +36464,14 @@ third_party_rust.buildscript_run(
         "CARGO_PKG_RUST_VERSION": "1.77",
         "CARGO_PKG_VERSION_MAJOR": "2",
         "CARGO_PKG_VERSION_MINOR": "0",
-        "CARGO_PKG_VERSION_PATCH": "21",
+        "CARGO_PKG_VERSION_PATCH": "27",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
         "default",
         "std",
     ],
-    version = "2.0.21",
+    version = "2.0.27",
 )
 
 shims.http_archive(
@@ -35960,23 +36522,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "thiserror-impl-2.0.21.crate",
-    sha256 = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524",
-    strip_prefix = "thiserror-impl-2.0.21",
-    urls = ["https://static.crates.io/crates/thiserror-impl/2.0.21/download"],
+    name = "thiserror-impl-2.0.27.crate",
+    sha256 = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f",
+    strip_prefix = "thiserror-impl-2.0.27",
+    urls = ["https://static.crates.io/crates/thiserror-impl/2.0.27/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "thiserror-impl-2",
-    srcs = [":thiserror-impl-2.0.21.crate"],
+    srcs = [":thiserror-impl-2.0.27.crate"],
     crate = "thiserror_impl",
-    crate_root = "thiserror-impl-2.0.21.crate/src/lib.rs",
+    crate_root = "thiserror-impl-2.0.27.crate/src/lib.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "thiserror_impl",
         "CARGO_CRATE_NAME": "thiserror_impl",
-        "CARGO_MANIFEST_DIR": "thiserror-impl-2.0.21.crate",
+        "CARGO_MANIFEST_DIR": "thiserror-impl-2.0.27.crate",
         "CARGO_PKG_AUTHORS": "David Tolnay <dtolnay@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "Implementation detail of the `thiserror` crate",
         "CARGO_PKG_HOMEPAGE": "",
@@ -35984,16 +36546,16 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "",
         "CARGO_PKG_REPOSITORY": "https://github.com/dtolnay/thiserror",
         "CARGO_PKG_RUST_VERSION": "1.77",
-        "CARGO_PKG_VERSION": "2.0.21",
+        "CARGO_PKG_VERSION": "2.0.27",
         "CARGO_PKG_VERSION_MAJOR": "2",
         "CARGO_PKG_VERSION_MINOR": "0",
-        "CARGO_PKG_VERSION_PATCH": "21",
+        "CARGO_PKG_VERSION_PATCH": "27",
         "CARGO_PKG_VERSION_PRE": "",
     },
     metadata = {
         "third-party.metadata": {
             "name": "thiserror-impl",
-            "version": "2.0.21",
+            "version": "2.0.27",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -36003,6 +36565,7 @@ third_party_rust.rust_library(
         ":proc-macro2-1",
         ":quote-1",
         ":syn-3",
+        ":unicode-ident-1",
     ],
 )
 
@@ -36358,18 +36921,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tokio-1.54.1.crate",
-    sha256 = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3",
-    strip_prefix = "tokio-1.54.1",
-    urls = ["https://static.crates.io/crates/tokio/1.54.1/download"],
+    name = "tokio-1.55.1.crate",
+    sha256 = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec",
+    strip_prefix = "tokio-1.55.1",
+    urls = ["https://static.crates.io/crates/tokio/1.55.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tokio-1",
-    srcs = [":tokio-1.54.1.crate"],
+    srcs = [":tokio-1.55.1.crate"],
     crate = "tokio",
-    crate_root = "tokio-1.54.1.crate/src/lib.rs",
+    crate_root = "tokio-1.55.1.crate/src/lib.rs",
     edition = "2021",
     features = [
         "bytes",
@@ -36382,7 +36945,6 @@ third_party_rust.rust_library(
         "macros",
         "mio",
         "net",
-        "parking_lot",
         "process",
         "rt",
         "rt-multi-thread",
@@ -36399,7 +36961,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tokio",
-            "version": "1.54.1",
+            "version": "1.55.1",
             "licenses": ["MIT"],
         },
     },
@@ -36429,16 +36991,13 @@ third_party_rust.rust_library(
             ],
         ),
         "windows-gnu": dict(
-            features = ["windows-sys"],
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-link-0.101"],
         ),
         "windows-msvc": dict(
-            features = ["windows-sys"],
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-link-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            features = ["windows-sys"],
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-link-0.101"],
         ),
     },
     rustc_flags = [
@@ -36449,7 +37008,6 @@ third_party_rust.rust_library(
     deps = [
         ":bytes-1",
         ":mio-1",
-        ":parking_lot-0.12",
         ":pin-project-lite-0.2",
         ":socket2-0.6",
         ":tokio-macros-2",
@@ -36747,18 +37305,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "tokio-websockets-0.13.3.crate",
-    sha256 = "d52efb639344a7c6adb8e62c6f3d2c19c001ff1b79a5041ba1c6ed42e19c6aa5",
-    strip_prefix = "tokio-websockets-0.13.3",
-    urls = ["https://static.crates.io/crates/tokio-websockets/0.13.3/download"],
+    name = "tokio-websockets-0.13.4.crate",
+    sha256 = "9c0b2bf81da5942ea4a3754b29770ad29a37c37b87de363977814d1c8773cee8",
+    strip_prefix = "tokio-websockets-0.13.4",
+    urls = ["https://static.crates.io/crates/tokio-websockets/0.13.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tokio-websockets-0.13",
-    srcs = [":tokio-websockets-0.13.3.crate"],
+    srcs = [":tokio-websockets-0.13.4.crate"],
     crate = "tokio_websockets",
-    crate_root = "tokio-websockets-0.13.3.crate/src/lib.rs",
+    crate_root = "tokio-websockets-0.13.4.crate/src/lib.rs",
     edition = "2024",
     features = [
         "client",
@@ -36770,7 +37328,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tokio-websockets",
-            "version": "0.13.3",
+            "version": "0.13.4",
             "licenses": ["MIT"],
         },
     },
@@ -36829,18 +37387,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "toml-1.2.1+spec-1.1.0.crate",
-    sha256 = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7",
-    strip_prefix = "toml-1.2.1+spec-1.1.0",
-    urls = ["https://static.crates.io/crates/toml/1.2.1+spec-1.1.0/download"],
+    name = "toml-1.2.3+spec-1.1.0.crate",
+    sha256 = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073",
+    strip_prefix = "toml-1.2.3+spec-1.1.0",
+    urls = ["https://static.crates.io/crates/toml/1.2.3+spec-1.1.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "toml-1",
-    srcs = [":toml-1.2.1+spec-1.1.0.crate"],
+    srcs = [":toml-1.2.3+spec-1.1.0.crate"],
     crate = "toml",
-    crate_root = "toml-1.2.1+spec-1.1.0.crate/src/lib.rs",
+    crate_root = "toml-1.2.3+spec-1.1.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -36852,7 +37410,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "toml",
-            "version": "1.2.1+spec-1.1.0",
+            "version": "1.2.3+spec-1.1.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -36962,18 +37520,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "toml_edit-0.25.19+spec-1.1.0.crate",
-    sha256 = "dd43688c4858d7264ae1cf9a9f874a67c3feb74a883b1cd7bebd6a4ea8307218",
-    strip_prefix = "toml_edit-0.25.19+spec-1.1.0",
-    urls = ["https://static.crates.io/crates/toml_edit/0.25.19+spec-1.1.0/download"],
+    name = "toml_edit-0.25.22+spec-1.1.0.crate",
+    sha256 = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79",
+    strip_prefix = "toml_edit-0.25.22+spec-1.1.0",
+    urls = ["https://static.crates.io/crates/toml_edit/0.25.22+spec-1.1.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "toml_edit-0.25",
-    srcs = [":toml_edit-0.25.19+spec-1.1.0.crate"],
+    srcs = [":toml_edit-0.25.22+spec-1.1.0.crate"],
     crate = "toml_edit",
-    crate_root = "toml_edit-0.25.19+spec-1.1.0.crate/src/lib.rs",
+    crate_root = "toml_edit-0.25.22+spec-1.1.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -36984,7 +37542,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "toml_edit",
-            "version": "0.25.19+spec-1.1.0",
+            "version": "0.25.22+spec-1.1.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -37001,18 +37559,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "toml_parser-1.1.5+spec-1.1.0.crate",
-    sha256 = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c",
-    strip_prefix = "toml_parser-1.1.5+spec-1.1.0",
-    urls = ["https://static.crates.io/crates/toml_parser/1.1.5+spec-1.1.0/download"],
+    name = "toml_parser-1.1.7+spec-1.1.0.crate",
+    sha256 = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a",
+    strip_prefix = "toml_parser-1.1.7+spec-1.1.0",
+    urls = ["https://static.crates.io/crates/toml_parser/1.1.7+spec-1.1.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "toml_parser-1",
-    srcs = [":toml_parser-1.1.5+spec-1.1.0.crate"],
+    srcs = [":toml_parser-1.1.7+spec-1.1.0.crate"],
     crate = "toml_parser",
-    crate_root = "toml_parser-1.1.5+spec-1.1.0.crate/src/lib.rs",
+    crate_root = "toml_parser-1.1.7+spec-1.1.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "alloc",
@@ -37022,7 +37580,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "toml_parser",
-            "version": "1.1.5+spec-1.1.0",
+            "version": "1.1.7+spec-1.1.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -37095,34 +37653,34 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tonic-0.14.9.crate",
-    sha256 = "e2cdfc673aabd30fe8fee92e65837b644c37c5d47f0f97ae6d5e0f1237d15e1b",
-    strip_prefix = "tonic-0.14.9",
-    urls = ["https://static.crates.io/crates/tonic/0.14.9/download"],
+    name = "tonic-0.14.11.crate",
+    sha256 = "1dfb7aff91a5e87d127cd57d64b28c318ecce73f8c494cdfa3dede165eaa5064",
+    strip_prefix = "tonic-0.14.11",
+    urls = ["https://static.crates.io/crates/tonic/0.14.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tonic-0.14",
-    srcs = [":tonic-0.14.9.crate"],
+    srcs = [":tonic-0.14.11.crate"],
     crate = "tonic",
-    crate_root = "tonic-0.14.9.crate/src/lib.rs",
+    crate_root = "tonic-0.14.11.crate/src/lib.rs",
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "tonic",
         "CARGO_CRATE_NAME": "tonic",
-        "CARGO_MANIFEST_DIR": "tonic-0.14.9.crate",
+        "CARGO_MANIFEST_DIR": "tonic-0.14.11.crate",
         "CARGO_PKG_AUTHORS": "gRPC authors",
         "CARGO_PKG_DESCRIPTION": "A gRPC over HTTP/2 implementation focused on high performance, interoperability, and flexibility.\n",
-        "CARGO_PKG_HOMEPAGE": "https://github.com/grpc/grpc-rust",
+        "CARGO_PKG_HOMEPAGE": "",
         "CARGO_PKG_NAME": "tonic",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/grpc/grpc-rust",
         "CARGO_PKG_RUST_VERSION": "1.88",
-        "CARGO_PKG_VERSION": "0.14.9",
+        "CARGO_PKG_VERSION": "0.14.11",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "14",
-        "CARGO_PKG_VERSION_PATCH": "9",
+        "CARGO_PKG_VERSION_PATCH": "11",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -37137,7 +37695,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tonic",
-            "version": "0.14.9",
+            "version": "0.14.11",
             "licenses": ["MIT"],
         },
     },
@@ -37175,18 +37733,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tonic-build-0.14.9.crate",
-    sha256 = "ac6d916d206ed7bdda1778ddff9bda43303789c258877e7bc22fb44ee5c984b4",
-    strip_prefix = "tonic-build-0.14.9",
-    urls = ["https://static.crates.io/crates/tonic-build/0.14.9/download"],
+    name = "tonic-build-0.14.11.crate",
+    sha256 = "9f4e7394dec76dde7ff659c98b3811284b3c5b9d07e93f1fc8b11e5bb8f85bd2",
+    strip_prefix = "tonic-build-0.14.11",
+    urls = ["https://static.crates.io/crates/tonic-build/0.14.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tonic-build-0.14",
-    srcs = [":tonic-build-0.14.9.crate"],
+    srcs = [":tonic-build-0.14.11.crate"],
     crate = "tonic_build",
-    crate_root = "tonic-build-0.14.9.crate/src/lib.rs",
+    crate_root = "tonic-build-0.14.11.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -37195,7 +37753,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tonic-build",
-            "version": "0.14.9",
+            "version": "0.14.11",
             "licenses": ["MIT"],
         },
     },
@@ -37215,23 +37773,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tonic-health-0.14.9.crate",
-    sha256 = "bc97d645691d64d96db1afe386d0d2918ac84ab56e2c91e153f22f6349a378cd",
-    strip_prefix = "tonic-health-0.14.9",
-    urls = ["https://static.crates.io/crates/tonic-health/0.14.9/download"],
+    name = "tonic-health-0.14.11.crate",
+    sha256 = "cb7cd9356cb8f56ea35c60dcb8d09e9a2e33c19b886aa2d591a5ed9fb029e124",
+    strip_prefix = "tonic-health-0.14.11",
+    urls = ["https://static.crates.io/crates/tonic-health/0.14.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tonic-health-0.14",
-    srcs = [":tonic-health-0.14.9.crate"],
+    srcs = [":tonic-health-0.14.11.crate"],
     crate = "tonic_health",
-    crate_root = "tonic-health-0.14.9.crate/src/lib.rs",
+    crate_root = "tonic-health-0.14.11.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "tonic-health",
-            "version": "0.14.9",
+            "version": "0.14.11",
             "licenses": ["MIT"],
         },
     },
@@ -37252,23 +37810,23 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tonic-prost-0.14.9.crate",
-    sha256 = "eba464054e2226f182a34489b8b079bf4c6e3e7ab5fd7fc30e024f24aa92a484",
-    strip_prefix = "tonic-prost-0.14.9",
-    urls = ["https://static.crates.io/crates/tonic-prost/0.14.9/download"],
+    name = "tonic-prost-0.14.11.crate",
+    sha256 = "8b9b1c05c69c6c411668895468406dc13fe15785ca349e50d3817ccc24b21dbc",
+    strip_prefix = "tonic-prost-0.14.11",
+    urls = ["https://static.crates.io/crates/tonic-prost/0.14.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tonic-prost-0.14",
-    srcs = [":tonic-prost-0.14.9.crate"],
+    srcs = [":tonic-prost-0.14.11.crate"],
     crate = "tonic_prost",
-    crate_root = "tonic-prost-0.14.9.crate/src/lib.rs",
+    crate_root = "tonic-prost-0.14.11.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "tonic-prost",
-            "version": "0.14.9",
+            "version": "0.14.11",
             "licenses": ["MIT"],
         },
     },
@@ -37287,18 +37845,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tonic-prost-build-0.14.9.crate",
-    sha256 = "2ea216ddc448e08e7839ab09e20e60b06b6a1c32745ccb212c0ebd161c199f1b",
-    strip_prefix = "tonic-prost-build-0.14.9",
-    urls = ["https://static.crates.io/crates/tonic-prost-build/0.14.9/download"],
+    name = "tonic-prost-build-0.14.11.crate",
+    sha256 = "2ce20d800dbf14ee4f5df0483bc9021f538a38381bb4a19f64601f5bb2201fde",
+    strip_prefix = "tonic-prost-build-0.14.11",
+    urls = ["https://static.crates.io/crates/tonic-prost-build/0.14.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tonic-prost-build-0.14",
-    srcs = [":tonic-prost-build-0.14.9.crate"],
+    srcs = [":tonic-prost-build-0.14.11.crate"],
     crate = "tonic_prost_build",
-    crate_root = "tonic-prost-build-0.14.9.crate/src/lib.rs",
+    crate_root = "tonic-prost-build-0.14.11.crate/src/lib.rs",
     edition = "2024",
     features = [
         "cleanup-markdown",
@@ -37308,7 +37866,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tonic-prost-build",
-            "version": "0.14.9",
+            "version": "0.14.11",
             "licenses": ["MIT"],
         },
     },
@@ -37332,18 +37890,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tonic-reflection-0.14.9.crate",
-    sha256 = "7eb4700e220803efd45baf3babaa1958c79adc9e0fe6fbd4422f9188d1e57d26",
-    strip_prefix = "tonic-reflection-0.14.9",
-    urls = ["https://static.crates.io/crates/tonic-reflection/0.14.9/download"],
+    name = "tonic-reflection-0.14.11.crate",
+    sha256 = "c7b13c34193bfe6b8dd545925430bf94fe489b41b0bc59a46f0f75ddbbc53839",
+    strip_prefix = "tonic-reflection-0.14.11",
+    urls = ["https://static.crates.io/crates/tonic-reflection/0.14.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tonic-reflection-0.14",
-    srcs = [":tonic-reflection-0.14.9.crate"],
+    srcs = [":tonic-reflection-0.14.11.crate"],
     crate = "tonic_reflection",
-    crate_root = "tonic-reflection-0.14.9.crate/src/lib.rs",
+    crate_root = "tonic-reflection-0.14.11.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -37352,7 +37910,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tonic-reflection",
-            "version": "0.14.9",
+            "version": "0.14.11",
             "licenses": ["MIT"],
         },
     },
@@ -37368,23 +37926,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "tonic-types-0.14.9.crate",
-    sha256 = "ccbb6c31deb8e99dcdf87df19c5289b7838a600da74a8224baa671e52fe7c5ad",
-    strip_prefix = "tonic-types-0.14.9",
-    urls = ["https://static.crates.io/crates/tonic-types/0.14.9/download"],
+    name = "tonic-types-0.14.11.crate",
+    sha256 = "5f68be3fbf54710917e84ef13628b1ac0fdf106947d95308633c7c3560f770b6",
+    strip_prefix = "tonic-types-0.14.11",
+    urls = ["https://static.crates.io/crates/tonic-types/0.14.11/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tonic-types-0.14",
-    srcs = [":tonic-types-0.14.9.crate"],
+    srcs = [":tonic-types-0.14.11.crate"],
     crate = "tonic_types",
-    crate_root = "tonic-types-0.14.9.crate/src/lib.rs",
+    crate_root = "tonic-types-0.14.11.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "tonic-types",
-            "version": "0.14.9",
+            "version": "0.14.11",
             "licenses": ["MIT"],
         },
     },
@@ -37462,18 +38020,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "tower-http-0.6.11.crate",
-    sha256 = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840",
-    strip_prefix = "tower-http-0.6.11",
-    urls = ["https://static.crates.io/crates/tower-http/0.6.11/download"],
+    name = "tower-http-0.7.1.crate",
+    sha256 = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c",
+    strip_prefix = "tower-http-0.7.1",
+    urls = ["https://static.crates.io/crates/tower-http/0.7.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "tower-http-0.6",
-    srcs = [":tower-http-0.6.11.crate"],
+    name = "tower-http-0.7",
+    srcs = [":tower-http-0.7.1.crate"],
     crate = "tower_http",
-    crate_root = "tower-http-0.6.11.crate/src/lib.rs",
+    crate_root = "tower-http-0.7.1.crate/src/lib.rs",
     edition = "2018",
     features = [
         "follow-redirect",
@@ -37483,7 +38041,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tower-http",
-            "version": "0.6.11",
+            "version": "0.7.1",
             "licenses": ["MIT"],
         },
     },
@@ -37494,6 +38052,7 @@ third_party_rust.rust_library(
         ":futures-util-0.3",
         ":http-1",
         ":http-body-1",
+        ":percent-encoding-2",
         ":pin-project-lite-0.2",
         ":tower-0.5",
         ":tower-layer-0.3",
@@ -37557,18 +38116,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tracing-0.1.44.crate",
-    sha256 = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100",
-    strip_prefix = "tracing-0.1.44",
-    urls = ["https://static.crates.io/crates/tracing/0.1.44/download"],
+    name = "tracing-0.1.45.crate",
+    sha256 = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77",
+    strip_prefix = "tracing-0.1.45",
+    urls = ["https://static.crates.io/crates/tracing/0.1.45/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tracing-0.1",
-    srcs = [":tracing-0.1.44.crate"],
+    srcs = [":tracing-0.1.45.crate"],
     crate = "tracing",
-    crate_root = "tracing-0.1.44.crate/src/lib.rs",
+    crate_root = "tracing-0.1.45.crate/src/lib.rs",
     edition = "2018",
     features = [
         "attributes",
@@ -37580,7 +38139,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tracing",
-            "version": "0.1.44",
+            "version": "0.1.45",
             "licenses": ["MIT"],
         },
     },
@@ -37594,23 +38153,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "tracing-attributes-0.1.31.crate",
-    sha256 = "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da",
-    strip_prefix = "tracing-attributes-0.1.31",
-    urls = ["https://static.crates.io/crates/tracing-attributes/0.1.31/download"],
+    name = "tracing-attributes-0.1.32.crate",
+    sha256 = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64",
+    strip_prefix = "tracing-attributes-0.1.32",
+    urls = ["https://static.crates.io/crates/tracing-attributes/0.1.32/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tracing-attributes-0.1",
-    srcs = [":tracing-attributes-0.1.31.crate"],
+    srcs = [":tracing-attributes-0.1.32.crate"],
     crate = "tracing_attributes",
-    crate_root = "tracing-attributes-0.1.31.crate/src/lib.rs",
+    crate_root = "tracing-attributes-0.1.32.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "tracing-attributes",
-            "version": "0.1.31",
+            "version": "0.1.32",
             "licenses": ["MIT"],
         },
     },
@@ -37619,7 +38178,7 @@ third_party_rust.rust_library(
     deps = [
         ":proc-macro2-1",
         ":quote-1",
-        ":syn-2",
+        ":syn-3",
     ],
 )
 
@@ -37653,33 +38212,31 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "tracing-core-0.1.36.crate",
-    sha256 = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a",
-    strip_prefix = "tracing-core-0.1.36",
-    urls = ["https://static.crates.io/crates/tracing-core/0.1.36/download"],
+    name = "tracing-core-0.1.37.crate",
+    sha256 = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f",
+    strip_prefix = "tracing-core-0.1.37",
+    urls = ["https://static.crates.io/crates/tracing-core/0.1.37/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tracing-core-0.1",
-    srcs = [":tracing-core-0.1.36.crate"],
+    srcs = [":tracing-core-0.1.37.crate"],
     crate = "tracing_core",
-    crate_root = "tracing-core-0.1.36.crate/src/lib.rs",
+    crate_root = "tracing-core-0.1.37.crate/src/lib.rs",
     edition = "2018",
     features = [
         "default",
-        "once_cell",
         "std",
     ],
     metadata = {
         "third-party.metadata": {
             "name": "tracing-core",
-            "version": "0.1.36",
+            "version": "0.1.37",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
-    deps = [":once_cell-1"],
 )
 
 shims.http_archive(
@@ -37783,18 +38340,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "tracing-subscriber-0.3.23.crate",
-    sha256 = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319",
-    strip_prefix = "tracing-subscriber-0.3.23",
-    urls = ["https://static.crates.io/crates/tracing-subscriber/0.3.23/download"],
+    name = "tracing-subscriber-0.3.24.crate",
+    sha256 = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213",
+    strip_prefix = "tracing-subscriber-0.3.24",
+    urls = ["https://static.crates.io/crates/tracing-subscriber/0.3.24/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "tracing-subscriber-0.3",
-    srcs = [":tracing-subscriber-0.3.23.crate"],
+    srcs = [":tracing-subscriber-0.3.24.crate"],
     crate = "tracing_subscriber",
-    crate_root = "tracing-subscriber-0.3.23.crate/src/lib.rs",
+    crate_root = "tracing-subscriber-0.3.24.crate/src/lib.rs",
     edition = "2018",
     features = [
         "alloc",
@@ -37816,7 +38373,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "tracing-subscriber",
-            "version": "0.3.23",
+            "version": "0.3.24",
             "licenses": ["MIT"],
         },
     },
@@ -38044,18 +38601,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "ucd-trie-0.1.7.crate",
-    sha256 = "2896d95c02a80c6d6a5d6e953d479f5ddf2dfdb6a244441010e373ac0fb88971",
-    strip_prefix = "ucd-trie-0.1.7",
-    urls = ["https://static.crates.io/crates/ucd-trie/0.1.7/download"],
+    name = "ucd-trie-0.1.8.crate",
+    sha256 = "8f20bdbfc9915686faa18fb5bbe8b4552778505defbf9f12289beefbc44092a6",
+    strip_prefix = "ucd-trie-0.1.8",
+    urls = ["https://static.crates.io/crates/ucd-trie/0.1.8/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "ucd-trie-0.1",
-    srcs = [":ucd-trie-0.1.7.crate"],
+    srcs = [":ucd-trie-0.1.8.crate"],
     crate = "ucd_trie",
-    crate_root = "ucd-trie-0.1.7.crate/src/lib.rs",
+    crate_root = "ucd-trie-0.1.8.crate/src/lib.rs",
     edition = "2021",
     features = [
         "default",
@@ -38064,7 +38621,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "ucd-trie",
-            "version": "0.1.7",
+            "version": "0.1.8",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -38280,24 +38837,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "unicode-security-0.1.3.crate",
-    sha256 = "4a23f3d0a5f302dbfdc8c5303c943c325e67cb478611bf1f44fb4c1520c64eb7",
-    strip_prefix = "unicode-security-0.1.3",
-    urls = ["https://static.crates.io/crates/unicode-security/0.1.3/download"],
+    name = "unicode-security-0.1.4.crate",
+    sha256 = "d77c56c18e64402692271d77b6cd686a24aa9d3f66eaf185ca507858cae42d7d",
+    strip_prefix = "unicode-security-0.1.4",
+    urls = ["https://static.crates.io/crates/unicode-security/0.1.4/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "unicode-security-0.1",
-    srcs = [":unicode-security-0.1.3.crate"],
+    srcs = [":unicode-security-0.1.4.crate"],
     crate = "unicode_security",
-    crate_root = "unicode-security-0.1.3.crate/src/lib.rs",
+    crate_root = "unicode-security-0.1.4.crate/src/lib.rs",
     edition = "2018",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "unicode-security",
-            "version": "0.1.3",
+            "version": "0.1.4",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -38309,23 +38866,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "unicode-segmentation-1.13.3.crate",
-    sha256 = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8",
-    strip_prefix = "unicode-segmentation-1.13.3",
-    urls = ["https://static.crates.io/crates/unicode-segmentation/1.13.3/download"],
+    name = "unicode-segmentation-1.14.0.crate",
+    sha256 = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc",
+    strip_prefix = "unicode-segmentation-1.14.0",
+    urls = ["https://static.crates.io/crates/unicode-segmentation/1.14.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "unicode-segmentation-1",
-    srcs = [":unicode-segmentation-1.13.3.crate"],
+    srcs = [":unicode-segmentation-1.14.0.crate"],
     crate = "unicode_segmentation",
-    crate_root = "unicode-segmentation-1.13.3.crate/src/lib.rs",
+    crate_root = "unicode-segmentation-1.14.0.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "unicode-segmentation",
-            "version": "1.13.3",
+            "version": "1.14.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -38666,21 +39223,20 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "uuid-1.29.2.crate",
-    sha256 = "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c",
-    strip_prefix = "uuid-1.29.2",
-    urls = ["https://static.crates.io/crates/uuid/1.29.2/download"],
+    name = "uuid-1.30.0.crate",
+    sha256 = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b",
+    strip_prefix = "uuid-1.30.0",
+    urls = ["https://static.crates.io/crates/uuid/1.30.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "uuid-1",
-    srcs = [":uuid-1.29.2.crate"],
+    srcs = [":uuid-1.30.0.crate"],
     crate = "uuid",
-    crate_root = "uuid-1.29.2.crate/src/lib.rs",
+    crate_root = "uuid-1.30.0.crate/src/lib.rs",
     edition = "2021",
     features = [
-        "atomic",
         "default",
         "rng",
         "serde",
@@ -38691,13 +39247,12 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "uuid",
-            "version": "1.29.2",
+            "version": "1.30.0",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
     visibility = [],
     deps = [
-        ":atomic-0.6",
         ":getrandom-0.4",
         ":serde_core-1",
     ],
@@ -38888,23 +39443,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "walkdir-2.5.0.crate",
-    sha256 = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b",
-    strip_prefix = "walkdir-2.5.0",
-    urls = ["https://static.crates.io/crates/walkdir/2.5.0/download"],
+    name = "walkdir-2.5.1.crate",
+    sha256 = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403",
+    strip_prefix = "walkdir-2.5.1",
+    urls = ["https://static.crates.io/crates/walkdir/2.5.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "walkdir-2",
-    srcs = [":walkdir-2.5.0.crate"],
+    srcs = [":walkdir-2.5.1.crate"],
     crate = "walkdir",
-    crate_root = "walkdir-2.5.0.crate/src/lib.rs",
+    crate_root = "walkdir-2.5.1.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "walkdir",
-            "version": "2.5.0",
+            "version": "2.5.1",
             "licenses": ["Unlicense OR MIT"],
         },
     },
@@ -39595,23 +40150,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "webpki-roots-1.0.11.crate",
-    sha256 = "f5f280bbb2b287bc8e7de7e3852945a0ff50d1bbcb5ed42b6c7a568c546df171",
-    strip_prefix = "webpki-roots-1.0.11",
-    urls = ["https://static.crates.io/crates/webpki-roots/1.0.11/download"],
+    name = "webpki-roots-1.0.12.crate",
+    sha256 = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297",
+    strip_prefix = "webpki-roots-1.0.12",
+    urls = ["https://static.crates.io/crates/webpki-roots/1.0.12/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "webpki-roots-1",
-    srcs = [":webpki-roots-1.0.11.crate"],
+    srcs = [":webpki-roots-1.0.12.crate"],
     crate = "webpki_roots",
-    crate_root = "webpki-roots-1.0.11.crate/src/lib.rs",
+    crate_root = "webpki-roots-1.0.12.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "webpki-roots",
-            "version": "1.0.11",
+            "version": "1.0.12",
             "licenses": ["CDLA-Permissive-2.0"],
         },
     },
@@ -40240,20 +40795,15 @@ third_party_rust.rust_library(
         "Win32_Networking",
         "Win32_Networking_WinSock",
         "Win32_Security",
-        "Win32_Storage",
-        "Win32_Storage_FileSystem",
         "Win32_System",
         "Win32_System_Com",
         "Win32_System_Com_StructuredStorage",
         "Win32_System_DataExchange",
-        "Win32_System_IO",
-        "Win32_System_Ioctl",
         "Win32_System_LibraryLoader",
         "Win32_System_Memory",
         "Win32_System_Ole",
         "Win32_System_Rpc",
         "Win32_System_StationsAndDesktops",
-        "Win32_System_SystemServices",
         "Win32_System_Threading",
         "Win32_System_Variant",
         "Win32_System_Wmi",
@@ -40569,6 +41119,30 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "windows-link-0.101.0.crate",
+    sha256 = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4",
+    strip_prefix = "windows-link-0.101.0",
+    urls = ["https://static.crates.io/crates/windows-link/0.101.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "windows-link-0.101",
+    srcs = [":windows-link-0.101.0.crate"],
+    crate = "windows_link",
+    crate_root = "windows-link-0.101.0.crate/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "windows-link",
+            "version": "0.101.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+)
+
+shims.http_archive(
     name = "windows-numerics-0.2.0.crate",
     sha256 = "9150af68066c4c5c07ddc0ce30421554771e528bde427614c61038bc2c92c2b1",
     strip_prefix = "windows-numerics-0.2.0",
@@ -40626,19 +41200,19 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "windows-registry-0.6.1.crate",
-    sha256 = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720",
-    strip_prefix = "windows-registry-0.6.1",
-    urls = ["https://static.crates.io/crates/windows-registry/0.6.1/download"],
+    name = "windows-registry-0.101.0.crate",
+    sha256 = "12fbe4d85e19fcacc2735a3585205c4fb144b6a434db14d4c17919f2caca2ae7",
+    strip_prefix = "windows-registry-0.101.0",
+    urls = ["https://static.crates.io/crates/windows-registry/0.101.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "windows-registry-0.6",
-    srcs = [":windows-registry-0.6.1.crate"],
+    name = "windows-registry-0.101",
+    srcs = [":windows-registry-0.101.0.crate"],
     crate = "windows_registry",
-    crate_root = "windows-registry-0.6.1.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "windows-registry-0.101.0.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "default",
         "std",
@@ -40646,15 +41220,15 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "windows-registry",
-            "version": "0.6.1",
+            "version": "0.101.0",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
-        ":windows-link-0.2",
-        ":windows-result-0.4",
-        ":windows-strings-0.5",
+        ":windows-link-0.101",
+        ":windows-result-0.101",
+        ":windows-strings-0.101",
     ],
 )
 
@@ -40714,6 +41288,35 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
+    name = "windows-result-0.101.0.crate",
+    sha256 = "a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7",
+    strip_prefix = "windows-result-0.101.0",
+    urls = ["https://static.crates.io/crates/windows-result/0.101.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "windows-result-0.101",
+    srcs = [":windows-result-0.101.0.crate"],
+    crate = "windows_result",
+    crate_root = "windows-result-0.101.0.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "default",
+        "std",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "windows-result",
+            "version": "0.101.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [":windows-link-0.101"],
+)
+
+shims.http_archive(
     name = "windows-strings-0.4.2.crate",
     sha256 = "56e6c93f3a0c3b36176cb1327a4958a0353d5d166c2a35cb268ace15e91d3b57",
     strip_prefix = "windows-strings-0.4.2",
@@ -40763,6 +41366,32 @@ third_party_rust.rust_library(
     },
     visibility = [],
     deps = [":windows-link-0.2"],
+)
+
+shims.http_archive(
+    name = "windows-strings-0.101.0.crate",
+    sha256 = "3301e29c2a308301e0e84fe4242684b1310864f3e15aba65b4ae41f1a44f7f95",
+    strip_prefix = "windows-strings-0.101.0",
+    urls = ["https://static.crates.io/crates/windows-strings/0.101.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "windows-strings-0.101",
+    srcs = [":windows-strings-0.101.0.crate"],
+    crate = "windows_strings",
+    crate_root = "windows-strings-0.101.0.crate/src/lib.rs",
+    edition = "2024",
+    features = ["std"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "windows-strings",
+            "version": "0.101.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [":windows-link-0.101"],
 )
 
 shims.http_archive(
@@ -40882,17 +41511,13 @@ third_party_rust.rust_library(
         "Wdk_System_IO",
         "Win32",
         "Win32_Foundation",
-        "Win32_Globalization",
         "Win32_NetworkManagement",
         "Win32_NetworkManagement_IpHelper",
         "Win32_NetworkManagement_Ndis",
         "Win32_Networking",
         "Win32_Networking_WinSock",
         "Win32_Security",
-        "Win32_Security_Authentication",
-        "Win32_Security_Authentication_Identity",
         "Win32_Security_Authorization",
-        "Win32_Security_Credentials",
         "Win32_Security_Cryptography",
         "Win32_Storage",
         "Win32_Storage_FileSystem",
@@ -40915,8 +41540,6 @@ third_party_rust.rust_library(
         "Win32_System_Time",
         "Win32_System_WindowsProgramming",
         "Win32_UI",
-        "Win32_UI_Input",
-        "Win32_UI_Input_KeyboardAndMouse",
         "Win32_UI_Shell",
         "default",
     ],
@@ -40929,6 +41552,51 @@ third_party_rust.rust_library(
     },
     visibility = [],
     deps = [":windows-link-0.2"],
+)
+
+shims.http_archive(
+    name = "windows-sys-0.101.0.crate",
+    sha256 = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c",
+    strip_prefix = "windows-sys-0.101.0",
+    urls = ["https://static.crates.io/crates/windows-sys/0.101.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "windows-sys-0.101",
+    srcs = [":windows-sys-0.101.0.crate"],
+    crate = "windows_sys",
+    crate_root = "windows-sys-0.101.0.crate/src/lib.rs",
+    edition = "2024",
+    features = [
+        "Win32",
+        "Win32_Foundation",
+        "Win32_Globalization",
+        "Win32_Security",
+        "Win32_Security_Authorization",
+        "Win32_Storage",
+        "Win32_Storage_FileSystem",
+        "Win32_System",
+        "Win32_System_Com",
+        "Win32_System_Console",
+        "Win32_System_IO",
+        "Win32_System_Ioctl",
+        "Win32_System_Memory",
+        "Win32_System_SystemInformation",
+        "Win32_System_SystemServices",
+        "Win32_UI",
+        "Win32_UI_Shell",
+        "default",
+    ],
+    metadata = {
+        "third-party.metadata": {
+            "name": "windows-sys",
+            "version": "0.101.0",
+            "licenses": ["MIT OR Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [":windows-link-0.101"],
 )
 
 shims.http_archive(
@@ -41896,23 +42564,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "xcursor-0.3.11.crate",
-    sha256 = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23",
-    strip_prefix = "xcursor-0.3.11",
-    urls = ["https://static.crates.io/crates/xcursor/0.3.11/download"],
+    name = "xcursor-0.3.12.crate",
+    sha256 = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac",
+    strip_prefix = "xcursor-0.3.12",
+    urls = ["https://static.crates.io/crates/xcursor/0.3.12/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "xcursor-0.3",
-    srcs = [":xcursor-0.3.11.crate"],
+    srcs = [":xcursor-0.3.12.crate"],
     crate = "xcursor",
-    crate_root = "xcursor-0.3.11.crate/src/lib.rs",
+    crate_root = "xcursor-0.3.12.crate/src/lib.rs",
     edition = "2018",
     metadata = {
         "third-party.metadata": {
             "name": "xcursor",
-            "version": "0.3.11",
+            "version": "0.3.12",
             "licenses": ["MIT"],
         },
     },
@@ -42026,18 +42694,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "xxhash-rust-0.8.19.crate",
-    sha256 = "550a2b930b62486a393c52d5c3b84bff264b28aa437ed64694d31e93b1757af7",
-    strip_prefix = "xxhash-rust-0.8.19",
-    urls = ["https://static.crates.io/crates/xxhash-rust/0.8.19/download"],
+    name = "xxhash-rust-0.8.21.crate",
+    sha256 = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5",
+    strip_prefix = "xxhash-rust-0.8.21",
+    urls = ["https://static.crates.io/crates/xxhash-rust/0.8.21/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "xxhash-rust-0.8",
-    srcs = [":xxhash-rust-0.8.19.crate"],
+    srcs = [":xxhash-rust-0.8.21.crate"],
     crate = "xxhash_rust",
-    crate_root = "xxhash-rust-0.8.19.crate/src/lib.rs",
+    crate_root = "xxhash-rust-0.8.21.crate/src/lib.rs",
     edition = "2018",
     features = [
         "std",
@@ -42047,7 +42715,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "xxhash-rust",
-            "version": "0.8.19",
+            "version": "0.8.21",
             "licenses": ["BSL-1.0"],
         },
     },
@@ -42084,24 +42752,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "yeslogic-fontconfig-sys-6.0.1.crate",
-    sha256 = "1d8b8abf912b9a29ff112e1671c97c33636903d13a69712037190e6805af4f76",
-    strip_prefix = "yeslogic-fontconfig-sys-6.0.1",
-    urls = ["https://static.crates.io/crates/yeslogic-fontconfig-sys/6.0.1/download"],
+    name = "yeslogic-fontconfig-sys-6.0.2.crate",
+    sha256 = "b2232035104db97d8ded0e24a20d6ba61a0f904e5830d437f411d9a499336224",
+    strip_prefix = "yeslogic-fontconfig-sys-6.0.2",
+    urls = ["https://static.crates.io/crates/yeslogic-fontconfig-sys/6.0.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "yeslogic-fontconfig-sys-6",
-    srcs = [":yeslogic-fontconfig-sys-6.0.1.crate"],
+    srcs = [":yeslogic-fontconfig-sys-6.0.2.crate"],
     crate = "fontconfig_sys",
-    crate_root = "yeslogic-fontconfig-sys-6.0.1.crate/src/lib.rs",
+    crate_root = "yeslogic-fontconfig-sys-6.0.2.crate/src/lib.rs",
     edition = "2021",
     features = ["dlopen"],
     metadata = {
         "third-party.metadata": {
             "name": "yeslogic-fontconfig-sys",
-            "version": "6.0.1",
+            "version": "6.0.2",
             "licenses": ["MIT"],
         },
     },
@@ -42179,18 +42847,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zbus-5.19.0.crate",
-    sha256 = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907",
-    strip_prefix = "zbus-5.19.0",
-    urls = ["https://static.crates.io/crates/zbus/5.19.0/download"],
+    name = "zbus-5.19.2.crate",
+    sha256 = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b",
+    strip_prefix = "zbus-5.19.2",
+    urls = ["https://static.crates.io/crates/zbus/5.19.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zbus-5",
-    srcs = [":zbus-5.19.0.crate"],
+    srcs = [":zbus-5.19.2.crate"],
     crate = "zbus",
-    crate_root = "zbus-5.19.0.crate/src/lib.rs",
+    crate_root = "zbus-5.19.2.crate/src/lib.rs",
     edition = "2024",
     features = [
         "async-executor",
@@ -42204,7 +42872,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zbus",
-            "version": "5.19.0",
+            "version": "5.19.2",
             "licenses": ["MIT"],
         },
     },
@@ -42300,24 +42968,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zbus_macros-5.19.0.crate",
-    sha256 = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40",
-    strip_prefix = "zbus_macros-5.19.0",
-    urls = ["https://static.crates.io/crates/zbus_macros/5.19.0/download"],
+    name = "zbus_macros-5.19.2.crate",
+    sha256 = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd",
+    strip_prefix = "zbus_macros-5.19.2",
+    urls = ["https://static.crates.io/crates/zbus_macros/5.19.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zbus_macros-5",
-    srcs = [":zbus_macros-5.19.0.crate"],
+    srcs = [":zbus_macros-5.19.2.crate"],
     crate = "zbus_macros",
-    crate_root = "zbus_macros-5.19.0.crate/src/lib.rs",
+    crate_root = "zbus_macros-5.19.2.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "zbus_macros",
-            "version": "5.19.0",
+            "version": "5.19.2",
             "licenses": ["MIT"],
         },
     },
@@ -42394,18 +43062,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zcheapstr-1.2.0.crate",
-    sha256 = "939f186d9ecebe044315a5cb6d6f78568bbc21152adc954d5a0c2f58bdbc9920",
-    strip_prefix = "zcheapstr-1.2.0",
-    urls = ["https://static.crates.io/crates/zcheapstr/1.2.0/download"],
+    name = "zcheapstr-1.4.0.crate",
+    sha256 = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907",
+    strip_prefix = "zcheapstr-1.4.0",
+    urls = ["https://static.crates.io/crates/zcheapstr/1.4.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zcheapstr-1",
-    srcs = [":zcheapstr-1.2.0.crate"],
+    srcs = [":zcheapstr-1.4.0.crate"],
     crate = "zcheapstr",
-    crate_root = "zcheapstr-1.2.0.crate/src/lib.rs",
+    crate_root = "zcheapstr-1.4.0.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -42414,7 +43082,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zcheapstr",
-            "version": "1.2.0",
+            "version": "1.4.0",
             "licenses": ["MIT"],
         },
     },
@@ -42423,23 +43091,23 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zerocopy-0.8.63.crate",
-    sha256 = "e5fe1f8f1b06191a00962174c61aa5005e0bb391a6d80d07e24d115c01a92ed8",
-    strip_prefix = "zerocopy-0.8.63",
-    urls = ["https://static.crates.io/crates/zerocopy/0.8.63/download"],
+    name = "zerocopy-0.8.66.crate",
+    sha256 = "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a",
+    strip_prefix = "zerocopy-0.8.66",
+    urls = ["https://static.crates.io/crates/zerocopy/0.8.66/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zerocopy-0.8",
-    srcs = [":zerocopy-0.8.63.crate"],
+    srcs = [":zerocopy-0.8.66.crate"],
     crate = "zerocopy",
-    crate_root = "zerocopy-0.8.63.crate/src/lib.rs",
+    crate_root = "zerocopy-0.8.66.crate/src/lib.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "zerocopy",
         "CARGO_CRATE_NAME": "zerocopy",
-        "CARGO_MANIFEST_DIR": "zerocopy-0.8.63.crate",
+        "CARGO_MANIFEST_DIR": "zerocopy-0.8.66.crate",
         "CARGO_PKG_AUTHORS": "",
         "CARGO_PKG_DESCRIPTION": "Zerocopy makes zero-cost memory manipulation effortless. We write \"unsafe\" so you don't have to.",
         "CARGO_PKG_HOMEPAGE": "",
@@ -42447,10 +43115,10 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/google/zerocopy",
         "CARGO_PKG_RUST_VERSION": "1.56.0",
-        "CARGO_PKG_VERSION": "0.8.63",
+        "CARGO_PKG_VERSION": "0.8.66",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "8",
-        "CARGO_PKG_VERSION_PATCH": "63",
+        "CARGO_PKG_VERSION_PATCH": "66",
         "CARGO_PKG_VERSION_PRE": "",
         "OUT_DIR": "$(location :zerocopy-0.8-build-script-run[out_dir])",
     },
@@ -42458,7 +43126,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zerocopy",
-            "version": "0.8.63",
+            "version": "0.8.66",
             "licenses": ["BSD-2-Clause OR Apache-2.0 OR MIT"],
         },
     },
@@ -42484,14 +43152,14 @@ third_party_rust.rust_library(
 
 third_party_rust.rust_binary(
     name = "zerocopy-0.8-build-script-build",
-    srcs = [":zerocopy-0.8.63.crate"],
+    srcs = [":zerocopy-0.8.66.crate"],
     crate = "build_script_build",
-    crate_root = "zerocopy-0.8.63.crate/build.rs",
+    crate_root = "zerocopy-0.8.66.crate/build.rs",
     edition = "2021",
     env = {
         "CARGO_BIN_NAME": "build-script-build",
         "CARGO_CRATE_NAME": "build_script_build",
-        "CARGO_MANIFEST_DIR": "zerocopy-0.8.63.crate",
+        "CARGO_MANIFEST_DIR": "zerocopy-0.8.66.crate",
         "CARGO_PKG_AUTHORS": "",
         "CARGO_PKG_DESCRIPTION": "Zerocopy makes zero-cost memory manipulation effortless. We write \"unsafe\" so you don't have to.",
         "CARGO_PKG_HOMEPAGE": "",
@@ -42499,17 +43167,17 @@ third_party_rust.rust_binary(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/google/zerocopy",
         "CARGO_PKG_RUST_VERSION": "1.56.0",
-        "CARGO_PKG_VERSION": "0.8.63",
+        "CARGO_PKG_VERSION": "0.8.66",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "8",
-        "CARGO_PKG_VERSION_PATCH": "63",
+        "CARGO_PKG_VERSION_PATCH": "66",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = ["simd"],
     metadata = {
         "third-party.metadata": {
             "name": "zerocopy",
-            "version": "0.8.63",
+            "version": "0.8.66",
             "licenses": ["BSD-2-Clause OR Apache-2.0 OR MIT"],
         },
     },
@@ -42543,7 +43211,7 @@ third_party_rust.buildscript_run(
         "CARGO_PKG_RUST_VERSION": "1.56.0",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "8",
-        "CARGO_PKG_VERSION_PATCH": "63",
+        "CARGO_PKG_VERSION_PATCH": "66",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = ["simd"],
@@ -42561,27 +43229,27 @@ third_party_rust.buildscript_run(
             ],
         ),
     },
-    version = "0.8.63",
+    version = "0.8.66",
 )
 
 shims.http_archive(
-    name = "zerocopy-derive-0.8.63.crate",
-    sha256 = "863ad3ac83293fb4d740aedbfdc9240dd8d1a50c1099acd76ce80ce7c7230c7f",
-    strip_prefix = "zerocopy-derive-0.8.63",
-    urls = ["https://static.crates.io/crates/zerocopy-derive/0.8.63/download"],
+    name = "zerocopy-derive-0.8.66.crate",
+    sha256 = "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94",
+    strip_prefix = "zerocopy-derive-0.8.66",
+    urls = ["https://static.crates.io/crates/zerocopy-derive/0.8.66/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zerocopy-derive-0.8",
-    srcs = [":zerocopy-derive-0.8.63.crate"],
+    srcs = [":zerocopy-derive-0.8.66.crate"],
     crate = "zerocopy_derive",
-    crate_root = "zerocopy-derive-0.8.63.crate/src/lib.rs",
+    crate_root = "zerocopy-derive-0.8.66.crate/src/lib.rs",
     edition = "2021",
     metadata = {
         "third-party.metadata": {
             "name": "zerocopy-derive",
-            "version": "0.8.63",
+            "version": "0.8.66",
             "licenses": ["BSD-2-Clause OR Apache-2.0 OR MIT"],
         },
     },
@@ -42661,18 +43329,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "zeroize-1.9.1.crate",
-    sha256 = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879",
-    strip_prefix = "zeroize-1.9.1",
-    urls = ["https://static.crates.io/crates/zeroize/1.9.1/download"],
+    name = "zeroize-1.9.2.crate",
+    sha256 = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa",
+    strip_prefix = "zeroize-1.9.2",
+    urls = ["https://static.crates.io/crates/zeroize/1.9.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zeroize-1",
-    srcs = [":zeroize-1.9.1.crate"],
+    srcs = [":zeroize-1.9.2.crate"],
     crate = "zeroize",
-    crate_root = "zeroize-1.9.1.crate/src/lib.rs",
+    crate_root = "zeroize-1.9.2.crate/src/lib.rs",
     edition = "2024",
     features = [
         "alloc",
@@ -42683,7 +43351,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zeroize",
-            "version": "1.9.1",
+            "version": "1.9.2",
             "licenses": ["Apache-2.0 OR MIT"],
         },
     },
@@ -42826,34 +43494,34 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "zip-9.5.0.crate",
-    sha256 = "0700e6c427aff64acdbf02e85fbfd946c2ee12319d1af013092f3a2178914ff8",
-    strip_prefix = "zip-9.5.0",
-    urls = ["https://static.crates.io/crates/zip/9.5.0/download"],
+    name = "zip-9.10.1.crate",
+    sha256 = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611",
+    strip_prefix = "zip-9.10.1",
+    urls = ["https://static.crates.io/crates/zip/9.10.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zip-9",
-    srcs = [":zip-9.5.0.crate"],
+    srcs = [":zip-9.10.1.crate"],
     crate = "zip",
-    crate_root = "zip-9.5.0.crate/src/lib.rs",
+    crate_root = "zip-9.10.1.crate/src/lib.rs",
     edition = "2024",
     env = {
         "CARGO_BIN_NAME": "zip",
         "CARGO_CRATE_NAME": "zip",
-        "CARGO_MANIFEST_DIR": "zip-9.5.0.crate",
+        "CARGO_MANIFEST_DIR": "zip-9.10.1.crate",
         "CARGO_PKG_AUTHORS": "Mathijs van de Nes <git@mathijs.vd-nes.nl>:Marli Frost <marli@frost.red>:Ryan Levick <ryan.levick@gmail.com>:Chris Hennick <hennickc@amazon.com>",
         "CARGO_PKG_DESCRIPTION": "Library to support the reading and writing of zip files.",
         "CARGO_PKG_HOMEPAGE": "",
         "CARGO_PKG_NAME": "zip",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/zip-rs/zip2",
-        "CARGO_PKG_RUST_VERSION": "1.88",
-        "CARGO_PKG_VERSION": "9.5.0",
+        "CARGO_PKG_RUST_VERSION": "1.89",
+        "CARGO_PKG_VERSION": "9.10.1",
         "CARGO_PKG_VERSION_MAJOR": "9",
-        "CARGO_PKG_VERSION_MINOR": "5",
-        "CARGO_PKG_VERSION_PATCH": "0",
+        "CARGO_PKG_VERSION_MINOR": "10",
+        "CARGO_PKG_VERSION_PATCH": "1",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
@@ -42866,7 +43534,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zip",
-            "version": "9.5.0",
+            "version": "9.10.1",
             "licenses": ["MIT"],
         },
     },
@@ -42880,23 +43548,23 @@ third_party_rust.rust_library(
         "macos-arm64": dict(
             deps = [
                 ":libc-0.2",
-                ":nix-0.31",
+                ":nix-0.32",
             ],
         ),
         "macos-x86_64": dict(
             deps = [
                 ":libc-0.2",
-                ":nix-0.31",
+                ":nix-0.32",
             ],
         ),
         "windows-gnu": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
         "windows-msvc-arm64": dict(
-            deps = [":windows-sys-0.61"],
+            deps = [":windows-sys-0.101"],
         ),
     },
     visibility = [],
@@ -42914,18 +43582,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zlib-rs-0.6.8.crate",
-    sha256 = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112",
-    strip_prefix = "zlib-rs-0.6.8",
-    urls = ["https://static.crates.io/crates/zlib-rs/0.6.8/download"],
+    name = "zlib-rs-0.6.10.crate",
+    sha256 = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14",
+    strip_prefix = "zlib-rs-0.6.10",
+    urls = ["https://static.crates.io/crates/zlib-rs/0.6.10/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zlib-rs-0.6",
-    srcs = [":zlib-rs-0.6.8.crate"],
+    srcs = [":zlib-rs-0.6.10.crate"],
     crate = "zlib_rs",
-    crate_root = "zlib-rs-0.6.8.crate/src/lib.rs",
+    crate_root = "zlib-rs-0.6.10.crate/src/lib.rs",
     edition = "2021",
     features = [
         "c-allocator",
@@ -42936,7 +43604,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zlib-rs",
-            "version": "0.6.8",
+            "version": "0.6.10",
             "licenses": ["Zlib"],
         },
     },
@@ -43004,18 +43672,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zstd-0.13.4.crate",
-    sha256 = "cdb02c3132d251ab1606e9fc913a7da6c6ed08cc263df15edf082e1dc497d157",
-    strip_prefix = "zstd-0.13.4",
-    urls = ["https://static.crates.io/crates/zstd/0.13.4/download"],
+    name = "zstd-0.13.6.crate",
+    sha256 = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45",
+    strip_prefix = "zstd-0.13.6",
+    urls = ["https://static.crates.io/crates/zstd/0.13.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zstd-0.13",
-    srcs = [":zstd-0.13.4.crate"],
+    srcs = [":zstd-0.13.6.crate"],
     crate = "zstd",
-    crate_root = "zstd-0.13.4.crate/src/lib.rs",
+    crate_root = "zstd-0.13.6.crate/src/lib.rs",
     edition = "2018",
     features = [
         "arrays",
@@ -43026,7 +43694,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zstd",
-            "version": "0.13.4",
+            "version": "0.13.6",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -43041,18 +43709,18 @@ shims.alias(
 )
 
 shims.http_archive(
-    name = "zstd-0.14.3.crate",
-    sha256 = "db3ae9bf90af6e40197bef767eeefc46ad6397420fe873830bd85e5fbbfb3c70",
-    strip_prefix = "zstd-0.14.3",
-    urls = ["https://static.crates.io/crates/zstd/0.14.3/download"],
+    name = "zstd-0.14.6.crate",
+    sha256 = "d25f36787002b70aac879a442581115c6e081666bcb8c3ed9e84ce39d7808e7f",
+    strip_prefix = "zstd-0.14.6",
+    urls = ["https://static.crates.io/crates/zstd/0.14.6/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zstd-0.14",
-    srcs = [":zstd-0.14.3.crate"],
+    srcs = [":zstd-0.14.6.crate"],
     crate = "zstd",
-    crate_root = "zstd-0.14.3.crate/src/lib.rs",
+    crate_root = "zstd-0.14.6.crate/src/lib.rs",
     edition = "2018",
     features = [
         "arrays",
@@ -43063,7 +43731,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zstd",
-            "version": "0.14.3",
+            "version": "0.14.6",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -43072,18 +43740,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zstd-safe-7.4.0.crate",
-    sha256 = "1c8ea04668f5de8d8d51051714ba560c9536519cadcdb8829bba4fe2ad159b03",
-    strip_prefix = "zstd-safe-7.4.0",
-    urls = ["https://static.crates.io/crates/zstd-safe/7.4.0/download"],
+    name = "zstd-safe-7.4.2.crate",
+    sha256 = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281",
+    strip_prefix = "zstd-safe-7.4.2",
+    urls = ["https://static.crates.io/crates/zstd-safe/7.4.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zstd-safe-7",
-    srcs = [":zstd-safe-7.4.0.crate"],
+    srcs = [":zstd-safe-7.4.2.crate"],
     crate = "zstd_safe",
-    crate_root = "zstd-safe-7.4.0.crate/src/lib.rs",
+    crate_root = "zstd-safe-7.4.2.crate/src/lib.rs",
     edition = "2018",
     features = [
         "arrays",
@@ -43094,7 +43762,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zstd-safe",
-            "version": "7.4.0",
+            "version": "7.4.2",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -43103,20 +43771,21 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zstd-safe-8.2.0.crate",
-    sha256 = "ded520f16b29e1a9b771c722221b2b0a0398c2316d9bb3c42b458a5414d7434b",
-    strip_prefix = "zstd-safe-8.2.0",
-    urls = ["https://static.crates.io/crates/zstd-safe/8.2.0/download"],
+    name = "zstd-safe-8.5.0.crate",
+    sha256 = "0f95732a2aa71ff534f91aeeab9563307c63f6cf74e84c6dac899e6bcdec8fcc",
+    strip_prefix = "zstd-safe-8.5.0",
+    urls = ["https://static.crates.io/crates/zstd-safe/8.5.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zstd-safe-8",
-    srcs = [":zstd-safe-8.2.0.crate"],
+    srcs = [":zstd-safe-8.5.0.crate"],
     crate = "zstd_safe",
-    crate_root = "zstd-safe-8.2.0.crate/src/lib.rs",
+    crate_root = "zstd-safe-8.5.0.crate/src/lib.rs",
     edition = "2018",
     features = [
+        "alloc",
         "arrays",
         "legacy",
         "std",
@@ -43125,7 +43794,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zstd-safe",
-            "version": "8.2.0",
+            "version": "8.5.0",
             "licenses": ["BSD-3-Clause"],
         },
     },
@@ -43134,18 +43803,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zstd-sys-2.1.2+zstd.1.5.7.crate",
-    sha256 = "481ada9c543b2323cbb7bbdbb5249177fbf0188ed959ed2c15e4b22421c84ed3",
-    strip_prefix = "zstd-sys-2.1.2+zstd.1.5.7",
-    urls = ["https://static.crates.io/crates/zstd-sys/2.1.2+zstd.1.5.7/download"],
+    name = "zstd-sys-2.2.1+zstd.1.6.0.crate",
+    sha256 = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127",
+    strip_prefix = "zstd-sys-2.2.1+zstd.1.6.0",
+    urls = ["https://static.crates.io/crates/zstd-sys/2.2.1+zstd.1.6.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zstd-sys-2",
-    srcs = [":zstd-sys-2.1.2+zstd.1.5.7.crate"],
+    srcs = [":zstd-sys-2.2.1+zstd.1.6.0.crate"],
     crate = "zstd_sys",
-    crate_root = "zstd-sys-2.1.2+zstd.1.5.7.crate/src/lib.rs",
+    crate_root = "zstd-sys-2.2.1+zstd.1.6.0.crate/src/lib.rs",
     edition = "2018",
     features = [
         "legacy",
@@ -43155,8 +43824,8 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zstd-sys",
-            "version": "2.1.2+zstd.1.5.7",
-            "licenses": ["BSD-3-Clause"],
+            "version": "2.2.1+zstd.1.6.0",
+            "licenses": ["BSD-3-Clause AND BSD-2-Clause"],
         },
     },
     visibility = [],
@@ -43164,18 +43833,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zvariant-5.15.1.crate",
-    sha256 = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7",
-    strip_prefix = "zvariant-5.15.1",
-    urls = ["https://static.crates.io/crates/zvariant/5.15.1/download"],
+    name = "zvariant-5.15.2.crate",
+    sha256 = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346",
+    strip_prefix = "zvariant-5.15.2",
+    urls = ["https://static.crates.io/crates/zvariant/5.15.2/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zvariant-5",
-    srcs = [":zvariant-5.15.1.crate"],
+    srcs = [":zvariant-5.15.2.crate"],
     crate = "zvariant",
-    crate_root = "zvariant-5.15.1.crate/src/lib.rs",
+    crate_root = "zvariant-5.15.2.crate/src/lib.rs",
     edition = "2024",
     features = [
         "default",
@@ -43184,7 +43853,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zvariant",
-            "version": "5.15.1",
+            "version": "5.15.2",
             "licenses": ["MIT"],
         },
     },
@@ -43234,24 +43903,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zvariant_utils-4.2.0.crate",
-    sha256 = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3",
-    strip_prefix = "zvariant_utils-4.2.0",
-    urls = ["https://static.crates.io/crates/zvariant_utils/4.2.0/download"],
+    name = "zvariant_utils-4.2.1.crate",
+    sha256 = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da",
+    strip_prefix = "zvariant_utils-4.2.1",
+    urls = ["https://static.crates.io/crates/zvariant_utils/4.2.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zvariant_utils-4",
-    srcs = [":zvariant_utils-4.2.0.crate"],
+    srcs = [":zvariant_utils-4.2.1.crate"],
     crate = "zvariant_utils",
-    crate_root = "zvariant_utils-4.2.0.crate/src/lib.rs",
+    crate_root = "zvariant_utils-4.2.1.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "zvariant_utils",
-            "version": "4.2.0",
+            "version": "4.2.1",
             "licenses": ["MIT"],
         },
     },

@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# Checks only the version of rustc, for the file times std gained in 1.99.
+buildscript.run = true

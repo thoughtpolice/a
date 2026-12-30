@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: © 2026 Austin Seipp
+# SPDX-License-Identifier: Apache-2.0
+
+# The build script looks at the machine it runs on, which is right here: it
+# picks the path separator that `lalrpop_mod!` puts in an `include!`, which
+# rustc opens on the same machine.
+buildscript.run = true
