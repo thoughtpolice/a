@@ -8,7 +8,7 @@ VERSION = pkg.version()
 
 shims.http_archive(
     name = "src",
-    sha256 = "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b",
+    sha256 = "90da509d3f0e5d4c6457ab1046a32c986a8e0785ab899086df1cffbcc2220954",
     strip_prefix = "lz4-{}".format(VERSION),
     sub_targets = [
         "lib/lz4.c",
