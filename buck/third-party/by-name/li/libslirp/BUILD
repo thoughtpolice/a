@@ -70,18 +70,22 @@ PRIVATE_HEADERS = [
     "winver.h",
 ]
 
-# Upstream's own meson tests: ping the virtual host, check NC-SI replies,
-# and validate guest forwarding rules. None reaches outside the emulated
-# network.
+# Upstream's own meson tests: address the gateway's DNS server, validate guest
+# forwarding rules, expire an ICMP echo's TTL, check NC-SI replies, ping the
+# virtual host, and download a file over TFTP. None reaches outside the
+# emulated network and the loopback interface.
 TESTS = [
+    "gatewaydnstest",
     "guestfwdtest",
+    "icmpttltest",
     "ncsitest",
     "pingtest",
+    "tftptest",
 ]
 
 shims.http_archive(
     name = "src",
-    sha256 = "d2567fa06a6357c7755d61c67293b2c0bf069b3f2173bde6b76cf768529a1938",
+    sha256 = "687025a9920bbb2ac22359b7fba0a29f445d2707d40e3177b1c4609f5cadf2e3",
     strip_prefix = "libslirp-v{}".format(VERSION),
     sub_targets = [
         "src/libslirp.h",
