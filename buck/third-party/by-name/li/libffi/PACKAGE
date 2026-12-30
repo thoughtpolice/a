@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "OsvGitRepoInfo", "pkg")
 
 pkg.info(
-    version = "3.8.0",
+    version = "3.8.3",
     description = """
         A portable foreign function interface library: calls functions and
         builds closures from a description of their signature at run time.
@@ -22,6 +22,6 @@ pkg.info(
     ],
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/libffi/libffi",
-        commit = "12ffd1f9dc56fcea79d2f742f424301ae668d663",
+        commit = "0051b11c99779f8aa9ea912919c8421dea3e7a24",
     ),
 )

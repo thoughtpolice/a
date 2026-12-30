@@ -49,6 +49,7 @@
 #define HAVE_ALLOCA_H 1
 #define HAVE_INTTYPES_H 1
 #define HAVE_MEMCPY 1
+#define HAVE_MKOSTEMP 1
 #define HAVE_STDINT_H 1
 #define STDC_HEADERS 1
 

@@ -8,24 +8,33 @@ VERSION = pkg.version()
 
 # The tests `make check` runs on these targets, from every testsuite/ suite
 # but libffi.bhaible (which needs a build per -DDGTEST case to check itself):
-# one program per file, each of which aborts on a failed check. Regenerate
-# the lists when moving to a new release.
+# one program per file, each of which aborts on a failed check.
+# complex/complex_longdouble_abi.c is left out: it is for powerpc64 only.
+# Regenerate the lists when moving to a new release.
 CALL_TESTS = [
     "align_mixed",
     "align_stdcall",
+    "arm_va_hfa_struct",
     "bpo_38748",
     "callback",
     "callback2",
     "callback3",
     "callback4",
+    "closure_raw",
+    "closure_raw_struct",
     "closure_thiscall_fastcall_pop",
+    "err_bad_size",
     "err_bad_typedef",
+    "err_vector_unsupported",
     "float",
     "float1",
     "float2",
     "float3",
     "float4",
     "float_va",
+    "generic_offsets_laid_out",
+    "generic_raw_wide_args",
+    "generic_struct_nesting",
     "i128-1",
     "large_struct_by_value",
     "longjmp",
@@ -33,6 +42,7 @@ CALL_TESTS = [
     "many2",
     "many_double",
     "many_large_structs",
+    "many_large_structs_i128",
     "many_mixed",
     "many_small_structs",
     "negint",
@@ -44,9 +54,11 @@ CALL_TESTS = [
     "plan_spill",
     "plan_struct",
     "plan_var",
+    "ppc_darwin_aix_longdouble_f13",
     "pr1172638",
     "promotion",
     "pyobjc_tc",
+    "raw_call",
     "return_dbl",
     "return_dbl1",
     "return_dbl2",
@@ -61,6 +73,9 @@ CALL_TESTS = [
     "return_sl",
     "return_uc",
     "return_ul",
+    "return_void",
+    "rv_la_misc_struct_dd_null_rvalue",
+    "rv_la_misc_struct_fi_result",
     "s55",
     "strlen",
     "strlen2",
@@ -83,20 +98,31 @@ CALL_TESTS = [
     "struct_by_value_4f",
     "struct_by_value_big",
     "struct_by_value_small",
+    "struct_double_spill",
     "struct_int_float",
+    "struct_layout_order",
+    "struct_overaligned",
+    "struct_ret_discard",
     "struct_return_2H",
     "struct_return_8H",
+    "struct_stack_small",
     "uninitialized",
     "va_1",
     "va_2",
     "va_3",
+    "va_hfa_named_return",
     "va_struct1",
     "va_struct2",
     "va_struct3",
     "x32",
+    "x86_fastcall_after_int64",
+    "x86_nested_union_classify",
+    "x86_raw_closure_thiscall",
+    "x86_struct_return_nested",
 ]
 
 CLOSURES_TESTS = [
+    "arm_vfp_overflow_core",
     "closure_fn0",
     "closure_fn1",
     "closure_fn2",
@@ -104,8 +130,11 @@ CLOSURES_TESTS = [
     "closure_fn4",
     "closure_fn5",
     "closure_fn6",
+    "closure_int128",
     "closure_loc_fn0",
+    "closure_mmap_failure",
     "closure_simple",
+    "closure_trampoline_table",
     "cls_12byte",
     "cls_16byte",
     "cls_18byte",
@@ -162,6 +191,12 @@ CLOSURES_TESTS = [
     "cls_schar",
     "cls_sint",
     "cls_sshort",
+    "cls_struct_double_spill",
+    "cls_struct_float_psave",
+    "cls_struct_fp_return",
+    "cls_struct_ld_return",
+    "cls_struct_longdouble_hfa",
+    "cls_struct_overaligned",
     "cls_struct_va1",
     "cls_uchar",
     "cls_uint",
@@ -170,7 +205,16 @@ CLOSURES_TESTS = [
     "cls_ulonglong",
     "cls_ushort",
     "err_bad_abi",
+    "generic_closefrom",
+    "generic_dualmap_fork",
+    "generic_dualmap_growth",
+    "generic_fd_shortage",
+    "generic_threads_segments",
     "huge_struct",
+    "legacy1_nested_struct_ret",
+    "legacy2_cls_mixed_small_args",
+    "legacy2_small_struct_return",
+    "mips_misc_cls_align_longdouble_odd",
     "nested_struct",
     "nested_struct1",
     "nested_struct10",
@@ -185,7 +229,9 @@ CLOSURES_TESTS = [
     "nested_struct7",
     "nested_struct8",
     "nested_struct9",
+    "ppc_darwin_aix_nested_float_struct",
     "problem1",
+    "rv_la_misc_cls_double_int_va",
     "single_entry_structs1",
     "single_entry_structs2",
     "single_entry_structs3",
@@ -194,6 +240,8 @@ CLOSURES_TESTS = [
     "stret_medium",
     "stret_medium2",
     "testclosure",
+    "x86_closure_int128_align",
+    "x86_struct_float_padding",
 ]
 
 COMPLEX_TESTS = [
@@ -202,7 +250,9 @@ COMPLEX_TESTS = [
     "cls_align_complex_longdouble",
     "cls_complex_double",
     "cls_complex_float",
+    "cls_complex_int",
     "cls_complex_longdouble",
+    "cls_complex_psave",
     "cls_complex_struct_double",
     "cls_complex_struct_float",
     "cls_complex_struct_longdouble",
@@ -213,7 +263,12 @@ COMPLEX_TESTS = [
     "complex_float",
     "complex_i128",
     "complex_int",
+    "complex_int_small",
+    "complex_last_reg",
     "complex_longdouble",
+    "complex_regs_double",
+    "complex_regs_float",
+    "complex_regs_longdouble",
     "many_complex_double",
     "many_complex_float",
     "many_complex_longdouble",
@@ -237,6 +292,7 @@ VECTOR_TESTS = [
     "vector_float32x4",
     "vector_hva",
     "vector_int32x4",
+    "vector_unsupported_abi",
     "vector_validate",
     "vector_vec3",
 ]
@@ -254,8 +310,16 @@ TESTS = (
 )
 
 # Go closures are off on Apple arm64, where x18 is reserved, and tsan.c needs
-# pthread barriers, which macOS lacks.
+# pthread barriers, which macOS lacks. The closures tests here are the ones
+# whose dg-do line names Linux; most replace mmap() with their own.
 TEST_COMPATIBILITY = {
+    "closures/closure_mmap_failure.c": {"target_compatible_with": [
+        "config//os:linux",
+        "config//cpu:x86_64",
+    ]},
+    "closures/generic_dualmap_fork.c": {"target_compatible_with": ["config//os:linux"]},
+    "closures/generic_dualmap_growth.c": {"target_compatible_with": ["config//os:linux"]},
+    "closures/generic_threads_segments.c": {"target_compatible_with": ["config//os:linux"]},
     "go/aa-direct.c": {"compatible_with": [
         "config//os:linux",
         "config//cpu:x86_64",
@@ -271,7 +335,7 @@ test_name = lambda path: "test-" + path.rsplit(".", 1)[0].replace("/", "-")
 
 shims.http_archive(
     name = "src",
-    sha256 = "7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4",
+    sha256 = "ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2",
     strip_prefix = "libffi-{}".format(VERSION),
     sub_targets = [
         "include/ffi.h.in",
