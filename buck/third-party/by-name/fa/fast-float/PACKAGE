@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version = "8.2.7",
+    version = "9.0.2",
     description = """
         fast_float, a header-only implementation of the C++ from_chars
         functions for floating-point and integer types.
@@ -16,6 +16,6 @@ pkg.info(
     visibility = ["PUBLIC"],
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/fastfloat/fast_float",
-        commit = "e0b53eaf63c6d00e0725788ef1dbb759aa321d79",
+        commit = "59cafef0c72a1d341484d89675eb97ef39efb370",
     ),
 )

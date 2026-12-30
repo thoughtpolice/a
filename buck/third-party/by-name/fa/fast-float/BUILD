@@ -20,7 +20,7 @@ HEADERS = [
 
 shims.http_archive(
     name = "src",
-    sha256 = "3f05bdecaaa2a3ac0e99c3e0a286a6ab2b1cdcc10cf8fb1e67d1b2e12d2365f7",
+    sha256 = "9626c2e310e0ae2f96efb971ccfa612c92fe9a3a4b13620098bf95feaf9b25a6",
     strip_prefix = "fast_float-{}".format(VERSION),
     sub_targets = ["include/fast_float/{}".format(h) for h in HEADERS],
     type = "tar.gz",
