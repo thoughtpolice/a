@@ -6,7 +6,7 @@
 
 load("@root//buck/shims:third_party_csharp.bzl", "nuget")
 
-# Every package is consumed as net11.0 sees it. Microsoft.NETCore.App.Ref 11.0.0-rc.1.26425.128
+# Every package is consumed as net11.0 sees it. Microsoft.NETCore.App.Ref 11.0.1
 # decides which packages the framework already provides.
 
 # Microsoft.CodeAnalysis.Analyzers 5.9.0 ships no assemblies for net11.0.

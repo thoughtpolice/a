@@ -10,7 +10,7 @@
 # provides. Keep its version on the runtime pinned in buck/toolchains/csharp.
 [framework]
 package = "Microsoft.NETCore.App.Ref"
-version = "11.0.0-rc.1.26425.128"
+version = "11.0.1"
 
 # Package id, spelled as nuget.org spells it (that spelling is the target
 # name), pinned to one version. Transitive dependencies are resolved.
