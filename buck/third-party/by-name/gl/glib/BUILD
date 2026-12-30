@@ -261,7 +261,7 @@ CHARSET_HEADERS = [
 
 shims.http_archive(
     name = "src",
-    sha256 = "93c941aa17d5eb1d53fe838365f29a8b4e539c222a256d974ec8f30fc413e396",
+    sha256 = "03210c169b2e5f122fd7e12070c7423f4fbf9139cecdeb9c6a11ef4d46773574",
     strip_prefix = "glib-{}".format(VERSION),
     sub_targets = [
         "gmodule/gmodule.h",

@@ -16,17 +16,17 @@
 
 #define GLIB_MAJOR_VERSION 2
 #define GLIB_MINOR_VERSION 90
-#define GLIB_MICRO_VERSION 1
-#define GLIB_INTERFACE_AGE 1
-#define GLIB_BINARY_AGE 9001
+#define GLIB_MICRO_VERSION 3
+#define GLIB_INTERFACE_AGE 3
+#define GLIB_BINARY_AGE 9003
 
 #define GETTEXT_PACKAGE "glib20"
 #define PACKAGE_BUGREPORT "https://gitlab.gnome.org/GNOME/glib/issues/new"
 #define PACKAGE_NAME "glib"
-#define PACKAGE_STRING "glib 2.90.1"
+#define PACKAGE_STRING "glib 2.90.3"
 #define PACKAGE_TARNAME "glib"
 #define PACKAGE_URL ""
-#define PACKAGE_VERSION "2.90.1"
+#define PACKAGE_VERSION "2.90.3"
 
 /* Nothing installs glib20.mo next to a Buck build, so the catalogs are
  * looked up where a distribution would put them. */
