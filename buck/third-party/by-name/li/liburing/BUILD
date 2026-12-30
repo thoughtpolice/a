@@ -9,12 +9,13 @@ VERSION = pkg.version()
 
 shims.http_archive(
     name = "src",
-    sha256 = "3de6beb63ec279192e07863ca5edbdcf83686b470f6066cdaaf4bfb2192fee46",
-    strip_prefix = "liburing-e3d35ea59d3ba09075ed4d7751e4bb9049cce64a",
+    sha256 = "6120bdc3e5ee45ac05a55016355524c2532c3de9f62b945132b723ddf0d7604a",
+    strip_prefix = "liburing-liburing-{}".format(VERSION),
     sub_targets = [
         "src/include/liburing/barrier.h",
         "src/include/liburing/io_uring.h",
         "src/include/liburing/sanitize.h",
+        "src/include/liburing/io_uring/bpf_filter.h",
         "src/include/liburing/io_uring/query.h",
         "src/include/liburing.h",
         "src/arch/aarch64/lib.h",
@@ -39,7 +40,7 @@ shims.http_archive(
     ],
     type = "tar.gz",
     urls = [
-        "https://github.com/axboe/liburing/archive/{}.tar.gz".format(VERSION.split("g", 1)[1]),
+        "https://github.com/axboe/liburing/archive/refs/tags/liburing-{}.tar.gz".format(VERSION),
     ],
 )
 
@@ -61,6 +62,7 @@ shims.cxx_library(
         "liburing/barrier.h": ":src[src/include/liburing/barrier.h]",
         "liburing/io_uring.h": ":src[src/include/liburing/io_uring.h]",
         "liburing/sanitize.h": ":src[src/include/liburing/sanitize.h]",
+        "liburing/io_uring/bpf_filter.h": ":src[src/include/liburing/io_uring/bpf_filter.h]",
         "liburing/io_uring/query.h": ":src[src/include/liburing/io_uring/query.h]",
         "liburing.h": ":src[src/include/liburing.h]",
     },

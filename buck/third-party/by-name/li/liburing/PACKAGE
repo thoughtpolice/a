@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version = "2.14.0+ge3d35ea",
+    version = "2.16",
     description = """io_uring""",
     license = "MIT",
     copyright = [ "2020-2026 Jens Axboe" ],
@@ -12,6 +12,6 @@ pkg.info(
 
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/axboe/liburing",
-        commit = "e3d35ea59d3ba09075ed4d7751e4bb9049cce64a",
+        commit = "f81af56ac61c5466c7bbc5afed849420dda82ee9",
     ),
 )
