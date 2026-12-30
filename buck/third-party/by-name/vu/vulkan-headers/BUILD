@@ -64,7 +64,7 @@ VIDEO_HEADERS = [
 
 shims.http_archive(
     name = "src",
-    sha256 = "e87dce08116151f6b6d7de6b6faf41498e87e6cf848ff16fa3bd5402190ad4a3",
+    sha256 = "e5c30210ffe513138552c12f5e3cc98224c9982df6ed93a4b7c76e7a8524ac1e",
     strip_prefix = "Vulkan-Headers-vulkan-sdk-{}.0".format(VERSION),
     sub_targets = ["include/vulkan/" + h for h in VULKAN_HEADERS] +
                   ["include/vk_video/" + h for h in VIDEO_HEADERS],

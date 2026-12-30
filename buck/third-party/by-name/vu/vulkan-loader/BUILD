@@ -21,6 +21,7 @@ SOURCES = [
     "loader/debug_utils.c",
     "loader/dev_ext_trampoline.c",
     "loader/extension_manual.c",
+    "loader/generated/vk_loader_core_trampolines.c",
     "loader/gpa_helper.c",
     "loader/loader.c",
     "loader/loader_environment.c",
@@ -32,6 +33,7 @@ SOURCES = [
     "loader/terminator.c",
     "loader/trampoline.c",
     "loader/unknown_function_handling.c",
+    "loader/vk_loader_platform.c",
     "loader/wsi.c",
 ]
 
@@ -43,7 +45,7 @@ ASSEMBLY = {
 shims.http_archive(
     name = "src",
     excludes = ["^tests/"],
-    sha256 = "54f2537df22313768da0317dda2abdaaab7711b4081c48c869a79db343d0ae70",
+    sha256 = "9cee8f35624609197e5d9893867bd49b6be2c527099925bf782c916883abaff3",
     strip_prefix = "Vulkan-Loader-vulkan-sdk-{}.0".format(VERSION),
     sub_targets = SOURCES + ASSEMBLY.values() + ["loader/asm_offset.c"],
     type = "tar.gz",
