@@ -546,6 +546,27 @@ def _depot_csharp_test(**kwargs):
     kwargs = _fix_kwargs("csharp_test", kwargs)
     _csharp.test(**kwargs)
 
+def _depot_csharp_xunit_test(name: str, srcs, deps = [], **kwargs):
+    """A csharp.test whose srcs hold xunit v2 tests ([Fact], [Theory]) and no
+    Main; the entry point is toolchains//csharp/xunit:Main.cs. Arguments after
+    `--` under `buck2 run` select tests by substring of their names.
+
+    xunit finds and calls tests by reflection, so the profile is a JIT one
+    whatever the configuration says."""
+    kwargs.setdefault("profile", "jit")
+    _depot_csharp_test(
+        name = name,
+        srcs = srcs + ["toolchains//csharp/xunit:Main.cs"],
+        main = "XunitMain",
+        deps = deps + [
+            "third-party//csharp:xunit.assert",
+            "third-party//csharp:xunit.extensibility.core",
+            "third-party//csharp:xunit.extensibility.execution",
+            "third-party//csharp:xunit.runner.utility",
+        ],
+        **kwargs
+    )
+
 def _depot_csharp_prebuilt_library(**kwargs):
     """Wrapper for csharp.prebuilt_library that applies package defaults."""
     kwargs = _fix_kwargs("csharp_prebuilt_library", kwargs)
@@ -622,6 +643,7 @@ shims = struct(
         library = _depot_csharp_library,
         binary = _depot_csharp_binary,
         test = _depot_csharp_test,
+        xunit_test = _depot_csharp_xunit_test,
         prebuilt_library = _depot_csharp_prebuilt_library,
         reference_assembly = _depot_csharp_reference_assembly,
         nuget_archive = _csharp.nuget_archive,

@@ -14,9 +14,17 @@ All of them are reachable as `depot.csharp.*` from `@root//buck/shims:shims.bzl`
 | `library(name, srcs, deps, ...)` | one IL assembly, `<name>.dll` (`[pdb]` subtarget) |
 | `binary(name, srcs, deps, profile, ...)` | a runnable program, packaged per the profile below |
 | `test(...)` | a `binary` whose exit status is the test verdict; takes `args` and `env` |
+| `xunit_test(name, srcs, deps, ...)` | a `test` over xunit v2 `[Fact]`s and `[Theory]`s in `srcs`, always run under a JIT profile; `buck2 run :name -- Substring` runs the tests whose names match |
 | `prebuilt_library(name, assembly, pdb, deps)` | an assembly that already exists |
 | `nuget_archive(name, package, version, sha256, sub_targets)` | one pinned `.nupkg` from nuget.org, its files addressable as `:name[path]` |
 | `reference_assembly(name, assembly)` | a copy of one assembly from the SDK's targeting pack |
+
+A `binary` can be a dependency too, as the assembly it compiles to: its tests
+reach its internals through `InternalsVisibleTo` like a library's.
+
+An analyzer or source generator is a `library` that depends on
+`toolchains//csharp:roslyn`, the compiler's own Roslyn, and is named in the
+`analyzers` of the targets it runs on.
 
 Compilation attributes follow the csproj properties they replace:
 `nullable` (default `enable`), `implicit_usings` (default on), `unsafe`,

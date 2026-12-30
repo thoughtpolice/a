@@ -499,6 +499,35 @@ def _csharp_reference_assembly_impl(ctx: AnalysisContext) -> list[Provider]:
     )
     return [DefaultInfo(default_output = out)]
 
+def _roslyn_library_impl(ctx: AnalysisContext) -> list[Provider]:
+    """The Roslyn assemblies of the toolchain's own compiler. csc refuses to
+    load an analyzer built against a newer Roslyn than itself, so analyzers
+    and source generators compile against these, not a NuGet package that
+    moves on its own schedule."""
+    toolchain = ctx.attrs._csharp_toolchain[CSharpToolchainInfo]
+    assemblies = {}
+    for name in ["Microsoft.CodeAnalysis", "Microsoft.CodeAnalysis.CSharp"]:
+        out = ctx.actions.declare_output(name + ".dll")
+        source = cmd_args(toolchain.sdk, format = "{}/sdk/*/Roslyn/bincore/" + name + ".dll")
+        ctx.actions.run(
+            cmd_args(toolchain.tool, "copy", "--source", source, "--out", out.as_output()),
+            category = "csharp_roslyn_assembly",
+            identifier = name,
+        )
+        assemblies[name] = CSharpAssembly(name = name, assembly = out)
+    csharp = assemblies.pop("Microsoft.CodeAnalysis.CSharp")
+    return [
+        DefaultInfo(default_output = csharp.assembly),
+        _library_info(csharp.name, csharp.assembly, None, assemblies),
+    ]
+
+roslyn_library = rule(
+    impl = _roslyn_library_impl,
+    attrs = {
+        "_csharp_toolchain": attrs.toolchain_dep(default = "toolchains//:csharp", providers = [CSharpToolchainInfo]),
+    },
+)
+
 # MARK: Binaries
 
 def _runtime_config(ctx: AnalysisContext, toolchain: CSharpToolchainInfo, profile: str) -> dict:
@@ -748,16 +777,21 @@ def _build_binary(ctx: AnalysisContext) -> (list[Provider], cmd_args):
         "il": [DefaultInfo(default_output = assembly, other_outputs = [pdb])],
     }
     if profile == "aot":
-        return _native_aot(ctx, toolchain, name, assembly, deps, sub_targets)
-    return _managed_layout(ctx, toolchain, profile, name, assembly, pdb, deps, sub_targets)
+        providers, run = _native_aot(ctx, toolchain, name, assembly, deps, sub_targets)
+    else:
+        providers, run = _managed_layout(ctx, toolchain, profile, name, assembly, pdb, deps, sub_targets)
+
+    # A program is an assembly like any other; its tests can depend on it.
+    return providers + [_library_info(name, assembly, pdb, deps)], run
 
 def _csharp_binary_impl(ctx: AnalysisContext) -> list[Provider]:
     providers, _ = _build_binary(ctx)
     return providers
 
 def _csharp_test_impl(ctx: AnalysisContext) -> list[Provider]:
-    """A program whose exit status is the verdict; there is no NuGet, so
-    there is no xunit either."""
+    """A program whose exit status is the verdict. xunit tests are one of
+    these with a runner for an entry point; see xunit_test in
+    root//buck/shims/shims.bzl."""
     providers, run = _build_binary(ctx)
     return providers + [
         ExternalRunnerTestInfo(

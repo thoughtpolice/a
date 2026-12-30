@@ -8,6 +8,7 @@ load(
     "dotnet_host",
     "download_dotnet_sdk",
     "download_runtime_packages",
+    "roslyn_library",
     "target_rid_select",
 )
 
@@ -142,5 +143,11 @@ dotnet_host(
         "DEFAULT": "dotnet",
     }),
     sdk = ":sdk-{}".format(DOTNET_SDK_VERSION),
+    visibility = ["PUBLIC"],
+)
+
+# What analyzers and source generators are compiled against.
+roslyn_library(
+    name = "roslyn",
     visibility = ["PUBLIC"],
 )
