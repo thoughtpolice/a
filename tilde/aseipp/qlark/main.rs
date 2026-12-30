@@ -148,17 +148,18 @@ impl<S: for<'a> AnyLifetime<'a>> Slark<S> {
         let modules = loads.iter().map(|(a, b)| (a.as_str(), b)).collect();
         let loader = ReturnFileLoader { modules: &modules };
 
-        let module = Module::new();
-        {
-            let mut eval = Evaluator::new(&module);
-            eval.extra = Some(&self.store);
-            eval.set_loader(&loader);
-            eval.eval_module(ast, globals).unwrap();
-        }
+        Module::with_temp_heap(|module| {
+            {
+                let mut eval = Evaluator::new(&module);
+                eval.extra = Some(&self.store);
+                eval.set_loader(&loader);
+                eval.eval_module(ast, globals).unwrap();
+            }
 
-        // After creating a module we freeze it, preventing further mutation.
-        // It can now be used as the input for other Starlark modules.
-        Ok(module.freeze()?)
+            // After creating a module we freeze it, preventing further mutation.
+            // It can now be used as the input for other Starlark modules.
+            Ok(module.freeze()?)
+        })
     }
 }
 

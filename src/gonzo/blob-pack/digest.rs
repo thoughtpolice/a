@@ -114,7 +114,9 @@ impl Hasher {
     pub(crate) fn finish(self) -> [u8; 32] {
         match self {
             Hasher::Sha256(h) => h.finalize().into(),
-            Hasher::Blake3(h) => *h.finalize().as_bytes(),
+            // By name: `h.finalize()` is the `Digest` trait's when another
+            // crate turns on blake3's "traits-preview".
+            Hasher::Blake3(h) => *blake3::Hasher::finalize(&h).as_bytes(),
         }
     }
 }

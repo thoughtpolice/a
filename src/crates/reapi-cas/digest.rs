@@ -426,7 +426,9 @@ impl IncrementalHasher {
     pub fn finalize(self) -> [u8; 32] {
         match self {
             IncrementalHasher::Sha256(h) => h.finalize().into(),
-            IncrementalHasher::Blake3(h) => *h.finalize().as_bytes(),
+            // By name: `h.finalize()` is the `Digest` trait's when another
+            // crate turns on blake3's "traits-preview".
+            IncrementalHasher::Blake3(h) => *blake3::Hasher::finalize(&h).as_bytes(),
             IncrementalHasher::Sha256Tree {
                 mut leaf_hashes,
                 partial_leaf,
