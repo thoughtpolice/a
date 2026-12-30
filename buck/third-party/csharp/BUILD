@@ -9,15 +9,15 @@ load("@root//buck/shims:third_party_csharp.bzl", "nuget")
 # Every package is consumed as net11.0 sees it. Microsoft.NETCore.App.Ref 11.0.0-rc.1.26425.128
 # decides which packages the framework already provides.
 
-# Microsoft.CodeAnalysis.Analyzers 5.9.0-1.26328.17 ships no assemblies for net11.0.
+# Microsoft.CodeAnalysis.Analyzers 5.9.0 ships no assemblies for net11.0.
 
 nuget.package(
     name = "Microsoft.CodeAnalysis.Common",
     assemblies = ["Microsoft.CodeAnalysis"],
     assets = "lib/net10.0",
-    sha256 = "77efd4715c24c8cd6b36f9b92980a2f5a86e4a7b53648d4f1ca3b79a3933a429",
+    sha256 = "8218bfabdd221990fb1f83bc85e38927af3615612baf4fbb5d5671cdd01392b4",
     symbols = ["Microsoft.CodeAnalysis"],
-    version = "5.9.0",
+    version = "5.13.0",
     visibility = ["PUBLIC"],
 )
 
@@ -25,9 +25,9 @@ nuget.package(
     name = "Microsoft.CodeAnalysis.CSharp",
     assemblies = ["Microsoft.CodeAnalysis.CSharp"],
     assets = "lib/net10.0",
-    sha256 = "7602c3dbaa122268f3b26c6cc0dd02eb9224dea9442ed27af5c3fe56d643993f",
+    sha256 = "85bad97b40897c7ca7992169378d2d04676c02986deb1bad4fa0c6dede8741a0",
     symbols = ["Microsoft.CodeAnalysis.CSharp"],
-    version = "5.9.0",
+    version = "5.13.0",
     visibility = ["PUBLIC"],
     deps = [":Microsoft.CodeAnalysis.Common"],
 )
