@@ -10,52 +10,48 @@ VERSION = pkg.version()
 
 shims.http_archive(
     name = "src",
-    sha256 = "3b4a15153a59905995f7070296ed604bb5ccc00cabb8b93446931aff77224d47",
+    sha256 = "c588f4c202a6e009258125f163b4964a435aa2c9abc0f158de2a7c8d2682e684",
     strip_prefix = "mimalloc-{VERSION}".format(VERSION = VERSION),
     sub_targets = [
-        "include/mimalloc-override.h",
         "include/mimalloc.h",
-        "include/mimalloc/internal.h",
-        "include/mimalloc/prim.h",
-        "include/mimalloc/types.h",
-        "include/mimalloc/track.h",
-        "include/mimalloc/atomic.h",
-        "include/mimalloc/bits.h",
         "include/mimalloc-new-delete.h",
-        "include/mimalloc-stats.h",
+        "include/mimalloc-override.h",
         "include/mimalloc-profile.h",
-        "include/mimalloc/prim-tls.h",
-        "src/page.c",
-        "src/page-map.c",
-        "src/free.c",
-        "src/os.c",
-        "src/libc.c",
-        "src/bitmap.h",
-        "src/prim/prim.c",
-        "src/prim/prim-tls.c",
-        "src/prim/unix/prim.c",
-        "src/prim/wasi/prim.c",
+        "include/mimalloc-stats.h",
+        "src/alloc/alloc-aligned.c",
+        "src/alloc/alloc-generic.c",
+        "src/alloc/alloc-posix.c",
+        "src/alloc/alloc.c",
+        "src/alloc/page-queue.c",
+        "src/alloc/page.c",
+        "src/arena/arena-alloc.c",
+        "src/arena/arena-heap.c",
+        "src/arena/arena-page-alloc.c",
+        "src/arena/arena-page.c",
+        "src/arena/arena.c",
+        "src/arena/bitmap-chunk.c",
+        "src/arena/bitmap.c",
+        "src/heap/heap.c",
+        "src/heap/page-map.c",
+        "src/heap/process.c",
+        "src/heap/subproc.c",
+        "src/heap/theap.c",
+        "src/prim/os.c",
         "src/prim/osx/alloc-override-zone.c",
-        "src/prim/osx/prim.c",
-        "src/prim/windows/prim.c",
-        "src/random.c",
-        "src/stats.c",
-        "src/options.c",
-        "src/alloc.c",
-        "src/bitmap.c",
-        "src/heap.c",
-        "src/alloc-aligned.c",
-        "src/alloc-override.c",
-        "src/static.c",
-        "src/arena.c",
-        "src/page-queue.c",
-        "src/init.c",
-        "src/sample-guarded.c",
-        "src/sample-profile.c",
-        "src/subproc.c",
-        "src/alloc-posix.c",
-        "src/theap.c",
-        "src/threadlocal.c",
+        "src/prim/prim-tls.c",
+        "src/prim/prim.c",
+        "src/profile/pprof-os.c",
+        "src/profile/pprof-write.c",
+        "src/profile/pprof.c",
+        "src/profile/sample-guarded.c",
+        "src/profile/sample-profile.c",
+        "src/profile/usdt.c",
+        "src/util/libc.c",
+        "src/util/memid.c",
+        "src/util/options.c",
+        "src/util/random.c",
+        "src/util/stats.c",
+        "src/util/threadlocal.c",
     ],
     type = "tar.gz",
     urls = [
@@ -67,72 +63,53 @@ shims.http_archive(
 
 EXPORTED_HEADERS = {
     "mimalloc.h": ":src[include/mimalloc.h]",
-    "mimalloc-override.h": ":src[include/mimalloc-override.h]",
-    "mimalloc/internal.h": ":src[include/mimalloc/internal.h]",
-    "mimalloc/prim.h": ":src[include/mimalloc/prim.h]",
-    "mimalloc/types.h": ":src[include/mimalloc/types.h]",
-    "mimalloc/track.h": ":src[include/mimalloc/track.h]",
-    "mimalloc/atomic.h": ":src[include/mimalloc/atomic.h]",
-    "mimalloc/bits.h": ":src[include/mimalloc/bits.h]",
     "mimalloc-new-delete.h": ":src[include/mimalloc-new-delete.h]",
-    "mimalloc-stats.h": ":src[include/mimalloc-stats.h]",
+    "mimalloc-override.h": ":src[include/mimalloc-override.h]",
     "mimalloc-profile.h": ":src[include/mimalloc-profile.h]",
-    "mimalloc/prim-tls.h": ":src[include/mimalloc/prim-tls.h]",
+    "mimalloc-stats.h": ":src[include/mimalloc-stats.h]",
 }
 
-MIMALLOC_CORE_SRCS = [
-    ":src[src/alloc.c]",
-    ":src[src/alloc-aligned.c]",
-    ":src[src/alloc-posix.c]",
-    ":src[src/arena.c]",
-    ":src[src/bitmap.c]",
-    ":src[src/heap.c]",
-    ":src[src/init.c]",
-    ":src[src/libc.c]",
-    ":src[src/options.c]",
-    ":src[src/os.c]",
-    ":src[src/page.c]",
-    ":src[src/page-map.c]",
-    ":src[src/prim/prim.c]",
+# CMake's mi_sources. prim/prim.c includes the platform's own prim.c, and
+# alloc/alloc.c includes free.c and alloc-override.c; compiling any of those
+# as well would define their symbols twice.
+MIMALLOC_SRCS = [
+    ":src[src/alloc/alloc-aligned.c]",
+    ":src[src/alloc/alloc-generic.c]",
+    ":src[src/alloc/alloc-posix.c]",
+    ":src[src/alloc/alloc.c]",
+    ":src[src/alloc/page-queue.c]",
+    ":src[src/alloc/page.c]",
+    ":src[src/arena/arena-alloc.c]",
+    ":src[src/arena/arena-heap.c]",
+    ":src[src/arena/arena-page-alloc.c]",
+    ":src[src/arena/arena-page.c]",
+    ":src[src/arena/arena.c]",
+    ":src[src/arena/bitmap-chunk.c]",
+    ":src[src/arena/bitmap.c]",
+    ":src[src/heap/heap.c]",
+    ":src[src/heap/page-map.c]",
+    ":src[src/heap/process.c]",
+    ":src[src/heap/subproc.c]",
+    ":src[src/heap/theap.c]",
+    ":src[src/prim/os.c]",
     ":src[src/prim/prim-tls.c]",
-    ":src[src/random.c]",
-    ":src[src/sample-guarded.c]",
-    ":src[src/sample-profile.c]",
-    ":src[src/stats.c]",
-    ":src[src/subproc.c]",
-    ":src[src/theap.c]",
-    ":src[src/threadlocal.c]",
-]
-
-MIMALLOC_SRCS = MIMALLOC_CORE_SRCS + shims.select(
-    {
-        "config//os:linux": [":src[src/prim/unix/prim.c]"],
-        # prim/prim.c includes windows/prim.c, whose /INCLUDE pragmas pull
-        # its object into every link: a second copy would be defined twice.
-        "config//os:windows": [],
-        "config//os:macos": [
-            ":src[src/prim/osx/alloc-override-zone.c]",
-            ":src[src/prim/unix/prim.c]",
-        ],
-    },
-)
-
-# prim/prim.c includes its selected platform implementation directly. The
-# existing archive can tolerate the redundant platform object because it is
-# loaded lazily, but a whole-archive override must not contain both copies.
-MIMALLOC_OVERRIDE_SRCS = MIMALLOC_CORE_SRCS + shims.select({
+    ":src[src/prim/prim.c]",
+    ":src[src/profile/pprof-os.c]",
+    ":src[src/profile/pprof-write.c]",
+    ":src[src/profile/pprof.c]",
+    ":src[src/profile/sample-guarded.c]",
+    ":src[src/profile/sample-profile.c]",
+    ":src[src/profile/usdt.c]",
+    ":src[src/util/libc.c]",
+    ":src[src/util/memid.c]",
+    ":src[src/util/options.c]",
+    ":src[src/util/random.c]",
+    ":src[src/util/stats.c]",
+    ":src[src/util/threadlocal.c]",
+] + shims.select({
     "config//os:macos": [":src[src/prim/osx/alloc-override-zone.c]"],
     "DEFAULT": [],
 })
-
-MIMALLOC_HEADERS = {
-    "bitmap.h": ":src[src/bitmap.h]",
-    "page-queue.c": ":src[src/page-queue.c]",
-    "alloc-override.c": ":src[src/alloc-override.c]",
-    "unix/prim.c": ":src[src/prim/unix/prim.c]",
-    "windows/prim.c": ":src[src/prim/windows/prim.c]",
-    "free.c": ":src[src/free.c]",
-}
 
 # Fozzie's fuzz builds give every C library in a target SanitizerCoverage,
 # but the allocator is not code under test. Its paths depend on the heap's
@@ -143,10 +120,14 @@ MIMALLOC_COMPILER_FLAGS = shims.select({
     "DEFAULT": ["-fno-sanitize-coverage=inline-8bit-counters,pc-table,trace-cmp"],
 })
 
+# The sources find the internal headers through include/ and each other by
+# relative path ("../arena/bitmap.h"); naming the tree makes it an input of
+# every compile.
 MIMALLOC_PREPROCESSOR_FLAGS = [
+    "-I$(location :src)/include",
     "-DMI_SECURE=0",
     "-DMI_DEBUG=0",
-    "-DMI_STAT=2",
+    "-DMI_STATS=1",
 ]
 
 shims.cxx_library(
@@ -155,7 +136,6 @@ shims.cxx_library(
     compiler_flags = MIMALLOC_COMPILER_FLAGS,
     exported_headers = EXPORTED_HEADERS,
     header_namespace = "",
-    headers = MIMALLOC_HEADERS,
     preferred_linkage = "static",
     preprocessor_flags = MIMALLOC_PREPROCESSOR_FLAGS,
     visibility = ["PUBLIC"],
@@ -171,7 +151,7 @@ shims.cxx_library(
 # Windows this is mimalloc alone, for what calls mi_malloc by name.
 shims.cxx_library(
     name = "mimalloc-override",
-    srcs = MIMALLOC_OVERRIDE_SRCS,
+    srcs = MIMALLOC_SRCS,
     compiler_flags = MIMALLOC_COMPILER_FLAGS + shims.select({
         "config//os:windows": [],
         "DEFAULT": ["-fno-builtin-malloc"],
@@ -189,7 +169,6 @@ shims.cxx_library(
         ],
     }),
     header_namespace = "",
-    headers = MIMALLOC_HEADERS,
     link_whole = True,
     preferred_linkage = "static",
     preprocessor_flags = MIMALLOC_PREPROCESSOR_FLAGS + [

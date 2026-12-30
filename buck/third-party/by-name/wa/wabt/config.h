@@ -25,7 +25,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define WABT_VERSION_STRING "1.0.41 (git~1.0.41-70-g4e145b34)"
+#define WABT_VERSION_STRING "1.0.42"
 
 #if defined(_WIN32)
 #define HAVE_ALLOCA_H 0

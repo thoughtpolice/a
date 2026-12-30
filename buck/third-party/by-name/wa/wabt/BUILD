@@ -3,8 +3,9 @@
 
 load("@root//buck/shims:shims.bzl", "shims")
 
-GIT_COMMIT = "4e145b34f8ebe2ae8931af3f36d85601960d0e46"
+GIT_COMMIT = "ff0ef7e0009402740c805a9744c09b05be063e48"
 
+# The commit WABT pins as its third_party/picosha2 submodule.
 PICOSHA2_COMMIT = "27fcf6979298949e8a462e16d09a0351c18fcaf2"
 
 WABT_HEADERS = [
@@ -168,7 +169,7 @@ WABT_ARCHIVE_FILES = (
 
 shims.http_archive(
     name = "src",
-    sha256 = "07934cf2946ee1d0c8959ac9e736f74644c246637148148f091b39660c878cd5",
+    sha256 = "08d1fe7f64b7eb1473dfcb4b312afabdaafaa8753b5176d95682bea674396e1e",
     strip_prefix = "wabt-{}".format(GIT_COMMIT),
     sub_targets = WABT_ARCHIVE_FILES,
     type = "tar.gz",
@@ -392,8 +393,8 @@ for tool in \
   "$(exe :wat2wasm)"
 do
   MIMALLOC_SHOW_STATS=1 "$tool" --version >"$workdir/stats" 2>&1
-  # mimalloc 3.5 marks the count approximate: "malloc req~", not "malloc req:".
-  grep -Eq "malloc req[:~]" "$workdir/stats"
+  # mimalloc 3.7 names this line "requested~"; the "~" marks it approximate.
+  grep -Eq "^ *requested~? *:" "$workdir/stats"
 done
 """,
     ],

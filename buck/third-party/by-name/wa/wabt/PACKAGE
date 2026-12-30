@@ -3,10 +3,10 @@
 
 load("@root//buck/shims:package.bzl", "OsvGitRepoInfo", "pkg")
 
-GIT_COMMIT = "4e145b34f8ebe2ae8931af3f36d85601960d0e46"
+GIT_COMMIT = "ff0ef7e0009402740c805a9744c09b05be063e48"
 
 pkg.info(
-    version = "1.0.41+g4e145b34",
+    version = "1.0.42",
     description = "The WebAssembly Binary Toolkit",
     license = "Apache-2.0 AND MIT",
     copyright = [

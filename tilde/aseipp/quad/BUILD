@@ -782,8 +782,8 @@ shims.command_test(
         stats=`mktemp`
         trap 'rm -f "$stats"' EXIT
         MIMALLOC_SHOW_STATS=1 $(exe :quad) -q --eval '(make-bytevector 100000)' > "$stats" 2>&1
-        # mimalloc 3.5 marks the count approximate: "malloc req~", not "malloc req:".
-        grep -Eq "malloc req[:~]" "$stats"
+        # mimalloc marks the count approximate: "requested~", not "requested ".
+        grep -Eq "^ *requested~? *:" "$stats"
     """,
 )
 
