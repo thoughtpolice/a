@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "OsvPurlInfo", "pkg")
 
 pkg.info(
-    version = "4.13.0",
+    version = "4.16.0",
     description = """
         Cedar's authorization engine (policies, schemas, validation, partial
         evaluation) compiled to WebAssembly, from the npm package.

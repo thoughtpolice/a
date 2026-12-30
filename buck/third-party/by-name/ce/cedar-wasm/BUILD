@@ -8,7 +8,7 @@ VERSION = pkg.version()
 
 depot.http_archive(
     name = "src",
-    sha256 = "907bccdfc6db768affc66d4131f4ded6c1d9dd788b21f60ba936a551a49e9ac8",
+    sha256 = "17ed4fea251eabbdbf6e4cccced9cb1bc9e0170c53a251b94d0a022db7541ec6",
     strip_prefix = "package",
     sub_targets = [
         "web/cedar_wasm.d.ts",
