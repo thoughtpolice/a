@@ -19,7 +19,7 @@ shims.git_fetch(
 shims.git_fetch(
     name = "jj-5d9a3f8a30f872ad.git",
     repo = "https://github.com/martinvonz/jj",
-    rev = "d16ee1fc88a72c54142241b079a34bbf3b033bc0",
+    rev = "7c41378fabc3603d72c4b77fc3ab77cc0aab1412",
     visibility = [],
 )
 
@@ -17210,7 +17210,7 @@ third_party_rust.rust_library(
     edition = "2021",
     features = [
         "default",
-        "jiff_0_2",
+        "jiff_1",
         "std",
     ],
     metadata = {
@@ -17221,7 +17221,7 @@ third_party_rust.rust_library(
         },
     },
     named_deps = {
-        "jiff_0_2": ":jiff-0.2",
+        "jiff_1": ":jiff-1",
     },
     visibility = [],
     deps = [":logos-0.15"],
@@ -18789,7 +18789,6 @@ third_party_rust.rust_library(
         "alloc",
         "default",
         "perf-inline",
-        "serde",
         "std",
         "tz-fat",
         "tz-system",
@@ -18828,7 +18827,6 @@ third_party_rust.rust_library(
         ),
     },
     visibility = [],
-    deps = [":serde_core-1"],
 )
 
 shims.http_archive(
@@ -18847,7 +18845,11 @@ third_party_rust.rust_library(
     edition = "2024",
     features = [
         "alloc",
+        "default",
+        "perf-inline",
+        "serde",
         "std",
+        "tz-fat",
         "tz-system",
         "tzdb-bundle-platform",
         "tzdb-concatenated",
@@ -18884,6 +18886,7 @@ third_party_rust.rust_library(
         ),
     },
     visibility = [],
+    deps = [":serde_core-1"],
 )
 
 shims.http_archive(
@@ -18932,6 +18935,7 @@ third_party_rust.rust_library(
     features = [
         "alloc",
         "std",
+        "tz-fat",
     ],
     metadata = {
         "third-party.metadata": {
@@ -19043,12 +19047,12 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "jj-cli",
-    actual = ":jj-cli-0.47",
+    actual = ":jj-cli-0.48",
     visibility = ["PUBLIC"],
 )
 
 third_party_rust.rust_library(
-    name = "jj-cli-0.47",
+    name = "jj-cli-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_cli",
     crate_root = "jj-5d9a3f8a30f872ad/cli/src/lib.rs",
@@ -19056,7 +19060,7 @@ third_party_rust.rust_library(
     env = {
         "CARGO_MANIFEST_DIR": "jj-5d9a3f8a30f872ad/cli",
         "JJ_DOCS_DIR": "docs/",
-        "JJ_VERSION": "0.47.1",
+        "JJ_VERSION": "0.48.0",
     },
     features = [
         "default",
@@ -19067,7 +19071,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-cli",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -19075,31 +19079,32 @@ third_party_rust.rust_library(
         "linux-arm64": dict(
             deps = [
                 ":libc-0.2",
-                ":nix-0.31",
+                ":nix-0.32",
             ],
         ),
         "linux-x86_64": dict(
             deps = [
                 ":libc-0.2",
-                ":nix-0.31",
+                ":nix-0.32",
             ],
         ),
         "macos-arm64": dict(
             deps = [
                 ":libc-0.2",
-                ":nix-0.31",
+                ":nix-0.32",
             ],
         ),
         "macos-x86_64": dict(
             deps = [
                 ":libc-0.2",
-                ":nix-0.31",
+                ":nix-0.32",
             ],
         ),
     },
     visibility = [],
     deps = [
         ":ansi-to-tui-8",
+        ":async-trait-0.1",
         ":bstr-1",
         ":clap-4",
         ":clap-markdown-0.1",
@@ -19117,9 +19122,9 @@ third_party_rust.rust_library(
         ":indexmap-2",
         ":indoc-2",
         ":itertools-0.15",
-        ":jiff-0.2",
-        ":jj-frontend-0.47",
-        ":jj-lib-0.47",
+        ":jiff-1",
+        ":jj-frontend-0.48",
+        ":jj-lib-0.48",
         ":maplit-1",
         ":once_cell-1",
         ":percent-encoding-2",
@@ -19130,7 +19135,7 @@ third_party_rust.rust_library(
         ":ratatui-0.30",
         ":regex-1",
         ":rpassword-7",
-        ":sapling-renderdag-0.2",
+        ":sapling-renderdag-0.4",
         ":sapling-streampager-0.12",
         ":scm-record-0.10",
         ":serde-1",
@@ -19153,7 +19158,36 @@ third_party_rust.rust_library(
 )
 
 third_party_rust.rust_library(
-    name = "jj-core-0.47",
+    name = "jj-config-0.48",
+    srcs = [":jj-5d9a3f8a30f872ad.git"],
+    crate = "jj_config",
+    crate_root = "jj-5d9a3f8a30f872ad/config/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "jj-config",
+            "namespace": "martinvonz",
+            "version": "0.48.0",
+            "licenses": ["Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":itertools-0.15",
+        ":jj-core-0.48",
+        ":jj-local-util-0.48",
+        ":prost-0.14",
+        ":rand-0.10",
+        ":rand_chacha-0.10",
+        ":serde-1",
+        ":tempfile-3",
+        ":thiserror-2",
+        ":toml_edit-0.25",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "jj-core-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_core",
     crate_root = "jj-5d9a3f8a30f872ad/core/src/lib.rs",
@@ -19162,7 +19196,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-core",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -19180,8 +19214,8 @@ third_party_rust.rust_library(
         ":indexmap-2",
         ":interim-0.2",
         ":itertools-0.15",
-        ":jiff-0.2",
-        ":jj-core-proc-macros-0.47",
+        ":jiff-1",
+        ":jj-core-proc-macros-0.48",
         ":pollster-1",
         ":ref-cast-1",
         ":regex-1",
@@ -19193,7 +19227,7 @@ third_party_rust.rust_library(
 )
 
 third_party_rust.rust_library(
-    name = "jj-core-proc-macros-0.47",
+    name = "jj-core-proc-macros-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_core_proc_macros",
     crate_root = "jj-5d9a3f8a30f872ad/core/proc-macros/src/lib.rs",
@@ -19202,7 +19236,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-core-proc-macros",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -19216,7 +19250,7 @@ third_party_rust.rust_library(
 )
 
 third_party_rust.rust_library(
-    name = "jj-default-index-0.47",
+    name = "jj-default-index-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_default_index",
     crate_root = "jj-5d9a3f8a30f872ad/default-index/src/lib.rs",
@@ -19225,7 +19259,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-default-index",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -19238,8 +19272,8 @@ third_party_rust.rust_library(
         ":either-1",
         ":futures-0.3",
         ":itertools-0.15",
-        ":jj-core-0.47",
-        ":jj-local-util-0.47",
+        ":jj-core-0.48",
+        ":jj-local-util-0.48",
         ":maplit-1",
         ":pollster-1",
         ":prost-0.14",
@@ -19252,7 +19286,7 @@ third_party_rust.rust_library(
 )
 
 third_party_rust.rust_library(
-    name = "jj-dsl-0.47",
+    name = "jj-dsl-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_dsl",
     crate_root = "jj-5d9a3f8a30f872ad/dsl/src/lib.rs",
@@ -19264,14 +19298,14 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-dsl",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
         ":itertools-0.15",
-        ":jj-core-0.47",
+        ":jj-core-0.48",
         ":pest-2",
         ":pest_derive-2",
         ":strsim-0.11",
@@ -19280,7 +19314,7 @@ third_party_rust.rust_library(
 )
 
 third_party_rust.rust_library(
-    name = "jj-frontend-0.47",
+    name = "jj-frontend-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_frontend",
     crate_root = "jj-5d9a3f8a30f872ad/frontend/src/lib.rs",
@@ -19293,21 +19327,22 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-frontend",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
     visibility = [],
     deps = [
-        ":jiff-0.2",
-        ":jj-lib-0.47",
+        ":async-trait-0.1",
+        ":jiff-1",
+        ":jj-lib-0.48",
         ":thiserror-2",
         ":tracing-0.1",
     ],
 )
 
 third_party_rust.rust_library(
-    name = "jj-git-backend-0.47",
+    name = "jj-git-backend-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_git_backend",
     crate_root = "jj-5d9a3f8a30f872ad/git-backend/src/lib.rs",
@@ -19316,7 +19351,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-git-backend",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -19324,14 +19359,12 @@ third_party_rust.rust_library(
     deps = [
         ":async-trait-0.1",
         ":blake2-0.11",
-        ":dunce-1",
         ":futures-0.3",
         ":gix-0.90",
         ":itertools-0.15",
-        ":jj-core-0.47",
-        ":jj-local-util-0.47",
+        ":jj-core-0.48",
+        ":jj-local-util-0.48",
         ":once_cell-1",
-        ":pollster-1",
         ":prost-0.14",
         ":smallvec-1",
         ":tempfile-3",
@@ -19342,12 +19375,12 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "jj-lib",
-    actual = ":jj-lib-0.47",
+    actual = ":jj-lib-0.48",
     visibility = ["PUBLIC"],
 )
 
 third_party_rust.rust_library(
-    name = "jj-lib-0.47",
+    name = "jj-lib-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_lib",
     crate_root = "jj-5d9a3f8a30f872ad/lib/src/lib.rs",
@@ -19364,7 +19397,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-lib",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -19374,27 +19407,27 @@ third_party_rust.rust_library(
         ":blake2-0.11",
         ":bstr-1",
         ":digest-0.11",
-        ":dunce-1",
         ":either-1",
         ":futures-0.3",
         ":gix-0.90",
-        ":gix-ignore-0.24",
         ":globset-0.4",
         ":indexmap-2",
         ":itertools-0.15",
-        ":jiff-0.2",
-        ":jj-core-0.47",
-        ":jj-default-index-0.47",
-        ":jj-dsl-0.47",
-        ":jj-git-backend-0.47",
-        ":jj-local-util-0.47",
+        ":jiff-1",
+        ":jj-config-0.48",
+        ":jj-core-0.48",
+        ":jj-default-index-0.48",
+        ":jj-dsl-0.48",
+        ":jj-git-backend-0.48",
+        ":jj-local-util-0.48",
+        ":jj-local-working-copy-0.48",
+        ":jj-simple-stores-0.48",
+        ":jj-working-copy-0.48",
         ":maplit-1",
         ":memchr-2",
         ":once_cell-1",
-        ":pollster-1",
         ":prost-0.14",
         ":rand-0.10",
-        ":rand_chacha-0.10",
         ":rayon-1",
         ":ref-cast-1",
         ":regex-1",
@@ -19402,15 +19435,12 @@ third_party_rust.rust_library(
         ":smallvec-1",
         ":tempfile-3",
         ":thiserror-2",
-        ":tokio-1",
-        ":toml_edit-0.25",
         ":tracing-0.1",
-        ":watchman_client-0.9",
     ],
 )
 
 third_party_rust.rust_library(
-    name = "jj-local-util-0.47",
+    name = "jj-local-util-0.48",
     srcs = [":jj-5d9a3f8a30f872ad.git"],
     crate = "jj_local_util",
     crate_root = "jj-5d9a3f8a30f872ad/local-util/src/lib.rs",
@@ -19419,7 +19449,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "jj-local-util",
             "namespace": "martinvonz",
-            "version": "0.47.1",
+            "version": "0.48.0",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -19438,6 +19468,7 @@ third_party_rust.rust_library(
         ),
         "windows-gnu": dict(
             deps = [
+                ":dunce-1",
                 ":same-file-1",
                 ":windows-sys-0.61",
                 ":winreg-0.56",
@@ -19445,6 +19476,7 @@ third_party_rust.rust_library(
         ),
         "windows-msvc": dict(
             deps = [
+                ":dunce-1",
                 ":same-file-1",
                 ":windows-sys-0.61",
                 ":winreg-0.56",
@@ -19452,6 +19484,7 @@ third_party_rust.rust_library(
         ),
         "windows-msvc-arm64": dict(
             deps = [
+                ":dunce-1",
                 ":same-file-1",
                 ":windows-sys-0.61",
                 ":winreg-0.56",
@@ -19463,11 +19496,106 @@ third_party_rust.rust_library(
         ":blake2-0.11",
         ":futures-0.3",
         ":itertools-0.15",
-        ":jj-core-0.47",
+        ":jj-core-0.48",
         ":rand-0.10",
         ":tempfile-3",
         ":thiserror-2",
         ":tracing-0.1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "jj-local-working-copy-0.48",
+    srcs = [":jj-5d9a3f8a30f872ad.git"],
+    crate = "jj_local_working_copy",
+    crate_root = "jj-5d9a3f8a30f872ad/local-working-copy/src/lib.rs",
+    edition = "2024",
+    features = ["watchman"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "jj-local-working-copy",
+            "namespace": "martinvonz",
+            "version": "0.48.0",
+            "licenses": ["Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":async-trait-0.1",
+        ":bstr-1",
+        ":either-1",
+        ":futures-0.3",
+        ":itertools-0.15",
+        ":jj-config-0.48",
+        ":jj-core-0.48",
+        ":jj-local-util-0.48",
+        ":jj-working-copy-0.48",
+        ":once_cell-1",
+        ":pollster-1",
+        ":prost-0.14",
+        ":rayon-1",
+        ":serde-1",
+        ":tempfile-3",
+        ":thiserror-2",
+        ":tokio-1",
+        ":tracing-0.1",
+        ":watchman_client-0.9",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "jj-simple-stores-0.48",
+    srcs = [":jj-5d9a3f8a30f872ad.git"],
+    crate = "jj_simple_stores",
+    crate_root = "jj-5d9a3f8a30f872ad/simple-stores/src/lib.rs",
+    edition = "2024",
+    features = ["git"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "jj-simple-stores",
+            "namespace": "martinvonz",
+            "version": "0.48.0",
+            "licenses": ["Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":async-trait-0.1",
+        ":blake2-0.11",
+        ":futures-0.3",
+        ":itertools-0.15",
+        ":jj-core-0.48",
+        ":jj-local-util-0.48",
+        ":pollster-1",
+        ":prost-0.14",
+        ":smallvec-1",
+        ":tempfile-3",
+        ":thiserror-2",
+        ":tracing-0.1",
+    ],
+)
+
+third_party_rust.rust_library(
+    name = "jj-working-copy-0.48",
+    srcs = [":jj-5d9a3f8a30f872ad.git"],
+    crate = "jj_working_copy",
+    crate_root = "jj-5d9a3f8a30f872ad/working-copy/src/lib.rs",
+    edition = "2024",
+    metadata = {
+        "third-party.metadata": {
+            "name": "jj-working-copy",
+            "namespace": "martinvonz",
+            "version": "0.48.0",
+            "licenses": ["Apache-2.0"],
+        },
+    },
+    visibility = [],
+    deps = [
+        ":async-trait-0.1",
+        ":gix-ignore-0.24",
+        ":jj-config-0.48",
+        ":jj-core-0.48",
+        ":thiserror-2",
     ],
 )
 
@@ -23282,78 +23410,6 @@ third_party_rust.buildscript_run(
         "mman",
     ],
     version = "0.29.0",
-)
-
-shims.http_archive(
-    name = "nix-0.31.4.crate",
-    sha256 = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7",
-    strip_prefix = "nix-0.31.4",
-    urls = ["https://static.crates.io/crates/nix/0.31.4/download"],
-    visibility = [],
-)
-
-third_party_rust.rust_library(
-    name = "nix-0.31",
-    srcs = [":nix-0.31.4.crate"],
-    crate = "nix",
-    crate_root = "nix-0.31.4.crate/src/lib.rs",
-    edition = "2021",
-    env = {
-        "OUT_DIR": "$(location :nix-0.31-build-script-run[out_dir])",
-    },
-    features = [
-        "default",
-        "process",
-        "signal",
-    ],
-    metadata = {
-        "third-party.metadata": {
-            "name": "nix",
-            "version": "0.31.4",
-            "licenses": ["MIT"],
-        },
-    },
-    rustc_flags = ["@$(location :nix-0.31-build-script-run[rustc_flags])"],
-    visibility = [],
-    deps = [
-        ":bitflags-2",
-        ":cfg-if-1",
-        ":libc-0.2",
-    ],
-)
-
-third_party_rust.rust_binary(
-    name = "nix-0.31-build-script-build",
-    srcs = [":nix-0.31.4.crate"],
-    crate = "build_script_build",
-    crate_root = "nix-0.31.4.crate/build.rs",
-    edition = "2021",
-    features = [
-        "default",
-        "process",
-        "signal",
-    ],
-    metadata = {
-        "third-party.metadata": {
-            "name": "nix",
-            "version": "0.31.4",
-            "licenses": ["MIT"],
-        },
-    },
-    visibility = [],
-    deps = [":cfg_aliases-0.2"],
-)
-
-third_party_rust.buildscript_run(
-    name = "nix-0.31-build-script-run",
-    package_name = "nix",
-    buildscript_rule = ":nix-0.31-build-script-build",
-    features = [
-        "default",
-        "process",
-        "signal",
-    ],
-    version = "0.31.4",
 )
 
 shims.http_archive(
@@ -32106,29 +32162,61 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "sapling-renderdag-0.2.0.crate",
-    sha256 = "32f8bbb5761950b84f34b4aadad6a4a7b38f2e752ee80ff606d4fb0a98812406",
-    strip_prefix = "sapling-renderdag-0.2.0",
-    urls = ["https://static.crates.io/crates/sapling-renderdag/0.2.0/download"],
+    name = "sapling-renderdag-0.4.1.crate",
+    sha256 = "569cedff204b3f26a95aeb37391f6173000cfd97ff16b24ff45b17e607654c4c",
+    strip_prefix = "sapling-renderdag-0.4.1",
+    urls = ["https://static.crates.io/crates/sapling-renderdag/0.4.1/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "sapling-renderdag-0.2",
-    srcs = [":sapling-renderdag-0.2.0.crate"],
+    name = "sapling-renderdag-0.4",
+    srcs = [":sapling-renderdag-0.4.1.crate"],
     crate = "renderdag",
-    crate_root = "sapling-renderdag-0.2.0.crate/src/lib.rs",
+    crate_root = "sapling-renderdag-0.4.1.crate/src/lib.rs",
     edition = "2024",
-    features = ["default"],
+    features = [
+        "coloring",
+        "default",
+        "sapling-small-set",
+    ],
     metadata = {
         "third-party.metadata": {
             "name": "sapling-renderdag",
-            "version": "0.2.0",
+            "version": "0.4.1",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
-    deps = [":bitflags-2"],
+    deps = [
+        ":bitflags-2",
+        ":sapling-small-set-0.1",
+    ],
+)
+
+shims.http_archive(
+    name = "sapling-small-set-0.1.0.crate",
+    sha256 = "525818609812696aff43051eeaba49366799b9740ac35f959667f1781b97ed2f",
+    strip_prefix = "sapling-small-set-0.1.0",
+    urls = ["https://static.crates.io/crates/sapling-small-set/0.1.0/download"],
+    visibility = [],
+)
+
+third_party_rust.rust_library(
+    name = "sapling-small-set-0.1",
+    srcs = [":sapling-small-set-0.1.0.crate"],
+    crate = "small_set",
+    crate_root = "sapling-small-set-0.1.0.crate/src/lib.rs",
+    edition = "2024",
+    features = ["default"],
+    metadata = {
+        "third-party.metadata": {
+            "name": "sapling-small-set",
+            "version": "0.1.0",
+            "licenses": ["MIT"],
+        },
+    },
+    visibility = [],
 )
 
 shims.http_archive(

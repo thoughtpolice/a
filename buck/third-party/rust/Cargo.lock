@@ -5678,7 +5678,7 @@ version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a49337120b4838faac82a256cf05db0efb679a1567453f1ddbc7d999c1c35ee6"
 dependencies = [
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "logos 0.15.1",
 ]
 
@@ -6311,10 +6311,11 @@ dependencies = [
 
 [[package]]
 name = "jj-cli"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
  "ansi-to-tui",
+ "async-trait",
  "bstr",
  "clap",
  "clap-markdown",
@@ -6332,13 +6333,13 @@ dependencies = [
  "indexmap 2.15.0",
  "indoc",
  "itertools 0.15.0",
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "jj-frontend",
  "jj-lib",
  "libc",
  "maplit",
  "mimalloc",
- "nix 0.31.4",
+ "nix 0.32.0",
  "once_cell",
  "percent-encoding",
  "pest",
@@ -6370,9 +6371,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "jj-config"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
+dependencies = [
+ "itertools 0.15.0",
+ "jj-core",
+ "jj-local-util",
+ "prost",
+ "rand 0.10.5",
+ "rand_chacha 0.10.1",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.27",
+ "toml_edit 0.25.22+spec-1.1.0",
+]
+
+[[package]]
 name = "jj-core"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
  "async-trait",
  "blake2",
@@ -6386,7 +6404,7 @@ dependencies = [
  "indexmap 2.15.0",
  "interim",
  "itertools 0.15.0",
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "jj-core-proc-macros",
  "pollster",
  "ref-cast",
@@ -6399,8 +6417,8 @@ dependencies = [
 
 [[package]]
 name = "jj-core-proc-macros"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6409,8 +6427,8 @@ dependencies = [
 
 [[package]]
 name = "jj-default-index"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
  "async-trait",
  "blake2",
@@ -6433,8 +6451,8 @@ dependencies = [
 
 [[package]]
 name = "jj-dsl"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
  "itertools 0.15.0",
  "jj-core",
@@ -6446,10 +6464,11 @@ dependencies = [
 
 [[package]]
 name = "jj-frontend"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
- "jiff 0.2.46",
+ "async-trait",
+ "jiff 1.1.1",
  "jj-lib",
  "thiserror 2.0.27",
  "tracing",
@@ -6457,19 +6476,17 @@ dependencies = [
 
 [[package]]
 name = "jj-git-backend"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
  "async-trait",
  "blake2",
- "dunce",
  "futures 0.3.34",
  "gix",
  "itertools 0.15.0",
  "jj-core",
  "jj-local-util",
  "once_cell",
- "pollster",
  "prost",
  "smallvec",
  "tempfile",
@@ -6479,34 +6496,34 @@ dependencies = [
 
 [[package]]
 name = "jj-lib"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
  "async-trait",
  "blake2",
  "bstr",
  "digest 0.11.3",
- "dunce",
  "either",
  "futures 0.3.34",
  "gix",
- "gix-ignore",
  "globset",
  "indexmap 2.15.0",
  "itertools 0.15.0",
- "jiff 0.2.46",
+ "jiff 1.1.1",
+ "jj-config",
  "jj-core",
  "jj-default-index",
  "jj-dsl",
  "jj-git-backend",
  "jj-local-util",
+ "jj-local-working-copy",
+ "jj-simple-stores",
+ "jj-working-copy",
  "maplit",
  "memchr",
  "once_cell",
- "pollster",
  "prost",
  "rand 0.10.5",
- "rand_chacha 0.10.1",
  "rayon",
  "ref-cast",
  "regex",
@@ -6514,18 +6531,16 @@ dependencies = [
  "smallvec",
  "tempfile",
  "thiserror 2.0.27",
- "tokio",
- "toml_edit 0.25.22+spec-1.1.0",
  "tracing",
- "watchman_client",
 ]
 
 [[package]]
 name = "jj-local-util"
-version = "0.47.1"
-source = "git+https://github.com/martinvonz/jj?rev=d16ee1fc88a72c54142241b079a34bbf3b033bc0#d16ee1fc88a72c54142241b079a34bbf3b033bc0"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
 dependencies = [
  "blake2",
+ "dunce",
  "futures 0.3.34",
  "itertools 0.15.0",
  "jj-core",
@@ -6537,6 +6552,63 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "winreg",
+]
+
+[[package]]
+name = "jj-local-working-copy"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
+dependencies = [
+ "async-trait",
+ "bstr",
+ "either",
+ "futures 0.3.34",
+ "itertools 0.15.0",
+ "jj-config",
+ "jj-core",
+ "jj-local-util",
+ "jj-working-copy",
+ "once_cell",
+ "pollster",
+ "prost",
+ "rayon",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "tracing",
+ "watchman_client",
+]
+
+[[package]]
+name = "jj-simple-stores"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
+dependencies = [
+ "async-trait",
+ "blake2",
+ "futures 0.3.34",
+ "itertools 0.15.0",
+ "jj-core",
+ "jj-local-util",
+ "pollster",
+ "prost",
+ "smallvec",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tracing",
+]
+
+[[package]]
+name = "jj-working-copy"
+version = "0.48.0"
+source = "git+https://github.com/martinvonz/jj?rev=7c41378fabc3603d72c4b77fc3ab77cc0aab1412#7c41378fabc3603d72c4b77fc3ab77cc0aab1412"
+dependencies = [
+ "async-trait",
+ "gix-ignore",
+ "jj-config",
+ "jj-core",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7736,18 +7808,6 @@ name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
-dependencies = [
- "bitflags 2.13.3",
- "cfg-if",
- "cfg_aliases 0.2.2",
- "libc",
-]
-
-[[package]]
-name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
 dependencies = [
  "bitflags 2.13.3",
  "cfg-if",
@@ -10654,12 +10714,19 @@ dependencies = [
 
 [[package]]
 name = "sapling-renderdag"
-version = "0.2.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32f8bbb5761950b84f34b4aadad6a4a7b38f2e752ee80ff606d4fb0a98812406"
+checksum = "569cedff204b3f26a95aeb37391f6173000cfd97ff16b24ff45b17e607654c4c"
 dependencies = [
  "bitflags 2.13.3",
+ "sapling-small-set",
 ]
+
+[[package]]
+name = "sapling-small-set"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "525818609812696aff43051eeaba49366799b9740ac35f959667f1781b97ed2f"
 
 [[package]]
 name = "sapling-streampager"

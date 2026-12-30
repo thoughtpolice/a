@@ -9,5 +9,5 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use jj_cli::cli_util::CliRunner;
 
 fn main() -> std::process::ExitCode {
-    CliRunner::init().version("0.47.1").run().into()
+    CliRunner::init().version("0.48.0").run().into()
 }

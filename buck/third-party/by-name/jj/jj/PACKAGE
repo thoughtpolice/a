@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "OsvPurlInfo", "pkg")
 
 pkg.info(
-    version = "0.47.1",
+    version = "0.48.0",
     description = """
         Jujutsu's `jj` command, built from the jj-cli crate in
         third-party//rust: for tests that need a jj of a known version.

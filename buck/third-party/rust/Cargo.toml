@@ -85,6 +85,7 @@ glob = "0.3"
 # requirement, or the whole gix crate stack gets duplicated in the build graph.
 # `zlib-rs` is gone as of gix 0.87; gix picks its own zlib backend now.
 # `max-performance-safe` went in 0.90; jj-lib asks for `max-performance`.
+# 0.91 is out; jj 0.48 is still on 0.90.
 gix = { version = "0.90.0", default-features = false, features = [
     "attributes",
     "blob-diff",
@@ -309,9 +310,9 @@ dial9 = { git = "https://github.com/dial9-rs/dial9-tokio-telemetry", rev = "7907
 ] }
 
 # NOTE (jj): adjust fixups.toml too — `JJ_VERSION` there must match the rev.
-# This rev is the `v0.47.1` tag.
-jj-lib = { git = "https://github.com/martinvonz/jj", rev = "d16ee1fc88a72c54142241b079a34bbf3b033bc0" }
-jj-cli = { git = "https://github.com/martinvonz/jj", rev = "d16ee1fc88a72c54142241b079a34bbf3b033bc0" }
+# This rev is the `v0.48.0` tag.
+jj-lib = { git = "https://github.com/martinvonz/jj", rev = "7c41378fabc3603d72c4b77fc3ab77cc0aab1412" }
+jj-cli = { git = "https://github.com/martinvonz/jj", rev = "7c41378fabc3603d72c4b77fc3ab77cc0aab1412" }
 
 # NOTE (starlark): 0.14.2 exists but neither form of it is usable yet. The
 # crates.io release hard-pins `blake3 = "=1.8.2"`, two patch releases behind
