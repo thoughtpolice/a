@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version = "0.18.0",
+    version = "0.19.0",
     description = """
         QuickJS-NG is an embeddable Javascript engine forked from QuickJS.
     """,
@@ -17,6 +17,6 @@ pkg.info(
 
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/quickjs-ng/quickjs",
-        commit = "d7215b0ad3fc2c562e8317fd9bca058fd4863804",  # v0.18.0
+        commit = "1be9d97be830a174ac53ff64fa3d819d264c62df",  # v0.19.0
     ),
 )

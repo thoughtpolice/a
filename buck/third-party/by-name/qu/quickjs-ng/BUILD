@@ -8,7 +8,7 @@ VERSION = pkg.version()
 
 shims.http_archive(
     name = "src",
-    sha256 = "28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd",
+    sha256 = "99e20b45dc75293abad3a795957de1a5302e16bdbc707c93550aaf20c9891baf",
     strip_prefix = "quickjs-{VERSION}".format(VERSION = VERSION),
     sub_targets = [
         # Core library sources
