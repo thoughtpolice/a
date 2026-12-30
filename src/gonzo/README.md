@@ -64,7 +64,9 @@ all that it makes at once.
 
 The daemon also executes actions: it runs a worker for its own machine (one
 slot per CPU; `--local-worker-slots` to change it), and other machines can
-join it as workers over [iroh](https://www.iroh.computer), from anywhere:
+join it as workers over [iroh](https://www.iroh.computer), from anywhere.
+An action goes to another machine only if the daemon's own is full or cannot
+run it, and then to the one connected longest:
 
 ```bash
 # on the daemon's machine: it prints its join code as it starts

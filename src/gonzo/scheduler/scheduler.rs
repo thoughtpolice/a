@@ -11,7 +11,8 @@
 //! clients execute their actions again.
 //!
 //! Actions queue by [`Requirements`], oldest first, and a worker with a free
-//! slot takes the oldest action of any queue it can run. Identical cacheable
+//! slot takes the oldest action of any queue it can run; of several with one,
+//! the one connected longest, which is the daemon's own. Identical cacheable
 //! actions submitted while one is under way share it. An action whose last
 //! client stops waiting is dropped from its queue, or stopped on its worker.
 //! An action whose worker goes away is queued again, a limited number of
@@ -138,7 +139,8 @@ struct State {
     /// Unfinished cacheable operations, by action.
     in_flight: HashMap<ActionKey, String>,
     queues: BTreeMap<Requirements, Queue>,
-    workers: HashMap<WorkerId, Worker>,
+    /// In the order they connected.
+    workers: BTreeMap<WorkerId, Worker>,
     next_worker: WorkerId,
     /// Orders operations across queues.
     next_seq: u64,
@@ -377,14 +379,13 @@ impl State {
     }
 
     /// Hand queued actions to workers with free slots until none is left
-    /// that any free worker can run.
+    /// that any free worker can run. The worker connected longest is filled
+    /// first: that is the daemon's own, where most inputs are, and an action
+    /// goes to another machine, and what it makes has to be sent back, only
+    /// when there is no room.
     fn dispatch(&mut self) {
-        loop {
-            let mut assigned = false;
-            for (&id, worker) in self.workers.iter_mut() {
-                if worker.running.len() >= worker.slots {
-                    continue;
-                }
+        for (&id, worker) in self.workers.iter_mut() {
+            while worker.running.len() < worker.slots {
                 // The oldest action of any queue this worker can run.
                 let Some(queue) = self
                     .queues
@@ -393,7 +394,7 @@ impl State {
                     .min_by_key(|(_, queue)| queue.waiting[0].0)
                     .map(|(_, queue)| queue)
                 else {
-                    continue;
+                    break;
                 };
                 let (_, name) = queue.waiting.pop_front().expect("queue is not empty");
                 let op = self
@@ -418,10 +419,6 @@ impl State {
                 let _ = worker.to_worker.send(SchedulerMessage {
                     message: Some(Message::Assign(assign)),
                 });
-                assigned = true;
-            }
-            if !assigned {
-                break;
             }
         }
     }
@@ -674,6 +671,29 @@ mod tests {
 
         scheduler.finished(worker, &subs[1].name, ok(0));
         assert_eq!(drain(&mut rx).0, [subs[2].name.clone()]);
+    }
+
+    #[tokio::test]
+    async fn the_worker_connected_longest_is_filled_first() {
+        let scheduler = Scheduler::new(Config::default());
+        let mut workers: Vec<_> = (0..8)
+            .map(|i| scheduler.connect(&hello(&format!("{i}"), "amd64", 2)))
+            .collect();
+        let subs: Vec<_> = (0..16)
+            .map(|i| scheduler.submit(job(&format!("{i}"), "amd64")))
+            .collect();
+        for ((_, rx), subs) in workers.iter_mut().zip(subs.chunks(2)) {
+            assert_eq!(drain(rx).0, [subs[0].name.clone(), subs[1].name.clone()]);
+        }
+
+        // With all of them free again, it is the first's turn, and not the
+        // next one's.
+        for ((id, _), subs) in workers.iter().zip(subs.chunks(2)) {
+            subs.iter()
+                .for_each(|sub| scheduler.finished(*id, &sub.name, ok(0)));
+        }
+        let next = scheduler.submit(job("next", "amd64"));
+        assert_eq!(drain(&mut workers[0].1).0, [next.name.clone()]);
     }
 
     #[tokio::test]
