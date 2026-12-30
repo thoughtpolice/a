@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvPurlInfo")
 
 pkg.info(
-    version = '0.3.3',
+    version = '0.3.6',
     description = """
         WUFFS: Wrangling Untrusted File Formats Safely.
     """,
@@ -16,6 +16,6 @@ pkg.info(
 
     osv_info = OsvPurlInfo(
         name = "pkg:generic/google/wuffs",
-        version = "0.3.3",
+        version = "0.3.6",
     ),
 )

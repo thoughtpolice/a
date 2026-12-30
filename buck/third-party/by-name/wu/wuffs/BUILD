@@ -6,7 +6,7 @@ load("@root//buck/shims:shims.bzl", "shims")
 
 shims.http_file(
     name = "wuffs.c",
-    sha256 = "ca10c422ebd4bf9f2cc469bafec4d5606eed3db0db7cbe21cb5232249ac0fe68",
+    sha256 = "8295f8cc851c6bc8bf6bd1720623372c6983a8c6dbd2875c5aace259d4b3c5d3",
     urls = [
         "https://raw.githubusercontent.com/google/wuffs/v{fullver}/release/c/wuffs-v{shortver}.c"
             .format(
