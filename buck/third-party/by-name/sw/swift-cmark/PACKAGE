@@ -3,12 +3,13 @@
 
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
-# Slang's pin, on the gfm branch; the version is the one its CMakeLists.txt
-# declares.
-GIT_COMMIT = "924936d0427cb25a61169739a7660230bffa6ea6"
+# The swift-6.4.4-RELEASE tag; the version is the one its CMakeLists.txt
+# declares. Slang pins 924936d0 (swift-6.3 to 6.4.3), from which this differs
+# only in how html.c spells one UTF-8 string.
+GIT_COMMIT = "08ddb528923cc1a6527e02b7a1aee9e516ca749a"
 
 pkg.info(
-    version = "0.29.0-gfm.13+g924936d0",
+    version = "0.29.0-gfm.13+g08ddb528",
     description = """
         swift-cmark, the Swift project's fork of cmark-gfm: a CommonMark
         parser and renderer in C. Only the core library, without the GFM

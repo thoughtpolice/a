@@ -3,7 +3,7 @@
 
 load("@root//buck/shims:shims.bzl", "shims")
 
-GIT_COMMIT = "924936d0427cb25a61169739a7660230bffa6ea6"
+GIT_COMMIT = "08ddb528923cc1a6527e02b7a1aee9e516ca749a"
 
 # src/CMakeLists.txt's libcmark-gfm.
 SOURCES = [
@@ -71,7 +71,7 @@ HEADERS = [
 
 shims.http_archive(
     name = "src",
-    sha256 = "1c51659bd47c34df1c8976f893adc43ba039a98f6eac4fa95d53d1e08ba6072a",
+    sha256 = "84bbb47d2c2ef9144786916bdce22b01dd5bd1d724ba0ec7b7b794e94616a73d",
     strip_prefix = "swift-cmark-{}".format(GIT_COMMIT),
     sub_targets = ["src/{}".format(f) for f in SOURCES + PRIVATE_SOURCES] +
                   ["src/include/{}".format(h) for h in HEADERS],
