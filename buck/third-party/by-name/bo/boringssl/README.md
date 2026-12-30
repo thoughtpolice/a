@@ -8,7 +8,7 @@ silently omit, add, or rename files in the Buck build.
 Set `GIT_COMMIT` to the same value used in `PACKAGE`, then run:
 
 ```sh
-GIT_COMMIT=922c15f36cc75db5af33c46f9ea8934553fb808e
+GIT_COMMIT=c7106ddc0d6b65b3bfbc82513f521ab7f53dbe94
 curl --fail --location \
     --output buck/third-party/by-name/bo/boringssl/BUILD.generated.bzl \
     "https://raw.githubusercontent.com/google/boringssl/${GIT_COMMIT}/gen/sources.bzl"

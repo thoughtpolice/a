@@ -25,7 +25,7 @@ GIT_COMMIT = pkg.version().split("g", 1)[1]
 
 shims.http_archive(
     name = "src",
-    sha256 = "ba1c96a8e227439c2b4c30b828ef3e24a691ef2354ff627c8cb91e106f804740",
+    sha256 = "e3ed4bc03507ba4108d366dcca8708285eae4bd803cfb5c7af6cf229d3c8f4b2",
     strip_prefix = "boringssl-{}".format(GIT_COMMIT),
     sub_targets = bcm_sources +
                   bcm_internal_headers +
@@ -46,7 +46,6 @@ shims.http_archive(
         # rust sources
         "rust/bssl-sys/src/lib.rs",
         "rust/bssl-sys/wrapper.h",
-        "rust/bssl-macros/src/lib.rs",
     ],
     type = "tar.gz",
     urls = [

@@ -66,12 +66,6 @@ shims.cxx_library(
 )
 
 shims.rust_library(
-    name = "bssl-macros",
-    srcs = ["third-party//by-name/bo/boringssl:src[rust/bssl-macros/src/lib.rs]"],
-    visibility = ["third-party//by-name/bo/boringssl/..."],
-)
-
-shims.rust_library(
     name = "bssl-sys",
     srcs = [
         "third-party//by-name/bo/boringssl:src[rust/bssl-sys/src/lib.rs]",
@@ -87,7 +81,6 @@ shims.rust_library(
     deps = [
         "third-party//by-name/bo/boringssl:crypto",
         "third-party//by-name/bo/boringssl:ssl",
-        ":bssl-macros",
         ":bssl-sys-cbits",  # NOTE: MUST be linked! requires crypto and ssl!
     ],
 )
