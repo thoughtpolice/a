@@ -4,14 +4,14 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version = "0.0.0+g313af7c",
+    version = "0.0.0+g5d2eef6",
     description = """Library for using Restartable Sequences.""",
     license = "MIT",
-    copyright = [ "2018-2023 Mathieu Desnoyers" ],
+    copyright = [ "2010-2024 Mathieu Desnoyers", "2019-2026 Michael Jeanson", "2024 Olivier Dion" ],
     visibility = ['PUBLIC'],
 
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/compudj/librseq",
-        commit = "313af7c8f1c73d03b9a8dfdf88b8983f7bbd3eab",
+        commit = "5d2eef6a4b2e36a8e22d567a8484202eb2db037b",
     ),
 )

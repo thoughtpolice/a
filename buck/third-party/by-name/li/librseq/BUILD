@@ -7,71 +7,77 @@ load("@root//buck/shims:shims.bzl", "shims")
 
 VERSION = pkg.version()
 
+HEADERS = [
+    "rseq/abi.h",
+    "rseq/arch.h",
+    "rseq/arch/aarch64.h",
+    "rseq/arch/aarch64/bits.h",
+    "rseq/arch/arm.h",
+    "rseq/arch/arm/bits.h",
+    "rseq/arch/generic/common.h",
+    "rseq/arch/generic/thread-pointer.h",
+    "rseq/arch/loongarch.h",
+    "rseq/arch/loongarch/bits.h",
+    "rseq/arch/loongarch/thread-pointer.h",
+    "rseq/arch/mips.h",
+    "rseq/arch/mips/bits.h",
+    "rseq/arch/ppc.h",
+    "rseq/arch/ppc/bits.h",
+    "rseq/arch/ppc/thread-pointer.h",
+    "rseq/arch/riscv.h",
+    "rseq/arch/riscv/bits.h",
+    "rseq/arch/riscv/thread-pointer.h",
+    "rseq/arch/s390.h",
+    "rseq/arch/s390/bits.h",
+    "rseq/arch/templates/bits-reset.h",
+    "rseq/arch/templates/bits.h",
+    "rseq/arch/x86.h",
+    "rseq/arch/x86/bits.h",
+    "rseq/arch/x86/thread-pointer.h",
+    "rseq/compiler.h",
+    "rseq/inject.h",
+    "rseq/mempool.h",
+    "rseq/pseudocode.h",
+    "rseq/rseq.h",
+    "rseq/thread-pointer.h",
+    "rseq/utils.h",
+]
+
+PRIVATE_HEADERS = [
+    "list.h",
+    "rseq-utils.h",
+    "smp.h",
+]
+
+SRCS = [
+    "src/rseq-mempool.c",
+    "src/rseq.c",
+    "src/smp.c",
+]
+
 shims.http_archive(
     name = "src",
-    sha256 = "5adfeda85961281b70c6498268bdc388990790edb245daf168830312a63fd43b",
-    strip_prefix = "librseq-313af7c991b598d3c6ef07aec86db799c47ac46f",
-    sub_targets = [
-        "include/rseq/compiler.h",
-        "include/rseq/rseq-abi.h",
-        "include/rseq/rseq-arm64-bits.h",
-        "include/rseq/rseq-arm64.h",
-        "include/rseq/rseq-arm-bits.h",
-        "include/rseq/rseq-arm.h",
-        "include/rseq/rseq-bits-reset.h",
-        "include/rseq/rseq-bits-template.h",
-        "include/rseq/rseq-generic-thread-pointer.h",
-        "include/rseq/rseq.h",
-        "include/rseq/rseq-mips-bits.h",
-        "include/rseq/rseq-mips.h",
-        "include/rseq/rseq-ppc-bits.h",
-        "include/rseq/rseq-ppc.h",
-        "include/rseq/rseq-ppc-thread-pointer.h",
-        "include/rseq/rseq-riscv-bits.h",
-        "include/rseq/rseq-riscv.h",
-        "include/rseq/rseq-s390-bits.h",
-        "include/rseq/rseq-s390.h",
-        "include/rseq/rseq-thread-pointer.h",
-        "include/rseq/rseq-x86-bits.h",
-        "include/rseq/rseq-x86.h",
-        "include/rseq/rseq-x86-thread-pointer.h",
-        "src/rseq.c",
-    ],
+    sha256 = "940a3e4755b862b50f396d0cd64558404bc4ad931dac055d7fcf1456d526ccd1",
+    strip_prefix = "librseq-5d2eef6a4b2e36a8e22d567a8484202eb2db037b",
+    sub_targets = SRCS +
+                  ["include/" + h for h in HEADERS] +
+                  ["src/" + h for h in PRIVATE_HEADERS],
     type = "tar.gz",
     urls = [
         "https://github.com/compudj/librseq/archive/{}.tar.gz".format(VERSION.split("g", 1)[1]),
     ],
 )
 
+# Built as with --disable-numa: without HAVE_LIBNUMA, the memory pool's
+# rseq_mempool_range_init_numa() fails with ENOSYS.
 shims.cxx_library(
     name = "librseq",
-    srcs = [":src[src/rseq.c]"],
-    exported_headers = {
-        "compiler.h": ":src[include/rseq/compiler.h]",
-        "rseq-abi.h": ":src[include/rseq/rseq-abi.h]",
-        "rseq-arm64-bits.h": ":src[include/rseq/rseq-arm64-bits.h]",
-        "rseq-arm64.h": ":src[include/rseq/rseq-arm64.h]",
-        "rseq-arm-bits.h": ":src[include/rseq/rseq-arm-bits.h]",
-        "rseq-arm.h": ":src[include/rseq/rseq-arm.h]",
-        "rseq-bits-reset.h": ":src[include/rseq/rseq-bits-reset.h]",
-        "rseq-bits-template.h": ":src[include/rseq/rseq-bits-template.h]",
-        "rseq-generic-thread-pointer.h": ":src[include/rseq/rseq-generic-thread-pointer.h]",
-        "rseq.h": ":src[include/rseq/rseq.h]",
-        "rseq-mips-bits.h": ":src[include/rseq/rseq-mips-bits.h]",
-        "rseq-mips.h": ":src[include/rseq/rseq-mips.h]",
-        "rseq-ppc-bits.h": ":src[include/rseq/rseq-ppc-bits.h]",
-        "rseq-ppc.h": ":src[include/rseq/rseq-ppc.h]",
-        "rseq-ppc-thread-pointer.h": ":src[include/rseq/rseq-ppc-thread-pointer.h]",
-        "rseq-riscv-bits.h": ":src[include/rseq/rseq-riscv-bits.h]",
-        "rseq-riscv.h": ":src[include/rseq/rseq-riscv.h]",
-        "rseq-s390-bits.h": ":src[include/rseq/rseq-s390-bits.h]",
-        "rseq-s390.h": ":src[include/rseq/rseq-s390.h]",
-        "rseq-thread-pointer.h": ":src[include/rseq/rseq-thread-pointer.h]",
-        "rseq-x86-bits.h": ":src[include/rseq/rseq-x86-bits.h]",
-        "rseq-x86.h": ":src[include/rseq/rseq-x86.h]",
-        "rseq-x86-thread-pointer.h": ":src[include/rseq/rseq-x86-thread-pointer.h]",
-    },
-    header_namespace = "rseq",
+    srcs = [":src[{}]".format(f) for f in SRCS],
+    exported_headers = {h: ":src[include/{}]".format(h) for h in HEADERS},
+    header_namespace = "",
+    headers = {h: ":src[src/{}]".format(h) for h in PRIVATE_HEADERS},
+    # configure's AC_USE_SYSTEM_EXTENSIONS, for memfd_create() and others.
+    preprocessor_flags = ["-D_GNU_SOURCE=1"],
     target_compatible_with = [
         "config//os:linux",
     ],
