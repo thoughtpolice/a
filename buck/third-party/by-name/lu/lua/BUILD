@@ -79,7 +79,7 @@ PRIVATE_HEADERS = [
 
 shims.http_archive(
     name = "src",
-    sha256 = "2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6",
+    sha256 = "1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce",
     strip_prefix = "lua-{}".format(VERSION),
     sub_targets = ["src/{}".format(f) for f in LIBRARY_SOURCES + PUBLIC_HEADERS + PRIVATE_HEADERS + ["lua.c"]],
     type = "tar.gz",
@@ -91,10 +91,9 @@ shims.http_archive(
     ],
 )
 
-# src/Makefile's CFLAGS and its `linux-noreadline` and `macosx` platform
-# settings (macosx's readline aside). Windows needs none: luaconf.h turns
-# on LUA_USE_WINDOWS for _WIN32 itself. Every user of luaconf.h must see the
-# same LUA_COMPAT_5_3, so it is exported.
+# src/Makefile's CFLAGS and its `linux` and `macosx` platform
+# settings (macosx's -lreadline aside). Windows needs none: luaconf.h turns
+# on LUA_USE_WINDOWS for _WIN32 itself.
 LUA_PLATFORM_FLAGS = shims.select({
     "config//os:macos": ["-DLUA_USE_MACOSX"],
     "config//os:linux": ["-DLUA_USE_LINUX"],
@@ -117,7 +116,6 @@ shims.cxx_library(
         "config//os:windows": [],
         "DEFAULT": ["-lm"],
     }),
-    exported_preprocessor_flags = ["-DLUA_COMPAT_5_3"],
     header_namespace = "",
     headers = {
         h: ":src[src/{}]".format(h)

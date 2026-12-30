@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version = "5.4.9",
+    version = "5.5.1",
     description = """
         Lua, a lightweight embeddable scripting language: the liblua library
         and the lua interpreter.
@@ -16,6 +16,6 @@ pkg.info(
     visibility = ["PUBLIC"],
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/lua/lua",
-        commit = "312b9efaa1061c2c4cad08554dbc1351c3270eef",
+        commit = "7579fc9d7ed90240487251dfb69168f8e64e9294",
     ),
 )
