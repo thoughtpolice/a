@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version="1.4.0",
+    version="1.6.1",
     description="""
         Cap'n Proto is an insanely fast data interchange format and
         capability-based RPC system.
@@ -16,6 +16,6 @@ pkg.info(
     visibility=[],
     osv_info=OsvGitRepoInfo(
         url="https://github.com/capnproto/capnproto",
-        commit="8b892a8a11a632f5d52b877a49728808a142379a",
+        commit="354f098fb7c927abedfcf5cc1b913bbe3abc28db",
     ),
 )

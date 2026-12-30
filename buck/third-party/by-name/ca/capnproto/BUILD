@@ -181,8 +181,8 @@ SOURCE_FILES = [
         ],
     )
     for typ, sha256 in {
-        "tar.gz": "d14a9149b79c055fee9d5aa778defe8e8cee0d2a11f0729865cd30dcc345eef2",
-        "zip": "669d5dc0f95ec3280eaae2e7239a73211adb6cd3df1fcfe4882b2f97b917eb36",
+        "tar.gz": "b293b30426b0cb7cf528a24c118ba484aaf9fbed887b723aded02ce4f369bfa2",
+        "zip": "176579272c284d376585436c3715c15c005342bbff7135014ea0a5ff38cb5bcf",
     }.items()
 ]
 
