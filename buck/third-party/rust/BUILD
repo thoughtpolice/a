@@ -15419,66 +15419,63 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "hegeltest",
-    actual = ":hegeltest-0.52",
+    actual = ":hegeltest-0.54",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "hegeltest-0.52.0.crate",
-    sha256 = "f6b95008b427c3bd008deeafe667169eae3f69543035f2ce57e9b9bba45876c0",
-    strip_prefix = "hegeltest-0.52.0",
-    urls = ["https://static.crates.io/crates/hegeltest/0.52.0/download"],
+    name = "hegeltest-0.54.10.crate",
+    sha256 = "c5cf511a422e9bd11521464907530d0a68804e3f892b4d9d29c362c83f335fe5",
+    strip_prefix = "hegeltest-0.54.10",
+    urls = ["https://static.crates.io/crates/hegeltest/0.54.10/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "hegeltest-0.52",
-    srcs = [":hegeltest-0.52.0.crate"],
+    name = "hegeltest-0.54",
+    srcs = [":hegeltest-0.54.10.crate"],
     crate = "hegel",
-    crate_root = "hegeltest-0.52.0.crate/src/lib.rs",
+    crate_root = "hegeltest-0.54.10.crate/src/lib.rs",
     edition = "2024",
-    features = [
-        "default",
-        "static-engine",
-    ],
+    features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "hegeltest",
-            "version": "0.52.0",
+            "version": "0.54.10",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
     deps = [
-        ":hegeltest-c-0.50",
-        ":hegeltest-macros-0.52",
+        ":hegeltest-c-0.53",
+        ":hegeltest-macros-0.54",
         ":parking_lot-0.12",
     ],
 )
 
 shims.alias(
     name = "hegeltest-c",
-    actual = ":hegeltest-c-0.50",
+    actual = ":hegeltest-c-0.53",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "hegeltest-c-0.50.0.crate",
-    sha256 = "e894a93df5b2fe2c137c32bb32194e63c0d9190c4266140ab4b43ba757315a51",
-    strip_prefix = "hegeltest-c-0.50.0",
-    urls = ["https://static.crates.io/crates/hegeltest-c/0.50.0/download"],
+    name = "hegeltest-c-0.53.10.crate",
+    sha256 = "063aff27082084a9d9d91478a2528730e9f5480f7eb1ec068a4c2d6104f1eded",
+    strip_prefix = "hegeltest-c-0.53.10",
+    urls = ["https://static.crates.io/crates/hegeltest-c/0.53.10/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "hegeltest-c-0.50",
-    srcs = [":hegeltest-c-0.50.0.crate"],
+    name = "hegeltest-c-0.53",
+    srcs = [":hegeltest-c-0.53.10.crate"],
     crate = "hegel_c",
-    crate_root = "hegeltest-c-0.50.0.crate/src/lib.rs",
+    crate_root = "hegeltest-c-0.53.10.crate/src/lib.rs",
     dlopen_enable = True,
     edition = "2024",
     env = {
-        "CARGO_PKG_VERSION": "0.50.0",
+        "CARGO_PKG_VERSION": "0.53.10",
     },
     features = [
         "default",
@@ -15488,7 +15485,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "hegeltest-c",
-            "version": "0.50.0",
+            "version": "0.53.10",
             "licenses": ["MIT"],
         },
     },
@@ -15524,36 +15521,38 @@ third_party_rust.rust_library(
         ":once_cell-1",
         ":rand-0.10",
         ":rustc-hash-2",
+        ":serde-1",
+        ":serde_json-1",
         ":toml-1",
     ],
 )
 
 shims.filegroup(
-    name = "hegeltest-c-0.50-headers",
+    name = "hegeltest-c-0.53-headers",
     srcs = {
-        "hegeltest-c-0.50.0.crate": ":hegeltest-c-0.50.0.crate",
+        "hegeltest-c-0.53.10.crate": ":hegeltest-c-0.53.10.crate",
     },
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "hegeltest-macros-0.52.0.crate",
-    sha256 = "7ccc83b3daf472bc2d84b675ac403fdfcc76df02044a2ab9facc1294baeba017",
-    strip_prefix = "hegeltest-macros-0.52.0",
-    urls = ["https://static.crates.io/crates/hegeltest-macros/0.52.0/download"],
+    name = "hegeltest-macros-0.54.10.crate",
+    sha256 = "39076e58e9df99e7feb57bfcd4bd40687fb2f1c755bac8e1eb58d3c5a709f134",
+    strip_prefix = "hegeltest-macros-0.54.10",
+    urls = ["https://static.crates.io/crates/hegeltest-macros/0.54.10/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "hegeltest-macros-0.52",
-    srcs = [":hegeltest-macros-0.52.0.crate"],
+    name = "hegeltest-macros-0.54",
+    srcs = [":hegeltest-macros-0.54.10.crate"],
     crate = "hegel_macros",
-    crate_root = "hegeltest-macros-0.52.0.crate/src/lib.rs",
+    crate_root = "hegeltest-macros-0.54.10.crate/src/lib.rs",
     edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "hegeltest-macros",
-            "version": "0.52.0",
+            "version": "0.54.10",
             "licenses": ["MIT"],
         },
     },

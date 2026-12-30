@@ -115,9 +115,9 @@ gix-utils = { version = "=0.5.3", features = ["progress"] }
 # Text shaping for quad's GUI (tilde/aseipp/quad), HarfBuzz's port to Rust;
 # it reads fonts with read-fonts, as skrifa does.
 harfrust = "0.15.0"
-hegeltest = { version = "0.52.0", features = ["static-engine"] }
+hegeltest = "0.54.10"
 # Must match hegeltest's exact engine dependency.
-hegeltest-c = "=0.50.0"
+hegeltest-c = "=0.53.10"
 hex = "0.4.3"
 hmac = "0.13"
 http = "1.6.0"

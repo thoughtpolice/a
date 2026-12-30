@@ -58,7 +58,7 @@ static void exercise_run(hegel_context_t *ctx, bool failing) {
         int64_t value = -1;
         hegel_result_t draw = hegel_generate_integer(ctx, tc, 0, 100, &value);
         if (draw == HEGEL_E_STOP_TEST) {
-            OK(hegel_mark_complete(ctx, tc, HEGEL_STATUS_OVERRUN, NULL));
+            OK(hegel_mark_complete(ctx, tc, HEGEL_STATUS_OVERRUN, NULL, NULL, NULL));
             OK(hegel_test_case_free(ctx, tc));
             continue;
         }
@@ -67,6 +67,8 @@ static void exercise_run(hegel_context_t *ctx, bool failing) {
         bool failed = failing && value >= 10;
         OK(hegel_mark_complete(ctx, tc,
                                failed ? HEGEL_STATUS_INTERESTING : HEGEL_STATUS_VALID,
+                               failed ? &message : NULL,
+                               failed ? &message : NULL,
                                failed ? &message : NULL));
         OK(hegel_test_case_free(ctx, tc));
     }
@@ -96,7 +98,7 @@ static void exercise_run(hegel_context_t *ctx, bool failing) {
         int64_t minimal = -1;
         OK(hegel_generate_integer(ctx, replay, 0, 100, &minimal));
         CHECK(minimal == 10);
-        OK(hegel_mark_complete(ctx, replay, HEGEL_STATUS_INTERESTING, &origin));
+        OK(hegel_mark_complete(ctx, replay, HEGEL_STATUS_INTERESTING, &origin, &origin, &origin));
         OK(hegel_test_case_free(ctx, replay));
         OK(hegel_failure_free(ctx, failure));
     }
