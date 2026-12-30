@@ -15,8 +15,11 @@ minimos.apk_culled_layer(
         "memcached",
         "libevent",
         "cyrus-sasl-mit-libs",
-        "libssl3",
-        "libcrypto3",
+        "openssl-4.0-libssl",
+        "openssl-4.0-libcrypto",
+        "libbrotlicommon1",
+        "libbrotlidec1",
+        "libbrotlienc1",
     ],
 )
 

@@ -12,11 +12,14 @@ load("@root//src/images/minimos:defs.bzl", "minimos")
 minimos.apk_culled_layer(
     name = "valkey-culled-layer",
     apks = [
-        "valkey",
+        "valkey-9.2",
         # The server package only ships a symlink to valkey-cli.
-        "valkey-cli",
-        "libssl3",
-        "libcrypto3",
+        "valkey-9.2-cli",
+        "openssl-4.0-libssl",
+        "openssl-4.0-libcrypto",
+        "libbrotlicommon1",
+        "libbrotlidec1",
+        "libbrotlienc1",
     ],
 )
 
