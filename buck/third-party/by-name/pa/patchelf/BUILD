@@ -8,7 +8,7 @@ VERSION = pkg.version()
 
 shims.http_archive(
     name = "src",
-    sha256 = "491108728f120ce05b539934b41a750235031a6df8abc6b47e57aff7de15094d",
+    sha256 = "fac76a3c0b730e8d53ea1d10cd6015322d78c9900af91736f2cca51d5837b612",
     strip_prefix = "patchelf-{}".format(VERSION),
     sub_targets = [
         "src/elf.h",
