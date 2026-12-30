@@ -3,12 +3,12 @@
 
 load("@root//buck/shims:package.bzl", "OsvGitRepoInfo", "pkg")
 
-# The LTS 20250814 branch at its first patch release, the revision bloaty
-# (by-name/bl/bloaty) pins as a submodule.
-GIT_COMMIT = "d38452e1ee03523a208362186fd42248ff2609f6"
+# The LTS 20260817 release. by-name/pr/protobuf builds against this and names an
+# older LTS as its own dependency: check that it still builds when changing this.
+GIT_COMMIT = "2065f4ded0558c6f89fee67c8e5228feb4eb960e"
 
 pkg.info(
-    version = "20250814.1",
+    version = "20260817.0",
     description = "Abseil C++ common libraries",
     license = "Apache-2.0",
     copyright = [

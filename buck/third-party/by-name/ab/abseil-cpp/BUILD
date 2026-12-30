@@ -2,18 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@root//buck/shims:shims.bzl", "shims")
-load(":sources.bzl", "SOURCES")
+load(":sources.bzl", "SOURCES", "WINDOWS_SOURCES")
 
-GIT_COMMIT = "d38452e1ee03523a208362186fd42248ff2609f6"
+GIT_COMMIT = "2065f4ded0558c6f89fee67c8e5228feb4eb960e"
 
 shims.http_archive(
     name = "src",
     excludes = [
         "^ci/",
     ],
-    sha256 = "d1abe9da2003e6cbbd7619b0ced3e52047422f4f4ac6c66a9bef5d2e99fea837",
+    sha256 = "7f4240fe135c0b0dcdd2efa664f1393b1da7e25031e17560515f452182aa0c5e",
     strip_prefix = "abseil-cpp-{}".format(GIT_COMMIT),
-    sub_targets = SOURCES,
+    sub_targets = SOURCES + WINDOWS_SOURCES,
     type = "tar.gz",
     urls = [
         "https://github.com/abseil/abseil-cpp/archive/{}.tar.gz".format(GIT_COMMIT),
@@ -62,7 +62,10 @@ shims.command_test(
 # must therefore be compiled as the same C++ standard as Abseil, C++20 here.
 shims.cxx_library(
     name = "absl",
-    srcs = [":src[{}]".format(f) for f in SOURCES],
+    srcs = [":src[{}]".format(f) for f in SOURCES] + shims.select({
+        "config//os:windows": [":src[{}]".format(f) for f in WINDOWS_SOURCES],
+        "DEFAULT": [],
+    }),
     compiler_flags = [
         "-std=c++20",
         "-Wno-deprecated-declarations",

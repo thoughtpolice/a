@@ -3,12 +3,11 @@
 
 load("@root//buck/shims:package.bzl", "OsvGitRepoInfo", "pkg")
 
-# The 31.1 release (C++ runtime 6.31.1), which bloaty (by-name/bl/bloaty)
-# pins as a submodule.
-GIT_COMMIT = "74211c0dfc2777318ab53c2cd2c317a2ef9012de"
+# The 37.1 release (C++ runtime 7.37.1).
+GIT_COMMIT = "cd9ea386b0feb3983d4e9ea59bd5c07bd36f8183"
 
 pkg.info(
-    version = "31.1",
+    version = "37.1",
     description = "Protocol Buffers: the C++ runtime and the protoc compiler",
     license = "BSD-3-Clause AND MIT",
     copyright = [

@@ -5,7 +5,10 @@
 # sources-up-to-date in BUILD.
 
 SOURCES = [
+    "absl/base/casts.cc",
+    "absl/base/internal/cpu_detect.cc",
     "absl/base/internal/cycleclock.cc",
+    "absl/base/internal/hardening.cc",
     "absl/base/internal/low_level_alloc.cc",
     "absl/base/internal/poison.cc",
     "absl/base/internal/raw_logging.cc",
@@ -15,15 +18,14 @@ SOURCES = [
     "absl/base/internal/strerror.cc",
     "absl/base/internal/sysinfo.cc",
     "absl/base/internal/thread_identity.cc",
-    "absl/base/internal/throw_delegate.cc",
     "absl/base/internal/tracing.cc",
     "absl/base/internal/unscaledcycleclock.cc",
     "absl/base/log_severity.cc",
+    "absl/base/throw_delegate.cc",
     "absl/container/internal/hashtablez_sampler.cc",
     "absl/container/internal/hashtablez_sampler_force_weak_definition.cc",
     "absl/container/internal/raw_hash_set.cc",
     "absl/crc/crc32c.cc",
-    "absl/crc/internal/cpu_detect.cc",
     "absl/crc/internal/crc.cc",
     "absl/crc/internal/crc_cord_state.cc",
     "absl/crc/internal/crc_memcpy_fallback.cc",
@@ -91,6 +93,7 @@ SOURCES = [
     "absl/random/seed_sequences.cc",
     "absl/status/internal/status_internal.cc",
     "absl/status/status.cc",
+    "absl/status/status_builder.cc",
     "absl/status/status_payload_printer.cc",
     "absl/status/statusor.cc",
     "absl/strings/ascii.cc",
@@ -112,6 +115,7 @@ SOURCES = [
     "absl/strings/internal/cordz_sample_token.cc",
     "absl/strings/internal/damerau_levenshtein_distance.cc",
     "absl/strings/internal/escaping.cc",
+    "absl/strings/internal/generic_printer.cc",
     "absl/strings/internal/memutil.cc",
     "absl/strings/internal/ostringstream.cc",
     "absl/strings/internal/pow10_helper.cc",
@@ -128,7 +132,6 @@ SOURCES = [
     "absl/strings/str_cat.cc",
     "absl/strings/str_replace.cc",
     "absl/strings/str_split.cc",
-    "absl/strings/string_view.cc",
     "absl/strings/substitute.cc",
     "absl/synchronization/barrier.cc",
     "absl/synchronization/blocking_counter.cc",
@@ -146,6 +149,7 @@ SOURCES = [
     "absl/synchronization/notification.cc",
     "absl/time/civil_time.cc",
     "absl/time/clock.cc",
+    "absl/time/clock_interface.cc",
     "absl/time/duration.cc",
     "absl/time/format.cc",
     "absl/time/internal/cctz/src/civil_time_detail.cc",
@@ -158,5 +162,11 @@ SOURCES = [
     "absl/time/internal/cctz/src/time_zone_lookup.cc",
     "absl/time/internal/cctz/src/time_zone_posix.cc",
     "absl/time/internal/cctz/src/zone_info_source.cc",
+    "absl/time/simulated_clock.cc",
     "absl/time/time.cc",
+    "absl/types/source_location.cc",
+]
+
+WINDOWS_SOURCES = [
+    "absl/time/internal/cctz/src/time_zone_name_win.cc",
 ]

@@ -4,31 +4,38 @@
 load("@root//buck/shims:shims.bzl", "shims")
 load(":sources.bzl", "SOURCES")
 
-GIT_COMMIT = "74211c0dfc2777318ab53c2cd2c317a2ef9012de"
+GIT_COMMIT = "cd9ea386b0feb3983d4e9ea59bd5c07bd36f8183"
 
 # The C runtime the C++ one validates UTF-8 with.
 UTF8_RANGE_SOURCES = ["third_party/utf8_range/utf8_range.c"]
 
 # cmake/libupb.cmake: the descriptor tables upb is bootstrapped with, checked
 # in upstream for builds that cannot run protoc first.
-UPB_BOOTSTRAP_SOURCES = ["upb/reflection/cmake/google/protobuf/descriptor.upb_minitable.c"]
+UPB_BOOTSTRAP_SOURCES = [
+    "upb/reflection/cmake/google/protobuf/descriptor.upb_minitable.c",
+    "upb/reflection/cmake/google/protobuf/json_enumvalue_options.upb_minitable.c",
+]
 
 # cmake/protoc.cmake.
 PROTOC_SOURCES = ["src/google/protobuf/compiler/main.cc"]
 
 # The .proto files cmake/install.cmake installs as include/ for `import
-# "google/protobuf/..."`: wkt_protos_files and the descriptor, plugin and C++
-# features protos of src/file_lists.cmake. The Java and Go features protos
-# live in the excluded runtimes.
+# "google/protobuf/..."`: release_all_options_protos_files and the plugin proto
+# of src/file_lists.cmake. The C#, Go and Java features protos live in the
+# excluded runtimes.
 WELL_KNOWN_PROTOS = [
     "google/protobuf/any.proto",
     "google/protobuf/api.proto",
     "google/protobuf/compiler/plugin.proto",
     "google/protobuf/cpp_features.proto",
+    "google/protobuf/cpp_file_options.proto",
+    "google/protobuf/cpp_options.proto",
     "google/protobuf/descriptor.proto",
     "google/protobuf/duration.proto",
     "google/protobuf/empty.proto",
     "google/protobuf/field_mask.proto",
+    "google/protobuf/json_enumvalue_options.proto",
+    "google/protobuf/json_options.proto",
     "google/protobuf/source_context.proto",
     "google/protobuf/struct.proto",
     "google/protobuf/timestamp.proto",
@@ -57,7 +64,7 @@ shims.http_archive(
         "^ruby/",
         "^rust/",
     ],
-    sha256 = "d0e3a75876a81e1536028bb9cf9181382b198da4cc6fa6aef86879ef629ac807",
+    sha256 = "9c1e23ecba0762c0226a44896d4ea30ceb65c38863d62a475e91c90afc9f6733",
     strip_prefix = "protobuf-{}".format(GIT_COMMIT),
     sub_targets = sorted(
         [f for files in SOURCES.values() for f in files] +
@@ -194,7 +201,7 @@ shims.command_test(
         "pipefail",
         "-c",
         # Not $(...), which buck2 would read as a macro.
-        "version=`\"$0\" --version` && test \"$version\" = 'libprotoc 31.1'",
+        "version=`\"$0\" --version` && test \"$version\" = 'libprotoc 37.1'",
         "$(exe :protoc)",
     ],
 )
