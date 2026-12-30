@@ -3803,24 +3803,24 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "capnp",
-    actual = ":capnp-0.27",
+    actual = ":capnp-0.28",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "capnp-0.27.3.crate",
-    sha256 = "98216f4102645406ce4dbb0d2b3511cae502537885bae5662812ccc1fe6b04e7",
-    strip_prefix = "capnp-0.27.3",
-    urls = ["https://static.crates.io/crates/capnp/0.27.3/download"],
+    name = "capnp-0.28.8.crate",
+    sha256 = "6327aed1a7a5629d43e6851aa54dd8e6753180d78b04e577520eaff375530f3e",
+    strip_prefix = "capnp-0.28.8",
+    urls = ["https://static.crates.io/crates/capnp/0.28.8/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "capnp-0.27",
-    srcs = [":capnp-0.27.3.crate"],
+    name = "capnp-0.28",
+    srcs = [":capnp-0.28.8.crate"],
     crate = "capnp",
-    crate_root = "capnp-0.27.3.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "capnp-0.28.8.crate/src/lib.rs",
+    edition = "2024",
     features = [
         "alloc",
         "default",
@@ -3829,7 +3829,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "capnp",
-            "version": "0.27.3",
+            "version": "0.28.8",
             "licenses": ["MIT"],
         },
     },
@@ -3838,34 +3838,34 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "capnp-futures",
-    actual = ":capnp-futures-0.27",
+    actual = ":capnp-futures-0.28",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "capnp-futures-0.27.1.crate",
-    sha256 = "3be9d2c64fef701b779960748be8c9d659bcecc6e01ecdd9e636c1d9584690cf",
-    strip_prefix = "capnp-futures-0.27.1",
-    urls = ["https://static.crates.io/crates/capnp-futures/0.27.1/download"],
+    name = "capnp-futures-0.28.0.crate",
+    sha256 = "d7a1575bf43326af7e481f4219a52db27cc9ee47a4c6738a4a2b4ae3221e3399",
+    strip_prefix = "capnp-futures-0.28.0",
+    urls = ["https://static.crates.io/crates/capnp-futures/0.28.0/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "capnp-futures-0.27",
-    srcs = [":capnp-futures-0.27.1.crate"],
+    name = "capnp-futures-0.28",
+    srcs = [":capnp-futures-0.28.0.crate"],
     crate = "capnp_futures",
-    crate_root = "capnp-futures-0.27.1.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "capnp-futures-0.28.0.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "capnp-futures",
-            "version": "0.27.1",
+            "version": "0.28.0",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
     deps = [
-        ":capnp-0.27",
+        ":capnp-0.28",
         ":futures-channel-0.3",
         ":futures-util-0.3",
     ],
@@ -3873,85 +3873,85 @@ third_party_rust.rust_library(
 
 shims.alias(
     name = "capnp-rpc",
-    actual = ":capnp-rpc-0.27",
+    actual = ":capnp-rpc-0.28",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "capnp-rpc-0.27.5.crate",
-    sha256 = "78cc13745b71c62d9756537969000a394d559a55794e123f5fb955813d748d44",
-    strip_prefix = "capnp-rpc-0.27.5",
-    urls = ["https://static.crates.io/crates/capnp-rpc/0.27.5/download"],
+    name = "capnp-rpc-0.28.5.crate",
+    sha256 = "c240e9c0b5979fda5f558feda8298fb7f6708f93b85186bc5fab6c7f56585a8b",
+    strip_prefix = "capnp-rpc-0.28.5",
+    urls = ["https://static.crates.io/crates/capnp-rpc/0.28.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "capnp-rpc-0.27",
-    srcs = [":capnp-rpc-0.27.5.crate"],
+    name = "capnp-rpc-0.28",
+    srcs = [":capnp-rpc-0.28.5.crate"],
     crate = "capnp_rpc",
-    crate_root = "capnp-rpc-0.27.5.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "capnp-rpc-0.28.5.crate/src/lib.rs",
+    edition = "2024",
     metadata = {
         "third-party.metadata": {
             "name": "capnp-rpc",
-            "version": "0.27.5",
+            "version": "0.28.5",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
     deps = [
-        ":capnp-0.27",
-        ":capnp-futures-0.27",
+        ":capnp-0.28",
+        ":capnp-futures-0.28",
         ":futures-0.3",
     ],
 )
 
 shims.alias(
     name = "capnpc",
-    actual = ":capnpc-0.27",
+    actual = ":capnpc-0.28",
     visibility = ["PUBLIC"],
 )
 
 shims.http_archive(
-    name = "capnpc-0.27.0.crate",
-    sha256 = "82ca16312ddb64529d31c8dc46148671c22e57b80134fa5f17811ad5a6a79492",
-    strip_prefix = "capnpc-0.27.0",
-    urls = ["https://static.crates.io/crates/capnpc/0.27.0/download"],
+    name = "capnpc-0.28.5.crate",
+    sha256 = "eba8f5505fa5dce43300577f92200faf06a5b65fe98df207678d873d0adec1e3",
+    strip_prefix = "capnpc-0.28.5",
+    urls = ["https://static.crates.io/crates/capnpc/0.28.5/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
-    name = "capnpc-0.27",
-    srcs = [":capnpc-0.27.0.crate"],
+    name = "capnpc-0.28",
+    srcs = [":capnpc-0.28.5.crate"],
     crate = "capnpc",
-    crate_root = "capnpc-0.27.0.crate/src/lib.rs",
-    edition = "2021",
+    crate_root = "capnpc-0.28.5.crate/src/lib.rs",
+    edition = "2024",
     env = {
         "CARGO_BIN_NAME": "capnpc",
         "CARGO_CRATE_NAME": "capnpc",
-        "CARGO_MANIFEST_DIR": "capnpc-0.27.0.crate",
+        "CARGO_MANIFEST_DIR": "capnpc-0.28.5.crate",
         "CARGO_PKG_AUTHORS": "David Renshaw <dwrenshaw@gmail.com>",
         "CARGO_PKG_DESCRIPTION": "Cap'n Proto code generation",
         "CARGO_PKG_HOMEPAGE": "",
         "CARGO_PKG_NAME": "capnpc",
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/capnproto/capnproto-rust",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.27.0",
+        "CARGO_PKG_RUST_VERSION": "1.87.0",
+        "CARGO_PKG_VERSION": "0.28.5",
         "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "27",
-        "CARGO_PKG_VERSION_PATCH": "0",
+        "CARGO_PKG_VERSION_MINOR": "28",
+        "CARGO_PKG_VERSION_PATCH": "5",
         "CARGO_PKG_VERSION_PRE": "",
     },
     metadata = {
         "third-party.metadata": {
             "name": "capnpc",
-            "version": "0.27.0",
+            "version": "0.28.5",
             "licenses": ["MIT"],
         },
     },
     visibility = [],
-    deps = [":capnp-0.27"],
+    deps = [":capnp-0.28"],
 )
 
 shims.http_archive(
