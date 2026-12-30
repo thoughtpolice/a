@@ -1,14 +1,15 @@
 # SPDX-FileCopyrightText: © 2024-2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
+load("@root//buck/shims:package.bzl", "pkg")
 load("@root//buck/shims:shims.bzl", "shims")
 
-GIT_COMMIT = "767c4c947852e143f582c85f14cf573411df1b35"
+VERSION = pkg.version()
 
 shims.http_archive(
     name = "src",
-    sha256 = "cafa75b907cd067b471fba32a2772c010a859086241ef70d3d57eda6aeea3a64",
-    strip_prefix = "zlib-{}".format(GIT_COMMIT),
+    sha256 = "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584",
+    strip_prefix = "zlib-{VERSION}".format(VERSION = VERSION),
     sub_targets = [
         "adler32.c",
         "compress.c",
@@ -39,7 +40,7 @@ shims.http_archive(
     ],
     type = "tar.gz",
     urls = [
-        "https://github.com/madler/zlib/archive/{}.tar.gz".format(GIT_COMMIT),
+        "https://github.com/madler/zlib/releases/download/v{VERSION}/zlib-{VERSION}.tar.gz".format(VERSION = VERSION),
     ],
 )
 
