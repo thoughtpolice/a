@@ -12,7 +12,7 @@ load("@root//buck/shims:third_party_rust.bzl", "third_party_rust")
 shims.git_fetch(
     name = "dial9-tokio-telemetry-43aa6b6c06fdd4e0.git",
     repo = "https://github.com/dial9-rs/dial9-tokio-telemetry",
-    rev = "79079191de100585f25ccb6986561faba0b48054",
+    rev = "755702a4eb76f1ba487594331c0db4edba8585d3",
     visibility = [],
 )
 
@@ -7778,7 +7778,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "dial9",
             "namespace": "dial9-rs",
-            "version": "0.5.8",
+            "version": "0.5.13",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -7812,10 +7812,10 @@ third_party_rust.rust_library(
         "CARGO_PKG_README": "README.md",
         "CARGO_PKG_REPOSITORY": "https://github.com/dial9-rs/dial9",
         "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.5.7",
+        "CARGO_PKG_VERSION": "0.5.12",
         "CARGO_PKG_VERSION_MAJOR": "0",
         "CARGO_PKG_VERSION_MINOR": "5",
-        "CARGO_PKG_VERSION_PATCH": "7",
+        "CARGO_PKG_VERSION_PATCH": "12",
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = ["pipeline"],
@@ -7823,7 +7823,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "dial9-core",
             "namespace": "dial9-rs",
-            "version": "0.5.7",
+            "version": "0.5.12",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -7840,6 +7840,7 @@ third_party_rust.rust_library(
         ":libc-0.2",
         ":metrique-0.1",
         ":metrique-timesource-0.1",
+        ":rustix-1",
         ":tokio-1",
         ":tokio-util-0.7",
         ":tracing-0.1",
@@ -7857,7 +7858,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "dial9-macro",
             "namespace": "dial9-rs",
-            "version": "0.5.1",
+            "version": "0.5.3",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -7886,7 +7887,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "dial9-perf-self-profile",
             "namespace": "dial9-rs",
-            "version": "0.5.7",
+            "version": "0.5.12",
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
@@ -7944,7 +7945,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "dial9-tokio-telemetry",
             "namespace": "dial9-rs",
-            "version": "0.5.8",
+            "version": "0.5.13",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -7984,7 +7985,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "dial9-trace-format",
             "namespace": "dial9-rs",
-            "version": "0.5.4",
+            "version": "0.5.8",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -8007,7 +8008,7 @@ third_party_rust.rust_library(
         "third-party.metadata": {
             "name": "dial9-trace-format-derive",
             "namespace": "dial9-rs",
-            "version": "0.5.4",
+            "version": "0.5.8",
             "licenses": ["Apache-2.0"],
         },
     },
@@ -9926,10 +9927,7 @@ third_party_rust.rust_library(
     crate = "errno",
     crate_root = "errno-0.3.15.crate/src/lib.rs",
     edition = "2018",
-    features = [
-        "default",
-        "std",
-    ],
+    features = ["std"],
     metadata = {
         "third-party.metadata": {
             "name": "errno",
@@ -9937,8 +9935,34 @@ third_party_rust.rust_library(
             "licenses": ["MIT OR Apache-2.0"],
         },
     },
+    platform = {
+        "linux-arm64": dict(
+            features = ["default"],
+            deps = [":libc-0.2"],
+        ),
+        "linux-x86_64": dict(
+            features = ["default"],
+            deps = [":libc-0.2"],
+        ),
+        "macos-arm64": dict(
+            features = ["default"],
+            deps = [":libc-0.2"],
+        ),
+        "macos-x86_64": dict(
+            features = ["default"],
+            deps = [":libc-0.2"],
+        ),
+        "windows-gnu": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+        "windows-msvc": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+        "windows-msvc-arm64": dict(
+            deps = [":windows-sys-0.61"],
+        ),
+    },
     visibility = [],
-    deps = [":libc-0.2"],
 )
 
 shims.http_archive(
@@ -30895,15 +30919,8 @@ third_party_rust.rust_library(
     },
     features = [
         "alloc",
-        "default",
         "fs",
-        "process",
-        "rand",
         "std",
-        "stdio",
-        "termios",
-        "thread",
-        "time",
     ],
     metadata = {
         "third-party.metadata": {
@@ -30915,35 +30932,85 @@ third_party_rust.rust_library(
     platform = {
         "linux-arm64": dict(
             features = [
+                "default",
                 "event",
                 "net",
                 "pipe",
+                "process",
+                "rand",
                 "shm",
+                "stdio",
                 "system",
+                "termios",
+                "thread",
+                "time",
             ],
             deps = [":linux-raw-sys-0.12"],
         ),
         "linux-x86_64": dict(
             features = [
+                "default",
                 "event",
                 "net",
                 "pipe",
+                "process",
+                "rand",
                 "shm",
+                "stdio",
                 "system",
+                "termios",
+                "thread",
+                "time",
             ],
             deps = [":linux-raw-sys-0.12"],
         ),
         "macos-arm64": dict(
+            features = [
+                "default",
+                "process",
+                "rand",
+                "stdio",
+                "termios",
+                "thread",
+                "time",
+            ],
             named_deps = {
                 "libc_errno": ":errno-0.3",
             },
             deps = [":libc-0.2"],
         ),
         "macos-x86_64": dict(
+            features = [
+                "default",
+                "process",
+                "rand",
+                "stdio",
+                "termios",
+                "thread",
+                "time",
+            ],
             named_deps = {
                 "libc_errno": ":errno-0.3",
             },
             deps = [":libc-0.2"],
+        ),
+        "windows-gnu": dict(
+            named_deps = {
+                "libc_errno": ":errno-0.3",
+            },
+            deps = [":windows-sys-0.101"],
+        ),
+        "windows-msvc": dict(
+            named_deps = {
+                "libc_errno": ":errno-0.3",
+            },
+            deps = [":windows-sys-0.101"],
+        ),
+        "windows-msvc-arm64": dict(
+            named_deps = {
+                "libc_errno": ":errno-0.3",
+            },
+            deps = [":windows-sys-0.101"],
         ),
     },
     rustc_flags = ["@$(location :rustix-1-build-script-run[rustc_flags])"],
@@ -30959,15 +31026,8 @@ third_party_rust.rust_binary(
     edition = "2021",
     features = [
         "alloc",
-        "default",
         "fs",
-        "process",
-        "rand",
         "std",
-        "stdio",
-        "termios",
-        "thread",
-        "time",
     ],
     metadata = {
         "third-party.metadata": {
@@ -30979,20 +31039,56 @@ third_party_rust.rust_binary(
     platform = {
         "linux-arm64": dict(
             features = [
+                "default",
                 "event",
                 "net",
                 "pipe",
+                "process",
+                "rand",
                 "shm",
+                "stdio",
                 "system",
+                "termios",
+                "thread",
+                "time",
             ],
         ),
         "linux-x86_64": dict(
             features = [
+                "default",
                 "event",
                 "net",
                 "pipe",
+                "process",
+                "rand",
                 "shm",
+                "stdio",
                 "system",
+                "termios",
+                "thread",
+                "time",
+            ],
+        ),
+        "macos-arm64": dict(
+            features = [
+                "default",
+                "process",
+                "rand",
+                "stdio",
+                "termios",
+                "thread",
+                "time",
+            ],
+        ),
+        "macos-x86_64": dict(
+            features = [
+                "default",
+                "process",
+                "rand",
+                "stdio",
+                "termios",
+                "thread",
+                "time",
             ],
         ),
     },
@@ -31005,33 +31101,62 @@ third_party_rust.buildscript_run(
     buildscript_rule = ":rustix-1-build-script-build",
     features = [
         "alloc",
-        "default",
         "fs",
-        "process",
-        "rand",
         "std",
-        "stdio",
-        "termios",
-        "thread",
-        "time",
     ],
     platform = {
         "linux-arm64": dict(
             features = [
+                "default",
                 "event",
                 "net",
                 "pipe",
+                "process",
+                "rand",
                 "shm",
+                "stdio",
                 "system",
+                "termios",
+                "thread",
+                "time",
             ],
         ),
         "linux-x86_64": dict(
             features = [
+                "default",
                 "event",
                 "net",
                 "pipe",
+                "process",
+                "rand",
                 "shm",
+                "stdio",
                 "system",
+                "termios",
+                "thread",
+                "time",
+            ],
+        ),
+        "macos-arm64": dict(
+            features = [
+                "default",
+                "process",
+                "rand",
+                "stdio",
+                "termios",
+                "thread",
+                "time",
+            ],
+        ),
+        "macos-x86_64": dict(
+            features = [
+                "default",
+                "process",
+                "rand",
+                "stdio",
+                "termios",
+                "thread",
+                "time",
             ],
         ),
     },
@@ -41305,6 +41430,8 @@ third_party_rust.rust_library(
         "Win32",
         "Win32_Foundation",
         "Win32_Globalization",
+        "Win32_Networking",
+        "Win32_Networking_WinSock",
         "Win32_Security",
         "Win32_Security_Authorization",
         "Win32_Storage",

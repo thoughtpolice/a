@@ -2383,8 +2383,8 @@ dependencies = [
 
 [[package]]
 name = "dial9"
-version = "0.5.8"
-source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=79079191de100585f25ccb6986561faba0b48054#79079191de100585f25ccb6986561faba0b48054"
+version = "0.5.13"
+source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=755702a4eb76f1ba487594331c0db4edba8585d3#755702a4eb76f1ba487594331c0db4edba8585d3"
 dependencies = [
  "bon",
  "dial9-core",
@@ -2399,8 +2399,8 @@ dependencies = [
 
 [[package]]
 name = "dial9-core"
-version = "0.5.7"
-source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=79079191de100585f25ccb6986561faba0b48054#79079191de100585f25ccb6986561faba0b48054"
+version = "0.5.12"
+source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=755702a4eb76f1ba487594331c0db4edba8585d3#755702a4eb76f1ba487594331c0db4edba8585d3"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2413,6 +2413,7 @@ dependencies = [
  "libc",
  "metrique",
  "metrique-timesource",
+ "rustix 1.1.7",
  "tokio",
  "tokio-util 0.7.20",
  "tracing",
@@ -2421,8 +2422,8 @@ dependencies = [
 
 [[package]]
 name = "dial9-macro"
-version = "0.5.1"
-source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=79079191de100585f25ccb6986561faba0b48054#79079191de100585f25ccb6986561faba0b48054"
+version = "0.5.3"
+source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=755702a4eb76f1ba487594331c0db4edba8585d3#755702a4eb76f1ba487594331c0db4edba8585d3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2431,8 +2432,8 @@ dependencies = [
 
 [[package]]
 name = "dial9-metrique"
-version = "0.5.7"
-source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=79079191de100585f25ccb6986561faba0b48054#79079191de100585f25ccb6986561faba0b48054"
+version = "0.5.12"
+source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=755702a4eb76f1ba487594331c0db4edba8585d3#755702a4eb76f1ba487594331c0db4edba8585d3"
 dependencies = [
  "dial9-core",
  "dial9-trace-format",
@@ -2444,8 +2445,8 @@ dependencies = [
 
 [[package]]
 name = "dial9-perf-self-profile"
-version = "0.5.7"
-source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=79079191de100585f25ccb6986561faba0b48054#79079191de100585f25ccb6986561faba0b48054"
+version = "0.5.12"
+source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=755702a4eb76f1ba487594331c0db4edba8585d3#755702a4eb76f1ba487594331c0db4edba8585d3"
 dependencies = [
  "blazesym",
  "bon",
@@ -2464,8 +2465,8 @@ dependencies = [
 
 [[package]]
 name = "dial9-tokio-telemetry"
-version = "0.5.8"
-source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=79079191de100585f25ccb6986561faba0b48054#79079191de100585f25ccb6986561faba0b48054"
+version = "0.5.13"
+source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=755702a4eb76f1ba487594331c0db4edba8585d3#755702a4eb76f1ba487594331c0db4edba8585d3"
 dependencies = [
  "bon",
  "bytes",
@@ -2488,8 +2489,8 @@ dependencies = [
 
 [[package]]
 name = "dial9-trace-format"
-version = "0.5.4"
-source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=79079191de100585f25ccb6986561faba0b48054#79079191de100585f25ccb6986561faba0b48054"
+version = "0.5.8"
+source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=755702a4eb76f1ba487594331c0db4edba8585d3#755702a4eb76f1ba487594331c0db4edba8585d3"
 dependencies = [
  "ahash",
  "dial9-trace-format-derive",
@@ -2499,8 +2500,8 @@ dependencies = [
 
 [[package]]
 name = "dial9-trace-format-derive"
-version = "0.5.4"
-source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=79079191de100585f25ccb6986561faba0b48054#79079191de100585f25ccb6986561faba0b48054"
+version = "0.5.8"
+source = "git+https://github.com/dial9-rs/dial9-tokio-telemetry?rev=755702a4eb76f1ba487594331c0db4edba8585d3#755702a4eb76f1ba487594331c0db4edba8585d3"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
