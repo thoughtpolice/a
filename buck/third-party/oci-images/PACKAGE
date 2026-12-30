@@ -3,7 +3,7 @@
 
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
-VERSION="0.0.0+20251105"
+VERSION="0.0.0+20261229"
 
 pkg.info(
     version = VERSION,
@@ -12,7 +12,7 @@ pkg.info(
         Currently includes Chainguard's glibc-dynamic base image.
     """,
     license = "Apache-2.0",
-    copyright = [ "© 2024 Chainguard, Inc." ],
+    copyright = [ "© 2024-2026 Chainguard, Inc." ],
     visibility = ['PUBLIC'],
     # Pulling an image needs toolchains//:oci, which only Linux has.
     target_compatible_with = ["config//os:linux"],
@@ -22,6 +22,6 @@ pkg.info(
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/chainguard-images/images",
         # Upstream repository snapshot corresponding to VERSION's date.
-        commit = "916158dae96b066f50a7278c38f389df027e3b7b",
+        commit = "807dd7845c10f943a29d4c2aef5f32117fdff015",
     ),
 )
