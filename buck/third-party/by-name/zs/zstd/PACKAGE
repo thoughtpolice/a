@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version = "1.5.7",
+    version = "1.6.0",
     description = """
         Zstandard is a fast lossless compression algorithm.
     """,
@@ -16,6 +16,6 @@ pkg.info(
 
     osv_info = OsvGitRepoInfo(
         url = "https://github.com/facebook/zstd",
-        commit = "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+        commit = "916e8e70b33317d469a41ee837e47317807815c8",
     ),
 )

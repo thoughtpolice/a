@@ -8,7 +8,7 @@ VERSION = pkg.version()
 
 shims.http_archive(
     name = "src",
-    sha256 = "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3",
+    sha256 = "289bb207935e5b4f241239f9832e665fa6b9636c3f87f479e125371e13842b8e",
     strip_prefix = "zstd-{VERSION}".format(VERSION = VERSION),
     sub_targets = [
         # public headers
@@ -20,6 +20,7 @@ shims.http_archive(
         "lib/common/allocations.h",
         "lib/common/bits.h",
         "lib/common/bitstream.h",
+        "lib/common/bmi2.h",
         "lib/common/compiler.h",
         "lib/common/cpu.h",
         "lib/common/debug.c",
@@ -135,6 +136,7 @@ shims.copy_files(
         "common/allocations.h": ":src[lib/common/allocations.h]",
         "common/bits.h": ":src[lib/common/bits.h]",
         "common/bitstream.h": ":src[lib/common/bitstream.h]",
+        "common/bmi2.h": ":src[lib/common/bmi2.h]",
         "common/compiler.h": ":src[lib/common/compiler.h]",
         "common/cpu.h": ":src[lib/common/cpu.h]",
         "common/debug.c": ":src[lib/common/debug.c]",
