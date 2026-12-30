@@ -43,6 +43,7 @@ VARIABLES = {
     "have_block": True,
     "have_bsd_user": False,
     "have_ga": False,
+    "have_hmp": True,
     "have_host_block_device": True,
     "have_ivshmem": True,
     "have_keyring": True,
@@ -100,6 +101,7 @@ OPTIONS = {
     "replication": False,
     "rng_none": False,
     "tcg_interpreter": False,
+    "tests": False,
     "vdi": False,
     "vhdx": False,
     "vmdk": False,
@@ -573,7 +575,12 @@ def target_config(root, name, kconfig, devices):
     Returns the symbols its source sets are filtered by, and the defines of
     its config-target.h, as meson.build's target loop computes them.
     """
-    config = {"TARGET_NAME": name, "CONFIG_SYSTEM_ONLY": "y", "CONFIG_SOFTMMU": "y"}
+    config = {
+        "TARGET_NAME": name,
+        "TARGET_ARCH_VARIANT": name,
+        "CONFIG_SYSTEM_ONLY": "y",
+        "CONFIG_SOFTMMU": "y",
+    }
     for line in open(os.path.join(root, "configs/targets/%s-softmmu.mak" % name)):
         line = line.strip()
         if line and not line.startswith("#"):
@@ -596,7 +603,7 @@ def target_config(root, name, kconfig, devices):
     for k, v in config.items():
         if not k.startswith(("TARGET_", "CONFIG_")) or k in ("TARGET_XML_FILES", "TARGET_ABI_DIR"):
             continue
-        if k == "TARGET_ARCH":
+        if k in ("TARGET_ARCH", "TARGET_ARCH_VARIANT"):
             defines[k] = v.upper()
         elif k == "TARGET_BASE_ARCH":
             defines["TARGET_" + v.upper()] = "1"

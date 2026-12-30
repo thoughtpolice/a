@@ -140,13 +140,9 @@ shims.command_test(
 _SYMBOLS = {t: {s: True for s in SYMBOLS[t]} for t in TARGETS}
 
 # Sources a target's executable is built from directly, besides its source
-# sets: meson.build's configs/targets/<target>.c, or the stub of the targets
-# without one, and main.c.
-_TARGET_INFO = {
-    "aarch64": "configs/targets/aarch64-softmmu.c",
-    "riscv64": "configs/targets/riscv64-softmmu.c",
-    "x86_64": "target-info-stub.c",
-}
+# sets: the description of the target, compiled into each target's library,
+# and main.c.
+_TARGET_INFO = "target-info-def.c"
 
 # The release tarball, unlike a git archive, carries the keycodemapdb
 # subproject the keymap tables are generated from. The firmware sources under
@@ -157,9 +153,12 @@ shims.http_archive(
         "^roms/",
         "^tests/",
     ],
-    sha256 = "731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016",
+    sha256 = "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5",
     strip_prefix = "qemu-{}".format(VERSION),
-    sub_targets = archive_files(_TARGET_INFO.values() + ["system/main.c"]) + [
+    sub_targets = archive_files([
+        _TARGET_INFO,
+        "system/main.c",
+    ]) + [
         "linux-headers/asm-x86",
         "pc-bios",
     ],
@@ -247,6 +246,8 @@ HX = {
 # The outputs of qapi-gen.py for the schema's modules, as qapi/meson.build
 # lists them for a build with the system emulators.
 QAPI_OUTPUTS = [
+    "qapi-builtin-type-infos.c",
+    "qapi-builtin-type-infos.h",
     "qapi-builtin-types.c",
     "qapi-builtin-types.h",
     "qapi-builtin-visit.c",
@@ -261,6 +262,8 @@ QAPI_OUTPUTS = [
     "qapi-init-commands.h",
     "qapi-introspect.c",
     "qapi-introspect.h",
+    "qapi-type-infos.c",
+    "qapi-type-infos.h",
     "qapi-types.c",
     "qapi-types.h",
     "qapi-visit.c",
@@ -271,6 +274,7 @@ QAPI_OUTPUTS = [
     for kind in [
         "commands",
         "events",
+        "type-infos",
         "types",
         "visit",
     ]
@@ -575,11 +579,13 @@ _SHARED_LIBRARIES = {
     for target in TARGETS
 }
 
-# include_directories('target/<arch>'), and the architecture's decoders.
-_TARGET_INCLUDE = {
+# include_directories('target/<arch>'), the architecture's decoders, and the
+# prefix that keeps the names of its TCG helpers apart from the others'.
+_ARCH_FLAGS = {
     arch: [
         "-I$(location :src)/target/" + arch,
         "-I$(location :decode-{})".format(arch),
+        "-DTARGET_ARCH_PREFIX=target_" + arch,
     ]
     for arch in ARCHES
 }
@@ -627,9 +633,10 @@ _ARCH_SYMBOLS = {
             ),
             _ARCH_SYMBOLS[arch],
         ),
-        flags = flags + _TARGET_INCLUDE[arch],
-        # The stubs stand in for the AArch64 code a 32-bit Arm emulator lacks,
-        # so they are an archive: qemu-system-aarch64 takes nothing from it.
+        flags = flags + _ARCH_FLAGS[arch],
+        # The stubs stand in for code some of an architecture's emulators lack
+        # (AArch64's in a 32-bit Arm one, KVM's in a RISC-V one without it), so
+        # they are an archive: an emulator takes only what it leaves undefined.
         link_whole = kind != "target_stubs_arch",
         deps = [":util"],
     )
@@ -650,14 +657,14 @@ _TARGET_FLAGS = {
         "-DCOMPILING_PER_TARGET",
         "-DCONFIG_TARGET=\"{}-softmmu-config-target.h\"".format(target),
         "-DCONFIG_DEVICES=\"{}-softmmu-config-devices.h\"".format(target),
-    ] + _TARGET_INCLUDE[BASE_ARCH[target]]
+    ] + _ARCH_FLAGS[BASE_ARCH[target]]
     for target in TARGETS
 }
 
 [
     qemu_library(
         name = "{}-softmmu".format(target),
-        srcs = [_TARGET_INFO[target]] + selected(
+        srcs = [_TARGET_INFO] + selected(
             SOURCES["specific"],
             _SYMBOLS[target],
         ) + [

@@ -151,6 +151,7 @@ SOURCES = {
             ["CONFIG_RISCV_DIS"],
             [
                 "disas/riscv-xlrbr.c",
+                "disas/riscv-xsf.c",
                 "disas/riscv-xthead.c",
                 "disas/riscv-xventana.c",
                 "disas/riscv.c",
@@ -196,6 +197,7 @@ SOURCES = {
                 "crypto/tlscredspsk.c",
                 "crypto/tlscredsx509.c",
                 "crypto/tlssession.c",
+                "crypto/x509-utils.c",
             ],
         ),
     ],
@@ -215,6 +217,7 @@ SOURCES = {
                 "hw/i386/fw_cfg.c",
                 "hw/i386/monitor.c",
                 "hw/i386/multiboot.c",
+                "hw/i386/x86-bios.c",
                 "hw/i386/x86-cpu.c",
                 "hw/i386/x86.c",
             ],
@@ -315,7 +318,6 @@ SOURCES = {
         (
             [],
             [
-                "hw/riscv/aia.c",
                 "hw/riscv/boot.c",
                 "hw/riscv/fdt-common.c",
                 "hw/riscv/riscv_hart.c",
@@ -325,6 +327,12 @@ SOURCES = {
             ["CONFIG_ACPI"],
             [
                 "hw/riscv/virt-acpi-build.c",
+            ],
+        ),
+        (
+            ["CONFIG_RISCV_DEVICE_COMMON"],
+            [
+                "hw/riscv/device-common.c",
             ],
         ),
         (
@@ -346,6 +354,12 @@ SOURCES = {
             ["CONFIG_RISCV_VIRT"],
             [
                 "hw/riscv/virt.c",
+            ],
+        ),
+        (
+            ["CONFIG_RISCV_APLIC", "CONFIG_RISCV_IMSIC"],
+            [
+                "hw/riscv/aia.c",
             ],
         ),
     ],
@@ -526,6 +540,7 @@ SOURCES = {
                 "hw/virtio/vhost-user-stub.c",
                 "hw/virtio/virtio-md-stubs.c",
                 "hw/virtio/virtio-stub.c",
+                "hw/xen/xen_stubs.c",
                 "migration/vfio-stub.c",
                 "net/vhost-user-stub.c",
                 "net/vhost-vdpa-stub.c",
@@ -542,7 +557,6 @@ SOURCES = {
                 "stubs/cpu-get-clock.c",
                 "stubs/cpus-queue.c",
                 "stubs/cpus-virtual-clock.c",
-                "stubs/dump.c",
                 "stubs/fdset.c",
                 "stubs/fw_cfg.c",
                 "stubs/get-vm-name.c",
@@ -560,14 +574,22 @@ SOURCES = {
                 "stubs/kvm.c",
                 "stubs/migr-blocker.c",
                 "stubs/monitor-core.c",
+                "stubs/monitor-cur.c",
+                "stubs/monitor-hmp.c",
                 "stubs/monitor-internal.c",
                 "stubs/physmem.c",
+                "stubs/qapi-event-emit.c",
                 "stubs/qemu-timer-notify-cb.c",
                 "stubs/qmp-arm-gic.c",
                 "stubs/qmp-command-available.c",
+                "stubs/qmp-cpu-arm.c",
+                "stubs/qmp-cpu-i386.c",
+                "stubs/qmp-cpu-loongarch.c",
+                "stubs/qmp-cpu-mips.c",
+                "stubs/qmp-cpu-ppc.c",
+                "stubs/qmp-cpu-riscv.c",
                 "stubs/qmp-cpu-s390x-kvm.c",
                 "stubs/qmp-cpu-s390x.c",
-                "stubs/qmp-cpu.c",
                 "stubs/qmp-i386-rtc.c",
                 "stubs/qmp-i386-sev.c",
                 "stubs/qmp-i386-sgx.c",
@@ -586,6 +608,7 @@ SOURCES = {
                 "stubs/vmstate.c",
                 "stubs/win32-kbd-hook.c",
                 "stubs/xen-hw-stub.c",
+                "system/device_tree-stub.c",
             ],
         ),
     ],
@@ -636,6 +659,7 @@ SOURCES = {
                 "backends/tpm/tpm_util.c",
                 "block/block-ram-registrar.c",
                 "block/monitor/block-hmp-cmds.c",
+                "block/monitor/qmp-cmds.c",
                 "block/qapi-system.c",
                 "chardev/char-hmp-cmds.c",
                 "chardev/msmouse.c",
@@ -686,7 +710,6 @@ SOURCES = {
                 "hw/uefi/ovmf-log.c",
                 "hw/virtio/virtio-hmp-cmds.c",
                 "hw/watchdog/watchdog.c",
-                "hw/xen/xen_stubs.c",
                 "migration/block-active.c",
                 "migration/block-dirty-bitmap.c",
                 "migration/channel-block.c",
@@ -750,6 +773,7 @@ SOURCES = {
                 "system/bootdevice.c",
                 "system/cpu-timers.c",
                 "system/cpus.c",
+                "system/dirtylimit-hmp-cmds.c",
                 "system/dirtylimit.c",
                 "system/dma-helpers.c",
                 "system/exit-with-parent.c",
@@ -757,6 +781,7 @@ SOURCES = {
                 "system/ioport.c",
                 "system/memory.c",
                 "system/memory_mapping.c",
+                "system/physmem-qmp-cmds.c",
                 "system/physmem.c",
                 "system/qdev-monitor.c",
                 "system/qtest.c",
@@ -1287,12 +1312,6 @@ SOURCES = {
             ],
         ),
         (
-            ["!CONFIG_PXB", "CONFIG_PCI"],
-            [
-                "hw/pci-bridge/pci_expander_bridge_stubs.c",
-            ],
-        ),
-        (
             ["CONFIG_ACPI", "CONFIG_ACPI_APEI"],
             [
                 "hw/acpi/ghes.c",
@@ -1437,7 +1456,9 @@ SOURCES = {
         (
             ["CONFIG_PCI", "CONFIG_PCIE_PORT"],
             [
+                "hw/pci-bridge/gen_pcie_downstream_port.c",
                 "hw/pci-bridge/gen_pcie_root_port.c",
+                "hw/pci-bridge/gen_pcie_upstream_port.c",
                 "hw/pci-bridge/pcie_root_port.c",
             ],
         ),
@@ -1541,12 +1562,6 @@ SOURCES = {
     ],
     "target_arch/arm": [
         (
-            [],
-            [
-                "target/arm/tcg/cpu32.c",
-            ],
-        ),
-        (
             ["TARGET_AARCH64"],
             [
                 "decodetree:target/arm/tcg/a64.decode",
@@ -1612,6 +1627,7 @@ SOURCES = {
                 "decodetree:target/riscv/insn32.decode",
                 "decodetree:target/riscv/xlrbr.decode",
                 "decodetree:target/riscv/xmips.decode",
+                "decodetree:target/riscv/xsf.decode",
                 "decodetree:target/riscv/xthead.decode",
                 "target/riscv/cpu.c",
                 "target/riscv/gdbstub.c",
@@ -1627,6 +1643,7 @@ SOURCES = {
                 "target/riscv/tcg/vcrypto_helper.c",
                 "target/riscv/tcg/vector_helper.c",
                 "target/riscv/tcg/vector_internals.c",
+                "target/riscv/tcg/xsf_helper.c",
                 "target/riscv/tcg/zce_helper.c",
             ],
         ),
@@ -1686,6 +1703,8 @@ SOURCES = {
                 "target/arm/machine.c",
                 "target/arm/ptw.c",
                 "target/arm/tcg/cpregs-at.c",
+                "target/arm/tcg/cpu-max-v8.c",
+                "target/arm/tcg/cpu32.c",
                 "target/arm/tcg/debug.c",
                 "target/arm/tcg/gengvec.c",
                 "target/arm/tcg/gicv5-cpuif.c",
@@ -1776,6 +1795,14 @@ SOURCES = {
                 "target/arm/tcg-stubs.c",
                 "target/arm/tcg/stubs32.c",
                 "target/arm/whpx/whpx-stub.c",
+            ],
+        ),
+    ],
+    "target_stubs_arch/riscv": [
+        (
+            [],
+            [
+                "target/riscv/kvm/kvm-stub.c",
             ],
         ),
     ],
@@ -1881,6 +1908,7 @@ SOURCES = {
         (
             [],
             [
+                "crypto/aes-helpers.c",
                 "crypto/aes.c",
                 "crypto/clmul.c",
                 "crypto/init.c",
@@ -2089,6 +2117,7 @@ DEVICES = {
         "CONFIG_PLATFORM_BUS",
         "CONFIG_RISCV_ACLINT",
         "CONFIG_RISCV_APLIC",
+        "CONFIG_RISCV_DEVICE_COMMON",
         "CONFIG_RISCV_IMSIC",
         "CONFIG_RISCV_IOMMU",
         "CONFIG_RISCV_NUMA",
@@ -2281,6 +2310,7 @@ SYMBOLS = {
         "TARGET_AARCH64",
         "TARGET_ABI_DIR",
         "TARGET_ARCH",
+        "TARGET_ARCH_VARIANT",
         "TARGET_BASE_ARCH",
         "TARGET_BIG_ENDIAN",
         "TARGET_KVM_HAVE_GUEST_DEBUG",
@@ -2308,6 +2338,7 @@ SYMBOLS = {
         "CONFIG_PLATFORM_BUS",
         "CONFIG_RISCV_ACLINT",
         "CONFIG_RISCV_APLIC",
+        "CONFIG_RISCV_DEVICE_COMMON",
         "CONFIG_RISCV_DIS",
         "CONFIG_RISCV_IMSIC",
         "CONFIG_RISCV_IOMMU",
@@ -2341,6 +2372,7 @@ SYMBOLS = {
         "CONFIG_VIRTIO_SERIAL",
         "TARGET_ABI_DIR",
         "TARGET_ARCH",
+        "TARGET_ARCH_VARIANT",
         "TARGET_BASE_ARCH",
         "TARGET_BIG_ENDIAN",
         "TARGET_KVM_HAVE_GUEST_DEBUG",
@@ -2450,6 +2482,7 @@ SYMBOLS = {
         "CONFIG_VIRTIO_VGA",
         "TARGET_ABI_DIR",
         "TARGET_ARCH",
+        "TARGET_ARCH_VARIANT",
         "TARGET_BASE_ARCH",
         "TARGET_BIG_ENDIAN",
         "TARGET_KVM_HAVE_GUEST_DEBUG",
@@ -2471,6 +2504,7 @@ TARGET_CONFIG = {
         "CONFIG_TCG": "1",
         "TARGET_AARCH64": "1",
         "TARGET_ARCH": "AARCH64",
+        "TARGET_ARCH_VARIANT": "AARCH64",
         "TARGET_ARM": "1",
         "TARGET_BIG_ENDIAN": "0",
         "TARGET_KVM_HAVE_GUEST_DEBUG": "1",
@@ -2486,6 +2520,7 @@ TARGET_CONFIG = {
         "CONFIG_SYSTEM_ONLY": "1",
         "CONFIG_TCG": "1",
         "TARGET_ARCH": "RISCV64",
+        "TARGET_ARCH_VARIANT": "RISCV64",
         "TARGET_BIG_ENDIAN": "0",
         "TARGET_KVM_HAVE_GUEST_DEBUG": "1",
         "TARGET_LONG_BITS": "64",
@@ -2503,6 +2538,7 @@ TARGET_CONFIG = {
         "CONFIG_SYSTEM_ONLY": "1",
         "CONFIG_TCG": "1",
         "TARGET_ARCH": "X86_64",
+        "TARGET_ARCH_VARIANT": "X86_64",
         "TARGET_BIG_ENDIAN": "0",
         "TARGET_I386": "1",
         "TARGET_KVM_HAVE_GUEST_DEBUG": "1",
@@ -2572,6 +2608,7 @@ DECODETREE = {
     "target/riscv/insn32.decode": ["--static-decode=decode_insn32"],
     "target/riscv/xlrbr.decode": ["--static-decode=decode_xlrbr"],
     "target/riscv/xmips.decode": ["--static-decode=decode_xmips"],
+    "target/riscv/xsf.decode": ["--static-decode=decode_xsf"],
     "target/riscv/xthead.decode": ["--static-decode=decode_xthead"],
 }
 
@@ -2713,6 +2750,7 @@ TRACE_EVENTS_SUBDIRS = [
     "target/arm",
     "target/arm/hvf",
     "target/arm/tcg",
+    "target/hexagon",
     "target/hppa",
     "target/i386",
     "target/i386/kvm",

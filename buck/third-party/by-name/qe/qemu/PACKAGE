@@ -4,7 +4,7 @@
 load("@root//buck/shims:package.bzl", "pkg", "OsvGitRepoInfo")
 
 pkg.info(
-    version = "11.1.2",
+    version = "11.2.0",
     description = """
         QEMU is an open source machine emulator and virtualizer. Only the
         riscv64, aarch64 and x86_64 system emulators are built, with a small
@@ -25,6 +25,6 @@ pkg.info(
 
     osv_info = OsvGitRepoInfo(
         url = "https://gitlab.com/qemu-project/qemu",
-        commit = "4fc49f46dc95d4a27de2509e7fceb2931e91faeb",
+        commit = "88504569ca0b866453260fbc01f7990bbbf40b47",
     ),
 )
