@@ -50,6 +50,77 @@
         "Microsoft.CodeAnalysis.Analyzers",
         "Microsoft.CodeAnalysis.Common"
       ]
+    },
+    {
+      "id": "xunit.abstractions",
+      "version": "2.0.3",
+      "direct": false,
+      "sha256": "d03d72fc2df8880448f7a81bddb00e1bcb5c18f323c7e7cc69b4cfa727469403",
+      "sha512": "PKJri5f0qEQPFvgY6CZR9XG8JROlWSdC/ZYLkkDQuID++Egn+yWjB+Yf57AZ8U6GRlP7z33uDQ4/r5BZPer2JA==",
+      "assets": "lib/netstandard2.0",
+      "assemblies": [
+        "xunit.abstractions"
+      ],
+      "symbols": [],
+      "dependencies": []
+    },
+    {
+      "id": "xunit.assert",
+      "version": "2.9.3",
+      "direct": true,
+      "sha256": "bc760e75ef1b775d293a6afb89301836d3e5a87cec265e31dedd430ee61d0c20",
+      "sha512": "wfqwCKAhSWGy9P/dPqDGSIBnPW3sUJ49MEfcTqNF+5BgJwjwtHb9SE7ajYZuR8ymTd8dwxoEGnlJHiejbgDv9w==",
+      "assets": "lib/net6.0",
+      "assemblies": [
+        "xunit.assert"
+      ],
+      "symbols": [],
+      "dependencies": []
+    },
+    {
+      "id": "xunit.extensibility.core",
+      "version": "2.9.3",
+      "direct": true,
+      "sha256": "99ca555fe9b447b1747aff426819db6a2f60b6ee0655caa28c4b91a9ef3d0f48",
+      "sha512": "S0a+jmIF/DraKuJ+FfWbqXMwvpcKxjP3GdrQzz5pr3GYtgII2XfDdAhkU/5VIWqWon2R6Q31X/9sTGaU+koDaQ==",
+      "assets": "lib/netstandard1.1",
+      "assemblies": [
+        "xunit.core"
+      ],
+      "symbols": [],
+      "dependencies": [
+        "xunit.abstractions"
+      ]
+    },
+    {
+      "id": "xunit.extensibility.execution",
+      "version": "2.9.3",
+      "direct": true,
+      "sha256": "dabc4cb360ede1c01c98e14cc0fe587774693f40679a22fc71794acac5d8d23c",
+      "sha512": "IidoBSrGw/KhWzZsKXIcStohj/oRFZizbWeUv+0hOFLeMJMegSW5QoGNzmjQuF8BuRtCyPQQukWSYdNnnfPAkA==",
+      "assets": "lib/netstandard1.1",
+      "assemblies": [
+        "xunit.execution.dotnet"
+      ],
+      "symbols": [],
+      "dependencies": [
+        "xunit.extensibility.core"
+      ]
+    },
+    {
+      "id": "xunit.runner.utility",
+      "version": "2.9.3",
+      "direct": true,
+      "sha256": "42496001be8eec7e178767e6ef613a1f87dc3b41dc6f598f7d24ce93f6bbf440",
+      "sha512": "L2zlPa7Ci/Awf5LdeTOvKOanev1bB6xV2Gxbrc+EDDN1hO/j0AIbu5PM8lXgkX69/8xaaex7zrxHZd8gcz2ilQ==",
+      "assets": "lib/netcoreapp1.0",
+      "assemblies": [
+        "xunit.runner.utility.netcoreapp10"
+      ],
+      "symbols": [],
+      "dependencies": [
+        "xunit.abstractions"
+      ]
     }
   ]
 }

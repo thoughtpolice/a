@@ -32,5 +32,53 @@ nuget.package(
     deps = [":Microsoft.CodeAnalysis.Common"],
 )
 
+nuget.package(
+    name = "xunit.abstractions",
+    assemblies = ["xunit.abstractions"],
+    assets = "lib/netstandard2.0",
+    sha256 = "d03d72fc2df8880448f7a81bddb00e1bcb5c18f323c7e7cc69b4cfa727469403",
+    version = "2.0.3",
+    visibility = [],
+)
+
+nuget.package(
+    name = "xunit.assert",
+    assemblies = ["xunit.assert"],
+    assets = "lib/net6.0",
+    sha256 = "bc760e75ef1b775d293a6afb89301836d3e5a87cec265e31dedd430ee61d0c20",
+    version = "2.9.3",
+    visibility = ["PUBLIC"],
+)
+
+nuget.package(
+    name = "xunit.extensibility.core",
+    assemblies = ["xunit.core"],
+    assets = "lib/netstandard1.1",
+    sha256 = "99ca555fe9b447b1747aff426819db6a2f60b6ee0655caa28c4b91a9ef3d0f48",
+    version = "2.9.3",
+    visibility = ["PUBLIC"],
+    deps = [":xunit.abstractions"],
+)
+
+nuget.package(
+    name = "xunit.extensibility.execution",
+    assemblies = ["xunit.execution.dotnet"],
+    assets = "lib/netstandard1.1",
+    sha256 = "dabc4cb360ede1c01c98e14cc0fe587774693f40679a22fc71794acac5d8d23c",
+    version = "2.9.3",
+    visibility = ["PUBLIC"],
+    deps = [":xunit.extensibility.core"],
+)
+
+nuget.package(
+    name = "xunit.runner.utility",
+    assemblies = ["xunit.runner.utility.netcoreapp10"],
+    assets = "lib/netcoreapp1.0",
+    sha256 = "42496001be8eec7e178767e6ef613a1f87dc3b41dc6f598f7d24ce93f6bbf440",
+    version = "2.9.3",
+    visibility = ["PUBLIC"],
+    deps = [":xunit.abstractions"],
+)
+
 # The committed lock and this file agree (buck/tools/nugetify check).
 nuget.check(name = "buckify-check")

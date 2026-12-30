@@ -18,3 +18,9 @@ version = "11.0.1"
 # Roslyn compiler
 "Microsoft.CodeAnalysis.Common" = "5.13.0"
 "Microsoft.CodeAnalysis.CSharp" = "5.13.0"
+# xunit v2, assembled from its parts: the `xunit` and `xunit.core` packages
+# are only metapackages and MSBuild props. depot.csharp.xunit_test uses these.
+"xunit.assert" = "2.9.3"
+"xunit.extensibility.core" = "2.9.3"
+"xunit.extensibility.execution" = "2.9.3"
+"xunit.runner.utility" = "2.9.3"
