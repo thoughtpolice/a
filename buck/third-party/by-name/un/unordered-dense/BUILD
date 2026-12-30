@@ -6,11 +6,21 @@ load("@root//buck/shims:shims.bzl", "shims")
 
 VERSION = pkg.version()
 
+# unordered_dense.h includes stl.h; the others are optional value containers,
+# allocators and views.
+HEADERS = [
+    "huge_page_allocator.h",
+    "mapped_view.h",
+    "realloc_vector.h",
+    "stl.h",
+    "unordered_dense.h",
+]
+
 shims.http_archive(
     name = "src",
-    sha256 = "2364ce4bc4c23bd02549bbb3a7572d881684cd46057f3737fd53be53669743aa",
+    sha256 = "12ce4229a1efd4cac2c542ad85c3d67b611bfdbdee7a66be289ca688d94d734f",
     strip_prefix = "unordered_dense-{}".format(VERSION),
-    sub_targets = ["include/ankerl/unordered_dense.h"],
+    sub_targets = ["include/ankerl/{}".format(h) for h in HEADERS],
     type = "tar.gz",
     urls = [
         "https://github.com/martinus/unordered_dense/archive/refs/tags/v{}.tar.gz".format(VERSION),
@@ -20,7 +30,8 @@ shims.http_archive(
 shims.cxx_library(
     name = "unordered-dense",
     exported_headers = {
-        "ankerl/unordered_dense.h": ":src[include/ankerl/unordered_dense.h]",
+        "ankerl/{}".format(h): ":src[include/ankerl/{}]".format(h)
+        for h in HEADERS
     },
     header_namespace = "",
 )
