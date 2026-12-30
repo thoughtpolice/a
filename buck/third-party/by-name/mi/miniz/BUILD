@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: © 2026 Austin Seipp
 # SPDX-License-Identifier: Apache-2.0
 
+load("@root//buck/shims:package.bzl", "pkg")
 load("@root//buck/shims:shims.bzl", "shims")
 
-GIT_COMMIT = "6ef6c68f4fcbb8287aa8edf9c6670804932f41c6"
+VERSION = pkg.version()
 
 SOURCES = [
     "miniz.c",
@@ -22,12 +23,12 @@ HEADERS = [
 
 shims.http_archive(
     name = "src",
-    sha256 = "d9ef3c09f98b0dba3aa60e520284ed54042b0baa86116312be3f36e26393ae27",
-    strip_prefix = "miniz-{}".format(GIT_COMMIT),
+    sha256 = "98468f8924934b723276680f85238b6c78bf1f8b49b4459cc9b7214a20e2e9fb",
+    strip_prefix = "miniz-{}".format(VERSION),
     sub_targets = SOURCES + HEADERS,
     type = "tar.gz",
     urls = [
-        "https://github.com/richgel999/miniz/archive/{}.tar.gz".format(GIT_COMMIT),
+        "https://github.com/richgel999/miniz/archive/refs/tags/{}.tar.gz".format(VERSION),
     ],
 )
 
