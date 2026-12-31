@@ -21,7 +21,7 @@ shims.http_archive(
 )
 
 # sources.bzl is the library's sources as Abseil's CMake build lists them for
-# its combined DLL. This fails when the list has moved on; to update
+# its combined DLL. When the list has moved on, every build of :absl fails; to update
 # sources.bzl after a version bump or a change to sources.py, run
 #
 #   cp $(buck2 build --show-simple-output third-party//by-name/ab/abseil-cpp:sources.bzl-new) \
@@ -37,19 +37,10 @@ shims.genrule(
     cmd = "$(exe :sources) $(location :src) > $OUT",
 )
 
-shims.export_file(
-    name = "sources.bzl-checked-in",
-    src = "sources.bzl",
-)
-
-shims.command_test(
+shims.up_to_date_check(
     name = "sources-up-to-date",
-    cmd = [
-        "diff",
-        "-u",
-        "$(location :sources.bzl-checked-in)",
-        "$(location :sources.bzl-new)",
-    ],
+    checked_in = "sources.bzl",
+    expected = ":sources.bzl-new",
 )
 
 # All of Abseil as one static library, as its CMake build makes for a DLL;
@@ -84,4 +75,5 @@ shims.cxx_library(
     ],
     preferred_linkage = "static",
     visibility = ["PUBLIC"],
+    deps = [":sources-up-to-date"],
 )
