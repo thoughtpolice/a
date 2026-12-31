@@ -405,7 +405,7 @@ fn sanitizer_signature(stderr: &[u8]) -> Option<String> {
         ),
     ] {
         if let Some(summary) = text.lines().find_map(|line| line.strip_prefix(marker)) {
-            return Some(format!("{name}:{}", summary.trim()));
+            return Some(format!("{name}:{}", stable_sanitizer_summary(summary)));
         }
     }
     for (name, marker) in [
@@ -420,6 +420,18 @@ fn sanitizer_signature(stderr: &[u8]) -> Option<String> {
     }
     text.contains("runtime error:")
         .then(|| "undefined-behavior:runtime-error".to_owned())
+}
+
+/// Deadly-signal summaries include process addresses (`pc`, `bp`, `sp`) that
+/// change on every run. Keep only the stable bug class for those; source
+/// locations in ordinary summaries remain part of the identity.
+fn stable_sanitizer_summary(summary: &str) -> &str {
+    let summary = summary.trim();
+    if summary.contains(" on unknown address") || summary.contains("(pc ") {
+        summary.split_whitespace().next().unwrap_or("unknown")
+    } else {
+        summary
+    }
 }
 
 /// Joins sanitizer options so the user's override the defaults and the
@@ -1247,6 +1259,26 @@ mod tests {
         );
         assert_ne!(address.fingerprint, another_signal.fingerprint);
         assert_ne!(address.fingerprint, another_site.fingerprint);
+    }
+
+    #[test]
+    fn deadly_signal_fingerprints_ignore_process_addresses() {
+        let first = Finding::new(
+            FindingKind::Crash,
+            Some(11),
+            "segmentation fault".to_owned(),
+            b"SUMMARY: AddressSanitizer: SEGV on unknown address 0x0 (pc 0x1111 bp 0x2222 sp 0x3333 T0)\n"
+                .to_vec(),
+        );
+        let second = Finding::new(
+            FindingKind::Crash,
+            Some(11),
+            "segmentation fault".to_owned(),
+            b"SUMMARY: AddressSanitizer: SEGV on unknown address 0x0 (pc 0x4444 bp 0x5555 sp 0x6666 T0)\n"
+                .to_vec(),
+        );
+        assert_eq!(first.fingerprint, second.fingerprint);
+        assert_eq!(first.fingerprint.sanitizer.as_deref(), Some("address:SEGV"));
     }
 
     #[test]
