@@ -312,7 +312,9 @@ fn calibrate(
         let Some(execution_id) = claim_execution(shared, run_limit, deadline) else {
             break;
         };
-        executor.set_collect_comparisons(!shared.dictionary.read().unwrap().is_full());
+        executor.set_collect_comparisons(
+            shared.strategy != Strategy::Kermit || !shared.dictionary.read().unwrap().is_full(),
+        );
         let first = executor.run(&seed)?;
         shared.record_counters(&executor);
         match first {
@@ -384,7 +386,9 @@ fn worker_loop(
         };
         let (input, applied) = {
             let dictionary = shared.dictionary.read().unwrap();
-            executor.set_collect_comparisons(!dictionary.is_full());
+            executor.set_collect_comparisons(
+                shared.strategy != Strategy::Kermit || !dictionary.is_full(),
+            );
             mutators.mutate(
                 &base,
                 &splice,
@@ -410,6 +414,7 @@ fn worker_loop(
         match execution {
             Ok(Execution::Ok(observation)) => {
                 consecutive_errors = 0;
+                mutators.remember_comparisons(&input, &observation.comparisons);
                 let novel = absorb_observation(&shared, &input, observation, true)?;
                 stats.record_mutation(applied, novel);
                 shared.record_counters(&executor);

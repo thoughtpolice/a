@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Austin Seipp
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::shm::CmpObservation;
 use anyhow::{Context, Result, bail};
 use std::collections::HashSet;
 use std::fs;
@@ -23,9 +24,12 @@ const BYTE_MUTATORS: [&str; 8] = [
     "insert_dictionary",
 ];
 
+/// The index of comparison-guided input-to-state substitution.
+const REDQUEEN: usize = BYTE_MUTATORS.len();
+
 /// The index of kermit's jump generator, which splices the base and splice
 /// inputs before kermit mutates the result.
-const KERMIT_JUMP: usize = BYTE_MUTATORS.len();
+const KERMIT_JUMP: usize = REDQUEEN + 1;
 
 /// The index of the first of kermit's mutators, which follow in
 /// `kermit::Mutator::ALL` order.
@@ -42,7 +46,8 @@ const KERMIT_JUMP_ODDS: usize = 6;
 /// a `kermit:` prefix, as in `kermit:num`.
 pub fn mutator_name(index: usize) -> String {
     match index {
-        _ if index < KERMIT_JUMP => BYTE_MUTATORS[index].to_owned(),
+        _ if index < REDQUEEN => BYTE_MUTATORS[index].to_owned(),
+        REDQUEEN => "redqueen".to_owned(),
         KERMIT_JUMP => "kermit:jump".to_owned(),
         _ => format!(
             "kermit:{}",
@@ -139,6 +144,8 @@ pub struct Mutators {
     kermit: Option<kermit::Kermit>,
     /// How many dictionary entries kermit has been given so far.
     synced: usize,
+    /// The previous input and the comparisons it produced, for Redqueen.
+    last_comparisons: Option<(Vec<u8>, Vec<CmpObservation>)>,
 }
 
 impl Mutators {
@@ -150,6 +157,24 @@ impl Mutators {
             strategy,
             kermit,
             synced: 0,
+            last_comparisons: None,
+        }
+    }
+
+    /// Records comparison operands associated with the input that produced
+    /// them. Redqueen replaces a matching operand in that input with its
+    /// compared counterpart on a later mutation.
+    pub fn remember_comparisons(&mut self, input: &[u8], comparisons: &[CmpObservation]) {
+        let retained: Vec<CmpObservation> = comparisons
+            .iter()
+            .filter(|comparison| {
+                comparison.arg1 != comparison.arg2 && (1..=8).contains(&comparison.width)
+            })
+            .take(256)
+            .copied()
+            .collect();
+        if !retained.is_empty() {
+            self.last_comparisons = Some((input.to_vec(), retained));
         }
     }
 
@@ -163,6 +188,16 @@ impl Mutators {
         max_input: usize,
         rng: &mut Rng,
     ) -> (Vec<u8>, MutatorSet) {
+        if self.strategy != Strategy::Kermit
+            && self.last_comparisons.is_some()
+            && rng.below(3) == 0
+            && let Some((input, comparisons)) = &self.last_comparisons
+            && let Some(output) = redqueen(input, comparisons, max_input, rng)
+        {
+            let mut applied = MutatorSet::default();
+            applied.insert(REDQUEEN);
+            return (output, applied);
+        }
         let engine = match (&mut self.kermit, self.strategy) {
             (Some(engine), Strategy::Kermit) => engine,
             (Some(engine), Strategy::Both) if rng.below(2) == 1 => engine,
@@ -221,6 +256,46 @@ fn mutate_bytes(
     }
     output.truncate(max_input);
     (output, applied)
+}
+
+/// Replaces an operand observed in a comparison with the matching operand
+/// from the same comparison. This is the input-to-state step Redqueen uses
+/// to cross magic-value checks without waiting for random byte mutation.
+fn redqueen(
+    base: &[u8],
+    comparisons: &[CmpObservation],
+    max_input: usize,
+    rng: &mut Rng,
+) -> Option<Vec<u8>> {
+    let mut candidates = Vec::new();
+    for comparison in comparisons {
+        if comparison.arg1 == comparison.arg2 {
+            continue;
+        }
+        let width = usize::from(comparison.width).min(8);
+        if width == 0 {
+            continue;
+        }
+        let first = &comparison.arg1.to_le_bytes()[..width];
+        let second = &comparison.arg2.to_le_bytes()[..width];
+        for (needle, replacement) in [(first, second), (second, first)] {
+            if let Some(start) = base
+                .windows(needle.len())
+                .position(|window| window == needle)
+            {
+                candidates.push((start, replacement.to_vec()));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+    let (start, replacement) = &candidates[rng.below(candidates.len())];
+    let mut output = base.to_vec();
+    let end = start.saturating_add(replacement.len()).min(output.len());
+    output.splice(*start..end, replacement.iter().copied());
+    output.truncate(max_input);
+    Some(output)
 }
 
 pub fn load_dictionaries(paths: &[PathBuf], max_input: usize) -> Result<Vec<Vec<u8>>> {
@@ -589,8 +664,24 @@ mod tests {
     }
 
     #[test]
+    fn redqueen_replaces_an_observed_operand() {
+        let comparison = CmpObservation {
+            pc: 0,
+            arg1: u32::from_le_bytes(*b"abcd") as u64,
+            arg2: u32::from_le_bytes(*b"wxyz") as u64,
+            sequence: 0,
+            width: 4,
+            kind: crate::protocol::CmpKind::Plain,
+        };
+        let mut rng = Rng::new(1);
+        let output = redqueen(b"xxabcdyy", &[comparison], 32, &mut rng).unwrap();
+        assert_eq!(output, b"xxwxyzyy");
+    }
+
+    #[test]
     fn names_every_mutator() {
         assert_eq!(mutator_name(0), "flip_bit");
+        assert_eq!(mutator_name(REDQUEEN), "redqueen");
         assert_eq!(mutator_name(KERMIT_JUMP), "kermit:jump");
         assert_eq!(mutator_name(KERMIT_MUTATORS), "kermit:ab");
         assert_eq!(mutator_name(MUTATOR_COUNT - 1), "kermit:nop");

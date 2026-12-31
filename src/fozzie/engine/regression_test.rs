@@ -947,13 +947,15 @@ fn a_full_dictionary_stops_comparison_feedback() {
         .collect();
     fs::write(&dictionary, entries).unwrap();
 
-    let truncated = |dictionary: Option<&Path>| {
+    let truncated = |dictionary: Option<&Path>, mutator: &str| {
         let mut command = engine();
         command
             .args(["fuzz", "--target"])
             .arg(executable("FOZZIE_TEST_TARGET"))
             .arg("--corpus")
             .arg(&seed)
+            .arg("--mutator")
+            .arg(mutator)
             .args([
                 "--cmp-capacity",
                 "1",
@@ -977,8 +979,14 @@ fn a_full_dictionary_stops_comparison_feedback() {
 
     // The target compares the input length several times per run, so one
     // entry of capacity always truncates while the operands are wanted.
-    assert!(truncated(None) > 0);
-    assert_eq!(truncated(Some(&dictionary)), 0);
+    assert!(truncated(None, "bytes") > 0);
+    // Bytes and both retain comparison feedback after the dictionary is full
+    // because Redqueen still consumes operands.
+    assert!(truncated(Some(&dictionary), "bytes") > 0);
+    assert!(truncated(None, "kermit") > 0);
+    // Kermit-only campaigns have no Redqueen consumer once the dictionary is
+    // full, so they stop decoding the comparison region.
+    assert_eq!(truncated(Some(&dictionary), "kermit"), 0);
 }
 
 #[test]

@@ -10,6 +10,9 @@ depot.cxx_library(
         "-std=c11",
         "-fno-sanitize=address,undefined",
         "-fno-sanitize-coverage=inline-8bit-counters,pc-table,trace-cmp",
+        "-fno-builtin-memcmp",
+        "-fno-builtin-strcmp",
+        "-fno-builtin-strncmp",
     ],
     exported_headers = [
         "protocol.h",

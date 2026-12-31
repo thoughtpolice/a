@@ -176,6 +176,15 @@ FOZZIE_NOCOV static void install_stack_trace_handler(void) {
 FOZZIE_NOCOV static void install_stack_trace_handler(void) {}
 #endif
 
+FOZZIE_NOCOV static bool bytes_equal(const uint8_t* first, const uint8_t* second, size_t size) {
+    for (size_t index = 0; index < size; ++index) {
+        if (first[index] != second[index]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 FOZZIE_NOCOV static bool bytes_are_zero(const uint8_t* bytes, size_t size) {
     for (size_t index = 0; index < size; ++index) {
         if (bytes[index] != 0) {
@@ -204,7 +213,7 @@ FOZZIE_NOCOV static bool ranges_overlap(
 FOZZIE_NOCOV static int decode_layout(
     const struct fozzie_shm_header* header, uint64_t file_size, struct runtime_state* result) {
     static const uint8_t magic[8] = FOZZIE_SHM_MAGIC_INIT;
-    if (memcmp(header->magic, magic, sizeof(magic)) != 0 ||
+    if (!bytes_equal(header->magic, magic, sizeof(magic)) ||
         fozzie_load_le32(header->version_le) != FOZZIE_SHM_LAYOUT_VERSION ||
         fozzie_load_le32(header->header_size_le) != FOZZIE_SHM_HEADER_SIZE) {
         return FOZZIE_TARGET_EXIT_SHARED_MEMORY;
@@ -837,4 +846,97 @@ FOZZIE_NOCOV void __sanitizer_cov_trace_switch(uint64_t value, uint64_t* cases) 
         record_comparison(value, cases[index + 2], width, FOZZIE_CMP_SWITCH,
             (uintptr_t)__builtin_return_address(0));
     }
+}
+
+FOZZIE_NOCOV static void record_intercept_chunk(const uint8_t* first, const uint8_t* second,
+    size_t width) {
+    if (width == 0 || width > 8) {
+        return;
+    }
+    uint64_t first_value = 0;
+    uint64_t second_value = 0;
+    memcpy(&first_value, first, width);
+    memcpy(&second_value, second, width);
+    record_comparison(first_value, second_value, (uint8_t)width, FOZZIE_CMP_PLAIN, 0);
+}
+
+/*
+ * Compiler trace-cmp covers source-level comparisons, but libc equality,
+ * ordering and string helpers bypass it. Intercept the common ones so magic
+ * strings and struct comparisons feed the dynamic dictionary and Redqueen.
+ * These deliberately avoid calling back into libc comparison helpers.
+ */
+FOZZIE_NOCOV int memcmp(const void* first, const void* second, size_t size) {
+    const uint8_t* a = first;
+    const uint8_t* b = second;
+    size_t offset = 0;
+    while (offset < size) {
+        size_t width = size - offset;
+        if (width > 8) {
+            width = 8;
+        }
+        uint64_t a_value = 0;
+        uint64_t b_value = 0;
+        memcpy(&a_value, a + offset, width);
+        memcpy(&b_value, b + offset, width);
+        if (a_value != b_value) {
+            record_intercept_chunk(a + offset, b + offset, width);
+            for (size_t index = 0; index < width; ++index) {
+                if (a[offset + index] != b[offset + index]) {
+                    return a[offset + index] < b[offset + index] ? -1 : 1;
+                }
+            }
+        }
+        offset += width;
+    }
+    return 0;
+}
+
+FOZZIE_NOCOV static int compare_strings(const char* first, const char* second, size_t limit) {
+    size_t offset = 0;
+    while (offset < limit && first[offset] != '\0' && first[offset] == second[offset]) {
+        ++offset;
+    }
+    if (offset >= limit || (first[offset] == '\0' && second[offset] == '\0')) {
+        return 0;
+    }
+    size_t start = offset & ~(size_t)7;
+    size_t scan_limit = 8;
+    if (limit != SIZE_MAX && scan_limit > limit - start) {
+        scan_limit = limit - start;
+    }
+    size_t first_length = 0;
+    while (first_length < scan_limit && first[start + first_length] != '\0') {
+        ++first_length;
+    }
+    size_t second_length = 0;
+    while (second_length < scan_limit && second[start + second_length] != '\0') {
+        ++second_length;
+    }
+    size_t width = first_length > second_length ? first_length : second_length;
+    if (width > 8) {
+        width = 8;
+    }
+    if (limit != SIZE_MAX && width > limit - start) {
+        width = limit - start;
+    }
+    if (width == 0) {
+        width = 1;
+    }
+    uint8_t a_buffer[8] = {0};
+    uint8_t b_buffer[8] = {0};
+    size_t a_copy = first_length < width ? first_length : width;
+    size_t b_copy = second_length < width ? second_length : width;
+    memcpy(a_buffer, first + start, a_copy);
+    memcpy(b_buffer, second + start, b_copy);
+    record_intercept_chunk(a_buffer, b_buffer, width);
+    return (unsigned char)first[offset] < (unsigned char)second[offset] ? -1 : 1;
+}
+
+FOZZIE_NOCOV int strcmp(const char* first, const char* second) {
+    return compare_strings(first, second, SIZE_MAX);
+}
+
+FOZZIE_NOCOV int strncmp(const char* first, const char* second, size_t size) {
+    return compare_strings(first, second, size);
 }

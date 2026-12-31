@@ -151,11 +151,16 @@ shared regions of `feature_capacity` entries, 65,536 by default, and
 `cmp_capacity` entries, 4,096 by default. A run that exceeds either keeps
 what fit but loses the rest of that feedback, and the summary counts it under
 `truncated_observations`; a target that parses or compiles whole programs
-wants a larger comparison capacity. Comparison operands only ever feed the
-dynamic dictionary, so once it holds its 8,192 entries the engine stops
-decoding the comparison region altogether and no longer counts its
-truncation; the cost of a large `cmp_capacity` is then only the target's
-recording.
+wants a larger comparison capacity. Comparison operands feed the dynamic
+dictionary and, for the byte and mixed strategies, Redqueen-style
+input-to-state substitution: when an operand appears in the input that
+produced a comparison, a later mutation replaces it with the other operand.
+Compiler instrumentation misses comparisons hidden in libc helpers, so the
+runtime also intercepts `memcmp`, `strcmp`, and `strncmp` and records the
+first differing 8-byte window. Byte and mixed campaigns keep decoding
+comparisons after the dictionary is full because Redqueen still consumes
+them; Kermit-only campaigns stop decoding then, so the cost of a large
+`cmp_capacity` is only its target-side recording.
 
 Some coverage comes from the process rather than the input. Rust's default
 hash maps seed each table at random, so one input run twice probes them
@@ -170,8 +175,9 @@ between runs. Fuzz builds leave mimalloc uninstrumented for that reason,
 since its paths follow the heap's history.
 
 Each input comes from one of two mutation engines. Fozzie's byte mutators
-flip, set, add to, insert, delete, copy and splice bytes and insert
-dictionary entries. [Kermit](kermit/README.md), a port of radamsa, guesses
+flip, set, add to, insert, delete, copy and splice bytes, insert
+dictionary entries, and apply Redqueen operand replacements.
+[Kermit](kermit/README.md), a port of radamsa, guesses
 at structure instead: lines, decimal numbers, quoted strings, brackets and
 XML-ish tags, as well as fixed-width integers, length fields and JSON
 values. `--mutator both`, the default, picks one engine at random for each
