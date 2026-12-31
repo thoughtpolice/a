@@ -49,6 +49,11 @@ infer_target_names = true
 # buck2 built. it's emitted as part of the build reports.
 total_configured_graph_sketch = true
 
+[event_log]
+# tests and editors run buck2 themselves, and each command's log counts, so the
+# default of 12 loses the log of an interesting build quickly.
+retained_logs = 50
+
 [execution_platforms]
 # set the execution platforms for builds on this machine: the host's default,
 # then, with remote execution on, remote workers of other cpus. NOTE: these
