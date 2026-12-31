@@ -58,10 +58,8 @@ the fresh database.
   file.
 - If writing the database fails, clangd still starts with the last one
   written, with a note on stderr.
-- `buck2` runs in the daemon the editor's environment selects. Give it the
-  `BUCK2_SHARE_DAEMON` and `BUCK2_DAEMON_GROUP` that `.envrc` sets, so it
-  joins the shell's shared daemon: a `buck2` outside that daemon cannot use
-  the checkout while it runs.
+- `buck2` runs in the same daemon as the shell's, which the checkout's
+  configuration selects, so the editor needs no setup for it.
 
 Some things it does not cover:
 

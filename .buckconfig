@@ -34,6 +34,13 @@ fbsource = none
 prelude = bundled
 
 [buck2]
+# serve every checkout and isolation directory on this machine that uses the
+# same buck2 and daemon configuration from one daemon, each with its own
+# buck-out. a checkout configured differently gets a daemon of its own. linux
+# only; elsewhere this does nothing. it is read before there is a daemon to
+# ask, so it is a buckconfig key, not a setting in .bucksettings.toml.
+share_daemon = true
+
 # store materializer state in sqlite. this means that the materializer state
 # will persist across restarts, kills, etc, effectively resulting in a local
 # action cache.

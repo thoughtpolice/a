@@ -287,16 +287,6 @@ def _copy_files(**kwargs):
     kwargs = _fix_kwargs("copy_files", kwargs)
     _copy_files_rule(**kwargs)
 
-# The shared Buck2 daemon that .envrc, the Claude settings and CI select. A
-# test inherits no BUCK2_* variable, so one that runs buck2 itself takes this
-# as its `env`, and its calls join the daemon running the test in the same
-# isolation directory. A buck2 outside that daemon could not use the
-# checkout's buck-out while the daemon holds it.
-_SHARED_DAEMON_ENV = {
-    "BUCK2_DAEMON_GROUP": "station",
-    "BUCK2_SHARE_DAEMON": "true",
-}
-
 def _command_test_impl(ctx: AnalysisContext) -> list[Provider]:
     if ctx.attrs.cmd and ctx.attrs.script:
         fail("command_test: 'cmd' and 'script' arguments are mutually exclusive")
@@ -666,7 +656,6 @@ shims = struct(
     lint_files = _srclint.lint_files,
     lint_package = _srclint.lint_package,
     run_test = _run_test,
-    shared_daemon_env = _SHARED_DAEMON_ENV,
     dynamic_test = _depot_dynamic_test,
     filecheck = struct(
         test = _depot_filecheck_test,

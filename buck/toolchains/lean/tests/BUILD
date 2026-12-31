@@ -126,7 +126,7 @@ depot.python_binary(
     main = "granular_test.py",
 )
 
-# Queries the action graph behind Granular.Abc through the shared Buck daemon
+# Queries the action graph behind Granular.Abc through the checkout's Buck daemon
 # (like lsp:smoke), so it needs the checkout rather than declared inputs. The
 # query runs the actions that parse each library's import headers, so
 # `prebuild` builds the two libraries, and with them the toolchain and the
@@ -135,7 +135,6 @@ depot.run_test(
     name = "granular",
     ci_srcs = ["buck/toolchains/lean/**"],
     dep = ":granular-test",
-    env = depot.shared_daemon_env,
     prebuild = [
         ":granular-lib",
         ":granular-other",
@@ -148,12 +147,11 @@ depot.python_binary(
 )
 
 # Queries how the generated C is configured in debug and release mode,
-# through the shared Buck daemon (like :granular).
+# through the checkout's Buck daemon (like :granular).
 depot.run_test(
     name = "build-mode",
     ci_srcs = ["buck/toolchains/lean/**"],
     dep = ":build-mode-test",
-    env = depot.shared_daemon_env,
 )
 
 depot.cxx_binary(

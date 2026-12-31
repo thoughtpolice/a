@@ -31,7 +31,7 @@ shims.go_binary(
 )
 
 # Runs clangd against tests/ the way the Helix, Claude Code and OMP
-# configurations start it (checking that they agree), through the shared
+# configurations start it (checking that they agree), through the checkout's
 # Buck daemon (like the other language servers' tests), so it reads the
 # checkout rather than declared inputs. The database covers only the
 # fixtures rather than every C and C++ target in the repository, and
@@ -45,7 +45,7 @@ shims.run_test(
         "buck/toolchains/cxx/**",
     ],
     dep = ":smoke-test",
-    env = shims.shared_daemon_env | {"DEPOT_CLANGD_PATTERNS": "toolchains//cxx/lsp/tests/..."},
+    env = {"DEPOT_CLANGD_PATTERNS": "toolchains//cxx/lsp/tests/..."},
     prebuild = [
         ":clangd",
         "//cxx/lsp/tests/hello:hello",

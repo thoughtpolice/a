@@ -9,7 +9,7 @@ shims.python_binary(
 )
 
 # Runs the language server through `lake serve` against the toolchain's
-# tests, through the shared Buck daemon (like //buck/tests/buck2-lint), so it
+# tests, through the checkout's Buck daemon (like //buck/tests/buck2-lint), so it
 # reads the checkout rather than declared inputs. The server indexes only
 # the tests' package rather than every Lean module in the repository, and
 # `prebuild` builds that package before the test starts.
@@ -17,7 +17,7 @@ shims.run_test(
     name = "smoke",
     ci_srcs = ["buck/toolchains/lean/**"],
     dep = ":smoke-test",
-    env = shims.shared_daemon_env | {"DEPOT_LEAN_PATTERNS": "toolchains//lean/tests/..."},
+    env = {"DEPOT_LEAN_PATTERNS": "toolchains//lean/tests/..."},
     prebuild = [
         "//lean:check[cflags]",
         "//lean/tests:granular-lib",

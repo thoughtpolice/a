@@ -41,5 +41,4 @@ shims.command_test(
         "starlark",
         "lint",
     ] + SOURCE_DIRS,
-    env = shims.shared_daemon_env,
 )

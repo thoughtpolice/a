@@ -17,17 +17,10 @@ permissions:
   contents: read
   actions: read
 
-# Every buck2 call shares one daemon, as .envrc has it. A test that runs
-# buck2 itself passes these on to it (shims.shared_daemon_env), and that call
-# fails unless the buck2 running the test is in the same daemon group: a
-# plain daemon would own the checkout's buck-out. For the same reason no step
-# gives buck2 a --config. A test's own buck2 reads the buckconfig files, CI's
-# .buckconfig.local among them, but not the flags its parent ran with, and
-# the shared daemon refuses a call whose configuration differs from the
-# command it runs inside.
-env:
-  BUCK2_SHARE_DAEMON: "true"
-  BUCK2_DAEMON_GROUP: station
+# No step gives buck2 a --config. Some tests run buck2 themselves, in the daemon
+# running the test. That buck2 reads the buckconfig files, CI's .buckconfig.local
+# among them, but not the flags its parent ran with, and a daemon can't serve
+# the two at once with different configurations.
 
 jobs:
   # Every push to canon and every pull request is tested through target

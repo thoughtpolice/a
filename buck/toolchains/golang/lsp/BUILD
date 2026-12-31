@@ -68,7 +68,7 @@ shims.python_binary(
 
 # Runs gopls through the launcher against tests/, the way the Helix, Claude
 # Code and OMP configurations start it (checking that they agree), through
-# the shared Buck daemon (like the Lean language server's test), so it reads
+# the checkout's Buck daemon (like the Lean language server's test), so it reads
 # the checkout rather than declared inputs. `prebuild` is what the
 # launcher's and driver's Buck calls build.
 shims.run_test(
@@ -80,7 +80,6 @@ shims.run_test(
         "buck/toolchains/golang/**",
     ],
     dep = ":smoke-test",
-    env = shims.shared_daemon_env,
     prebuild = [
         ":driver",
         ":gopls",
