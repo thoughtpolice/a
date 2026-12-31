@@ -20,8 +20,6 @@ use crate::status::{
     MutatorYield, Outcome, Phase, STATUS_VERSION, Status, WorkerStatus, unix_now_ms,
 };
 use anyhow::{Context, Result, bail};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
@@ -761,7 +759,7 @@ fn read_replay_input(
 ) -> Result<Vec<u8>> {
     let input = match (path, encoded) {
         (Some(path), None) => read_bounded(path, max_input),
-        (None, Some(encoded)) => STANDARD.decode(encoded).context("decoding --base64 input"),
+        (None, Some(encoded)) => crate::artifact::decode_replay_input(encoded, max_input),
         _ => bail!("exactly one of --input or --base64 is required"),
     }?;
     if input.len() > max_input {

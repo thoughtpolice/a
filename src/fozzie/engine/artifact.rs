@@ -100,6 +100,22 @@ struct ReplayDocument {
     replay: ReplayManifest,
 }
 
+/// Decode inline replay bytes while rejecting an encoded payload larger than
+/// the input limit can justify, before allocating the decoded buffer.
+pub(crate) fn decode_replay_input(encoded: &str, max_input: usize) -> Result<Vec<u8>> {
+    let max_encoded = max_input.div_ceil(3).saturating_mul(4);
+    ensure!(
+        encoded.len() <= max_encoded,
+        "base64 input exceeds --max-input {max_input}"
+    );
+    let input = STANDARD.decode(encoded).context("decoding replay input")?;
+    ensure!(
+        input.len() <= max_input,
+        "replay input exceeds --max-input {max_input}"
+    );
+    Ok(input)
+}
+
 pub fn replay_options(metadata: &Path) -> Result<ReplayOptions> {
     let file = fs::File::open(metadata)
         .with_context(|| format!("opening replay artifact {}", metadata.display()))?;
@@ -122,13 +138,7 @@ pub fn replay_options(metadata: &Path) -> Result<ReplayOptions> {
         digest_file(&target)? == document.target_digest,
         "replay target digest has changed"
     );
-    let input = STANDARD
-        .decode(&manifest.input_base64)
-        .context("decoding replay input")?;
-    ensure!(
-        input.len() <= manifest.max_input,
-        "replay input exceeds --max-input"
-    );
+    let input = decode_replay_input(&manifest.input_base64, manifest.max_input)?;
     ensure!(
         digest(&input) == document.input_digest,
         "replay input digest does not match artifact"
@@ -425,6 +435,13 @@ mod tests {
     fn shell_word_preserves_non_utf8_bytes() {
         let path = PathBuf::from(OsString::from_vec(b"/tmp/a\xff'b".to_vec()));
         assert_eq!(shell_word(&path), "$'/tmp/a\\xff\\'b'");
+    }
+
+    #[test]
+    fn base64_input_is_bounded_before_decoding() {
+        assert_eq!(decode_replay_input("YWJj", 3).unwrap(), b"abc");
+        assert!(decode_replay_input("YWJjZA==", 3).is_err());
+        assert!(decode_replay_input(&"A".repeat(1024), 3).is_err());
     }
 
     #[test]
