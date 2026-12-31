@@ -259,6 +259,7 @@ mod tests {
                 kind: FindingKind::Crash,
                 code: Some(code),
                 sanitizer: None,
+                stack: None,
             },
             detail: format!("signal {code}"),
             stderr: Vec::new(),

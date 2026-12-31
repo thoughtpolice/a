@@ -590,6 +590,7 @@ mod tests {
                     kind: FindingKind::Crash,
                     code: Some(6),
                     sanitizer: None,
+                    stack: None,
                 },
                 confirmed,
                 detail: "signal 6".into(),

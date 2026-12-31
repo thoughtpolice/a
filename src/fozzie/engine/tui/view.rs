@@ -907,6 +907,7 @@ mod tests {
                     kind,
                     code: Some(6),
                     sanitizer: Some("address:heap-buffer-overflow".into()),
+                    stack: None,
                 },
                 confirmed,
                 detail: "target terminated by signal 6".into(),

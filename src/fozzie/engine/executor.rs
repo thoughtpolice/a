@@ -119,6 +119,8 @@ pub struct FindingFingerprint {
     pub kind: FindingKind,
     pub code: Option<i32>,
     pub sanitizer: Option<String>,
+    #[serde(default)]
+    pub stack: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -135,6 +137,7 @@ impl Finding {
             kind,
             code,
             sanitizer: sanitizer_signature(&stderr),
+            stack: stack_signature(&stderr),
         };
         Self {
             kind,
@@ -457,6 +460,39 @@ fn stable_sanitizer_summary(summary: &str) -> &str {
     }
 }
 
+/// A panic location is stable across hosts, while unsanitized C crashes get
+/// module-relative frame offsets from the runtime signal handler.
+fn stack_signature(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    for line in text.lines() {
+        if let Some((_, rest)) = line.split_once("panicked at ") {
+            let mut location = rest.trim();
+            if location.starts_with('\'')
+                && let Some((_, after)) = location.rsplit_once(", ")
+            {
+                location = after;
+            }
+            let location = location.trim_end_matches(':');
+            if !location.is_empty() {
+                return Some(format!("panic:{location}"));
+            }
+        }
+    }
+    let mut frames = Vec::new();
+    for line in text.lines() {
+        if let Some(tail) = line.strip_prefix("fozzie: stack ") {
+            let frame = tail.split_once(' ').map_or(tail, |(_, frame)| frame).trim();
+            if !frame.is_empty() {
+                frames.push(frame.to_owned());
+                if frames.len() == 8 {
+                    break;
+                }
+            }
+        }
+    }
+    (!frames.is_empty()).then(|| frames.join("|"))
+}
+
 /// Joins sanitizer options so the user's override the defaults and the
 /// options the engine relies on override both.
 fn runtime_options(defaults: &str, existing: Option<&OsStr>, required: &str) -> OsString {
@@ -746,6 +782,10 @@ impl Session {
             .env("FOZZIE_SHM_PATH", &shm_path)
             .env("FOZZIE_SOCKET_PATH", &socket_path)
             .env("RUST_BACKTRACE", "1")
+            .env(
+                "FOZZIE_STACK_TRACES",
+                if config.sanitizer == "none" { "1" } else { "0" },
+            )
             .env(
                 "ASAN_OPTIONS",
                 runtime_options(
@@ -1320,6 +1360,38 @@ mod tests {
         );
         assert_eq!(first.fingerprint, second.fingerprint);
         assert_eq!(first.fingerprint.sanitizer.as_deref(), Some("address:SEGV"));
+    }
+
+    #[test]
+    fn stack_identity_prefers_panic_locations_and_normalizes_frames() {
+        let first = Finding::new(
+            FindingKind::Crash,
+            Some(6),
+            "aborted".to_owned(),
+            b"thread 'main' panicked at src/lib.rs:10:5:\nboom\n".to_vec(),
+        );
+        let second = Finding::new(
+            FindingKind::Crash,
+            Some(6),
+            "aborted".to_owned(),
+            b"thread 'main' panicked at src/lib.rs:20:5:\nother\n".to_vec(),
+        );
+        assert_eq!(
+            first.fingerprint.stack.as_deref(),
+            Some("panic:src/lib.rs:10:5")
+        );
+        assert_ne!(first.fingerprint, second.fingerprint);
+
+        let crash = Finding::new(
+            FindingKind::Crash,
+            Some(11),
+            "segmentation fault".to_owned(),
+            b"fozzie: crash signal 11\nfozzie: stack 0 parser-fuzz+0x1234\nfozzie: stack 1 libc.so.6+0x5678\n".to_vec(),
+        );
+        assert_eq!(
+            crash.fingerprint.stack.as_deref(),
+            Some("parser-fuzz+0x1234|libc.so.6+0x5678")
+        );
     }
 
     #[test]

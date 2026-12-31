@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,6 +21,12 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <stdio.h>
+#endif
 
 #if defined(__APPLE__)
 #include <pthread.h>
@@ -96,6 +103,78 @@ static _Atomic bool target_started;
 /* Present only in address-sanitized final binaries. */
 FOZZIE_OPTIONAL void __asan_poison_memory_region(const volatile void* address, size_t size);
 FOZZIE_OPTIONAL void __asan_unpoison_memory_region(const volatile void* address, size_t size);
+
+#if defined(__linux__) || defined(__APPLE__)
+static volatile sig_atomic_t stack_trace_active;
+
+FOZZIE_NOCOV static void write_stderr_all(const char* data, size_t size) {
+    while (size != 0) {
+        ssize_t amount = write(STDERR_FILENO, data, size);
+        if (amount > 0) {
+            data += (size_t)amount;
+            size -= (size_t)amount;
+        } else if (amount < 0 && errno == EINTR) {
+            continue;
+        } else {
+            return;
+        }
+    }
+}
+
+FOZZIE_NOCOV static void stack_trace_handler(int signal_number) {
+    if (stack_trace_active) {
+        signal(signal_number, SIG_DFL);
+        raise(signal_number);
+        return;
+    }
+    stack_trace_active = 1;
+    void* frames[32];
+    int count = backtrace(frames, 32);
+    char line[512];
+    int length = snprintf(line, sizeof(line), "fozzie: crash signal %d\n", signal_number);
+    if (length > 0) {
+        size_t size = (size_t)length < sizeof(line) ? (size_t)length : sizeof(line) - 1;
+        write_stderr_all(line, size);
+    }
+    for (int index = 0; index < count; ++index) {
+        Dl_info info;
+        if (dladdr(frames[index], &info) != 0 && info.dli_fname != NULL &&
+            info.dli_fbase != NULL) {
+            const char* name = strrchr(info.dli_fname, '/');
+            name = name != NULL ? name + 1 : info.dli_fname;
+            unsigned long offset =
+                (unsigned long)((uintptr_t)frames[index] - (uintptr_t)info.dli_fbase);
+            length = snprintf(line, sizeof(line), "fozzie: stack %d %s+0x%lx\n", index, name,
+                offset);
+            if (length > 0) {
+                size_t size =
+                    (size_t)length < sizeof(line) ? (size_t)length : sizeof(line) - 1;
+                write_stderr_all(line, size);
+            }
+        }
+    }
+    signal(signal_number, SIG_DFL);
+    raise(signal_number);
+}
+
+FOZZIE_NOCOV static void install_stack_trace_handler(void) {
+    const char* enabled = getenv("FOZZIE_STACK_TRACES");
+    if (enabled == NULL || strcmp(enabled, "1") != 0) {
+        return;
+    }
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = stack_trace_handler;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESETHAND;
+    const int signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL};
+    for (size_t index = 0; index < sizeof(signals) / sizeof(signals[0]); ++index) {
+        sigaction(signals[index], &action, NULL);
+    }
+}
+#else
+FOZZIE_NOCOV static void install_stack_trace_handler(void) {}
+#endif
 
 FOZZIE_NOCOV static bool bytes_are_zero(const uint8_t* bytes, size_t size) {
     for (size_t index = 0; index < size; ++index) {
@@ -598,6 +677,7 @@ FOZZIE_NOCOV FOZZIE_EXPORT int fozzie_target_main(int argc, char** argv) {
         return FOZZIE_TARGET_EXIT_CONFIGURATION;
     }
 #endif
+    install_stack_trace_handler();
     if (LLVMFuzzerInitialize != NULL) {
         (void)LLVMFuzzerInitialize(&argc, &argv);
     }

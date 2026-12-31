@@ -289,11 +289,13 @@ the input and target digests and the saved finding fingerprint before replay;
 non-UTF-8 target arguments use `fozzie minimize-artifact METADATA.json` for
 minimization. Keep that metadata file when
 copying findings out of a Buck sandbox. Findings are rerun in a fresh target and must match the
-same signal/exit status and sanitizer signature before a Buck test fails;
-minimization preserves that structured fingerprint. Unsanitized crashes with
-the same signal are one class until a future ptrace backend adds native stack
-identity. Concurrent candidates wait for the verifier instead of being
-discarded, and flaky candidates remain durable. If no `--workdir` was supplied,
+same signal/exit status, sanitizer signature, and stack identity before a Buck
+test fails; minimization preserves that structured fingerprint. For coverage-only
+targets the runtime installs a signal handler that writes normalized module-relative
+frame offsets, and Rust panic locations are used directly, so distinct crashes and
+panics do not collapse into one signal class. Symbolic names and inline frames still
+need a fuller ptrace/symbolizer backend. Concurrent candidates wait for the verifier
+instead of being discarded, and flaky candidates remain durable. If no `--workdir` was supplied,
 a campaign with any finding or infrastructure failure retains its temporary
 directory and reports the path in the summary.
 
