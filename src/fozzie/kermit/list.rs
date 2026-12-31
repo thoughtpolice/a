@@ -22,7 +22,7 @@ pub fn delete_run<S: Source, T>(source: &mut S, items: &mut Vec<T>) {
         return;
     }
     let start = source.below(items.len());
-    let len = source.below(items.len() - start);
+    let len = source.below(items.len() - start + 1);
     items.drain(start..start + len);
 }
 

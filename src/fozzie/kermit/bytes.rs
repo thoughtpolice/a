@@ -165,6 +165,8 @@ mod tests {
     #[test]
     fn sequence_delete_removes_a_run() {
         assert_eq!(run(&[1, 2], b"abcde", delete_sequence), b"ade");
+        assert_eq!(run(&[2, 1], b"abc", delete_sequence), b"ab");
+        assert_eq!(run(&[0, 1], b"x", delete_sequence), b"");
     }
 
     #[test]
