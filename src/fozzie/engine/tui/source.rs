@@ -242,6 +242,7 @@ mod tests {
             target,
             target_args: Vec::new(),
             executor: crate::cli::ExecutorMode::Auto,
+            cwd: None,
             resources: Vec::new(),
             max_input: 4096,
             timeout: Duration::from_millis(77),

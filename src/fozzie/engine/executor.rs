@@ -55,6 +55,7 @@ pub struct ExecutorConfig {
     pub cmp_capacity: usize,
     /// Instrumentation profile of the target, `none` or `address`.
     pub sanitizer: String,
+    pub cwd: Option<PathBuf>,
     pub startup_timeout: Duration,
     pub max_rss_mb: u64,
     pub max_rss_bytes: u64,
@@ -92,6 +93,14 @@ impl ExecutorConfig {
         );
         let target = fs::canonicalize(&options.target)
             .with_context(|| format!("resolving target {}", options.target.display()))?;
+        let cwd = options
+            .cwd
+            .as_ref()
+            .map(|cwd| {
+                fs::canonicalize(cwd)
+                    .with_context(|| format!("resolving working directory {}", cwd.display()))
+            })
+            .transpose()?;
         let resources = options
             .resources
             .iter()
@@ -111,6 +120,7 @@ impl ExecutorConfig {
             feature_capacity: options.feature_capacity,
             cmp_capacity: options.cmp_capacity,
             sanitizer: options.sanitizer.clone(),
+            cwd,
             startup_timeout: Duration::from_millis(options.startup_timeout_ms),
             max_rss_mb: options.max_rss_mb,
             max_rss_bytes,
@@ -830,6 +840,9 @@ impl Session {
         listener.set_nonblocking(true)?;
 
         let mut command = Command::new(&config.target);
+        if let Some(cwd) = &config.cwd {
+            command.current_dir(cwd);
+        }
         let asan_options = std::env::var_os("ASAN_OPTIONS");
         let ubsan_options = std::env::var_os("UBSAN_OPTIONS");
         let asan_default = format!(

@@ -53,6 +53,10 @@ pub struct TargetOptions {
     #[arg(long, overrides_with = "target")]
     pub target: PathBuf,
 
+    /// Working directory for the target process.
+    #[arg(long, overrides_with = "cwd")]
+    pub cwd: Option<PathBuf>,
+
     /// Argument forwarded to the target before its persistent loop starts.
     #[arg(long = "target-arg", allow_hyphen_values = true)]
     pub target_args: Vec<OsString>,

@@ -640,11 +640,10 @@ fn replay(options: ReplayOptions) -> Result<ExitCode> {
             if let Some(expected) = &options.expected_fingerprint
                 && &finding.fingerprint != expected
             {
-                eprintln!(
-                    "fozzie: finding fingerprint did not match artifact: expected {expected:?}, got {:?}",
+                bail!(
+                    "finding fingerprint did not match artifact: expected {expected:?}, got {:?}",
                     finding.fingerprint
                 );
-                return Ok(ExitCode::from(1));
             }
             eprintln!("fozzie: reproduced {:?}: {}", finding.kind, finding.detail);
             if !finding.stderr.is_empty() {

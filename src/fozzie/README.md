@@ -293,10 +293,12 @@ the input and target digests, build/instrumentation schema, Buck label, campaign
 seed, structured finding fingerprint, bounded target stderr, and reproduction
 instructions. Small inputs with UTF-8 target paths and arguments retain an
 inline base64 reproduction command. Metadata schema 3 also embeds a replay
-manifest with the original path, argument, and input bytes. Large inputs or
-non-UTF-8 arguments use `fozzie replay-artifact METADATA.json`, which verifies
-the input and target digests and the saved finding fingerprint before replay;
-non-UTF-8 target arguments use `fozzie minimize-artifact METADATA.json` for
+manifest with the original path, argument, input bytes, working directory,
+and resource digests. Large inputs or non-UTF-8 arguments use
+`fozzie replay-artifact METADATA.json`, which verifies the input, target, and
+resource digests and the saved finding fingerprint before replay; a
+fingerprint mismatch is an error exit, distinct from a reproduced finding.
+Non-UTF-8 target arguments use `fozzie minimize-artifact METADATA.json` for
 minimization. Keep that metadata file when
 copying findings out of a Buck sandbox. Findings are rerun in a fresh target and must match the
 same signal/exit status, sanitizer signature, and stack identity before a Buck

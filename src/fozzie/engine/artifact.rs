@@ -22,6 +22,8 @@ pub struct ArtifactSink {
     target_digest: String,
     target_args: Vec<OsString>,
     resources: Vec<(String, PathBuf)>,
+    resource_digests: Vec<String>,
+    cwd: Option<PathBuf>,
     timeout_ms: u64,
     max_input: usize,
     feature_capacity: usize,
@@ -83,6 +85,10 @@ struct ReplayManifest {
     target_args_base64: Vec<String>,
     #[serde(default)]
     resources_base64: Vec<(String, String)>,
+    #[serde(default)]
+    resource_digests: Vec<String>,
+    #[serde(default)]
+    cwd_base64: Option<String>,
     input_base64: String,
     timeout_ms: u64,
     max_input: usize,
@@ -143,9 +149,30 @@ pub fn replay_options(metadata: &Path) -> Result<ReplayOptions> {
         digest(&input) == document.input_digest,
         "replay input digest does not match artifact"
     );
+    ensure!(
+        manifest.resource_digests.len() == manifest.resources_base64.len(),
+        "replay artifact has no resource digests"
+    );
+    for ((name, encoded), expected) in manifest
+        .resources_base64
+        .iter()
+        .zip(&manifest.resource_digests)
+    {
+        let path = PathBuf::from(decode_os(encoded)?);
+        ensure!(
+            digest_file(&path)? == *expected,
+            "replay resource {name} digest does not match artifact"
+        );
+    }
     Ok(ReplayOptions {
         target: TargetOptions {
             target,
+            cwd: manifest
+                .cwd_base64
+                .as_deref()
+                .map(decode_os)
+                .transpose()?
+                .map(PathBuf::from),
             target_args: manifest
                 .target_args_base64
                 .iter()
@@ -206,6 +233,14 @@ impl ArtifactSink {
         fs::create_dir_all(&directory)
             .with_context(|| format!("creating artifact directory {}", directory.display()))?;
         let target_digest = digest_file(&config.target)?;
+        let resource_digests = config
+            .resources
+            .iter()
+            .map(|(name, path)| {
+                digest_file(path)
+                    .with_context(|| format!("hashing resource {name} at {}", path.display()))
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             directory,
             target: config.target.clone(),
@@ -213,6 +248,8 @@ impl ArtifactSink {
             target_digest,
             target_args: config.target_args.clone(),
             resources: config.resources.clone(),
+            resource_digests,
+            cwd: config.cwd.clone().or_else(|| std::env::current_dir().ok()),
             timeout_ms: config.timeout.as_millis() as u64,
             max_input: config.max_input,
             feature_capacity: config.feature_capacity,
@@ -258,6 +295,11 @@ impl ArtifactSink {
                 .iter()
                 .map(|(name, path)| (name.clone(), STANDARD.encode(path.as_os_str().as_bytes())))
                 .collect(),
+            resource_digests: self.resource_digests.clone(),
+            cwd_base64: self
+                .cwd
+                .as_ref()
+                .map(|cwd| STANDARD.encode(cwd.as_os_str().as_bytes())),
             input_base64: STANDARD.encode(input),
             timeout_ms: self.timeout_ms,
             max_input: self.max_input,
@@ -459,6 +501,7 @@ mod tests {
             target,
             target_args: vec![OsString::from_vec(vec![b'-', 0xff])],
             executor: crate::cli::ExecutorMode::Auto,
+            cwd: None,
             resources: Vec::new(),
             max_input: 4096,
             timeout: Duration::from_millis(77),
@@ -495,10 +538,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("target");
         fs::write(&target, b"binary").unwrap();
+        fs::write(directory.path().join("oracle.txt"), b"ok\n").unwrap();
         let config = ExecutorConfig {
             target,
             target_args: vec![OsString::from("--mode=a b")],
             executor: crate::cli::ExecutorMode::Auto,
+            cwd: None,
             resources: vec![("oracle".to_owned(), directory.path().join("oracle.txt"))],
             max_input: 4096,
             timeout: Duration::from_millis(77),
@@ -576,10 +621,15 @@ mod tests {
         assert_eq!(metadata["minimize"], recorded.minimize);
         assert_eq!(replay.target.target, config.target);
         assert_eq!(replay.base64.as_deref(), Some("YmFk"));
+        assert_eq!(replay.target.cwd, std::env::current_dir().ok());
         assert_eq!(
             replay.expected_fingerprint,
             Some(finding.fingerprint.clone())
         );
+
+        fs::write(directory.path().join("oracle.txt"), b"changed\n").unwrap();
+        assert!(replay_options(&recorded.metadata_path).is_err());
+        fs::write(directory.path().join("oracle.txt"), b"ok\n").unwrap();
 
         let pending = sink.record(b"bad", &finding, false, 10).unwrap();
         assert_ne!(recorded.metadata_path, pending.metadata_path);
