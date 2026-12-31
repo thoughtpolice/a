@@ -38,7 +38,7 @@ pub enum Command {
 #[derive(Clone, Debug, Args)]
 pub struct TargetOptions {
     /// Instrumented persistent target executable.
-    #[arg(long)]
+    #[arg(long, overrides_with = "target")]
     pub target: PathBuf,
 
     /// Argument forwarded to the target before its persistent loop starts.
@@ -124,7 +124,7 @@ pub struct FuzzOptions {
     pub seed: u64,
 
     /// Buck label recorded in finding metadata.
-    #[arg(long)]
+    #[arg(long, overrides_with = "target_label")]
     pub target_label: Option<String>,
 
     /// Use deterministic one-worker test defaults.
@@ -241,5 +241,32 @@ fn parse_resource(text: &str) -> Result<(String, PathBuf), String> {
             Ok((name.to_owned(), PathBuf::from(path)))
         }
         _ => Err(format!("expected NAME=PATH, got {text:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_target_options_allow_last_occurrence_to_win() {
+        let cli = Cli::try_parse_from([
+            "fozzie",
+            "fuzz",
+            "--target",
+            "first",
+            "--target",
+            "second",
+            "--target-label",
+            "first-label",
+            "--target-label",
+            "second-label",
+        ])
+        .unwrap();
+        let Command::Fuzz(options) = cli.command else {
+            panic!("expected fuzz command");
+        };
+        assert_eq!(options.target.target, PathBuf::from("second"));
+        assert_eq!(options.target_label.as_deref(), Some("second-label"));
     }
 }
