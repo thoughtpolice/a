@@ -161,6 +161,7 @@ pub fn replay_options(metadata: &Path) -> Result<ReplayOptions> {
             feature_capacity: manifest.feature_capacity,
             cmp_capacity: manifest.cmp_capacity,
             sanitizer: document.sanitizer,
+            executor: crate::cli::ExecutorMode::Auto,
         },
         input: None,
         base64: Some(manifest.input_base64),
@@ -452,6 +453,7 @@ mod tests {
         let config = ExecutorConfig {
             target,
             target_args: vec![OsString::from_vec(vec![b'-', 0xff])],
+            executor: crate::cli::ExecutorMode::Auto,
             resources: Vec::new(),
             max_input: 4096,
             timeout: Duration::from_millis(77),
@@ -485,6 +487,7 @@ mod tests {
         let config = ExecutorConfig {
             target,
             target_args: vec![OsString::from("--mode=a b")],
+            executor: crate::cli::ExecutorMode::Auto,
             resources: vec![("oracle".to_owned(), directory.path().join("oracle.txt"))],
             max_input: 4096,
             timeout: Duration::from_millis(77),

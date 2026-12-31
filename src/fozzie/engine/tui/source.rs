@@ -241,6 +241,7 @@ mod tests {
         let config = ExecutorConfig {
             target,
             target_args: Vec::new(),
+            executor: crate::cli::ExecutorMode::Auto,
             resources: Vec::new(),
             max_input: 4096,
             timeout: Duration::from_millis(77),

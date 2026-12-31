@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Austin Seipp
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::cli::TargetOptions;
+use crate::cli::{ExecutorMode, TargetOptions};
 use crate::interrupt;
 use crate::protocol::{
     CAP_INLINE_8BIT_COUNTERS, DONE_COMPARISONS_TRUNCATED, DONE_FEATURES_TRUNCATED,
@@ -47,6 +47,9 @@ const UBSAN_REQUIRED_OPTIONS: &str = "abort_on_error=1:halt_on_error=1:print_sta
 pub struct ExecutorConfig {
     pub target: PathBuf,
     pub target_args: Vec<std::ffi::OsString>,
+    /// Whether targets stay alive between inputs, spawn per input, or switch
+    /// to fresh processes when instability is observed.
+    pub executor: ExecutorMode,
     /// Named files the target is told about, by absolute path.
     pub resources: Vec<(String, PathBuf)>,
     pub max_input: usize,
@@ -79,6 +82,7 @@ impl ExecutorConfig {
         Ok(Self {
             target,
             target_args: options.target_args.clone(),
+            executor: options.executor,
             resources,
             max_input: options.max_input,
             timeout: Duration::from_millis(options.timeout_ms),
@@ -153,19 +157,35 @@ pub struct PersistentExecutor {
     session: Option<Session>,
     next_run_id: u64,
     collect_comparisons: bool,
+    fresh: bool,
 }
 
 impl PersistentExecutor {
     pub fn new(config: ExecutorConfig, worker_root: PathBuf) -> Result<Self> {
         fs::create_dir_all(&worker_root)
             .with_context(|| format!("creating worker directory {}", worker_root.display()))?;
+        let fresh = config.executor == ExecutorMode::Fresh;
         Ok(Self {
             config,
             worker_root,
             session: None,
             next_run_id: 1,
             collect_comparisons: true,
+            fresh,
         })
+    }
+
+    /// Switches an `auto` executor to one fresh process per input. Explicit
+    /// persistent mode is left alone.
+    pub fn enable_fresh_fallback(&mut self) {
+        if self.config.executor == ExecutorMode::Auto {
+            self.fresh = true;
+        }
+    }
+
+    /// Whether this executor is currently using a fresh process per input.
+    pub fn is_fresh(&self) -> bool {
+        self.fresh
     }
 
     /// Chooses whether later runs decode the target's comparison region.
@@ -195,6 +215,9 @@ impl PersistentExecutor {
             input.len(),
             self.config.max_input
         );
+        if self.fresh {
+            self.session.take();
+        }
         if self.session.is_none() {
             self.session = Some(Session::spawn(&self.config, &self.worker_root)?);
         }

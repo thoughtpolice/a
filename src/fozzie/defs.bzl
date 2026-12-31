@@ -63,6 +63,7 @@ def _fuzz_command(ctx: AnalysisContext, target) -> cmd_args:
     command.add("--cmp-capacity", str(ctx.attrs.cmp_capacity))
     command.add("--jobs", str(ctx.attrs.jobs))
     command.add("--sanitizer", ctx.attrs.sanitizer)
+    command.add("--executor", ctx.attrs.executor)
     for source in ctx.attrs.corpus:
         command.add("--corpus", source)
     for source in ctx.attrs.dictionaries:
@@ -159,6 +160,7 @@ _fozzie_fuzz_binary = rule(
         # hands the target their absolute paths.
         "resources": attrs.dict(key = attrs.string(), value = attrs.dep(), default = {}),
         "runs": attrs.int(default = 0),
+        "executor": attrs.enum(["auto", "persistent", "fresh"], default = "auto"),
         "sanitizer": attrs.enum(["none", "address"], default = "none"),
         "target": attrs.transition_dep(
             cfg = _fozzie_transition,
@@ -219,6 +221,7 @@ def _declare_wrapper(
         cmp_capacity: int,
         jobs: int,
         sanitizer: str,
+        executor: str,
         test_seed: int,
         visibility,
         target_compatible_with):
@@ -236,6 +239,7 @@ def _declare_wrapper(
         "cmp_capacity": cmp_capacity,
         "jobs": jobs,
         "sanitizer": sanitizer,
+        "executor": executor,
         "test_seed": test_seed,
         "target_compatible_with": target_compatible_with,
     }
@@ -258,6 +262,7 @@ def cxx_fuzz_binary(
         cmp_capacity: int = 4096,
         jobs: int = 0,
         sanitizer: str = "address",
+        executor: str = "auto",
         test_seed: int = 0xF0221E,
         visibility = None,
         **binary_kwargs):
@@ -295,6 +300,7 @@ def cxx_fuzz_binary(
         cmp_capacity = cmp_capacity,
         jobs = jobs,
         sanitizer = sanitizer,
+        executor = executor,
         test_seed = test_seed,
         visibility = visibility,
         target_compatible_with = target_compatible_with,
@@ -315,6 +321,7 @@ def rust_fuzz_binary(
         cmp_capacity: int = 4096,
         jobs: int = 0,
         sanitizer: str = "none",
+        executor: str = "auto",
         test_seed: int = 0xF0221E,
         visibility = None,
         **binary_kwargs):
@@ -351,6 +358,7 @@ def rust_fuzz_binary(
         cmp_capacity = cmp_capacity,
         jobs = jobs,
         sanitizer = sanitizer,
+        executor = executor,
         test_seed = test_seed,
         visibility = visibility,
         target_compatible_with = target_compatible_with,

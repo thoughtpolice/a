@@ -7,6 +7,18 @@ use clap::{Args, Parser, Subcommand};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
+pub enum ExecutorMode {
+    /// Keep one target process until instability is observed, then use a
+    /// fresh process for each input.
+    #[default]
+    Auto,
+    /// Keep one target process for the whole worker lifetime.
+    Persistent,
+    /// Start a fresh target process for every input.
+    Fresh,
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "fozzie", about = "Buck-native compiled-code fuzzer")]
 pub struct Cli {
@@ -74,6 +86,10 @@ pub struct TargetOptions {
         overrides_with = "sanitizer"
     )]
     pub sanitizer: String,
+
+    /// Target process reuse strategy: auto, persistent, or fresh per input.
+    #[arg(long, value_enum, default_value_t = ExecutorMode::Auto, overrides_with = "executor")]
+    pub executor: ExecutorMode,
 }
 
 #[derive(Debug, Args)]

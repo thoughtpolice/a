@@ -376,3 +376,9 @@ also borrows the durable ideas from
 [AFL++](https://aflplus.plus/docs/fuzzing_in_depth/), and
 [Centipede](https://github.com/google/fuzztest/tree/main/centipede), without
 embedding any of those engines in the Buck graph.
+
+`--executor auto` keeps the persistent process until a seed actually differs
+between two runs, then switches the campaign to one fresh process per input.
+`--executor persistent` keeps the old behavior, while `--executor fresh`
+always starts a clean target process. The same choices are available as the
+`executor` attribute on the Buck fuzz rules.

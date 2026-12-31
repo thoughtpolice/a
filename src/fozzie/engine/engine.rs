@@ -79,6 +79,8 @@ fn fuzz(options: FuzzOptions) -> Result<ExitCode> {
     let shared = Arc::new(Shared {
         started,
         corpus: Mutex::new(corpus),
+        auto_fresh: executor_config.executor == crate::cli::ExecutorMode::Auto,
+        fresh_mode: AtomicBool::new(false),
         features: Mutex::new(Coverage::default()),
         dictionary: RwLock::new(DynamicDictionary::new(dictionary_entries)),
         strategy: options.mutator,
@@ -301,6 +303,9 @@ fn calibrate(
     let seeds = shared.corpus.lock().unwrap().all();
     let mut executor = PersistentExecutor::new(config.clone(), workdir.join("calibration"))?;
     for seed in seeds {
+        if shared.fresh_mode.load(Ordering::Acquire) {
+            executor.enable_fresh_fallback();
+        }
         if shared.should_stop() || !budget_available(shared, run_limit, deadline) {
             break;
         }
@@ -333,6 +338,10 @@ fn calibrate(
                                 .stabilize(&mut first, &second)
                             {
                                 shared.unstable_seeds.fetch_add(1, Ordering::Relaxed);
+                                if shared.auto_fresh {
+                                    shared.fresh_mode.store(true, Ordering::Release);
+                                    executor.enable_fresh_fallback();
+                                }
                             }
                             absorb_observation(shared, &seed, first, false)?;
                         }
@@ -362,6 +371,9 @@ fn worker_loop(
     let stats = &shared.workers[worker_id];
 
     while !shared.should_stop() {
+        if shared.fresh_mode.load(Ordering::Acquire) {
+            executor.enable_fresh_fallback();
+        }
         let Some(execution_id) = claim_execution(&shared, run_limit, deadline) else {
             break;
         };
@@ -455,11 +467,18 @@ fn confirm_novelty(
     stats.executions.fetch_add(1, Ordering::Relaxed);
     match executor.run(input)? {
         Execution::Ok(second) => {
-            shared
+            if shared
                 .features
                 .lock()
                 .unwrap()
-                .stabilize(&mut first, &second);
+                .stabilize(&mut first, &second)
+            {
+                shared.unstable_seeds.fetch_add(1, Ordering::Relaxed);
+                if shared.auto_fresh {
+                    shared.fresh_mode.store(true, Ordering::Release);
+                    executor.enable_fresh_fallback();
+                }
+            }
             Ok(Execution::Ok(first))
         }
         finding => Ok(finding),
@@ -808,6 +827,8 @@ fn effective_jobs(requested: usize, test_mode: bool) -> usize {
 struct Shared {
     started: Instant,
     corpus: Mutex<Corpus>,
+    auto_fresh: bool,
+    fresh_mode: AtomicBool,
     features: Mutex<Coverage>,
     dictionary: RwLock<DynamicDictionary>,
     strategy: Strategy,

@@ -111,6 +111,32 @@ fn summary(output: &Output) -> serde_json::Value {
 }
 
 #[test]
+fn fresh_executor_resets_state_between_inputs() {
+    let directory = tempfile::tempdir().unwrap();
+    let seed = directory.path().join("seed");
+    fs::write(&seed, b"STATEFUL").unwrap();
+    let output = run(engine()
+        .args(["fuzz", "--target"])
+        .arg(executable("FOZZIE_TEST_TARGET"))
+        .arg("--workdir")
+        .arg(directory.path().join("campaign"))
+        .arg("--corpus")
+        .arg(seed)
+        .args([
+            "--duration",
+            "0",
+            "--runs",
+            "3",
+            "--jobs",
+            "1",
+            "--executor",
+            "fresh",
+            "--test-mode",
+        ]));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+#[test]
 fn slow_setup_does_not_skip_a_failing_seed() {
     let directory = tempfile::tempdir().unwrap();
     let seed = directory.path().join("seed");

@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 static const char* oracle_path = NULL;
+static int stateful_calls;
 
 int LLVMFuzzerInitialize(int* argc, char*** argv) {
     static const char prefix[] = "--fozzie-resource=oracle=";
@@ -42,6 +43,10 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             return 18;
         }
         return 17;
+    }
+    if (size == 8 && memcmp(data, "STATEFUL", 8) == 0) {
+        ++stateful_calls;
+        return stateful_calls > 1 ? 9 : 0;
     }
     if (size == 1 && data[0] == 'B') {
         abort();
