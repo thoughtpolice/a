@@ -842,10 +842,16 @@ impl Coverage {
         if first_features == second_features {
             return false;
         }
-        let unstable: HashSet<u64> = first_features
-            .symmetric_difference(&second_features)
-            .map(|feature| feature >> 3)
-            .collect();
+        // Truncation drops arbitrary tail features, so a difference between
+        // two truncated observations says nothing about edge stability.
+        let unstable: HashSet<u64> = if first.features_truncated || second.features_truncated {
+            HashSet::new()
+        } else {
+            first_features
+                .symmetric_difference(&second_features)
+                .map(|feature| feature >> 3)
+                .collect()
+        };
         self.unstable_edges.extend(unstable.iter().copied());
         self.features
             .retain(|feature| !unstable.contains(&(feature >> 3)));
@@ -1307,6 +1313,23 @@ mod tests {
         assert_eq!(coverage.edges, HashSet::from([1]));
         assert_eq!(coverage.unstable_edges, HashSet::from([2]));
         assert_eq!(first.features, [1 << 3]);
+    }
+
+    #[test]
+    fn truncated_features_do_not_mark_edges_unstable() {
+        let observation = |features: &[u64], features_truncated: bool| Observation {
+            features: features.to_vec(),
+            comparisons: Vec::new(),
+            features_truncated,
+            comparisons_truncated: false,
+        };
+        let mut coverage = Coverage::default();
+        let mut first = observation(&[0, 1 << 3], true);
+        let second = observation(&[0, 2 << 3], false);
+        assert!(coverage.stabilize(&mut first, &second));
+        assert!(coverage.unstable_edges.is_empty());
+        assert_eq!(first.features, [0]);
+        assert!(coverage.insert(2 << 3));
     }
 
     #[test]
