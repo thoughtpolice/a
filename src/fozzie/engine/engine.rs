@@ -107,6 +107,7 @@ fn fuzz(options: FuzzOptions) -> Result<ExitCode> {
             .collect(),
         verifier: Mutex::new(()),
         stop: AtomicBool::new(false),
+        keep_going: options.keep_going,
         finding: Mutex::new(None),
         infrastructure_error: Mutex::new(None),
     });
@@ -601,8 +602,21 @@ fn handle_finding(
     };
     if confirmed {
         recorded = shared.artifacts.record(input, &finding, true, execution)?;
-        *shared.finding.lock().unwrap() = Some(recorded);
-        shared.stop.store(true, Ordering::Release);
+        if shared.keep_going {
+            eprintln!(
+                "fozzie: confirmed {:?}: {} (continuing)",
+                finding.kind,
+                recorded.input_path.display()
+            );
+        }
+        let mut first = shared.finding.lock().unwrap();
+        if first.is_none() {
+            *first = Some(recorded);
+        }
+        drop(first);
+        if !shared.keep_going {
+            shared.stop.store(true, Ordering::Release);
+        }
     } else {
         shared.flaky_findings.fetch_add(1, Ordering::Relaxed);
         eprintln!(
@@ -611,7 +625,7 @@ fn handle_finding(
             recorded.input_path.display()
         );
     }
-    Ok(confirmed)
+    Ok(confirmed && !shared.keep_going)
 }
 
 fn replay(options: ReplayOptions) -> Result<ExitCode> {
@@ -891,6 +905,7 @@ struct Shared {
     workers: Vec<WorkerStats>,
     verifier: Mutex<()>,
     stop: AtomicBool,
+    keep_going: bool,
     finding: Mutex<Option<RecordedFinding>>,
     infrastructure_error: Mutex<Option<String>>,
 }

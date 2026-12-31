@@ -216,6 +216,11 @@ campaign can still choose its own:
 buck2 run //path/to:parser-fuzz -- --workdir /var/tmp/parser-fuzz --jobs 8 --duration 3600
 ```
 
+A confirmed finding stops the campaign by default. Add `--keep-going` to
+record each confirmed finding and continue fuzzing until the budget expires or
+you interrupt it; `FOZZIE_SUMMARY` retains the first confirmed finding and the
+campaign still exits with a finding status.
+
 During execution, SIGINT (Ctrl-C) and SIGTERM stop active workers, retain the
 campaign corpus and artifacts, and print `FOZZIE_SUMMARY` with
 `interrupted_signal` set. An interrupted campaign exits with status 130 or 143

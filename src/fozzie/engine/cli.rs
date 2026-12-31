@@ -170,6 +170,10 @@ pub struct FuzzOptions {
     /// Use deterministic one-worker test defaults.
     #[arg(long)]
     pub test_mode: bool,
+
+    /// Continue fuzzing after a confirmed finding instead of stopping.
+    #[arg(long)]
+    pub keep_going: bool,
 }
 
 #[derive(Debug, Args)]
