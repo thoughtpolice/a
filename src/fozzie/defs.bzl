@@ -68,6 +68,8 @@ def _fuzz_command(ctx: AnalysisContext, target) -> cmd_args:
     for source in ctx.attrs.dictionaries:
         command.add("--dictionary", source)
     for name, resource in ctx.attrs.resources.items():
+        if name == "" or "=" in name:
+            fail("resource names must be nonempty and cannot contain '=', got {!r}".format(name))
         outputs = resource[DefaultInfo].default_outputs
         if len(outputs) != 1:
             fail("resource {} must produce exactly one output, got {}".format(name, len(outputs)))
