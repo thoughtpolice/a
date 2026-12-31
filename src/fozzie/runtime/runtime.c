@@ -381,12 +381,15 @@ FOZZIE_NOCOV static void* watch_parent(void* argument) {
     if (parent > 1) {
         int queue = kqueue();
         if (queue < 0) {
+            kill(getpid(), SIGKILL);
             return NULL;
         }
         struct kevent change;
         EV_SET(&change, (uintptr_t)parent, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
         if (kevent(queue, &change, 1, NULL, 0, NULL) != 0) {
             if (errno != ESRCH) {
+                close(queue);
+                kill(getpid(), SIGKILL);
                 return NULL;
             }
             /* The controller exited between getppid and the registration. */
@@ -397,23 +400,30 @@ FOZZIE_NOCOV static void* watch_parent(void* argument) {
                 received = kevent(queue, NULL, 0, &event, 1, NULL);
             } while (received < 0 && errno == EINTR);
             if (received != 1) {
+                close(queue);
+                kill(getpid(), SIGKILL);
                 return NULL;
             }
         }
+        close(queue);
     }
     kill(getpid(), SIGKILL);
     return NULL;
 }
 
-FOZZIE_NOCOV static void start_parent_watch(void) {
+FOZZIE_NOCOV static bool start_parent_watch(void) {
     pthread_attr_t attributes;
     pthread_t thread;
     if (pthread_attr_init(&attributes) != 0) {
-        return;
+        return false;
     }
-    (void)pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-    (void)pthread_create(&thread, &attributes, watch_parent, NULL);
+    bool started = false;
+    if (pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED) == 0 &&
+        pthread_create(&thread, &attributes, watch_parent, NULL) == 0) {
+        started = true;
+    }
     (void)pthread_attr_destroy(&attributes);
+    return started;
 }
 #endif
 
@@ -583,16 +593,16 @@ FOZZIE_NOCOV FOZZIE_EXPORT int fozzie_target_main(int argc, char** argv) {
     if (atomic_exchange_explicit(&target_started, true, memory_order_acq_rel)) {
         return FOZZIE_TARGET_EXIT_CONFIGURATION;
     }
+#if defined(__APPLE__)
+    if (!start_parent_watch()) {
+        return FOZZIE_TARGET_EXIT_CONFIGURATION;
+    }
+#endif
     if (LLVMFuzzerInitialize != NULL) {
         (void)LLVMFuzzerInitialize(&argc, &argv);
     }
 
     int status = initialize_runtime();
-#if defined(__APPLE__)
-    if (status == FOZZIE_TARGET_EXIT_OK) {
-        start_parent_watch();
-    }
-#endif
     if (status == FOZZIE_TARGET_EXIT_OK && !send_hello()) {
         status = FOZZIE_TARGET_EXIT_PROTOCOL;
     }
