@@ -842,14 +842,17 @@ impl Coverage {
         if first_features == second_features {
             return false;
         }
-        self.unstable_edges.extend(
-            first_features
-                .symmetric_difference(&second_features)
-                .map(|feature| feature >> 3),
-        );
-        first
-            .features
-            .retain(|feature| second_features.contains(feature));
+        let unstable: HashSet<u64> = first_features
+            .symmetric_difference(&second_features)
+            .map(|feature| feature >> 3)
+            .collect();
+        self.unstable_edges.extend(unstable.iter().copied());
+        self.features
+            .retain(|feature| !unstable.contains(&(feature >> 3)));
+        self.edges.retain(|edge| !unstable.contains(edge));
+        first.features.retain(|feature| {
+            second_features.contains(feature) && !unstable.contains(&(feature >> 3))
+        });
         true
     }
 }
@@ -1284,6 +1287,26 @@ mod tests {
         assert!(!coverage.insert(2 << 3 | 7));
         assert!(coverage.adds_to(&[2 << 3, 6 << 3]));
         assert!(!coverage.stabilize(&mut first.clone(), &first));
+    }
+
+    #[test]
+    fn unstable_edges_remove_previously_recorded_coverage() {
+        let observation = |features: &[u64]| Observation {
+            features: features.to_vec(),
+            comparisons: Vec::new(),
+            features_truncated: false,
+            comparisons_truncated: false,
+        };
+        let mut coverage = Coverage::default();
+        assert!(coverage.insert(1 << 3));
+        assert!(coverage.insert(2 << 3 | 1));
+        let mut first = observation(&[1 << 3, 2 << 3 | 1]);
+        let second = observation(&[1 << 3, 2 << 3 | 2]);
+        assert!(coverage.stabilize(&mut first, &second));
+        assert_eq!(coverage.features, HashSet::from([1 << 3]));
+        assert_eq!(coverage.edges, HashSet::from([1]));
+        assert_eq!(coverage.unstable_edges, HashSet::from([2]));
+        assert_eq!(first.features, [1 << 3]);
     }
 
     #[test]
