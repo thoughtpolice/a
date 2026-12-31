@@ -105,8 +105,8 @@ shims.http_archive(
     ],
 )
 
-# sources.bzl is what Slang's CMake globs find in the source tree; this
-# fails when the tree has moved on. To update it after a version bump or a
+# sources.bzl is what Slang's CMake globs find in the source tree. When
+# the tree has moved on, every build of :core and what uses it fails. To update it after a version bump or a
 # change to sources.py, run
 #
 #   cp $(buck2 build --show-simple-output third-party//by-name/sl/slang:sources.bzl-new) \
@@ -128,19 +128,10 @@ shims.genrule(
     cmd = "$(exe :sources-py) $(location :src) > $OUT",
 )
 
-shims.export_file(
-    name = "sources.bzl-checked-in",
-    src = "sources.bzl",
-)
-
-shims.command_test(
+shims.up_to_date_check(
     name = "sources-up-to-date",
-    cmd = [
-        "diff",
-        "-u",
-        "$(location :sources.bzl-checked-in)",
-        "$(location :sources.bzl-new)",
-    ],
+    checked_in = "sources.bzl",
+    expected = ":sources.bzl-new",
 )
 
 # MARK: core, compiler-core
@@ -175,6 +166,7 @@ slang_library(
     deps = [
         "third-party//by-name/lz/lz4:lz4",
         "third-party//by-name/mi/miniz:miniz",
+        ":sources-up-to-date",
     ],
 )
 
