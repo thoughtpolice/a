@@ -257,7 +257,7 @@ impl ArtifactSink {
                     shell_word(&metadata_path)
                 )
             });
-        let minimize = self.minimize_command(&input_path);
+        let minimize = self.minimize_command(&input_path, &metadata_path);
         let metadata = FindingMetadata {
             schema_version: 3,
             fozzie_version: option_env!("DEPOT_VERSION").unwrap_or("development"),
@@ -307,30 +307,36 @@ impl ArtifactSink {
     }
 
     /// The options every invocation of the target shares: the executable,
-    /// its arguments and resources, and the executor limits.
-    fn target_options(&self) -> String {
-        let mut options = format!("--target {}", shell_word(&self.target));
+    /// its arguments and resources, and the executor limits. Only UTF-8
+    /// values can be passed through the ordinary CLI.
+    fn target_options(&self) -> Option<String> {
+        let mut options = format!("--target {}", shell_quote(self.target.to_str()?));
         for argument in &self.target_args {
             options.push_str(" --target-arg ");
-            options.push_str(&shell_quote(&argument.to_string_lossy()));
+            options.push_str(&shell_quote(argument.to_str()?));
         }
         for (name, path) in &self.resources {
             options.push_str(" --resource ");
-            options.push_str(&shell_quote(&format!("{name}={}", path.to_string_lossy())));
+            options.push_str(&shell_quote(&format!("{name}={}", path.to_str()?)));
         }
         options.push_str(&format!(
             " --timeout-ms {} --max-input {} --feature-capacity {} --cmp-capacity {}",
             self.timeout_ms, self.max_input, self.feature_capacity, self.cmp_capacity,
         ));
-        options
+        Some(options)
     }
 
-    fn minimize_command(&self, input_path: &Path) -> String {
-        format!(
-            "buck2 run root//src/fozzie/engine:fozzie -- minimize {} --input {}",
-            self.target_options(),
-            shell_word(input_path)
-        )
+    fn minimize_command(&self, input_path: &Path, metadata_path: &Path) -> String {
+        match (self.target_options(), input_path.to_str()) {
+            (Some(options), Some(input)) => format!(
+                "buck2 run root//src/fozzie/engine:fozzie -- minimize {options} --input {}",
+                shell_quote(input)
+            ),
+            _ => format!(
+                "buck2 run root//src/fozzie/engine:fozzie -- minimize-artifact {}",
+                shell_word(metadata_path)
+            ),
+        }
     }
 
     fn reproduction_command(&self, encoded: &str) -> Option<String> {
@@ -375,11 +381,33 @@ fn kind_name(kind: &FindingKind) -> &'static str {
 }
 
 fn shell_word(path: &Path) -> String {
-    shell_quote(&path.to_string_lossy())
+    match path.to_str() {
+        Some(value) => shell_quote(value),
+        None => shell_quote_bytes(path.as_os_str().as_bytes()),
+    }
 }
 
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// ANSI-C quoting keeps arbitrary Unix bytes out of the command text while
+/// letting a shell reconstruct them as one argument.
+fn shell_quote_bytes(bytes: &[u8]) -> String {
+    let mut quoted = String::from("$'");
+    for &byte in bytes {
+        match byte {
+            b'\'' => quoted.push_str("\\'"),
+            b'\\' => quoted.push_str("\\\\"),
+            b'\n' => quoted.push_str("\\n"),
+            b'\r' => quoted.push_str("\\r"),
+            b'\t' => quoted.push_str("\\t"),
+            0x20..=0x7e => quoted.push(byte as char),
+            _ => quoted.push_str(&format!("\\x{byte:02x}")),
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(test)]
@@ -391,6 +419,45 @@ mod tests {
     #[test]
     fn quotes_reproduction_arguments() {
         assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn shell_word_preserves_non_utf8_bytes() {
+        let path = PathBuf::from(OsString::from_vec(b"/tmp/a\xff'b".to_vec()));
+        assert_eq!(shell_word(&path), "$'/tmp/a\\xff\\'b'");
+    }
+
+    #[test]
+    fn non_utf8_arguments_use_metadata_commands() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target");
+        fs::write(&target, b"binary").unwrap();
+        let config = ExecutorConfig {
+            target,
+            target_args: vec![OsString::from_vec(vec![b'-', 0xff])],
+            resources: Vec::new(),
+            max_input: 4096,
+            timeout: Duration::from_millis(77),
+            feature_capacity: 123,
+            cmp_capacity: 45,
+            sanitizer: "none".to_owned(),
+        };
+        let sink = ArtifactSink::new(directory.path(), &config, None, 7, "none".into()).unwrap();
+        let finding = Finding {
+            kind: FindingKind::NonzeroHarness,
+            fingerprint: FindingFingerprint {
+                kind: FindingKind::NonzeroHarness,
+                code: Some(17),
+                sanitizer: None,
+            },
+            detail: "returned 17".into(),
+            stderr: Vec::new(),
+        };
+        let recorded = sink.record(b"bad", &finding, true, 1).unwrap();
+        assert!(recorded.minimize.contains("minimize-artifact"));
+        assert!(recorded.repro.contains("replay-artifact"));
+        assert!(!recorded.minimize.contains('\u{fffd}'));
+        assert!(!recorded.repro.contains('\u{fffd}'));
     }
 
     #[test]

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::artifact::{ArtifactSink, RecordedFinding};
-use crate::cli::{Cli, Command, FuzzOptions, MinimizeOptions, ReplayOptions};
+use crate::cli::{
+    Cli, Command, FuzzOptions, MinimizeArtifactOptions, MinimizeOptions, ReplayOptions,
+};
 use crate::corpus::{Corpus, persist_replace, read_bounded};
 use crate::executor::{
     Execution, ExecutorConfig, Finding, FindingFingerprint, Observation, PersistentExecutor,
@@ -40,6 +42,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
         Command::Replay(options) => replay(options),
         Command::ReplayArtifact { metadata } => replay(crate::artifact::replay_options(&metadata)?),
         Command::Minimize(options) => minimize(options),
+        Command::MinimizeArtifact(options) => minimize_artifact(options),
         Command::Tui(options) => crate::tui::run(options),
     }
 }
@@ -629,8 +632,41 @@ fn finding_kind_name(kind: crate::executor::FindingKind) -> &'static str {
 
 fn minimize(options: MinimizeOptions) -> Result<ExitCode> {
     let config = ExecutorConfig::from_options(&options.target)?;
-    let mut input = read_bounded(&options.input, config.max_input)
+    let input = read_bounded(&options.input, config.max_input)
         .with_context(|| format!("reading failing input {}", options.input.display()))?;
+    let mut name = options.input.as_os_str().to_os_string();
+    name.push(".minimized");
+    minimize_input(
+        config,
+        input,
+        options.output,
+        PathBuf::from(name),
+        options.bytes_only,
+    )
+}
+
+fn minimize_artifact(options: MinimizeArtifactOptions) -> Result<ExitCode> {
+    let replay = crate::artifact::replay_options(&options.metadata)?;
+    let config = ExecutorConfig::from_options(&replay.target)?;
+    let input = read_replay_input(None, replay.base64.as_deref(), config.max_input)?;
+    let mut name = options.metadata.as_os_str().to_os_string();
+    name.push(".minimized");
+    minimize_input(
+        config,
+        input,
+        options.output,
+        PathBuf::from(name),
+        options.bytes_only,
+    )
+}
+
+fn minimize_input(
+    config: ExecutorConfig,
+    mut input: Vec<u8>,
+    output: Option<PathBuf>,
+    default_output: PathBuf,
+    bytes_only: bool,
+) -> Result<ExitCode> {
     let directory = tempfile::tempdir().context("creating minimization directory")?;
     let mut executor = PersistentExecutor::new(config, directory.path().to_path_buf())?;
     let expected = match executor.run(&input)? {
@@ -644,7 +680,7 @@ fn minimize(options: MinimizeOptions) -> Result<ExitCode> {
     // neither changes the input.
     loop {
         input = delete_ranges(&mut executor, input, &expected)?;
-        if options.bytes_only {
+        if bytes_only {
             break;
         }
         let reduced = kermit::reduce(input.clone(), |candidate| {
@@ -661,11 +697,7 @@ fn minimize(options: MinimizeOptions) -> Result<ExitCode> {
     if !preserves(&mut executor, &input, &expected)? {
         bail!("minimized input did not preserve its finding in a fresh target");
     }
-    let output = options.output.unwrap_or_else(|| {
-        let mut name = options.input.as_os_str().to_os_string();
-        name.push(".minimized");
-        PathBuf::from(name)
-    });
+    let output = output.unwrap_or(default_output);
     persist_replace(&output, &input)?;
     println!(
         "fozzie: minimized {:?} to {} bytes at {}",

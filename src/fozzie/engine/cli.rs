@@ -27,6 +27,8 @@ pub enum Command {
     },
     /// Reduce a failing input while preserving its structured failure fingerprint.
     Minimize(MinimizeOptions),
+    /// Reduce the input named by saved finding metadata, preserving argument bytes.
+    MinimizeArtifact(MinimizeArtifactOptions),
     /// Watch running and finished fuzzing campaigns.
     Tui(TuiOptions),
 }
@@ -187,6 +189,21 @@ pub struct MinimizeOptions {
 
     /// Only delete byte ranges. By default minimization also deletes whole
     /// lines and bracketed nodes, lowers numbers and simplifies bytes.
+    #[arg(long)]
+    pub bytes_only: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MinimizeArtifactOptions {
+    /// Finding metadata JSON file.
+    #[arg(long)]
+    pub metadata: PathBuf,
+
+    /// Destination; defaults to METADATA.minimized.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+
+    /// Only delete byte ranges.
     #[arg(long)]
     pub bytes_only: bool,
 }

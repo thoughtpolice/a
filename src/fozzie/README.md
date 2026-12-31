@@ -285,7 +285,9 @@ instructions. Small inputs with UTF-8 target paths and arguments retain an
 inline base64 reproduction command. Metadata schema 3 also embeds a replay
 manifest with the original path, argument, and input bytes. Large inputs or
 non-UTF-8 arguments use `fozzie replay-artifact METADATA.json`, which verifies
-the input and target digests before replay. Keep that metadata file when
+the input and target digests and the saved finding fingerprint before replay;
+non-UTF-8 target arguments use `fozzie minimize-artifact METADATA.json` for
+minimization. Keep that metadata file when
 copying findings out of a Buck sandbox. Findings are rerun in a fresh target and must match the
 same signal/exit status and sanitizer signature before a Buck test fails;
 minimization preserves that structured fingerprint. Unsanitized crashes with
