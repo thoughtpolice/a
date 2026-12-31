@@ -74,6 +74,10 @@ restarter = true
 # .bucksettings.toml.)
 default_starlark_peak_memory = 5242880
 
+# any download_file calls get uploaded to the CAS too, and also check it
+# TODO FIXME: use Remote Asset API and deprecate this
+upload_downloads_to_cas = true
+
 [test]
 # Tests whose verdict depends on data this repository does not control -- a
 # vulnerability database, say -- fail for reasons unrelated to the commit under
