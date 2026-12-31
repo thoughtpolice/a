@@ -31,6 +31,24 @@ enable_suspension = true
 memory_max = "70%"
 memory_high = "60%"
 
+[action_cache]
+# upload every locally-executed action's result to the remote action cache
+# by default (unless an action turns it off)
+default_allow_upload = true
+
+[test]
+# 'buck2 test' should also build anything matching given target patterns
+build_targets = true
+
+[labels]
+# 'A//B/C' is an alias for 'A//B/C:C' as it is in bazel
+infer_target_names = true
+
+[build_metrics]
+# a "graph sketch" roughly keeps track of the size of the configured graph
+# buck2 built. it's emitted as part of the build reports.
+total_configured_graph_sketch = true
+
 [execution_platforms]
 # set the execution platforms for builds on this machine: the host's default,
 # then, with remote execution on, remote workers of other cpus. NOTE: these

@@ -61,49 +61,18 @@ clean_stale_start_offset_hours = 1
 clean_stale_artifact_ttl_hours = 12
 clean_stale_period_hours = 24
 
-# upload every locally-executed action's result to the remote action cache
-# by default (unless an action turns it off)
-default_allow_cache_upload = true
-
-# enable content addressed actions by default
-declare_output_has_content_based_path_default = true
-action_has_content_based_path_default = true
-
-# 'buck2 test' should also build anything matching given target patterns
-test_builds_targets = true
-
-# 'A//B/C' is an alias for 'A//B/C:C' as it is in bazel
-infer_target_names = true
-
-# avoid thundering herd behaviors when batching large amounts of FindMissingBlob
-# requests: https://github.com/facebook/buck2/pull/1330
-deduplicate_get_digests_ttl_calls = true
-
-# These options are used to configure a "graph sketch" that roughly keeps track
-# of the size of the underlying graphs that buck2 uses. turn these on; they're
-# emitted as part of the build reports.
-log_total_configured_graph_sketch = true
-log_total_configured_graph_unconfigured_sketch = true
-log_configured_graph_unconfigured_sketch = true
-
 # deferred materialization requires that cache outputs never expire. if they
 # do, a command might fail if it expects a hit on an object that was supposed to
 # be an input. in that case, the buck2d daemon needs to restart to 'purge' its
 # knowledge of that object. this enables that.
 restarter = true
 
-# enable checking the peak memory in the interpreter, and also set a byte limit
-# for the interpreter. this is useful for catching runaway memory usage in BUILD
-# files just in case people start going crazy with them. (the max callstack
-# size is starlark.max_callstack_size in .bucksettings.toml.)
-check_starlark_peak_memory = true
-# default limit is 5MiB = 5 * 1024 * 1024 = 5242880 bytes. this is used by
-# starlark_memory_limit() by default if no limit is specified.
+# the limit shims.starlark_memory_limit() puts on the interpreter's memory for a
+# BUILD file that calls it without one of its own: 5MiB = 5 * 1024 * 1024 =
+# 5242880 bytes. only that shim reads this; buck2 itself holds every BUILD file
+# to 2GiB. (the max callstack size is starlark.max_callstack_size in
+# .bucksettings.toml.)
 default_starlark_peak_memory = 5242880
-
-[buck2_re_client]
-# for larger blobs: set a larger gRPC timeout window so we can upload them in time
-grpc_timeout = 900
 
 [test]
 # Tests whose verdict depends on data this repository does not control -- a
