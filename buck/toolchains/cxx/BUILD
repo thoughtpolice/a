@@ -183,7 +183,14 @@ linux_common_ldflags = [
 ] + shims.select({
     "toolchains//cfg/instrumentation:instrumentation[none]": ["-fuse-ld=mold"],
     # LLD retains the SanitizerCoverage PC table sections Fozzie consumes.
-    "toolchains//cfg/instrumentation:instrumentation[fozzie]": ["-fuse-ld=lld"],
+    "toolchains//cfg/instrumentation:instrumentation[fozzie]": [
+        "-fuse-ld=lld",
+        # Rust passes -nodefaultlibs, which suppresses -static-libstdc++;
+        # mixed-language fuzz targets still need the C++ ABI and stdlib.
+        "-Wl,--push-state,-Bstatic",
+        "-lstdc++",
+        "-Wl,--pop-state",
+    ],
     "toolchains//cfg/instrumentation:instrumentation[fozzie-asan]": [
         "-fuse-ld=lld",
         "-fsanitize=address",
