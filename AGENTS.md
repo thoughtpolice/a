@@ -11,6 +11,10 @@ many downstream targets; use the build graph rather than guessing dependencies.
 
 - Run builds and tests through Buck2. Do not invoke Cargo, npm, or other build
   systems directly; use the repository's Buck2 wrappers.
+- Agents: run `buck2 docs agent` before your first `buck2` command, and pass the
+  `--agent-context` entries it asks for on every `buck2` command you run
+  yourself. Leave them out of scripts and checked-in commands. When a guard stops
+  a command, use the alternative it suggests if that does the job.
 - Use jj for repository changes. Never use Git to write to the repository.
 - Create logical, tested commits that build. Use a short conventional commit
   message (`topic: description`) with a lower-case description. When committing,

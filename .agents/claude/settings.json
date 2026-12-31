@@ -2,7 +2,8 @@
   "env": {
     "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "true",
     "ENABLE_BACKGROUND_TASKS": "true",
-    "CLAUDE_CODE_ENABLE_UNIFIED_READ_TOOL": "true"
+    "CLAUDE_CODE_ENABLE_UNIFIED_READ_TOOL": "true",
+    "BUCK2_CLIENT_METADATA": "id=claude_code"
   },
   "extraKnownMarketplaces": {
     "depot": {
@@ -16,6 +17,16 @@
     "depot-lsp@depot": true
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat .claude/hooks/session-env.sh >> \"$CLAUDE_ENV_FILE\""
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|Update",

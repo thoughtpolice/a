@@ -1,5 +1,27 @@
 <file:buck/config/common>
 
+# What an AI agent says about each buck2 command it runs itself. `buck2 docs
+# agent` prints this schema for it, and `buck2 log cmd` shows what it said. Ask
+# only for what the command line doesn't show, and keep `intent` the one
+# required field. buck2 rejects keys that aren't here, for the enforced clients.
+[agent_context]
+enforced_clients = claude_code
+
+[agent_context#intent]
+required = true
+values = explore|develop|fix|investigate|verify|measure|generate|run
+description = Why you are running this, not which subcommand it is. explore: learn about targets or the graph. develop: check work in progress. fix: check a fix for a known failure. investigate: find the cause of a failure. verify: final check of finished work, such as before a commit. measure: time or profile something. generate: update generated or pinned files. run: use a tool or program for its own sake
+
+[agent_context#attempt]
+description = Which try this is, as a number, when you repeat a command because it failed. Leave it out the first time
+
+[agent_context#prior_error]
+values = analysis|compile|test|lint|missing_target|config|environment|timeout|guard|other
+description = What stopped the previous try. Give it together with attempt. analysis: a BUILD or .bzl file failed to load or analyze. config: a wrong flag, platform or setting. environment: the network, disk, memory or a missing tool. guard: buck2 stopped it with advice
+
+[agent_context#reason]
+description = One short sentence on why the command is needed. Give it for anything unusually broad, slow or destructive. Required with advice_ack, to repeat a command that a guard stopped
+
 [cells]
 depot = .
 depot-cellar = cellar
