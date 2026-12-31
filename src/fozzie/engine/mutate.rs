@@ -427,6 +427,9 @@ fn decode_quoted(value: &str) -> Result<Vec<u8>> {
                 if index + 2 >= bytes.len() - 1 {
                     bail!("short hexadecimal dictionary escape");
                 }
+                if !bytes[index + 1].is_ascii_hexdigit() || !bytes[index + 2].is_ascii_hexdigit() {
+                    bail!("invalid hexadecimal dictionary escape");
+                }
                 let text = std::str::from_utf8(&bytes[index + 1..index + 3])?;
                 result.push(
                     u8::from_str_radix(text, 16)
@@ -596,6 +599,7 @@ mod tests {
     #[test]
     fn parses_libfuzzer_dictionary_escapes() {
         assert_eq!(decode_quoted(r#""a\x00\\\"\n""#).unwrap(), b"a\0\\\"\n");
+        assert!(decode_quoted(r#""\x+1""#).is_err());
     }
 
     #[test]

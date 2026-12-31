@@ -79,9 +79,13 @@ fn unescape(quoted: &[u8]) -> Result<Vec<u8>, &'static str> {
                 Some(b'x') => {
                     let digits = [bytes.next(), bytes.next()];
                     let value = match digits {
-                        [Some(high), Some(low)] => std::str::from_utf8(&[high, low])
-                            .ok()
-                            .and_then(|hex| u8::from_str_radix(hex, 16).ok()),
+                        [Some(high), Some(low)]
+                            if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() =>
+                        {
+                            std::str::from_utf8(&[high, low])
+                                .ok()
+                                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                        }
                         _ => None,
                     };
                     out.push(value.ok_or("`\\x` needs two hex digits")?);
@@ -145,6 +149,7 @@ kw_ver@2 = "HTTP/1.1"
             ),
             (b"\"open", "line 1: the token has no closing quote"),
             (b"\"\\x4\"", "line 1: `\\x` needs two hex digits"),
+            (b"\"\\x+1\"", "line 1: `\\x` needs two hex digits"),
             (
                 b"\"\\n\"",
                 "line 1: unknown escape, expected `\\\\`, `\\\"` or `\\xHH`",
