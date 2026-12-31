@@ -19,9 +19,9 @@ use num_bigint::BigUint;
 use std::ops::Range;
 
 /// How many values the number pass tries for one number. A binary search
-/// needs one per bit, so this covers numbers up to about 2^64 exactly and
-/// stops early on longer digit runs.
-const NUMBER_PROBES: usize = 64;
+/// needs one per bit plus the zero probe, so this covers 64-bit values
+/// exactly and stops early on longer digit runs.
+const NUMBER_PROBES: usize = 65;
 
 /// Reduces `input`, keeping only the changes for which `fails` still
 /// returns true. `input` itself should fail. The passes repeat until none
@@ -285,6 +285,17 @@ mod tests {
             b"a=0 y=0"
         );
         assert_eq!(reduced(b"n=12", |data| data == b"n=12"), b"n=12");
+    }
+
+    #[test]
+    fn lowers_64_bit_boundary_values() {
+        let out = reduced(b"18446744073709551615", |data| {
+            std::str::from_utf8(data)
+                .ok()
+                .and_then(|text| text.parse::<u64>().ok())
+                .is_some_and(|value| value >= 18_446_744_073_709_551_614)
+        });
+        assert_eq!(out, b"18446744073709551614");
     }
 
     #[test]
