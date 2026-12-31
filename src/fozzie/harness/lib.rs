@@ -73,7 +73,8 @@ macro_rules! fuzz_target {
     };
     (|$data:ident: &[u8]| $body:block) => {
         $crate::fuzz_target!(|$data: &[u8]| -> i32 {
-            $body
+            fn fozzie_unit_harness($data: &[u8]) $body
+            fozzie_unit_harness($data);
             0
         });
     };
