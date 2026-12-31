@@ -46,7 +46,9 @@ shims.cxx_library(
         "lz4hc.h": ":src[lib/lz4hc.h]",
     },
     header_namespace = "",
+    # lz4hc.c includes lz4.c for its inline helpers.
     headers = {
+        "lz4.c": ":src[lib/lz4.c]",
         "xxhash.h": ":src[lib/xxhash.h]",
     },
     preferred_linkage = "static",
