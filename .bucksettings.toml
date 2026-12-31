@@ -4,7 +4,7 @@
 # Typed Buck settings: the configuration buck2 reads about itself. A key set
 # here wins over the buckconfig key it replaces, `-c` included, so override
 # one with `--setting` or a `.bucksettings.local.toml` instead. `buck2 audit
-# settings --verbose` lists every key and where its value comes from.
+# settings --detailed` lists every key and where its value comes from.
 
 [hydration]
 enable_paging = true
