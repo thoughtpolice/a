@@ -193,10 +193,7 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 		} else {
 			// A diff that changes the build configuration selects every head
 			// target, and its base graph decides nothing, so only the head is
-			// collected. Besides the saving, this is what lets such a diff run
-			// under a shared daemon: the base checkout's daemon configuration
-			// may differ from the head's, and a daemon group refuses a tenant
-			// whose configuration differs from its own.
+			// collected.
 			globalPath, globalChange := config.globalConfigurationChange(changed)
 			var baseDocument *snapshotDocument
 			if !globalChange {
@@ -214,24 +211,6 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 				}
 			}
 
-			// A materialized checkout whose global configuration differs from
-			// the working copy's runs buck2 with a daemon of its own; see
-			// needsOwnDaemon. The head in place is the working copy, and then
-			// the base differs from the working copy by exactly the diff.
-			headOwnDaemon := false
-			if !headInPlace {
-				headOwnDaemon, err = needsOwnDaemon(ctx, jj, revisions.head, args.ignoreWorkingCopy, config)
-				if err != nil {
-					return err
-				}
-			}
-			baseNeedsOwnDaemon := func() (bool, error) {
-				if headInPlace {
-					return globalChange, nil
-				}
-				return needsOwnDaemon(ctx, jj, revisions.base, args.ignoreWorkingCopy, config)
-			}
-
 			localConfig, err := snapshotBuckLocalConfig(jj.repository)
 			if err != nil {
 				return err
@@ -239,12 +218,7 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 			cleanupContext := context.WithoutCancel(ctx)
 
 			var baseWorkspace *workspace
-			baseOwnDaemon := false
 			if !globalChange && baseDocument == nil {
-				baseOwnDaemon, err = baseNeedsOwnDaemon()
-				if err != nil {
-					return err
-				}
 				baseWorkspace, err = createWorkspace(ctx, jj, revisions.base, app.tempDir(), currentDir, localConfig)
 				if err != nil {
 					return err
@@ -268,10 +242,6 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 				headCheckout = headWorkspace.checkout
 			}
 
-			if headOwnDaemon {
-				logProgress(stderr, &args, "head's build configuration differs from the working copy's: its buck2 gets a daemon of its own")
-			}
-			headRunner := endpointRunner(app.runner, headOwnDaemon)
 			buckArgs := append([]string(nil), args.buckArgs...)
 			var baseSnapshot, headSnapshot snapshot
 			var plan universePlan
@@ -287,7 +257,7 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 				)
 				headSnapshot, plan, headAlone, analysisErr = collectHeadAlone(
 					ctx,
-					headRunner,
+					app.runner,
 					headCheckout,
 					args.buck,
 					buckArgs,
@@ -298,10 +268,7 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 					logProgress(stderr, &args, "the head graph alone cannot validate the universe; collecting the base graph too")
 					baseDocument = obtainBaseDocument(ctx, app.runner, &args, cache, jj.repository, revisions.base, config, stderr)
 					if baseDocument == nil {
-						baseOwnDaemon, analysisErr = baseNeedsOwnDaemon()
-						if analysisErr == nil {
-							baseWorkspace, analysisErr = createWorkspace(ctx, jj, revisions.base, app.tempDir(), currentDir, localConfig)
-						}
+						baseWorkspace, analysisErr = createWorkspace(ctx, jj, revisions.base, app.tempDir(), currentDir, localConfig)
 						if analysisErr == nil {
 							defer func() { _ = baseWorkspace.close(cleanupContext) }()
 						}
@@ -320,7 +287,7 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 				)
 				baseSnapshot, headSnapshot, plan, analysisErr = collectSnapshotPairFromDocument(
 					ctx,
-					headRunner,
+					app.runner,
 					baseDocument,
 					headCheckout,
 					args.buck,
@@ -329,9 +296,6 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 					config,
 				)
 			default:
-				if baseOwnDaemon {
-					logProgress(stderr, &args, "base's build configuration differs from the working copy's: its buck2 gets a daemon of its own")
-				}
 				logProgress(
 					stderr,
 					&args,
@@ -340,8 +304,8 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 				)
 				baseSnapshot, headSnapshot, plan, analysisErr = collectSnapshotPair(
 					ctx,
-					endpointRunner(app.runner, baseOwnDaemon),
-					headRunner,
+					app.runner,
+					app.runner,
 					baseWorkspace.checkout,
 					headCheckout,
 					args.buck,
@@ -401,11 +365,11 @@ func runApplication(ctx context.Context, app application, argv []string, stdout,
 					analysisErr = noteUnownedPaths(stderr, &baseSnapshot, &headSnapshot, changed, config)
 				}
 			}
-			if baseOwnDaemon && baseWorkspace != nil {
-				stopOwnDaemon(cleanupContext, app.runner, baseWorkspace.checkout, args.buck, stderr)
+			if baseWorkspace != nil {
+				stopCheckoutDaemon(cleanupContext, app.runner, baseWorkspace.checkout, args.buck, stderr)
 			}
-			if headOwnDaemon {
-				stopOwnDaemon(cleanupContext, app.runner, headWorkspace.checkout, args.buck, stderr)
+			if headWorkspace != nil {
+				stopCheckoutDaemon(cleanupContext, app.runner, headWorkspace.checkout, args.buck, stderr)
 			}
 			affected, err = finishWorkspacePair(
 				cleanupContext,
@@ -482,24 +446,15 @@ func runSnapshotCapture(
 		if err != nil {
 			return err
 		}
-		ownDaemon, err := needsOwnDaemon(ctx, jj, headCommit, args.ignoreWorkingCopy, config)
-		if err != nil {
-			return err
-		}
 		sweepWorkspaces(ctx, app, jj, args, stderr)
 		headWorkspace, err := createWorkspace(ctx, jj, headCommit, app.tempDir(), currentDir, localConfig)
 		if err != nil {
 			return err
 		}
 		cleanupContext := context.WithoutCancel(ctx)
-		if ownDaemon {
-			logProgress(stderr, args, "the build configuration at %s differs from the working copy's: its buck2 gets a daemon of its own", headCommit)
-		}
 		logProgress(stderr, args, "snapshotting the Buck graph at %s (%s)", headCommit, strings.Join(args.universe, " "))
-		collected, err = collectQuickSnapshot(ctx, endpointRunner(app.runner, ownDaemon), headWorkspace.checkout, args.buck, buckArgs, args.universe, config)
-		if ownDaemon {
-			stopOwnDaemon(cleanupContext, app.runner, headWorkspace.checkout, args.buck, stderr)
-		}
+		collected, err = collectQuickSnapshot(ctx, app.runner, headWorkspace.checkout, args.buck, buckArgs, args.universe, config)
+		stopCheckoutDaemon(cleanupContext, app.runner, headWorkspace.checkout, args.buck, stderr)
 		err = finishOneWorkspace(cleanupContext, headWorkspace, args.keepWorkspaces, err, "snapshot", stderr)
 		if err != nil {
 			return err

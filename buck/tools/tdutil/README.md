@@ -341,22 +341,16 @@ Cell-qualified Buck paths are mapped through `buck2 audit cell` separately in
 each workspace; the tool never assumes that stripping `cell//` yields a JJ
 path. Configuration changes select the whole requested head universe, and
 only the head graph is collected for them: neither a base snapshot nor a base
-workspace is needed. Skipping the base is also what lets such a diff run under
-a shared daemon (`BUCK2_DAEMON_GROUP`), which refuses a tenant whose daemon
-configuration differs from its own — as the base checkout's does when the diff
-changes `.bucksettings.toml`. The base is collected after all only when the
+workspace is needed. The base is collected after all only when the
 head alone cannot validate the universe: a pattern naming nothing at head may
 name a package or target the diff removed, which only the base can tell from a
 typo.
 
-Under a daemon group (`BUCK2_SHARE_DAEMON` with `BUCK2_DAEMON_GROUP`), the
-buck2 of every checkout joins the daemon serving the working copy. A
-materialized checkout whose global
-configuration differs from the working copy's — `jj diff` against `@` touches
-a global configuration path — would be refused by it, so its buck2 runs with
-`BUCK2_SHARE_DAEMON=false` and starts a daemon of its own, which tdutil stops
-before removing the checkout. The base of a head queried in place differs from
-the working copy by exactly the diff, so that case costs no extra `jj diff`.
+Buck2 decides which daemon serves a materialized checkout: the working copy's,
+if the checkout is configured alike and `[buck2] share_daemon` is on, or else
+one of its own. tdutil runs `buck2 kill` in each checkout before removing it,
+which stops that checkout's daemon, or a shared daemon's work for that checkout
+alone.
 
 Malformed JSON, bad revsets, and Buck graph errors all fail closed instead of
 returning an incomplete target set; see below.

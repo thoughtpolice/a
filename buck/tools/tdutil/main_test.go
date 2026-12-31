@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -176,7 +175,7 @@ func (runner *pipelineRunner) requireParallelCollection() {
 }
 
 func (runner *pipelineRunner) run(ctx context.Context, spec commandSpec) (processResult, error) {
-	recorded := commandSpec{path: spec.path, args: append([]string(nil), spec.args...), dir: spec.dir, env: append([]string(nil), spec.env...)}
+	recorded := commandSpec{path: spec.path, args: append([]string(nil), spec.args...), dir: spec.dir}
 	runner.mu.Lock()
 	runner.commands = append(runner.commands, recorded)
 	runner.mu.Unlock()
@@ -385,44 +384,36 @@ func argumentAfter(arguments []string, flag string) (string, bool) {
 	return "", false
 }
 
-// ranWithOwnDaemon reports whether a command ran with a buck2 daemon of its
-// own rather than the shared one.
-func ranWithOwnDaemon(command commandSpec) bool {
-	return slices.Contains(command.env, "BUCK2_SHARE_DAEMON=false")
-}
-
-// checkDaemons checks that every Buck query ran with a daemon of its own
-// exactly when its checkout is listed in own, and that each such daemon was
-// stopped once, after the checkout's queries and before any workspace was
-// forgotten.
-func checkDaemons(t *testing.T, commands []commandSpec, own ...string) {
+// checkDaemonsStopped checks that buck2 was stopped once in every materialized
+// checkout, after the checkout's queries and before any workspace was
+// forgotten, and nowhere else: never in the working copy.
+func checkDaemonsStopped(t *testing.T, commands []commandSpec) {
 	t.Helper()
 	stopped := map[string]int{}
 	for _, command := range commands {
 		switch {
+		case hasArgumentSequence(command.args, "workspace", "add"):
+			stopped[command.args[len(command.args)-1]] = 0
 		case hasArgumentSequence(command.args, "audit", "cell") || hasArgument(command.args, "targets"):
-			if got, want := ranWithOwnDaemon(command), slices.Contains(own, command.dir); got != want {
-				t.Fatalf("%q in %s: own daemon = %v, want %v", command.args, command.dir, got, want)
-			}
 			if stopped[command.dir] > 0 {
 				t.Fatalf("queried %s after stopping its daemon", command.dir)
 			}
 		case len(command.args) == 1 && command.args[0] == "kill":
-			if !slices.Contains(own, command.dir) || !ranWithOwnDaemon(command) {
-				t.Fatalf("stopped a daemon it should not have: %+v", command)
+			if _, materialized := stopped[command.dir]; !materialized {
+				t.Fatalf("stopped the daemon of %s, which is not a materialized checkout", command.dir)
 			}
 			stopped[command.dir]++
 		case hasArgumentSequence(command.args, "workspace", "forget"):
-			for _, dir := range own {
-				if stopped[dir] == 0 {
+			for dir, times := range stopped {
+				if times == 0 {
 					t.Fatalf("forgot a workspace before stopping the daemon of %s", dir)
 				}
 			}
 		}
 	}
-	for _, dir := range own {
-		if stopped[dir] != 1 {
-			t.Fatalf("daemon of %s stopped %d times, want once", dir, stopped[dir])
+	for dir, times := range stopped {
+		if times != 1 {
+			t.Fatalf("daemon of %s stopped %d times, want once", dir, times)
 		}
 	}
 }
@@ -681,20 +672,14 @@ func TestApplicationGlobalConfigurationChangeCollectsHeadAlone(t *testing.T) {
 			if adds != test.adds || forgets != test.adds || audits != 1 || targets != 1 {
 				t.Fatalf("lifecycle = adds %d, forgets %d, audits %d, targets %d", adds, forgets, audits, targets)
 			}
-			// Any workspace is the head's: the base is never materialized. A
-			// materialized head is configured unlike the working copy, as the
-			// diff says, so its buck2 gets a daemon of its own.
+			// Any workspace is the head's: the base is never materialized.
 			for _, command := range commands {
 				if hasArgumentSequence(command.args, "workspace", "add") &&
 					!hasArgumentSequence(command.args, "--revision", strings.Repeat("c", 40)) {
 					t.Fatalf("materialized a revision other than head: %q", command.args)
 				}
 			}
-			if test.adds == 0 {
-				checkDaemons(t, commands)
-			} else {
-				checkDaemons(t, commands, checkoutOf(t, commands, strings.Repeat("c", 40)))
-			}
+			checkDaemonsStopped(t, commands)
 			for _, root := range roots {
 				if _, err := os.Stat(root); !os.IsNotExist(err) {
 					t.Fatalf("workspace root retained: %s (err=%v)", root, err)
@@ -735,9 +720,7 @@ func TestApplicationGlobalConfigurationChangeFallsBackToTheBase(t *testing.T) {
 			t.Fatalf("materialized a revision other than base: %q", command.args)
 		}
 	}
-	// The diff changes the configuration and the head is the working copy,
-	// so the base is configured unlike the working copy.
-	checkDaemons(t, commands, checkoutOf(t, commands, strings.Repeat("a", 40)))
+	checkDaemonsStopped(t, commands)
 	for _, root := range roots {
 		if _, err := os.Stat(root); !os.IsNotExist(err) {
 			t.Fatalf("workspace root retained: %s (err=%v)", root, err)
@@ -745,77 +728,29 @@ func TestApplicationGlobalConfigurationChangeFallsBackToTheBase(t *testing.T) {
 	}
 }
 
-// checkoutOf returns where revision was materialized.
-func checkoutOf(t *testing.T, commands []commandSpec, revision string) string {
-	t.Helper()
-	for _, command := range commands {
-		if hasArgumentSequence(command.args, "workspace", "add") && hasArgumentSequence(command.args, "--revision", revision) {
-			return command.args[len(command.args)-1]
-		}
-	}
-	t.Fatalf("revision %s was not materialized", revision)
-	return ""
-}
-
-func TestApplicationCheckoutsConfiguredUnlikeTheWorkingCopyGetDaemonsOfTheirOwn(t *testing.T) {
-	const lib = `{"status":"modified","source":"src/lib.go","target":"src/lib.go"}` + "\n"
-	const settings = `{"status":"modified","source":".bucksettings.toml","target":".bucksettings.toml"}` + "\n"
-	base, head := strings.Repeat("a", 40), strings.Repeat("c", 40)
+func TestApplicationStopsTheDaemonOfEveryCheckoutItMaterializes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.json")
 	for _, test := range []struct {
 		name string
-		// What each endpoint's tree differs from the working copy by.
-		baseToWorkingCopy, headToWorkingCopy string
-		own                                  []string
+		args []string
+		adds int
 	}{
-		{name: "configured alike", baseToWorkingCopy: lib, headToWorkingCopy: lib},
-		{name: "head configured unlike", baseToWorkingCopy: lib, headToWorkingCopy: settings, own: []string{head}},
-		{name: "both configured unlike", baseToWorkingCopy: lib + settings, headToWorkingCopy: settings, own: []string{base, head}},
+		{name: "base", args: []string{"--from", "base"}, adds: 1},
+		{name: "base and head", args: []string{"--from", "base", "--to", "head"}, adds: 2},
+		{name: "snapshot capture", args: []string{"--snapshot-to", path, "--to", "head"}, adds: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app, runner, _ := pipelineApplicationFixture(t)
-			runner.diffFor = func(from, to string) []byte {
-				switch {
-				case from == base && to == head:
-					return []byte(lib)
-				case from == base:
-					return []byte(test.baseToWorkingCopy)
-				default:
-					return []byte(test.headToWorkingCopy)
-				}
-			}
-			var stdout bytes.Buffer
-			if err := runApplication(context.Background(), app, []string{"--from", "base", "--to", "head"}, &stdout, &bytes.Buffer{}); err != nil {
+			if err := runApplication(context.Background(), app, test.args, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
 			}
-			if got, want := stdout.String(), "depot//src:lib\n"; got != want {
-				t.Fatalf("stdout = %q, want %q", got, want)
+			commands, _, adds, forgets, _, _, _ := runner.snapshot()
+			if adds != test.adds || forgets != test.adds {
+				t.Fatalf("lifecycle = adds %d, forgets %d, want %d of each", adds, forgets, test.adds)
 			}
-			commands, _, adds, forgets, audits, targets, _ := runner.snapshot()
-			if adds != 2 || forgets != 2 || audits != 2 || targets != 2 {
-				t.Fatalf("lifecycle = adds %d, forgets %d, audits %d, targets %d", adds, forgets, audits, targets)
-			}
-			var own []string
-			for _, revision := range test.own {
-				own = append(own, checkoutOf(t, commands, revision))
-			}
-			checkDaemons(t, commands, own...)
+			checkDaemonsStopped(t, commands)
 		})
 	}
-}
-
-func TestApplicationSnapshotCaptureGivesARevisionConfiguredUnlikeTheWorkingCopyItsOwnDaemon(t *testing.T) {
-	app, runner, _ := pipelineApplicationFixture(t)
-	runner.diff = []byte(`{"status":"modified","source":".bucksettings.toml","target":".bucksettings.toml"}
-`)
-	path := filepath.Join(t.TempDir(), "snapshot.json")
-	if err := runApplication(context.Background(), app, []string{"--snapshot-to", path, "--to", "head"}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
-	}
-	commands, _, adds, forgets, _, _, _ := runner.snapshot()
-	if adds != 1 || forgets != 1 {
-		t.Fatalf("lifecycle = adds %d, forgets %d", adds, forgets)
-	}
-	checkDaemons(t, commands, checkoutOf(t, commands, strings.Repeat("c", 40)))
 }
 
 func TestApplicationQuickModeUsesOneWorkingCopyQueryAndNoWorkspaces(t *testing.T) {

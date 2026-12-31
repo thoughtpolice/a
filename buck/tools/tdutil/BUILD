@@ -118,9 +118,7 @@ shims.filegroup(
 
 # Runs the real buck2 against a synthetic project to pin the diagnostic text
 # the universe recognizers parse. Skips when buck2 is not reachable. The
-# project gets a daemon of its own, which the test stops, rather than
-# shims.shared_daemon_env: the shared daemon refuses its bare .buckconfig's
-# startup config.
+# project's bare .buckconfig gives it a daemon of its own, which the test stops.
 shims.go_test(
     name = "integration",
     srcs = SRCS + ["integration_test.go"],
