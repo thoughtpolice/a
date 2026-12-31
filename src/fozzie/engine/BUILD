@@ -132,7 +132,10 @@ depot.cxx_binary(
     ],
     link_style = "static",
     linker_flags = TARGET_LINKER_FLAGS,
-    deps = ["root//src/fozzie/runtime:runtime"],
+    deps = [
+        "root//src/fozzie/runtime:runtime",
+        ":no-core-dump",
+    ],
 )
 
 depot.cxx_binary(
@@ -426,6 +429,7 @@ cxx_fuzz_binary(
     jobs = 1,
     runs = 1,
     sanitizer = "address",
+    deps = [":no-core-dump"],
 )
 
 depot.command_test(
