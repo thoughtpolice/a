@@ -626,7 +626,25 @@ impl StderrCapture {
     }
 
     fn snapshot(&self) -> Vec<u8> {
-        self.state.lock().unwrap().buffer.snapshot()
+        let mut state = self.state.lock().unwrap();
+        let mut chunk = [0_u8; 8192];
+        let mut drained = 0_usize;
+        loop {
+            match state.pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(amount) => {
+                    state.buffer.append(&chunk[..amount]);
+                    drained = drained.saturating_add(amount);
+                    if drained >= STDERR_CAPACITY {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
+        state.buffer.snapshot()
     }
 
     fn finish(&mut self) {
