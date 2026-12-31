@@ -88,7 +88,7 @@ fn swap(trees: &mut Vec<Tree>, a: &Path, b: &Path) {
 }
 
 /// Picks a node with a node inside it, and replaces that inner node with
-/// the outer one nested up to 1023 times: `f(x)` becomes `f(f(f(x)))`.
+/// the outer one nested within `MAX_DEPTH`: `f(x)` becomes `f(f(f(x)))`.
 fn stutter<S: Source>(source: &mut S, trees: &mut Vec<Tree>, nodes: &[Path]) -> bool {
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     source.shuffle(&mut order);

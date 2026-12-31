@@ -110,7 +110,7 @@ fn below_big<S: Source>(source: &mut S, bound: &BigUint) -> BigUint {
 /// The arbitrary-precision form of [`Source::log`]: a value below `2^bits`,
 /// log-scaled.
 fn log_big<S: Source>(source: &mut S, bits: u32) -> BigUint {
-    match source.below(bits as usize) as u32 {
+    match source.below(bits as usize + 1) as u32 {
         0 => BigUint::ZERO,
         width => {
             let base = BigUint::from(1u32) << (width - 1);
@@ -176,5 +176,7 @@ mod tests {
             assert!(below_big(&mut rng, &bound) < bound);
             assert!(log_big(&mut rng, 128) < BigUint::from(1u32) << 128);
         }
+        let mut script = crate::source::Script::new(&[10, 511]);
+        assert_eq!(log_big(&mut script, 10), BigUint::from(1023u32));
     }
 }

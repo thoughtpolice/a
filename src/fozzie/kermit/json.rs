@@ -46,7 +46,7 @@ const AWKWARD: &[&[u8]] = &[
 ];
 
 /// The deepest nesting and longest string `jv` makes: 64 KiB.
-const MAX_LOG_SIZE: u32 = 17;
+const MAX_LOG_SIZE: u32 = 16;
 
 /// Replaces one JSON-ish value. Scores rise on blocks that start like
 /// JSON, and fall on other text whose numbers and words look like values.

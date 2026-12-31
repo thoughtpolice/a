@@ -38,7 +38,7 @@ pub trait Source {
     /// `bits`, then a value with exactly that many bits, so small values are
     /// as likely as large orders of magnitude. `bits` must be at most 64.
     fn log(&mut self, bits: u32) -> usize {
-        match self.below(bits as usize) {
+        match self.below(bits as usize + 1) {
             0 => 0,
             width => {
                 let base = 1_usize << (width - 1);
@@ -159,6 +159,8 @@ mod tests {
             let (a, b) = rng.two_of(3);
             assert!(a != b && a < 3 && b < 3);
         }
+        assert_eq!(Script::new(&[10, 0]).log(10), 512);
+        assert_eq!(Script::new(&[10, 511]).log(10), 1023);
         assert_eq!(rng.range(5, 5), 5);
         assert_eq!(rng.below(0), 0);
     }
