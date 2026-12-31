@@ -225,8 +225,8 @@ DEVTOOLS = {
 # latches module loading off before anything could load one.
 CONTAINERS = {
     "cni-plugins": ("1.10.0-r2", "0f9ded6af632a2ccb7fbc10e5f8aa9e11172893f8a0f5e7d45bb300d00b4387f"),
-    "containerd-2": ("2.4.4-r0", "bbe08bf88d9f952e55766c6a79e3f0cd46f00ce1756fa6d1241666282f591d7b"),
-    "ctr-2": ("2.4.4-r0", "d72fe442323f412b502e4bbff17e7289b761803b25968ce59da8fc2c766bd398"),
+    "containerd-2": ("2.4.4-r1", "1c2c2a5a675a2dd90a564e4bb3b6343e963b57ea84c00a834f6d12e8705fde48"),
+    "ctr-2": ("2.4.4-r1", "7183d44629dbb15ca45cca709de7a57f56009c0cfb4b6f450d32b24d58e09f2c"),
     "iptables": ("1.8.13-r7", "eaf9d78a885111c3b029f396ae0647e64220624c317f61c5467ebe22075e1006"),
     "libmnl": ("1.0.5-r11", "e319a17b331f9711df62793716ac4059c0f852ef007176888edf857f4f174d26"),
     "libnftnl": ("1.3.2-r4", "cd265f14472ea2337076db059ffed9b2f054f2816982c9dd831dbeba4e59f825"),
