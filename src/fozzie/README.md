@@ -198,7 +198,11 @@ the [`json-fuzz` example](examples/rust/json_fuzz.rs), in a release build,
 
 For a durable campaign, give `buck2 run` a work directory. External seeds are
 imported into its content-addressed corpus, so it is self-contained afterward;
-existing interesting inputs are loaded automatically on the next invocation:
+existing interesting inputs are loaded automatically on the next invocation.
+Newly discovered inputs start with a scheduling boost that decays as they are
+selected, so fresh paths are explored before the old corpus dominates.
+Publishing a novel input happens outside the corpus lock, keeping workers from
+blocking on another worker's fsync:
 
 ```console
 buck2 run //path/to:parser-fuzz -- --workdir /var/tmp/parser-fuzz

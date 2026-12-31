@@ -11,6 +11,7 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct Corpus {
     entries: Vec<Arc<Vec<u8>>>,
+    weights: Vec<u32>,
     hashes: HashSet<String>,
     output: PathBuf,
     max_input: usize,
@@ -22,6 +23,7 @@ impl Corpus {
             .with_context(|| format!("creating corpus directory {}", output.display()))?;
         let mut corpus = Self {
             entries: Vec::new(),
+            weights: Vec::new(),
             hashes: HashSet::new(),
             output,
             max_input,
@@ -66,8 +68,36 @@ impl Corpus {
         Arc::clone(&self.entries[index % self.entries.len()])
     }
 
-    pub fn snapshot_pair(&self, first: usize, second: usize) -> (Arc<Vec<u8>>, Arc<Vec<u8>>) {
-        (self.get(first), self.get(second))
+    pub fn total_weight(&self) -> usize {
+        self.weights.iter().map(|weight| *weight as usize).sum()
+    }
+
+    /// Maps a draw in `0..total_weight()` to a corpus index.
+    pub fn choose_weighted(&self, draw: usize) -> usize {
+        let mut remaining = draw;
+        for (index, weight) in self.weights.iter().enumerate() {
+            let weight = *weight as usize;
+            if remaining < weight {
+                return index;
+            }
+            remaining -= weight;
+        }
+        self.entries.len() - 1
+    }
+
+    /// Halves a selected entry's capacity; newly discovered inputs start
+    /// with a boost so they get explored before the old corpus dominates.
+    pub fn decay(&mut self, index: usize) {
+        let index = index % self.weights.len();
+        self.weights[index] = (self.weights[index] / 2).max(1);
+    }
+
+    pub fn contains(&self, input: &[u8]) -> bool {
+        self.hashes.contains(&digest(input))
+    }
+
+    pub fn output_path(&self, input: &[u8]) -> PathBuf {
+        self.output.join(digest(input))
     }
 
     pub fn all(&self) -> Vec<Arc<Vec<u8>>> {
@@ -78,7 +108,24 @@ impl Corpus {
         if input.len() > self.max_input {
             return Ok(false);
         }
-        self.insert_persisted(input)
+        let hash = digest(&input);
+        if self.hashes.contains(&hash) {
+            return Ok(false);
+        }
+        persist_new(&self.output.join(&hash), &input)?;
+        Ok(self.insert_interesting_loaded(input))
+    }
+
+    /// Inserts an input whose content-addressed file has already been
+    /// published. Returns false when another worker won the race.
+    pub fn insert_interesting_loaded(&mut self, input: Vec<u8>) -> bool {
+        let hash = digest(&input);
+        if !self.hashes.insert(hash) {
+            return false;
+        }
+        self.entries.push(Arc::new(input));
+        self.weights.push(16);
+        true
     }
 
     fn insert_persisted(&mut self, input: Vec<u8>) -> Result<bool> {
@@ -97,6 +144,7 @@ impl Corpus {
             return false;
         }
         self.entries.push(Arc::new(input));
+        self.weights.push(1);
         true
     }
 }
@@ -269,6 +317,19 @@ fn collect_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weighted_selection_boosts_new_entries_and_decays() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut corpus = Corpus::load(&[], directory.path().join("corpus"), 8).unwrap();
+        assert!(corpus.add_interesting(b"new".to_vec()).unwrap());
+        assert_eq!(corpus.total_weight(), 17);
+        assert_eq!(corpus.choose_weighted(0), 0);
+        assert_eq!(corpus.choose_weighted(1), 1);
+        assert_eq!(corpus.choose_weighted(16), 1);
+        corpus.decay(1);
+        assert_eq!(corpus.total_weight(), 9);
+    }
 
     #[test]
     fn deduplicates_and_persists_interesting_inputs() {

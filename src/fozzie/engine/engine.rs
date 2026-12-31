@@ -377,8 +377,12 @@ fn worker_loop(
         };
         stats.executions.fetch_add(1, Ordering::Relaxed);
         let (base, splice) = {
-            let corpus = shared.corpus.lock().unwrap();
-            corpus.snapshot_pair(rng.below(corpus.len()), rng.below(corpus.len()))
+            let mut corpus = shared.corpus.lock().unwrap();
+            let first = corpus.choose_weighted(rng.below(corpus.total_weight()));
+            let second = corpus.choose_weighted(rng.below(corpus.total_weight()));
+            corpus.decay(first);
+            corpus.decay(second);
+            (corpus.get(first), corpus.get(second))
         };
         let (input, applied) = {
             let dictionary = shared.dictionary.read().unwrap();
@@ -537,14 +541,23 @@ fn absorb_observation(
     let novel = new_features != 0;
     if novel {
         shared.last_interesting_ms.set(shared.elapsed_ms());
-        if persist
-            && shared
-                .corpus
-                .lock()
-                .unwrap()
-                .add_interesting(input.to_vec())?
-        {
-            shared.interesting.fetch_add(1, Ordering::Relaxed);
+        if persist {
+            let input = input.to_vec();
+            let destination = {
+                let corpus = shared.corpus.lock().unwrap();
+                (!corpus.contains(&input)).then(|| corpus.output_path(&input))
+            };
+            if let Some(destination) = destination {
+                crate::corpus::persist_new(&destination, &input)?;
+                if shared
+                    .corpus
+                    .lock()
+                    .unwrap()
+                    .insert_interesting_loaded(input)
+                {
+                    shared.interesting.fetch_add(1, Ordering::Relaxed);
+                }
+            }
         }
     }
 
