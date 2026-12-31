@@ -64,6 +64,12 @@ def _fuzz_command(ctx: AnalysisContext, target) -> cmd_args:
     command.add("--jobs", str(ctx.attrs.jobs))
     command.add("--sanitizer", ctx.attrs.sanitizer)
     command.add("--executor", ctx.attrs.executor)
+    command.add("--startup-timeout-ms", str(ctx.attrs.startup_timeout_ms))
+    command.add("--max-rss-mb", str(ctx.attrs.max_rss_mb))
+    command.add("--malloc-fill-mb", str(ctx.attrs.malloc_fill_mb))
+    command.add("--stability-runs", str(ctx.attrs.stability_runs))
+    if ctx.attrs.leak_check:
+        command.add("--leak-check")
     for source in ctx.attrs.corpus:
         command.add("--corpus", source)
     for source in ctx.attrs.dictionaries:
@@ -83,8 +89,18 @@ def _fozzie_fuzz_binary_impl(ctx: AnalysisContext) -> list[Provider]:
     _check_nonnegative("runs", ctx.attrs.runs)
     _check_nonnegative("jobs", ctx.attrs.jobs)
     _check_nonnegative("test_seed", ctx.attrs.test_seed)
+    _check_nonnegative("max_rss_mb", ctx.attrs.max_rss_mb)
+    _check_nonnegative("malloc_fill_mb", ctx.attrs.malloc_fill_mb)
     if ctx.attrs.timeout_ms <= 0:
         fail("timeout_ms must be positive, got {}".format(ctx.attrs.timeout_ms))
+    if ctx.attrs.startup_timeout_ms <= 0:
+        fail("startup_timeout_ms must be positive, got {}".format(ctx.attrs.startup_timeout_ms))
+    if ctx.attrs.stability_runs < 1 or ctx.attrs.stability_runs > 10:
+        fail("stability_runs must be between 1 and 10, got {}".format(ctx.attrs.stability_runs))
+    if ctx.attrs.leak_check and ctx.attrs.sanitizer != "address":
+        fail("leak_check requires sanitizer = \"address\"")
+    if ctx.attrs.leak_check and ctx.attrs.executor == "persistent":
+        fail("leak_check requires executor = \"auto\" or \"fresh\"")
     if ctx.attrs.max_input <= 0:
         fail("max_input must be positive, got {}".format(ctx.attrs.max_input))
     if ctx.attrs.feature_capacity <= 0:
@@ -155,6 +171,11 @@ _fozzie_fuzz_binary = rule(
         "feature_capacity": attrs.int(default = 65536),
         "jobs": attrs.int(default = 0),
         "max_input": attrs.int(default = 65536),
+        "max_rss_mb": attrs.int(default = 0),
+        "malloc_fill_mb": attrs.int(default = 1024),
+        "startup_timeout_ms": attrs.int(default = 10000),
+        "stability_runs": attrs.int(default = 2),
+        "leak_check": attrs.bool(default = False),
         # Files the harness asks for by name. They belong to the wrapper, not
         # the target, so they are built without instrumentation; the engine
         # hands the target their absolute paths.
@@ -222,6 +243,11 @@ def _declare_wrapper(
         jobs: int,
         sanitizer: str,
         executor: str,
+        startup_timeout_ms: int,
+        max_rss_mb: int,
+        malloc_fill_mb: int,
+        leak_check: bool,
+        stability_runs: int,
         test_seed: int,
         visibility,
         target_compatible_with):
@@ -240,6 +266,11 @@ def _declare_wrapper(
         "jobs": jobs,
         "sanitizer": sanitizer,
         "executor": executor,
+        "startup_timeout_ms": startup_timeout_ms,
+        "max_rss_mb": max_rss_mb,
+        "malloc_fill_mb": malloc_fill_mb,
+        "leak_check": leak_check,
+        "stability_runs": stability_runs,
         "test_seed": test_seed,
         "target_compatible_with": target_compatible_with,
     }
@@ -263,6 +294,11 @@ def cxx_fuzz_binary(
         jobs: int = 0,
         sanitizer: str = "address",
         executor: str = "auto",
+        startup_timeout_ms: int = 10000,
+        max_rss_mb: int = 0,
+        malloc_fill_mb: int = 1024,
+        leak_check: bool = False,
+        stability_runs: int = 2,
         test_seed: int = 0xF0221E,
         visibility = None,
         **binary_kwargs):
@@ -301,6 +337,11 @@ def cxx_fuzz_binary(
         jobs = jobs,
         sanitizer = sanitizer,
         executor = executor,
+        startup_timeout_ms = startup_timeout_ms,
+        max_rss_mb = max_rss_mb,
+        malloc_fill_mb = malloc_fill_mb,
+        leak_check = leak_check,
+        stability_runs = stability_runs,
         test_seed = test_seed,
         visibility = visibility,
         target_compatible_with = target_compatible_with,
@@ -322,6 +363,11 @@ def rust_fuzz_binary(
         jobs: int = 0,
         sanitizer: str = "none",
         executor: str = "auto",
+        startup_timeout_ms: int = 10000,
+        max_rss_mb: int = 0,
+        malloc_fill_mb: int = 1024,
+        leak_check: bool = False,
+        stability_runs: int = 2,
         test_seed: int = 0xF0221E,
         visibility = None,
         **binary_kwargs):
@@ -359,6 +405,11 @@ def rust_fuzz_binary(
         jobs = jobs,
         sanitizer = sanitizer,
         executor = executor,
+        startup_timeout_ms = startup_timeout_ms,
+        max_rss_mb = max_rss_mb,
+        malloc_fill_mb = malloc_fill_mb,
+        leak_check = leak_check,
+        stability_runs = stability_runs,
         test_seed = test_seed,
         visibility = visibility,
         target_compatible_with = target_compatible_with,

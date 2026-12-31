@@ -230,6 +230,7 @@ fn kind_label(kind: FindingKind) -> &'static str {
     match kind {
         FindingKind::Crash => "crash",
         FindingKind::Hang => "hang",
+        FindingKind::MemoryLimit => "memory",
         FindingKind::NonzeroHarness => "nonzero",
         FindingKind::Exit => "exit",
     }
@@ -240,6 +241,7 @@ fn code_label(record: &crate::status::FindingRecord) -> String {
         (FindingKind::Crash, Some(signal)) => format!("signal {signal}"),
         (FindingKind::Exit, Some(code)) => format!("exit {code}"),
         (FindingKind::NonzeroHarness, Some(code)) => format!("returned {code}"),
+        (FindingKind::MemoryLimit, Some(limit)) => format!("RSS limit {limit} MiB"),
         (FindingKind::Hang, _) => "timeout".into(),
         (_, None) => String::new(),
     }

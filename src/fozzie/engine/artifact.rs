@@ -162,6 +162,10 @@ pub fn replay_options(metadata: &Path) -> Result<ReplayOptions> {
             cmp_capacity: manifest.cmp_capacity,
             sanitizer: document.sanitizer,
             executor: crate::cli::ExecutorMode::Auto,
+            startup_timeout_ms: 10_000,
+            max_rss_mb: 0,
+            malloc_fill_mb: 1024,
+            leak_check: false,
         },
         input: None,
         base64: Some(manifest.input_base64),
@@ -386,6 +390,7 @@ fn kind_name(kind: &FindingKind) -> &'static str {
     match kind {
         FindingKind::Crash => "crash",
         FindingKind::Hang => "hang",
+        FindingKind::MemoryLimit => "memory_limit",
         FindingKind::NonzeroHarness => "nonzero",
         FindingKind::Exit => "exit",
     }
@@ -460,6 +465,11 @@ mod tests {
             feature_capacity: 123,
             cmp_capacity: 45,
             sanitizer: "none".to_owned(),
+            startup_timeout: Duration::from_secs(10),
+            max_rss_mb: 0,
+            max_rss_bytes: 0,
+            malloc_fill_bytes: 1024 * 1024,
+            leak_check: false,
         };
         let sink = ArtifactSink::new(directory.path(), &config, None, 7, "none".into()).unwrap();
         let finding = Finding {
@@ -495,6 +505,11 @@ mod tests {
             feature_capacity: 123,
             cmp_capacity: 45,
             sanitizer: "none".to_owned(),
+            startup_timeout: Duration::from_secs(10),
+            max_rss_mb: 0,
+            max_rss_bytes: 0,
+            malloc_fill_bytes: 1024 * 1024,
+            leak_check: false,
         };
         let sink = ArtifactSink::new(
             directory.path(),

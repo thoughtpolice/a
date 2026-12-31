@@ -90,6 +90,22 @@ pub struct TargetOptions {
     /// Target process reuse strategy: auto, persistent, or fresh per input.
     #[arg(long, value_enum, default_value_t = ExecutorMode::Auto, overrides_with = "executor")]
     pub executor: ExecutorMode,
+
+    /// Milliseconds allowed for a target to connect and send Hello.
+    #[arg(long, default_value_t = 10_000, overrides_with = "startup_timeout_ms")]
+    pub startup_timeout_ms: u64,
+
+    /// Maximum resident memory per target process in MiB; zero disables the limit.
+    #[arg(long, default_value_t = 0, overrides_with = "max_rss_mb")]
+    pub max_rss_mb: u64,
+
+    /// Size of each freshly allocated heap fill in MiB (ASan profiles).
+    #[arg(long, default_value_t = 1024, overrides_with = "malloc_fill_mb")]
+    pub malloc_fill_mb: u64,
+
+    /// Run leak checking in fresh processes (requires the address profile).
+    #[arg(long)]
+    pub leak_check: bool,
 }
 
 #[derive(Debug, Args)]
@@ -139,6 +155,10 @@ pub struct FuzzOptions {
     #[arg(long, default_value_t = 0xF022_1E_u64, overrides_with = "seed")]
     pub seed: u64,
 
+    /// Observations per input used to classify coverage stability (1-10).
+    #[arg(long, default_value_t = 2, overrides_with = "stability_runs")]
+    pub stability_runs: u32,
+
     /// Buck label recorded in finding metadata.
     #[arg(long, overrides_with = "target_label")]
     pub target_label: Option<String>,
@@ -169,7 +189,7 @@ pub struct ReplayOptions {
     #[arg(
         long,
         requires = "expect_finding",
-        value_parser = ["crash", "hang", "nonzero_harness", "exit"]
+        value_parser = ["crash", "hang", "memory_limit", "nonzero_harness", "exit"]
     )]
     pub expect_kind: Option<String>,
 
@@ -181,7 +201,7 @@ pub struct ReplayOptions {
     #[arg(
         long,
         requires = "expect_finding",
-        value_parser = ["address", "memory", "thread", "undefined-behavior"]
+        value_parser = ["address", "memory", "thread", "undefined-behavior", "leak"]
     )]
     pub expect_sanitizer: Option<String>,
 

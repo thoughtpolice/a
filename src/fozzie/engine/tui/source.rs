@@ -248,6 +248,11 @@ mod tests {
             feature_capacity: 123,
             cmp_capacity: 45,
             sanitizer: "none".to_owned(),
+            startup_timeout: Duration::from_secs(10),
+            max_rss_mb: 0,
+            max_rss_bytes: 0,
+            malloc_fill_bytes: 1024 * 1024,
+            leak_check: false,
         };
         ArtifactSink::new(workdir, &config, None, 7, "none".into()).unwrap()
     }

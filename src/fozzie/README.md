@@ -313,7 +313,7 @@ that keeps the finding, and replaces letters with `a` or `A` and binary
 bytes with zero. A width overflow found in `height=480\nwidth=640000\n`
 minimizes to `width=65536`, where deleting bytes alone stops at
 `width=640000`. The structural passes cost a few runs per line, node and
-byte, and up to 64 per number, so `--bytes-only` skips them.
+byte, and up to 65 per number, so `--bytes-only` skips them.
 
 ## Compiler and semantic fuzzing
 
@@ -390,3 +390,12 @@ between two runs, then switches the campaign to one fresh process per input.
 `--executor persistent` keeps the old behavior, while `--executor fresh`
 always starts a clean target process. The same choices are available as the
 `executor` attribute on the Buck fuzz rules.
+
+`--stability-runs` sets how many observations classify a seed or novel input
+(default 2; 1 disables repeated checks for deterministic targets). Resource
+guardrails are opt-in: `--max-rss-mb` caps resident memory per target (with
+an ASan hard limit or a coverage-only address-space limit plus a controller
+check and worker recycling), `--startup-timeout-ms` bounds connection and
+Hello, and `--malloc-fill-mb` tunes ASan's allocation fill size. With
+`--leak-check` and the address profile, each input runs in a fresh process,
+which is then stopped cleanly so LeakSanitizer can report at exit.

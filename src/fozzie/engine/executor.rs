@@ -25,7 +25,6 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(100);
 /// How long a target that has begun a sanitizer report past its deadline may
 /// take to finish dying. Symbolizing the report can take seconds, notably
@@ -33,15 +32,13 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(100);
 const SANITIZER_REPORT_GRACE: Duration = Duration::from_secs(10);
 const STDERR_CAPACITY: usize = 1024 * 1024;
 const MAX_COUNTER_COUNT: u64 = u64::MAX >> 3;
-/// ASan checks worth their cost that its defaults leave out, which
-/// `ASAN_OPTIONS` can still override. Use after return finds pointers to
-/// dead stack frames, and filling every new allocation, not only its first
-/// 4 KiB, makes reads of uninitialized heap memory stand out and keeps one
-/// run's leftovers from reaching the next.
-const ASAN_DEFAULT_OPTIONS: &str =
-    "detect_stack_use_after_return=1:max_malloc_fill_size=1073741824";
-const ASAN_REQUIRED_OPTIONS: &str = "abort_on_error=1:disable_coredump=0:symbolize=1:allow_addr2line=1:detect_leaks=0:allow_user_poisoning=1";
+/// ASan checks worth their cost that its defaults leave out. Use after
+/// return finds pointers to dead stack frames; filling allocations makes
+/// reads of uninitialized heap memory stand out.
+const ASAN_REQUIRED_OPTIONS: &str =
+    "abort_on_error=1:disable_coredump=1:symbolize=1:allow_addr2line=1:allow_user_poisoning=1";
 const UBSAN_REQUIRED_OPTIONS: &str = "abort_on_error=1:halt_on_error=1:print_stacktrace=1";
+const LEAK_CHECK_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub struct ExecutorConfig {
@@ -58,6 +55,11 @@ pub struct ExecutorConfig {
     pub cmp_capacity: usize,
     /// Instrumentation profile of the target, `none` or `address`.
     pub sanitizer: String,
+    pub startup_timeout: Duration,
+    pub max_rss_mb: u64,
+    pub max_rss_bytes: u64,
+    pub malloc_fill_bytes: u64,
+    pub leak_check: bool,
 }
 
 impl ExecutorConfig {
@@ -65,8 +67,28 @@ impl ExecutorConfig {
         ensure!(options.max_input > 0, "--max-input must be nonzero");
         ensure!(options.timeout_ms > 0, "--timeout-ms must be nonzero");
         ensure!(
+            options.startup_timeout_ms > 0,
+            "--startup-timeout-ms must be nonzero"
+        );
+        ensure!(
             options.feature_capacity > 0,
             "--feature-capacity must be nonzero"
+        );
+        let max_rss_bytes = options
+            .max_rss_mb
+            .checked_mul(1024 * 1024)
+            .context("--max-rss-mb is too large")?;
+        let malloc_fill_bytes = options
+            .malloc_fill_mb
+            .checked_mul(1024 * 1024)
+            .context("--malloc-fill-mb is too large")?;
+        ensure!(
+            !options.leak_check || options.sanitizer == "address",
+            "--leak-check requires --sanitizer address"
+        );
+        ensure!(
+            !options.leak_check || options.executor != ExecutorMode::Persistent,
+            "--leak-check requires a fresh or auto executor"
         );
         let target = fs::canonicalize(&options.target)
             .with_context(|| format!("resolving target {}", options.target.display()))?;
@@ -89,6 +111,11 @@ impl ExecutorConfig {
             feature_capacity: options.feature_capacity,
             cmp_capacity: options.cmp_capacity,
             sanitizer: options.sanitizer.clone(),
+            startup_timeout: Duration::from_millis(options.startup_timeout_ms),
+            max_rss_mb: options.max_rss_mb,
+            max_rss_bytes,
+            malloc_fill_bytes,
+            leak_check: options.leak_check,
         })
     }
 }
@@ -110,6 +137,7 @@ pub struct Observation {
 pub enum FindingKind {
     Crash,
     Hang,
+    MemoryLimit,
     NonzeroHarness,
     Exit,
 }
@@ -167,7 +195,7 @@ impl PersistentExecutor {
     pub fn new(config: ExecutorConfig, worker_root: PathBuf) -> Result<Self> {
         fs::create_dir_all(&worker_root)
             .with_context(|| format!("creating worker directory {}", worker_root.display()))?;
-        let fresh = config.executor == ExecutorMode::Fresh;
+        let fresh = config.executor == ExecutorMode::Fresh || config.leak_check;
         Ok(Self {
             config,
             worker_root,
@@ -304,6 +332,21 @@ impl PersistentExecutor {
             )));
         }
 
+        if self.config.max_rss_mb != 0
+            && let Some(rss) = session.rss_bytes()
+            && rss > self.config.max_rss_bytes
+        {
+            let limit = self.config.max_rss_mb;
+            let mut session = self.session.take().expect("limited run has a session");
+            let (_, stderr) = session.terminate();
+            return Ok(Execution::Finding(Finding::new(
+                FindingKind::MemoryLimit,
+                Some(limit.min(i32::MAX as u64) as i32),
+                format!("target RSS {rss} bytes exceeded {limit} MiB"),
+                stderr,
+            )));
+        }
+
         let features = session.shm.read_features(done.feature_count)?;
         validate_feature_ids(&features, session.counter_count)?;
         let comparisons = if self.collect_comparisons {
@@ -311,6 +354,21 @@ impl PersistentExecutor {
         } else {
             Vec::new()
         };
+        let rss_after = session.rss_bytes();
+        if self.config.leak_check {
+            let session = self.session.take().expect("leak-checked run has a session");
+            let (status, stderr) = session.shutdown_clean(LEAK_CHECK_GRACE);
+            match status {
+                Some(status) if status.success() && sanitizer_signature(&stderr).is_none() => {}
+                Some(status) => return Ok(classify_exit(status, stderr)),
+                None => bail!("target did not exit cleanly during leak checking"),
+            }
+        } else if self.config.max_rss_mb != 0
+            && !self.fresh
+            && rss_after.is_some_and(|rss| rss > self.config.max_rss_bytes / 4 * 3)
+        {
+            self.session.take();
+        }
         Ok(Execution::Ok(Observation {
             features,
             comparisons,
@@ -429,6 +487,7 @@ fn sanitizer_signature(stderr: &[u8]) -> Option<String> {
             "undefined-behavior",
             "SUMMARY: UndefinedBehaviorSanitizer: ",
         ),
+        ("leak", "SUMMARY: LeakSanitizer: "),
     ] {
         if let Some(summary) = text.lines().find_map(|line| line.strip_prefix(marker)) {
             return Some(format!("{name}:{}", stable_sanitizer_summary(summary)));
@@ -438,6 +497,7 @@ fn sanitizer_signature(stderr: &[u8]) -> Option<String> {
         ("address", "ERROR: AddressSanitizer: "),
         ("memory", "WARNING: MemorySanitizer: "),
         ("thread", "WARNING: ThreadSanitizer: "),
+        ("leak", "ERROR: LeakSanitizer: "),
     ] {
         if let Some(rest) = text.split_once(marker).map(|(_, rest)| rest) {
             let class = rest.split_whitespace().next().unwrap_or("unknown");
@@ -772,6 +832,18 @@ impl Session {
         let mut command = Command::new(&config.target);
         let asan_options = std::env::var_os("ASAN_OPTIONS");
         let ubsan_options = std::env::var_os("UBSAN_OPTIONS");
+        let asan_default = format!(
+            "detect_stack_use_after_return=1:detect_leaks={}:max_malloc_fill_size={}",
+            usize::from(config.leak_check),
+            config.malloc_fill_bytes
+        );
+        let mut asan_required = String::from(ASAN_REQUIRED_OPTIONS);
+        if config.leak_check {
+            asan_required.push_str(":detect_leaks=1");
+        }
+        if config.max_rss_mb != 0 {
+            asan_required.push_str(&format!(":hard_rss_limit_mb={}", config.max_rss_mb));
+        }
         command
             .args(config.resources.iter().map(|(name, path)| {
                 let mut argument = std::ffi::OsString::from(format!("--fozzie-resource={name}="));
@@ -788,11 +860,7 @@ impl Session {
             )
             .env(
                 "ASAN_OPTIONS",
-                runtime_options(
-                    ASAN_DEFAULT_OPTIONS,
-                    asan_options.as_deref(),
-                    ASAN_REQUIRED_OPTIONS,
-                ),
+                runtime_options(&asan_default, asan_options.as_deref(), &asan_required),
             )
             .env(
                 "UBSAN_OPTIONS",
@@ -809,6 +877,9 @@ impl Session {
             command.env("MallocNanoZone", "0");
         }
         request_parent_death_signal(&mut command);
+        if config.sanitizer != "address" && config.max_rss_bytes != 0 {
+            request_memory_rlimit(&mut command, config.max_rss_bytes);
+        }
         let child = command
             .spawn()
             .with_context(|| format!("starting target {}", config.target.display()))?;
@@ -822,7 +893,9 @@ impl Session {
             .context("target stderr pipe was not created")?;
         let mut stderr = StderrCapture::spawn(child_stderr)?;
 
-        let deadline = Instant::now() + STARTUP_TIMEOUT;
+        let deadline = Instant::now()
+            .checked_add(config.startup_timeout)
+            .context("startup timeout exceeds the monotonic clock range")?;
         let socket = loop {
             interrupt::check()?;
             match listener.accept() {
@@ -845,8 +918,8 @@ impl Session {
                         kill_process_group(child.get_mut());
                         stderr.finish();
                         bail!(
-                            "target did not connect within {} seconds",
-                            STARTUP_TIMEOUT.as_secs()
+                            "target did not connect within {} ms",
+                            config.startup_timeout.as_millis()
                         );
                     }
                     thread::sleep(Duration::from_millis(2));
@@ -877,8 +950,8 @@ impl Session {
             }
             TransferOutcome::TimedOut => {
                 bail!(
-                    "target did not send Hello within {} seconds",
-                    STARTUP_TIMEOUT.as_secs()
+                    "target did not send Hello within {} ms",
+                    config.startup_timeout.as_millis()
                 );
             }
         };
@@ -1074,6 +1147,65 @@ impl Session {
             .as_mut()
             .expect("live session has child")
             .try_wait()
+    }
+
+    fn rss_bytes(&self) -> Option<u64> {
+        let pid = self.child.as_ref()?.id();
+        #[cfg(target_os = "linux")]
+        {
+            let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("VmRSS:") {
+                    let kib = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+                    return kib.checked_mul(1024);
+                }
+            }
+            None
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let output = Command::new("ps")
+                .args(["-o", "rss=", "-p", &pid.to_string()])
+                .output()
+                .ok()?;
+            let kib = String::from_utf8(output.stdout)
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()?;
+            kib.checked_mul(1024)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = pid;
+            None
+        }
+    }
+
+    /// Sends Stop and waits for the runtime to exit normally, so sanitizer
+    /// exit checks such as LeakSanitizer can report before terminating it.
+    fn shutdown_clean(mut self, grace: Duration) -> (Option<ExitStatus>, Vec<u8>) {
+        let _ = StopFrame::default().write_to(&mut self.socket);
+        let deadline = Instant::now() + grace;
+        let status = if let Some(child) = self.child.as_mut() {
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Some(status),
+                    Ok(None) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    _ => break None,
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(child) = self.child.as_mut() {
+            kill_process_group(child);
+        }
+        self.child.take();
+        self.stderr.finish();
+        (status, self.read_stderr())
     }
 
     fn read_stderr(&self) -> Vec<u8> {
@@ -1275,6 +1407,27 @@ fn request_parent_death_signal(command: &mut Command) {
 #[cfg(not(target_os = "linux"))]
 fn request_parent_death_signal(_command: &mut Command) {}
 
+/// For coverage-only targets, cap virtual address space so a runaway
+/// allocation fails inside the target instead of exhausting the host. ASan
+/// profiles use `hard_rss_limit_mb`; their shadow reservation makes
+/// RLIMIT_AS unsuitable.
+fn request_memory_rlimit(command: &mut Command, bytes: u64) {
+    let limit = libc::rlimit {
+        rlim_cur: bytes as libc::rlim_t,
+        rlim_max: bytes as libc::rlim_t,
+    };
+    // SAFETY: setrlimit uses scalar pointers to a stack value and the closure
+    // runs after fork before exec.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Kills the target's process group and reaps the direct child, returning
 /// its status when the reap succeeds.
 fn kill_process_group(child: &mut Child) -> Option<ExitStatus> {
@@ -1363,6 +1516,20 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_leak_sanitizer_reports() {
+        let finding = Finding::new(
+            FindingKind::Crash,
+            Some(6),
+            "aborted".to_owned(),
+            b"ERROR: LeakSanitizer: detected memory leaks\n".to_vec(),
+        );
+        assert_eq!(
+            finding.fingerprint.sanitizer.as_deref(),
+            Some("leak:detected")
+        );
+    }
+
+    #[test]
     fn stack_identity_prefers_panic_locations_and_normalizes_frames() {
         let first = Finding::new(
             FindingKind::Crash,
@@ -1420,7 +1587,7 @@ mod tests {
         );
         assert!(
             runtime_options(
-                ASAN_DEFAULT_OPTIONS,
+                "detect_stack_use_after_return=1:detect_leaks=0:max_malloc_fill_size=1073741824",
                 Some(OsStr::new("allow_user_poisoning=0")),
                 ASAN_REQUIRED_OPTIONS
             )

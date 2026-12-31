@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -175,6 +176,11 @@ FOZZIE_NOCOV static void install_stack_trace_handler(void) {
 #else
 FOZZIE_NOCOV static void install_stack_trace_handler(void) {}
 #endif
+
+FOZZIE_NOCOV static void disable_core_dumps(void) {
+    struct rlimit limit = {0, 0};
+    (void)setrlimit(RLIMIT_CORE, &limit);
+}
 
 FOZZIE_NOCOV static bool bytes_equal(const uint8_t* first, const uint8_t* second, size_t size) {
     for (size_t index = 0; index < size; ++index) {
@@ -686,6 +692,7 @@ FOZZIE_NOCOV FOZZIE_EXPORT int fozzie_target_main(int argc, char** argv) {
         return FOZZIE_TARGET_EXIT_CONFIGURATION;
     }
 #endif
+    disable_core_dumps();
     install_stack_trace_handler();
     if (LLVMFuzzerInitialize != NULL) {
         (void)LLVMFuzzerInitialize(&argc, &argv);

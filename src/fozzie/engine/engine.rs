@@ -19,7 +19,7 @@ use crate::status::registry::{self, Registration};
 use crate::status::{
     MutatorYield, Outcome, Phase, STATUS_VERSION, Status, WorkerStatus, unix_now_ms,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
@@ -47,6 +47,10 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
 
 fn fuzz(options: FuzzOptions) -> Result<ExitCode> {
     let started = Instant::now();
+    ensure!(
+        (1..=10).contains(&options.stability_runs),
+        "--stability-runs must be between 1 and 10"
+    );
     let started_at_ms = unix_now_ms();
     let executor_config = ExecutorConfig::from_options(&options.target)?;
     let mut work = WorkRoot::new(options.workdir.as_deref())?;
@@ -81,6 +85,7 @@ fn fuzz(options: FuzzOptions) -> Result<ExitCode> {
         corpus: Mutex::new(corpus),
         auto_fresh: executor_config.executor == crate::cli::ExecutorMode::Auto,
         fresh_mode: AtomicBool::new(false),
+        stability_runs: options.stability_runs,
         features: Mutex::new(Coverage::default()),
         dictionary: RwLock::new(DynamicDictionary::new(dictionary_entries)),
         strategy: options.mutator,
@@ -323,33 +328,24 @@ fn calibrate(
                     break;
                 }
             }
-            Execution::Ok(mut first) => {
-                if let Some(second_id) = claim_execution(shared, run_limit, deadline) {
-                    let second = executor.run(&seed)?;
-                    match second {
-                        Execution::Finding(finding) => {
-                            if handle_finding(shared, &mut executor, &seed, finding, second_id)? {
-                                break;
-                            }
-                        }
-                        Execution::Ok(second) => {
-                            if shared
-                                .features
-                                .lock()
-                                .unwrap()
-                                .stabilize(&mut first, &second)
-                            {
-                                shared.unstable_seeds.fetch_add(1, Ordering::Relaxed);
-                                if shared.auto_fresh {
-                                    shared.fresh_mode.store(true, Ordering::Release);
-                                    executor.enable_fresh_fallback();
-                                }
-                            }
-                            absorb_observation(shared, &seed, first, false)?;
+            Execution::Ok(first) => {
+                match stabilize_observation(
+                    shared,
+                    &mut executor,
+                    None,
+                    &seed,
+                    first,
+                    run_limit,
+                    deadline,
+                )? {
+                    Stabilized::Observation(observation) => {
+                        absorb_observation(shared, &seed, observation, false)?;
+                    }
+                    Stabilized::Finding(finding) => {
+                        if handle_finding(shared, &mut executor, &seed, finding, execution_id)? {
+                            break;
                         }
                     }
-                } else {
-                    absorb_observation(shared, &seed, first, false)?;
                 }
             }
         }
@@ -466,28 +462,55 @@ fn confirm_novelty(
         first.features.clear();
         return Ok(Execution::Ok(first));
     }
-    if claim_execution(shared, run_limit, deadline).is_none() {
-        return Ok(Execution::Ok(first));
+    match stabilize_observation(
+        shared,
+        executor,
+        Some(stats),
+        input,
+        first,
+        run_limit,
+        deadline,
+    )? {
+        Stabilized::Observation(observation) => Ok(Execution::Ok(observation)),
+        Stabilized::Finding(finding) => Ok(Execution::Finding(finding)),
     }
-    stats.executions.fetch_add(1, Ordering::Relaxed);
-    match executor.run(input)? {
-        Execution::Ok(second) => {
-            if shared
-                .features
-                .lock()
-                .unwrap()
-                .stabilize(&mut first, &second)
-            {
-                shared.unstable_seeds.fetch_add(1, Ordering::Relaxed);
-                if shared.auto_fresh {
-                    shared.fresh_mode.store(true, Ordering::Release);
-                    executor.enable_fresh_fallback();
+}
+
+enum Stabilized {
+    Observation(Observation),
+    Finding(Finding),
+}
+
+fn stabilize_observation(
+    shared: &Shared,
+    executor: &mut PersistentExecutor,
+    stats: Option<&WorkerStats>,
+    input: &[u8],
+    mut first: Observation,
+    run_limit: u64,
+    deadline: Option<Instant>,
+) -> Result<Stabilized> {
+    for _ in 1..shared.stability_runs {
+        if claim_execution(shared, run_limit, deadline).is_none() {
+            break;
+        }
+        if let Some(stats) = stats {
+            stats.executions.fetch_add(1, Ordering::Relaxed);
+        }
+        match executor.run(input)? {
+            Execution::Ok(next) => {
+                if shared.features.lock().unwrap().stabilize(&mut first, &next) {
+                    shared.unstable_seeds.fetch_add(1, Ordering::Relaxed);
+                    if shared.auto_fresh {
+                        shared.fresh_mode.store(true, Ordering::Release);
+                        executor.enable_fresh_fallback();
+                    }
                 }
             }
-            Ok(Execution::Ok(first))
+            Execution::Finding(finding) => return Ok(Stabilized::Finding(finding)),
         }
-        finding => Ok(finding),
     }
+    Ok(Stabilized::Observation(first))
 }
 
 fn absorb_observation(
@@ -647,6 +670,7 @@ fn finding_kind_name(kind: crate::executor::FindingKind) -> &'static str {
     match kind {
         crate::executor::FindingKind::Crash => "crash",
         crate::executor::FindingKind::Hang => "hang",
+        crate::executor::FindingKind::MemoryLimit => "memory_limit",
         crate::executor::FindingKind::NonzeroHarness => "nonzero_harness",
         crate::executor::FindingKind::Exit => "exit",
     }
@@ -834,6 +858,7 @@ struct Shared {
     corpus: Mutex<Corpus>,
     auto_fresh: bool,
     fresh_mode: AtomicBool,
+    stability_runs: u32,
     features: Mutex<Coverage>,
     dictionary: RwLock<DynamicDictionary>,
     strategy: Strategy,
