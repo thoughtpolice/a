@@ -12,6 +12,7 @@ load("@root//buck/shims:go_test_internal.bzl", _go_test_internal_rule = "go_test
 load("@root//buck/shims:mode_binary.bzl", _mode_binary_rule = "mode_binary")
 load("@root//buck/shims:rust_test_internal.bzl", _rust_test_internal_rule = "rust_test_internal")
 load("@root//buck/shims:srclint.bzl", _srclint = "srclint")
+load("@root//buck/shims:up_to_date.bzl", _up_to_date_check_rule = "up_to_date_check")
 load("@root//buck/tools/filecheck:defs.bzl", _filecheck_lit_external_rule = "filecheck_lit_external", _filecheck_lit_internal_rule = "filecheck_lit_internal", _filecheck_test_rule = "filecheck_test")
 load("@root//buck/tools/git-fetch:defs.bzl", _git_fetch_rule = "git_fetch")
 load("@toolchains//csharp:defs.bzl", _csharp = "csharp")
@@ -344,6 +345,10 @@ def _command_test(**kwargs):
     kwargs = _fix_kwargs("command_test", kwargs)
     _command_test_rule(**kwargs)
 
+def _up_to_date_check(**kwargs):
+    kwargs = _fix_kwargs("up_to_date_check", kwargs)
+    _up_to_date_check_rule(**kwargs)
+
 def _command_impl(ctx: AnalysisContext) -> list[Provider]:
     if (ctx.attrs.cmd == None) == (ctx.attrs.dep == None):
         fail("command: exactly one of 'cmd' and 'dep' must be provided")
@@ -653,6 +658,7 @@ shims = struct(
     config_setting = _config_setting,
     toolchain_alias = _toolchain_alias,
     command_test = _command_test,
+    up_to_date_check = _up_to_date_check,
     lint_files = _srclint.lint_files,
     lint_package = _srclint.lint_package,
     run_test = _run_test,
