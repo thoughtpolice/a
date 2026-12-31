@@ -1403,12 +1403,20 @@ fn register_kevent(queue: &OwnedFd, change: &libc::kevent) -> std::io::Result<()
 /// Asks the kernel to kill the target should the controller die first.
 #[cfg(target_os = "linux")]
 fn request_parent_death_signal(command: &mut Command) {
-    // SAFETY: prctl is async-signal-safe on Linux and this closure neither
-    // allocates nor touches shared synchronization state after fork.
+    let expected_parent = std::process::id() as libc::pid_t;
+    // SAFETY: prctl/getppid/_exit are async-signal-safe on Linux and this
+    // closure neither allocates nor touches shared synchronization state
+    // after fork.
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(std::io::Error::last_os_error());
+            }
+            // PR_SET_PDEATHSIG is not retroactive: the controller may have
+            // exited between fork and prctl, in which case no signal will
+            // ever arrive. Check its identity after installing the watch.
+            if libc::getppid() != expected_parent {
+                libc::_exit(1);
             }
             Ok(())
         });
