@@ -146,8 +146,8 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 /// The published metadata files of a campaign with their sizes and
-/// modification times, sorted by name; staging files never carry the
-/// suffixes and so never appear.
+/// modification times, sorted by name; staging files never carry a `.json`
+/// suffix and so never appear.
 fn artifact_listing(workdir: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
     let Ok(entries) = fs::read_dir(workdir.join("artifacts")) else {
         return Vec::new();
@@ -155,10 +155,9 @@ fn artifact_listing(workdir: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
     let mut listing = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        let published = path.file_name().is_some_and(|name| {
-            let name = name.to_string_lossy();
-            name.ends_with(".pending.json") || name.ends_with(".confirmed.json")
-        });
+        let published = path
+            .extension()
+            .is_some_and(|extension| extension == "json");
         if !published {
             continue;
         }
@@ -271,7 +270,7 @@ mod tests {
         let workdir = directory.path().join("campaign");
         write_status(&workdir, std::process::id());
         let sink = sink(&workdir);
-        sink.record(b"one", &crash(6), false, 1).unwrap();
+        let first = sink.record(b"one", &crash(6), false, 1).unwrap();
         let mut poller = Poller::new(vec![workdir.clone()], false);
 
         let snapshots = poller.poll();
@@ -289,12 +288,26 @@ mod tests {
         assert_eq!(poller.parses(), 2);
         assert!(snapshots[0].findings[0].modified_ms > 0);
 
+        // Every *.json file in artifacts is a finding, not only the two
+        // suffixes Fozzie writes itself.
+        let custom = workdir.join("artifacts/custom.json");
+        fs::write(&custom, fs::read(&first.metadata_path).unwrap()).unwrap();
+        let snapshots = poller.poll();
+        assert_eq!(snapshots[0].findings.len(), 3);
+        assert_eq!(poller.parses(), 3);
+        assert!(
+            snapshots[0]
+                .findings
+                .iter()
+                .any(|entry| entry.path == custom && entry.modified_ms > 0)
+        );
+
         // A rewritten record with a different size is read again; a broken
         // one is then no longer a finding.
         fs::write(&second.metadata_path, b"{}").unwrap();
         let snapshots = poller.poll();
-        assert_eq!(snapshots[0].findings.len(), 1);
-        assert_eq!(poller.parses(), 3);
+        assert_eq!(snapshots[0].findings.len(), 2);
+        assert_eq!(poller.parses(), 4);
         assert_eq!(poller.note(), "registry disabled");
     }
 
