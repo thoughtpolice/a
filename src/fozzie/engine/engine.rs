@@ -576,6 +576,15 @@ fn replay(options: ReplayOptions) -> Result<ExitCode> {
             })
         }
         Execution::Finding(finding) => {
+            if let Some(expected) = &options.expected_fingerprint
+                && &finding.fingerprint != expected
+            {
+                eprintln!(
+                    "fozzie: finding fingerprint did not match artifact: expected {expected:?}, got {:?}",
+                    finding.fingerprint
+                );
+                return Ok(ExitCode::from(1));
+            }
             eprintln!("fozzie: reproduced {:?}: {}", finding.kind, finding.detail);
             if !finding.stderr.is_empty() {
                 eprintln!("{}", String::from_utf8_lossy(&finding.stderr));

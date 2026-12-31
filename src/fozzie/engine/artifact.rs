@@ -91,6 +91,7 @@ struct ReplayManifest {
 #[derive(Deserialize)]
 struct ReplayDocument {
     schema_version: u32,
+    fingerprint: FindingFingerprint,
     target_digest: String,
     input_digest: String,
     sanitizer: String,
@@ -155,6 +156,7 @@ pub fn replay_options(metadata: &Path) -> Result<ReplayOptions> {
         expect_kind: None,
         expect_code: None,
         expect_sanitizer: None,
+        expected_fingerprint: Some(document.fingerprint),
     })
 }
 
@@ -468,6 +470,10 @@ mod tests {
         assert_eq!(metadata["minimize"], recorded.minimize);
         assert_eq!(replay.target.target, config.target);
         assert_eq!(replay.base64.as_deref(), Some("YmFk"));
+        assert_eq!(
+            replay.expected_fingerprint,
+            Some(finding.fingerprint.clone())
+        );
 
         let pending = sink.record(b"bad", &finding, false, 10).unwrap();
         assert_ne!(recorded.metadata_path, pending.metadata_path);

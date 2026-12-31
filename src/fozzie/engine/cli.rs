@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: © 2026 Austin Seipp
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::executor::FindingFingerprint;
 use crate::mutate::Strategy;
 use clap::{Args, Parser, Subcommand};
 use std::ffi::OsString;
@@ -165,6 +166,10 @@ pub struct ReplayOptions {
         value_parser = ["address", "memory", "thread", "undefined-behavior"]
     )]
     pub expect_sanitizer: Option<String>,
+
+    /// Saved finding identity from replay-artifact metadata.
+    #[arg(skip)]
+    pub expected_fingerprint: Option<FindingFingerprint>,
 }
 
 #[derive(Debug, Args)]
