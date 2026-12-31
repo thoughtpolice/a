@@ -161,7 +161,8 @@ jobs:
         if: matrix.container == ''
         uses: dtolnay/rust-toolchain@56f84321dbccf38fb67ce29ab63e4754056677e0
         with:
-          toolchain: "nightly-2026-03-24"
+          # The nightly the devcontainer and the Nix dev shell have.
+          toolchain: "nightly-2026-12-29"
           # The runner's own target, which rustup on an arm64 Windows
           # runner does not install by default.
           targets: ${{ matrix.abi }}

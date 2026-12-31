@@ -63,20 +63,20 @@ depot.genrule(
 # is the nightly the Nix dev shell runs, with std for every target
 # buck/toolchains/rust builds. The hashes come from that date's
 # https://static.rust-lang.org/dist/<date>/channel-rust-nightly.toml.
-_RUST_DATE = "2026-09-03"
+_RUST_DATE = "2026-12-29"
 
 _RUST_COMPONENTS = {
-    "cargo-nightly-x86_64-unknown-linux-gnu": "a60615509715996b8d4d54b30a7db8a1cd62400d06206dbeeb20b223ad1e6b34",
-    "clippy-nightly-x86_64-unknown-linux-gnu": "9715b53a8e80261f85eeddc6096e82e6038218ddd81e9fd8d7d5d558d076191b",
-    "rust-analyzer-nightly-x86_64-unknown-linux-gnu": "a5276dad0411b6213a9e40e855d80b2578b54128a7d6ecc45dc52083b2cdd989",
-    "rust-src-nightly": "75af8f1452b9deb6b7a3b1adb4a9cf8d2a2bff316af20aaeb55c67f8767cf1aa",
-    "rust-std-nightly-aarch64-unknown-linux-gnu": "3a0e57f9f0251db8d9d2e2f9900e82b5806ab3a9bf4297d5d27ffc361c80d5ed",
-    "rust-std-nightly-aarch64-unknown-uefi": "f2bddafb8e6e30ed777399c4c0c8794d7a0bd7c9a64cf3271e79f65966989e32",
-    "rust-std-nightly-wasm32-unknown-unknown": "f0e9a90de1fd52435dc1db90519e602a47fce0591ab07e407fed427f7d2940f6",
-    "rust-std-nightly-x86_64-unknown-linux-gnu": "7bfd37eda0920b04ef50b4785475c5fa2cea8df19c24f3879d0b5cac6e4dcdbc",
-    "rust-std-nightly-x86_64-unknown-uefi": "00d31e369841c53a9c41014aae0c6ab8f260cb4f62b49ac96007215f5a99fc07",
-    "rustc-nightly-x86_64-unknown-linux-gnu": "bd1f0986150596835e808635d81786c60ab9da3981687dfb00918329925e837a",
-    "rustfmt-nightly-x86_64-unknown-linux-gnu": "78d96443d9d7effe410c46e27b2c103d674ca18fda645e41da7e3408795d8e21",
+    "cargo-nightly-x86_64-unknown-linux-gnu": "68378c707ffed4bc7332c698a6c5ebf04caa3b9155536f4130d9db0689d4378f",
+    "clippy-nightly-x86_64-unknown-linux-gnu": "1911c2bf572b077ee09c7e55c972e08fe69b239b7e1a2644f5da29b7950f97ae",
+    "rust-analyzer-nightly-x86_64-unknown-linux-gnu": "d5ba6ecaa24a5a8daaa55417ed73f386da72bde6b580c091d6c93f6b57b92718",
+    "rust-src-nightly": "b88ee144e8a8a85c2248c866067b52de7263a6561c0384db6955d1e2f4b68a1c",
+    "rust-std-nightly-aarch64-unknown-linux-gnu": "a217500733dd25377d36cd4985eebfeed8856ecd78f517222910c65b092e40be",
+    "rust-std-nightly-aarch64-unknown-uefi": "d349f0c25a7e27aaf9b95f97b35431a5f757cd13d1f7cf44c1cc7df10cf396ee",
+    "rust-std-nightly-wasm32-unknown-unknown": "8873876f001f868ee6a179704de353721e88927afc117e2504604b37bb2d5a7f",
+    "rust-std-nightly-x86_64-unknown-linux-gnu": "d8aced05ba401e10b415c77e73b0ec81fe63c45992ad9438866f8d5fb8622f0f",
+    "rust-std-nightly-x86_64-unknown-uefi": "a95351951d6d709b00de9198841e01755503cd0bdd855708540c01fc2adb66be",
+    "rustc-nightly-x86_64-unknown-linux-gnu": "c3b56739289a4cbc6852122d3f139916125662d87d9881fc421a52344d101783",
+    "rustfmt-nightly-x86_64-unknown-linux-gnu": "7b0ec51d95d3cbd7c84b9b80409788fa63ca066e801a5906c6374489cde1e682",
 }
 
 [
