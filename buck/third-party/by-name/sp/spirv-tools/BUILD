@@ -71,8 +71,8 @@ shims.http_archive(
     ],
 )
 
-# sources.bzl is what BUILD.bazel's globs find in the source tree; this fails
-# when the tree has moved on. To update it after a version bump, run
+# sources.bzl is what BUILD.bazel's globs find in the source tree. When the
+# tree has moved on, every build of the libraries fails. To update it after a version bump, run
 #
 #   cp $(buck2 build --show-simple-output third-party//by-name/sp/spirv-tools:sources.bzl-new) \
 #       buck/third-party/by-name/sp/spirv-tools/sources.bzl
@@ -87,19 +87,10 @@ shims.genrule(
     cmd = "$(exe :sources-py) $(location :src) > $OUT",
 )
 
-shims.export_file(
-    name = "sources.bzl-checked-in",
-    src = "sources.bzl",
-)
-
-shims.command_test(
+shims.up_to_date_check(
     name = "sources-up-to-date",
-    cmd = [
-        "diff",
-        "-u",
-        "$(location :sources.bzl-checked-in)",
-        "$(location :sources.bzl-new)",
-    ],
+    checked_in = "sources.bzl",
+    expected = ":sources.bzl-new",
 )
 
 # MARK: Generated tables
@@ -207,6 +198,8 @@ shims.cxx_library(
         "generators.inc": ":generators.inc",
     },
     header_namespace = "",
+    # Every library here depends on this one.
+    deps = [":sources-up-to-date"],
 )
 
 # MARK: Libraries
