@@ -56,23 +56,13 @@ shims.http_archive(
 
 src_ref = lambda x: ":src[{}]".format(x)
 
-# Fail every BoringSSL build closed if its checked-in source list came from a
-# different revision.  Without this dependency, a stale generated manifest
-# can silently compile the wrong set of translation units.
-shims.cxx_genrule(
-    name = "validated-source-manifest",
-    srcs = {
-        "checked-in-sources.bzl": "BUILD.generated.bzl",
-        "upstream-sources.bzl": ":src[gen/sources.bzl]",
-    },
-    outs = {
-        "validated-source-manifest.h": ["validated-source-manifest.h"],
-    },
-    cmd = """
-        cmp checked-in-sources.bzl upstream-sources.bzl
-        echo '/* BoringSSL source manifest matches the pinned archive. */' > $OUT/validated-source-manifest.h
-    """,
-    visibility = [],
+# Fail every BoringSSL build if its checked-in source list came from a
+# different revision. Without this dependency of :crypto, a stale generated
+# manifest can silently compile the wrong set of translation units.
+shims.up_to_date_check(
+    name = "sources-up-to-date",
+    checked_in = "BUILD.generated.bzl",
+    expected = ":src[gen/sources.bzl]",
 )
 
 cc_copts = [
@@ -175,9 +165,8 @@ shims.cxx_library(
     raw_headers = map(
         src_ref,
         crypto_internal_headers + bcm_internal_headers,
-    ) + [
-        ":validated-source-manifest",
-    ],
+    ),
+    deps = [":sources-up-to-date"],
 )
 
 shims.cxx_library(
