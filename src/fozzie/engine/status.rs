@@ -23,7 +23,9 @@ pub const STATUS_FILE: &str = "status.json";
 pub struct Status {
     pub version: u32,
     pub pid: u32,
+    #[serde(with = "crate::path_serde")]
     pub workdir: PathBuf,
+    #[serde(with = "crate::path_serde")]
     pub target: PathBuf,
     pub target_label: Option<String>,
     pub sanitizer: String,
@@ -221,6 +223,7 @@ pub mod registry {
 
     #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
     pub struct Registration {
+        #[serde(with = "crate::path_serde")]
         pub workdir: PathBuf,
         pub pid: u32,
         pub started_at_ms: u64,

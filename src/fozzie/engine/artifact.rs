@@ -36,7 +36,9 @@ pub struct RecordedFinding {
     pub fingerprint: FindingFingerprint,
     pub confirmed: bool,
     pub input_digest: String,
+    #[serde(with = "crate::path_serde")]
     pub input_path: PathBuf,
+    #[serde(with = "crate::path_serde")]
     pub metadata_path: PathBuf,
     pub detail: String,
     pub repro: String,

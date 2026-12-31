@@ -10,6 +10,7 @@ mod engine;
 mod executor;
 mod interrupt;
 mod mutate;
+mod path_serde;
 mod protocol;
 mod shm;
 mod status;

@@ -1217,6 +1217,7 @@ impl WorkRoot {
 #[derive(Serialize)]
 struct Summary {
     seed: u64,
+    #[serde(with = "crate::path_serde")]
     workdir: PathBuf,
     workdir_persisted: bool,
     interrupted_signal: Option<i32>,
