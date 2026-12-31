@@ -63,6 +63,8 @@ def _fuzz_command(ctx: AnalysisContext, target) -> cmd_args:
     command.add("--cmp-capacity", str(ctx.attrs.cmp_capacity))
     command.add("--jobs", str(ctx.attrs.jobs))
     command.add("--sanitizer", ctx.attrs.sanitizer)
+    if ctx.attrs.expect_finding:
+        command.add("--expect-finding")
     command.add("--executor", ctx.attrs.executor)
     command.add("--startup-timeout-ms", str(ctx.attrs.startup_timeout_ms))
     command.add("--max-rss-mb", str(ctx.attrs.max_rss_mb))
@@ -183,6 +185,7 @@ _fozzie_fuzz_binary = rule(
         "runs": attrs.int(default = 0),
         "executor": attrs.enum(["auto", "persistent", "fresh"], default = "auto"),
         "sanitizer": attrs.enum(["none", "address"], default = "none"),
+        "expect_finding": attrs.bool(default = False),
         "target": attrs.transition_dep(
             cfg = _fozzie_transition,
             providers = [DefaultInfo, RunInfo],
@@ -249,6 +252,7 @@ def _declare_wrapper(
         leak_check: bool,
         stability_runs: int,
         test_seed: int,
+        expect_finding: bool,
         visibility,
         target_compatible_with):
     kwargs = {
@@ -272,6 +276,7 @@ def _declare_wrapper(
         "leak_check": leak_check,
         "stability_runs": stability_runs,
         "test_seed": test_seed,
+        "expect_finding": expect_finding,
         "target_compatible_with": target_compatible_with,
     }
     if visibility != None:
@@ -300,6 +305,7 @@ def cxx_fuzz_binary(
         leak_check: bool = False,
         stability_runs: int = 2,
         test_seed: int = 0xF0221E,
+        expect_finding: bool = False,
         visibility = None,
         **binary_kwargs):
     """Build a C/C++ `LLVMFuzzerTestOneInput` harness and expose it as a test.
@@ -343,6 +349,7 @@ def cxx_fuzz_binary(
         leak_check = leak_check,
         stability_runs = stability_runs,
         test_seed = test_seed,
+        expect_finding = expect_finding,
         visibility = visibility,
         target_compatible_with = target_compatible_with,
     )
@@ -369,6 +376,7 @@ def rust_fuzz_binary(
         leak_check: bool = False,
         stability_runs: int = 2,
         test_seed: int = 0xF0221E,
+        expect_finding: bool = False,
         visibility = None,
         **binary_kwargs):
     """Build a `#![no_main]` Rust Fozzie harness and expose it as a test."""
@@ -411,6 +419,7 @@ def rust_fuzz_binary(
         leak_check = leak_check,
         stability_runs = stability_runs,
         test_seed = test_seed,
+        expect_finding = expect_finding,
         visibility = visibility,
         target_compatible_with = target_compatible_with,
     )

@@ -284,7 +284,11 @@ fn fuzz(options: FuzzOptions) -> Result<ExitCode> {
             finding.metadata_path.display(),
             finding.repro
         );
-        return Ok(ExitCode::from(1));
+        return Ok(if options.expect_finding {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
     }
     if let Some(error) = infrastructure_error {
         bail!("fuzzing infrastructure failed: {error}");
@@ -295,6 +299,10 @@ fn fuzz(options: FuzzOptions) -> Result<ExitCode> {
             work.path().display()
         );
         return Ok(ExitCode::from((128 + signal) as u8));
+    }
+    if options.expect_finding {
+        eprintln!("fozzie: expected a finding, but the campaign finished without one");
+        return Ok(ExitCode::from(1));
     }
     Ok(ExitCode::SUCCESS)
 }

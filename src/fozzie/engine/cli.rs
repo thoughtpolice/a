@@ -174,6 +174,10 @@ pub struct FuzzOptions {
     /// Continue fuzzing after a confirmed finding instead of stopping.
     #[arg(long)]
     pub keep_going: bool,
+
+    /// Succeed only if the campaign confirms a finding.
+    #[arg(long)]
+    pub expect_finding: bool,
 }
 
 #[derive(Debug, Args)]
