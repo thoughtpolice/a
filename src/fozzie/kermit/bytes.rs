@@ -81,8 +81,8 @@ pub fn repeat_sequence<S: Source>(source: &mut S, block: &mut Vec<u8>) -> i8 {
     if len < 2 {
         return 0;
     }
-    let start = source.range(0, len - 1);
-    let end = source.range(start + 1, len);
+    let start = source.range(0, len);
+    let end = source.range(start + 1, len + 1);
     let count = source.log(10).max(2);
     let delta = source.delta();
     let stutter = block[start..end].to_vec();
@@ -159,6 +159,7 @@ mod tests {
     fn sequence_repeat_keeps_the_surrounding_bytes() {
         // Start 1 and end 2 + 1 pick "bc". Log width 2 plus offset 1 makes 3.
         assert_eq!(run(&[1, 1, 2, 1], b"abcde", repeat_sequence), b"abcbcbcde");
+        assert_eq!(run(&[2, 0, 0, 0], b"abc", repeat_sequence), b"abcc");
         assert_eq!(run(&[], b"a", repeat_sequence), b"a");
     }
 
