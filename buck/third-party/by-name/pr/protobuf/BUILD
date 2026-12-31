@@ -78,7 +78,7 @@ shims.http_archive(
 )
 
 # sources.bzl is the libraries' sources as src/file_lists.cmake lists them.
-# This fails when the lists have moved on; to update sources.bzl after a
+# When the lists have moved on, every build of the libraries fails; to update sources.bzl after a
 # version bump or a change to sources.py, run
 #
 #   cp $(buck2 build --show-simple-output third-party//by-name/pr/protobuf:sources.bzl-new) \
@@ -94,19 +94,10 @@ shims.genrule(
     cmd = "$(exe :sources) $(location :src) > $OUT",
 )
 
-shims.export_file(
-    name = "sources.bzl-checked-in",
-    src = "sources.bzl",
-)
-
-shims.command_test(
+shims.up_to_date_check(
     name = "sources-up-to-date",
-    cmd = [
-        "diff",
-        "-u",
-        "$(location :sources.bzl-checked-in)",
-        "$(location :sources.bzl-new)",
-    ],
+    checked_in = "sources.bzl",
+    expected = ":sources.bzl-new",
 )
 
 # MARK: Libraries
@@ -128,6 +119,8 @@ shims.cxx_library(
         "$(location :src)/third_party/utf8_range",
     ],
     preferred_linkage = "static",
+    # Every other library here depends on this one.
+    deps = [":sources-up-to-date"],
 )
 
 shims.cxx_library(
