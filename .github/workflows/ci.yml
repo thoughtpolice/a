@@ -184,7 +184,7 @@ jobs:
       - name: (Linux) Install packages
         if: runner.os == 'Linux' && matrix.container == ''
         run: |
-          cargo install bindgen-cli --version 0.72.1 --locked
+          cargo install bindgen-cli --version 0.73.2 --locked
           # toolchains//cxx/lsp:smoke starts clangd, which the runner's
           # clang comes without.
           sudo apt-get update
@@ -200,7 +200,7 @@ jobs:
           # enabled for the install below.
           HOMEBREW_NO_REQUIRE_TAP_TRUST=1 brew untap aws/tap || true
           brew install go
-          cargo install bindgen-cli --version 0.72.1 --locked
+          cargo install bindgen-cli --version 0.73.2 --locked
       - name: (Windows) Install packages
         if: runner.os == 'Windows'
         shell: bash
@@ -218,7 +218,7 @@ jobs:
           # its libclang. clang-cl and lld-link are that LLVM's too.
           echo "LIBCLANG_PATH=C:/Program Files/LLVM/bin" >> $GITHUB_ENV
           echo "C:/Program Files/LLVM/bin" >> $GITHUB_PATH
-          cargo install bindgen-cli --version 0.72.1 --locked
+          cargo install bindgen-cli --version 0.73.2 --locked
       - name: Install DotSlash
         if: matrix.container == ''
         uses: ./.github/actions/install-dotslash

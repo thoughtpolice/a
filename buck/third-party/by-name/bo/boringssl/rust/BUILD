@@ -4,7 +4,7 @@
 load("@root//buck/shims:rust.bzl", "rust")
 load("@root//buck/shims:shims.bzl", "shims")
 
-BINDGEN_VERSION = "0.72.1"
+BINDGEN_VERSION = "0.73.2"
 
 # MARK: main library
 

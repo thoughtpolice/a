@@ -69,7 +69,7 @@ for target in aarch64-unknown-linux-gnu x86_64-unknown-uefi aarch64-unknown-uefi
 done
 
 # bindgen at the version boringssl checks, loading clang-23's libclang.
-test "$(bindgen --version)" = "bindgen 0.72.1"
+test "$(bindgen --version)" = "bindgen 0.73.2"
 printf 'int smoke_add(int a, int b);\n' > smoke.h
 bindgen smoke.h --allowlist-function smoke_add -o smoke.rs
 grep -q 'pub fn smoke_add' smoke.rs

@@ -69,10 +69,10 @@ llvm-23
 mold
 
 # Rust. The compiler itself is a pinned upstream nightly (see BUILD), since
-# Wolfi packages stable releases only. bindgen stays on 0.72.1, the release
+# Wolfi packages stable releases only. bindgen stays on 0.73.2, the release
 # third-party//by-name/bo/boringssl checks for; it loads libclang from
 # clang-23.
-rust-bindgen=0.72.1-r11
+rust-bindgen=0.73.2-r8
 
 # Erlang/OTP, which buck/toolchains/erlang takes from the host. -dev has
 # OTP's .hrl headers, which the prelude's Erlang rules include.

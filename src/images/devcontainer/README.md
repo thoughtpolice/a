@@ -34,7 +34,7 @@ the minimos pins. The image contains:
 - clang, lld, the LLVM binutils and compiler-rt 23 for
   `buck/toolchains/cxx`, with GCC 16 for libstdc++, GNU binutils for
   `ar` and friends, and mold for linking.
-- bindgen 0.72.1, the version `third-party//by-name/bo/boringssl` checks.
+- bindgen 0.73.2, the version `third-party//by-name/bo/boringssl` checks.
 - the same Rust nightly as the Nix dev shell, from static.rust-lang.org,
   in `/usr/local`, with std for x86_64 and aarch64 Linux, both UEFI
   targets, and wasm32. Wolfi only packages stable Rust, and the toolchain
