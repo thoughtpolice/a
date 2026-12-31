@@ -55,3 +55,28 @@ rust_fuzz_binary(
     runs = 64,
     deps = ["third-party//rust:serde_json"],
 )
+
+depot.rust_library(
+    name = "wire",
+    srcs = ["wire.rs"],
+    crate_root = "wire.rs",
+)
+
+depot.write_file(
+    name = "wire-seed",
+    contents = ["FZP06VX0abc"],
+)
+
+# The off-by-one only appears for the tagged record whose offset lands on the
+# last byte. This target is not part of the ordinary green suites.
+rust_fuzz_binary(
+    name = "wire-fuzz",
+    srcs = ["wire_fuzz.rs"],
+    corpus = [":wire-seed"],
+    duration_seconds = 0,
+    expect_finding = True,
+    jobs = 1,
+    runs = 2048,
+    visibility = ["PUBLIC"],
+    deps = [":wire"],
+)
