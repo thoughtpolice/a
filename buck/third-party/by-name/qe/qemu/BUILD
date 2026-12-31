@@ -97,7 +97,7 @@ TARGET_KCONFIG = {
 
 # sources.bzl is what meson would compute from QEMU's meson.build files and
 # the targets' devices: sources.py writes it from the source tree and the
-# minikconf output above. This fails when either has moved on; to update
+# minikconf output above. When either has moved on, every build fails; to update
 # sources.bzl after a version bump or a change to devices/ or sources.py, run
 #
 #   cp $(buck2 build --show-simple-output third-party//by-name/qe/qemu:sources.bzl-new) \
@@ -120,19 +120,10 @@ shims.genrule(
     ] + ["> $OUT"]),
 )
 
-shims.export_file(
-    name = "sources.bzl-checked-in",
-    src = "sources.bzl",
-)
-
-shims.command_test(
+shims.up_to_date_check(
     name = "sources-up-to-date",
-    cmd = [
-        "diff",
-        "-u",
-        "$(location :sources.bzl-checked-in)",
-        "$(location :sources.bzl-new)",
-    ],
+    checked_in = "sources.bzl",
+    expected = ":sources.bzl-new",
 )
 
 # MARK: Sources
@@ -495,6 +486,7 @@ shims.cxx_library(
         "-iquote",
         "$(location :src)/tcg/x86_64",
     ],
+    deps = [":sources-up-to-date"],
 )
 
 # libqemuutil: util_ss with the trace and QAPI sources, and stub_ss. The
