@@ -29,8 +29,8 @@ load("@prelude//go:compile.bzl", "GoPkgCompileInfo")
 load("@prelude//go:go_list_stdlib.bzl", "go_list_stdlib")
 load("@prelude//go:link.bzl", "GoPkgLinkInfo")
 load("@prelude//go:package_builder.bzl", "BuildPackageGoList", "BuildPackageParams", "build_package")
-load("@prelude//go:packages.bzl", "GoPkg", "GoStdlib", "GoStdlibDynamicValue", "merge_pkgs")
-load("@prelude//go:toolchain.bzl", "GoToolchainInfo", "get_toolchain_env_vars")
+load("@prelude//go:packages.bzl", "GoPkg", "GoPkgDynamicValue", "GoStdlib", "GoStdlibDynamicValue", "merge_pkgs")
+load("@prelude//go:toolchain.bzl", "GoToolchainInfo", "GoVersion", "get_toolchain_env_vars")
 load("@prelude//go/transitions:defs.bzl", "build_tags_attr", "go_stdlib_transition")
 load("@prelude//linking:shared_libraries.bzl", "merge_shared_libraries")
 load("@root//buck/shims:shims.bzl", "shims")
@@ -88,17 +88,8 @@ def _go_x_library_impl(ctx: AnalysisContext) -> list[Provider]:
         if platforms == None or platform in platforms
     ])
     pkgs = {}
-    for import_path in import_paths:
-        pkgs[import_path] = GoPkg(
-            archive_file = ctx.actions.declare_output(import_path, "non-shared.a", has_content_based_path = True),
-            archive_file_shared = ctx.actions.declare_output(import_path, "shared.a", has_content_based_path = True),
-            export_file = ctx.actions.declare_output(import_path, "non-shared.x", has_content_based_path = True),
-            export_file_shared = ctx.actions.declare_output(import_path, "shared.x", has_content_based_path = True),
-            coverage_instrumented = False,
-        )
-
     sources = {}
-    for import_path, pkg in pkgs.items():
+    for import_path in import_paths:
         root, rel = _module_dir(ctx.attrs.modules, import_path)
         pkg_dir = root.project(rel) if rel else root
 
@@ -120,11 +111,25 @@ def _go_x_library_impl(ctx: AnalysisContext) -> list[Provider]:
             allow_cache_upload = go_toolchain.allow_cache_upload,
         )
         sources[import_path] = (analysis, pkg_dir)
+        pkgs[import_path] = GoPkg(
+            archive_file = ctx.actions.declare_output(import_path, "non-shared.a", has_content_based_path = True),
+            archive_file_shared = ctx.actions.declare_output(import_path, "shared.a", has_content_based_path = True),
+            export_file = ctx.actions.declare_output(import_path, "non-shared.x", has_content_based_path = True),
+            export_file_shared = ctx.actions.declare_output(import_path, "shared.x", has_content_based_path = True),
+            coverage_instrumented = False,
+            # What a link follows to find the archives it needs. The build
+            # below cannot provide it, as the prelude's own packages do: a
+            # build takes every GoPkg here, so they must exist first.
+            dynamic_value = ctx.actions.dynamic_output_new(_x_package_imports(analysis = analysis)),
+        )
 
+    for import_path, pkg in pkgs.items():
+        analysis, pkg_dir = sources[import_path]
         ctx.actions.dynamic_output_new(_build_x_package(
             target_label = ctx.label,
             go_toolchain = go_toolchain,
             go_stdlib_value = go_stdlib.dynamic_value,
+            go_version_value = go_toolchain.version,
             analysis = analysis,
             import_path = import_path,
             pkg_dir = pkg_dir,
@@ -140,7 +145,7 @@ def _go_x_library_impl(ctx: AnalysisContext) -> list[Provider]:
         goarch = go_toolchain.env_go_arch,
         goos = go_toolchain.env_go_os,
         goroot = go_toolchain.env_go_root,
-        stdlib = go_list_stdlib(ctx.actions, go_toolchain, cgo_enabled = False),
+        stdlib = go_list_stdlib(ctx.actions, go_toolchain, ctx.attrs._build_tags, cgo_enabled = False),
         x = sources,
     )
     return [
@@ -164,11 +169,25 @@ def _go_x_library_impl(ctx: AnalysisContext) -> list[Provider]:
         importable,
     ]
 
+def _x_package_imports_impl(actions: AnalysisActions, analysis: ArtifactValue) -> list[Provider]:
+    _ = actions
+
+    # With no cgo and no coverage, a package has no imports but its sources'.
+    return [GoPkgDynamicValue(imports = set(analysis.read_json().get("Imports", [])))]
+
+_x_package_imports = dynamic_actions(
+    impl = _x_package_imports_impl,
+    attrs = {
+        "analysis": dynattrs.artifact_value(),
+    },
+)
+
 def _build_x_package_impl(
         actions: AnalysisActions,
         target_label: Label,
         go_toolchain: GoToolchainInfo,
         go_stdlib_value: ResolvedDynamicValue,
+        go_version_value: ResolvedDynamicValue,
         analysis: ArtifactValue,
         import_path: str,
         pkg_dir: Artifact,
@@ -206,6 +225,7 @@ def _build_x_package_impl(
         cgo_gen_dir = actions.declare_output("cgo_gen", dir = True, has_content_based_path = True).as_output(),
         target_label = target_label,
         go_toolchain = go_toolchain,
+        go_version = go_version_value.providers[GoVersion],
         cgo_build_context = None,
         go_list = BuildPackageGoList(
             pkg_name = go_list["Name"],
@@ -246,6 +266,7 @@ _build_x_package = dynamic_actions(
         "analysis": dynattrs.artifact_value(),
         "go_stdlib_value": dynattrs.dynamic_value(),
         "go_toolchain": dynattrs.value(GoToolchainInfo),
+        "go_version_value": dynattrs.dynamic_value(),
         "import_path": dynattrs.value(str),
         "out_a": dynattrs.output(),
         "out_a_shared": dynattrs.output(),

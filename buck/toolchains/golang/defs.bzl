@@ -83,7 +83,6 @@ def hermetic_go_toolchain(version: str, hashes: list[(str, str)]):
         name = "go_distr-{version}".format(version = version),
         go_os_arch = go_os_arch,
         go_root = go_root,
-        version = version,
     )
 
     go_toolchain(
