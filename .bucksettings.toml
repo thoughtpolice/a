@@ -54,10 +54,14 @@ total_configured_graph_sketch = true
 # default of 12 loses the log of an interesting build quickly.
 retained_logs = 50
 
-# Guards on the commands an AI agent runs itself, those with `--agent-context
-# direct_call=true`. Each stops the command until the agent repeats it with a
-# reason. Everyone else's commands are unaffected.
-# .claude/hooks/session-env.sh marks Claude's.
+# Guards on the commands an AI agent runs itself, not through a script. Each
+# stops the command until the agent repeats it with a reason. Everyone else's
+# commands are unaffected.
+[agent_detection]
+# finds those commands by looking at the processes that started buck2, on Linux
+# only; elsewhere the agent has to pass `--agent-context direct_call=true`
+infer_direct_call = true
+
 [agent_interactive]
 enabled = true
 killall_enabled = true

@@ -22,29 +22,9 @@ depot.command_test(
     ],
 )
 
-depot.export_file(
-    name = "session-env",
-    src = "hooks/session-env.sh",
-)
-
-depot.export_file(
-    name = "session-env-tests",
-    src = "tests/test_session_env.py",
-)
-
-depot.command_test(
-    name = "test-session-env",
-    cmd = [
-        "python3",
-        "$(location :session-env-tests)",
-        "$(location :session-env)",
-    ],
-)
-
 depot.test_suite(
     name = "tests",
     tests = [
-        ":test-session-env",
         ":test-tdutil-scripts",
     ],
 )

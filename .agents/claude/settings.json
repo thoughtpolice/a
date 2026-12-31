@@ -17,16 +17,6 @@
     "depot-lsp@depot": true
   },
   "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cat .claude/hooks/session-env.sh >> \"$CLAUDE_ENV_FILE\""
-          }
-        ]
-      }
-    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|Update",
