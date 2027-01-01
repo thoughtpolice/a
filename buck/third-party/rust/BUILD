@@ -42706,18 +42706,18 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zbus-5.19.2.crate",
-    sha256 = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b",
-    strip_prefix = "zbus-5.19.2",
-    urls = ["https://static.crates.io/crates/zbus/5.19.2/download"],
+    name = "zbus-5.19.3.crate",
+    sha256 = "02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b",
+    strip_prefix = "zbus-5.19.3",
+    urls = ["https://static.crates.io/crates/zbus/5.19.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zbus-5",
-    srcs = [":zbus-5.19.2.crate"],
+    srcs = [":zbus-5.19.3.crate"],
     crate = "zbus",
-    crate_root = "zbus-5.19.2.crate/src/lib.rs",
+    crate_root = "zbus-5.19.3.crate/src/lib.rs",
     edition = "2024",
     features = [
         "async-executor",
@@ -42731,7 +42731,7 @@ third_party_rust.rust_library(
     metadata = {
         "third-party.metadata": {
             "name": "zbus",
-            "version": "5.19.2",
+            "version": "5.19.3",
             "licenses": ["MIT"],
         },
     },
@@ -42827,24 +42827,24 @@ third_party_rust.rust_library(
 )
 
 shims.http_archive(
-    name = "zbus_macros-5.19.2.crate",
-    sha256 = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd",
-    strip_prefix = "zbus_macros-5.19.2",
-    urls = ["https://static.crates.io/crates/zbus_macros/5.19.2/download"],
+    name = "zbus_macros-5.19.3.crate",
+    sha256 = "3d49a8f2c32a21402df58d0ac294716baf057c957baddef07664074211a2c7cf",
+    strip_prefix = "zbus_macros-5.19.3",
+    urls = ["https://static.crates.io/crates/zbus_macros/5.19.3/download"],
     visibility = [],
 )
 
 third_party_rust.rust_library(
     name = "zbus_macros-5",
-    srcs = [":zbus_macros-5.19.2.crate"],
+    srcs = [":zbus_macros-5.19.3.crate"],
     crate = "zbus_macros",
-    crate_root = "zbus_macros-5.19.2.crate/src/lib.rs",
+    crate_root = "zbus_macros-5.19.3.crate/src/lib.rs",
     edition = "2024",
     features = ["default"],
     metadata = {
         "third-party.metadata": {
             "name": "zbus_macros",
-            "version": "5.19.2",
+            "version": "5.19.3",
             "licenses": ["MIT"],
         },
     },
